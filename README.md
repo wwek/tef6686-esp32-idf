@@ -22,6 +22,16 @@ The default repository configuration targets an `ESP32-S3` board with `16MB` fla
 (for example an `N16R8` module or equivalent). If you use a smaller flash variant,
 you must adjust `sdkconfig` and `partitions.csv` before flashing.
 
+## Disclaimer & Compliance Notice
+
+This project is open-source DIY firmware and a reference implementation. It is not a certified commercial product and is not legal advice. Before using, modifying, selling, deploying, or networking the device, you are responsible for checking the radio, broadcasting, telecom, cybersecurity, data, copyright, import/export, and other rules that apply in your jurisdiction.
+
+The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while `Wi-Fi`, the Web UI, and XDR-GTK TCP are intended only for control and status access on a trusted local network. The primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, TCP service, REST/SSE endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
+
+In mainland China and other jurisdictions, radio equipment and radio signal reception, publication, use, forwarding, networking, sale, and import may be subject to specific regulation. Public official materials for China state that radio frequency use, radio stations, and radio transmitting equipment are regulated, and that accidentally received information must not be disseminated, published, or used; amateur radio and other services also have additional licensing, callsign, logging, purpose, and forwarding restrictions. This project does not grant any radio station license, frequency authorization, equipment type approval, network access permit, broadcasting authorization, copyright permission, or other administrative or civil authorization.
+
+Do not use this project for interference, protected-communication monitoring, bypassing encryption or access control, connecting transmitters or power amplifiers for unauthorized transmission, providing services over public communication networks, supplying sensitive spectrum parameters across borders, or any unlawful, infringing, or unsafe purpose. If a use case is unclear, keep the device offline or limited to USB/local AP use, and consult the relevant authority or a qualified professional.
+
 ## Status
 
 This project is still in active development.
