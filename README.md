@@ -224,17 +224,17 @@ The default USB identifiers are defined in [main/usb_descriptors.h](main/usb_des
 ## USB XDR-GTK Protocol
 
 The USB CDC interface speaks the XDR-GTK serial protocol (same wire format as
-`kkonradpl/TEF6686_ESP32`, `kkonradpl/xdr-gtk`, and `fm-dx-webserver`). No
+`kkonradpl/TEF6686_ESP32`, `kkonradpl/FM-DX-Tuner`, and `fm-dx-webserver`). No
 authentication is required over USB — a client opens the CDC port, sends a
-single `x\n` line to start a session, and the firmware replies with `o1,0\n`
-followed by a one-shot settings dump (`G`, `T`, `B`, `A`, `F`, `W`, `D`, `Z`).
+single `x\n` line to start a session, and the firmware replies with `OK\n`,
+the current tune state (`T<freq>,<step>`), and the XDR custom state (`G..`).
 
 Subsequent command lines use a single-character prefix:
 
 - `T<freq>`    — tune (kHz; FM if 64000–108000, AM if 144–27000)
 - `M0` / `M1`  — band switch (FM / last AM)
 - `C1` / `C2`  — seek up / seek down (`C0` is auto-pushed on completion)
-- `B0/1/2`     — forced-mono / auto-stereo / MPX
+- `B0/1/2`     — auto-stereo / forced-mono / MPX
 - `D0/1/2`     — de-emphasis 50µs / 75µs / off
 - `F<idx>`     — FM filter index
 - `G<eq><ims>` — EQ + iMS flags (two digits, 0/1 each; 0 = enabled)
@@ -242,10 +242,11 @@ Subsequent command lines use a single-character prefix:
 - `Q<db>`      — squelch in dB (`-1` = off)
 - `Y<0-255>`   — volume (0 = mute)
 - `A<0-3>`     — AGC index
+- `V<0-36>`    — antenna alignment/attenuation in dB, rounded to 6 dB steps
 - `Z<0-3>`     — antenna select
 - `H/J/K/I`    — auto-squelch / DX-scan / scan-hold / scan-sensitivity
 - `Sa/Sb/Sc/Sf/Sw/S` — scanner range setup + start (results pushed as `U` frames)
-- `x`          — re-dump full state
+- `x`          — re-send `OK`, tune state (`T`), and output mode (`B`)
 - `X`          — disconnect
 
 The firmware pushes status at ~15 Hz:

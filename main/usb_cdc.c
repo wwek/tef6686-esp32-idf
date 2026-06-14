@@ -12,6 +12,7 @@ static const char *TAG = "usb_cdc";
 static char s_rx_buf[256];
 static int s_rx_len;
 static bool s_connected;
+static bool s_line_seen;
 
 static void cdc_rx_cb(int itf, cdcacm_event_t *event)
 {
@@ -22,7 +23,10 @@ static void cdc_line_state_cb(int itf, cdcacm_event_t *event)
 {
     bool dtr = event->line_state_changed_data.dtr;
     bool rts = event->line_state_changed_data.rts;
-    s_connected = dtr && rts;
+    s_connected = dtr || rts;
+    if (!s_connected) {
+        s_line_seen = false;
+    }
     ESP_LOGI(TAG, "Line state: DTR=%d RTS=%d connected=%d", dtr, rts, s_connected);
 }
 
@@ -84,6 +88,9 @@ int usb_cdc_read_line(char *buf, int buf_size)
         esp_err_t err = tinyusb_cdcacm_read(TINYUSB_CDC_ACM_0, &byte, 1, &rx_size);
         if (err != ESP_OK || rx_size == 0) break;
 
+        s_line_seen = true;
+        s_connected = true;
+
         if (byte == '\r' || byte == '\n') {
             if (s_rx_len > 0) {
                 break;
@@ -106,5 +113,5 @@ int usb_cdc_read_line(char *buf, int buf_size)
 
 bool usb_cdc_connected(void)
 {
-    return s_connected;
+    return s_connected || s_line_seen;
 }

@@ -49,7 +49,10 @@ static void xdr_usb_task(void *arg)
         }
 
         // (2) Handshake: 'x\n' starts a session (no SHA1 — kkonradpl style).
-        if (!s_client.active && usb_cdc_connected()) {
+        //
+        // fm-dx-webserver opens SerialPort with dtr=false and rts=false, so
+        // line-state alone cannot be used as a pre-handshake readiness gate.
+        if (!s_client.active) {
             int n = usb_cdc_read_line(line, sizeof(line));
             if (n > 0 && line[0] == 'x') {
                 memset(&s_client, 0, sizeof(s_client));

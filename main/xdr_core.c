@@ -1,7 +1,7 @@
 // XDR-GTK protocol core. Handles the full XDR-GTK serial protocol semantics
-// (handshake 'x', command dispatch A/B/C/D/F/G/H/I/J/K/M/Q/S/T/W/Y/Z, 15Hz
-// status push with S/P/R frames, spectral scan via S* commands). Mirrors
-// kkonradpl/TEF6686_ESP32/src/comms.cpp::XDRGTKRoutine case-by-case.
+// (handshake 'x', command dispatch A/B/C/D/F/G/H/I/J/K/M/Q/S/T/V/W/Y/Z, 15Hz
+// status push with S/P/R frames, spectral scan via S* commands). Keeps the
+// USB path compatible with kkonradpl/TEF6686_ESP32 and kkonradpl/FM-DX-Tuner.
 //
 // Transport: USB CDC primitives from usb_cdc.{c,h}. The xdr_usb module drives
 // the reactor loop (read task + 15Hz tick + attach/detach) and calls into
@@ -44,6 +44,7 @@ typedef struct {
     uint32_t scanner_step_khz;
     uint16_t scanner_bandwidth_khz;
     int scanner_filter;
+    uint8_t alignment_db;
 } xdr_runtime_t;
 
 typedef struct {
@@ -69,6 +70,7 @@ static xdr_runtime_t s_xdr_runtime = {
     .scanner_step_khz = 100,
     .scanner_bandwidth_khz = 0,
     .scanner_filter = 0,
+    .alignment_db = 0,
 };
 
 static xdr_scan_state_t s_scan_state;
@@ -213,33 +215,6 @@ static uint16_t bandwidth_from_filter_code(int filter_code)
     }
 }
 
-static int filter_code_from_bandwidth(uint16_t bandwidth_khz)
-{
-    switch (bandwidth_khz) {
-    case 0:   return -1;
-    case 56:  return 0;
-    case 64:  return 26;
-    case 72:  return 1;
-    case 77:  return 2;
-    case 84:  return 28;
-    case 97:  return 29;
-    case 114: return 3;
-    case 133: return 4;
-    case 142: return 6;
-    case 151: return 5;
-    case 168: return 7;
-    case 184: return 8;
-    case 200: return 9;
-    case 217: return 10;
-    case 236: return 11;
-    case 254: return 12;
-    case 269: return 14;
-    case 287: return 13;
-    case 311: return 15;
-    default:  return -2;
-    }
-}
-
 static bool scan_uses_fm(uint32_t start_khz, uint32_t end_khz, tef_band_t current_band)
 {
     if (start_khz >= 64000 || end_khz >= 64000) return true;
@@ -249,6 +224,11 @@ static bool scan_uses_fm(uint32_t start_khz, uint32_t end_khz, tef_band_t curren
 static int xdr_scan_level_from_state(const tuner_state_t *state)
 {
     return (int)((state->quality.level + 5) / 10);
+}
+
+static uint32_t xdr_step_for_band(tef_band_t band)
+{
+    return band_mode_is_am(band) ? 1U : 10U;
 }
 
 // ---- State dumpers ---------------------------------------------------
@@ -270,7 +250,9 @@ static void send_xdr_tune_state_client(const xdr_client_t *c)
     (void)c;
     tuner_state_t state = tuner_controller_get_state();
     char buf[32];
-    int len = snprintf(buf, sizeof(buf), "T%" PRIu32 "\n", state.status.frequency);
+    int len = snprintf(buf, sizeof(buf), "T%" PRIu32 ",%" PRIu32 "\n",
+                       state.status.frequency,
+                       xdr_step_for_band(state.active_band));
     (void)xdr_tx_frame(buf, (size_t)len);
 }
 
@@ -282,65 +264,6 @@ static void send_xdr_b_state_client(const xdr_client_t *c)
     tuner_controller_get_xdr_settings(&settings);
     int value = settings.audio_mode == TUNER_XDR_AUDIO_MODE_STEREO_AUTO ? 0 : 1;
     int len = snprintf(buf, sizeof(buf), "B%d\n", value);
-    (void)xdr_tx_frame(buf, (size_t)len);
-}
-
-static void send_xdr_a_state_client(const xdr_client_t *c)
-{
-    (void)c;
-    tuner_xdr_settings_t settings = {0};
-    char buf[8];
-    tuner_controller_get_xdr_settings(&settings);
-    int len = snprintf(buf, sizeof(buf), "A%u\n", (unsigned)settings.agc_index);
-    (void)xdr_tx_frame(buf, (size_t)len);
-}
-
-static void send_xdr_d_state_client(const xdr_client_t *c)
-{
-    (void)c;
-    tuner_xdr_settings_t settings = {0};
-    char buf[8];
-    int value = 2;
-    tuner_controller_get_xdr_settings(&settings);
-    if (settings.deemphasis_us == 50) value = 0;
-    else if (settings.deemphasis_us == 75) value = 1;
-    int len = snprintf(buf, sizeof(buf), "D%d\n", value);
-    (void)xdr_tx_frame(buf, (size_t)len);
-}
-
-static void send_xdr_w_state_client(const xdr_client_t *c)
-{
-    (void)c;
-    tuner_xdr_settings_t settings = {0};
-    char buf[16];
-    unsigned bandwidth_hz = 0;
-    tuner_controller_get_xdr_settings(&settings);
-    if (settings.fm_bandwidth_khz > 0) {
-        bandwidth_hz = (unsigned)settings.fm_bandwidth_khz * 1000U;
-    }
-    int len = snprintf(buf, sizeof(buf), "W%u\n", bandwidth_hz);
-    (void)xdr_tx_frame(buf, (size_t)len);
-}
-
-static void send_xdr_f_state_client(const xdr_client_t *c)
-{
-    (void)c;
-    tuner_xdr_settings_t settings = {0};
-    char buf[16];
-    tuner_controller_get_xdr_settings(&settings);
-    int filter_code = filter_code_from_bandwidth(settings.fm_bandwidth_khz);
-    if (filter_code < -1) return;
-    int len = snprintf(buf, sizeof(buf), "F%d\n", filter_code);
-    (void)xdr_tx_frame(buf, (size_t)len);
-}
-
-static void send_xdr_z_state_client(const xdr_client_t *c)
-{
-    (void)c;
-    tuner_xdr_settings_t settings = {0};
-    char buf[8];
-    tuner_controller_get_xdr_settings(&settings);
-    int len = snprintf(buf, sizeof(buf), "Z%u\n", (unsigned)settings.antenna_index);
     (void)xdr_tx_frame(buf, (size_t)len);
 }
 
@@ -473,9 +396,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         int mode = atoi(arg);
         tuner_xdr_audio_mode_t audio_mode;
         if (mode == 0) {
-            audio_mode = TUNER_XDR_AUDIO_MODE_FORCED_MONO;
-        } else if (mode == 1) {
             audio_mode = TUNER_XDR_AUDIO_MODE_STEREO_AUTO;
+        } else if (mode == 1) {
+            audio_mode = TUNER_XDR_AUDIO_MODE_FORCED_MONO;
         } else {
             audio_mode = TUNER_XDR_AUDIO_MODE_MPX;
         }
@@ -514,8 +437,12 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
                            band_mode_is_am(after.active_band) ? 1 : 0);
             (void)xdr_tx_frame(resp, (size_t)len);
         }
-        len = snprintf(resp, sizeof(resp), "T%" PRIu32 "\n", after.status.frequency);
+        s_xdr_runtime.alignment_db = 0;
+        len = snprintf(resp, sizeof(resp), "T%" PRIu32 ",%" PRIu32 "\n",
+                       after.status.frequency,
+                       xdr_step_for_band(after.active_band));
         (void)xdr_tx_frame(resp, (size_t)len);
+        (void)xdr_tx_str("V0\n");
         break;
     }
     case 'M': {
@@ -531,8 +458,11 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         }
         if (err == ESP_OK) {
             char resp[32];
-            int len = snprintf(resp, sizeof(resp), "M%d\nT%" PRIu32 "\n",
-                               mode, applied_freq);
+            tuner_state_t state = tuner_controller_get_state();
+            int len = snprintf(resp, sizeof(resp), "M%d\nT%" PRIu32 ",%" PRIu32 "\n",
+                               mode,
+                               applied_freq,
+                               xdr_step_for_band(state.active_band));
             (void)xdr_tx_frame(resp, (size_t)len);
         }
         break;
@@ -608,6 +538,19 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             int len = snprintf(resp, sizeof(resp), "G%02d\n", value);
             (void)xdr_tx_frame(resp, (size_t)len);
         }
+        break;
+    }
+    case 'V': {
+        long requested = strtol(arg, NULL, 10);
+        if (requested < 0) requested = 0;
+        requested = ((requested + 3) / 6) * 6;
+        if (requested > 36) requested = 36;
+        s_xdr_runtime.alignment_db = (uint8_t)requested;
+
+        char resp[8];
+        int len = snprintf(resp, sizeof(resp), "V%u\n",
+                           (unsigned)s_xdr_runtime.alignment_db);
+        (void)xdr_tx_frame(resp, (size_t)len);
         break;
     }
     case 'H': {
@@ -806,16 +749,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'x': {
-        // Re-dump full state on demand (kkonradpl/TEF6686_ESP32-compatible).
+        // Re-dump kkonradpl XDR-GTK USB state on demand.
         (void)xdr_tx_str("OK\n");
         send_xdr_tune_state_client(c);
         send_xdr_b_state_client(c);
-        send_xdr_g_state_client(c);
-        send_xdr_a_state_client(c);
-        send_xdr_f_state_client(c);
-        send_xdr_w_state_client(c);
-        send_xdr_d_state_client(c);
-        send_xdr_z_state_client(c);
         break;
     }
     case 'X': {
@@ -925,15 +862,12 @@ void xdr_core_handle_line(xdr_client_t *c, const char *line)
 void xdr_core_on_attach(xdr_client_t *c)
 {
     // kkonradpl-style handshake response. No SHA1 challenge on USB.
-    (void)xdr_tx_str("o1,0\n");
-    send_xdr_g_state_client(c);
+    uint32_t applied_freq_khz = 0;
+    (void)app_settings_switch_band(TEF_BAND_FM, &applied_freq_khz);
+
+    (void)xdr_tx_str("OK\n");
     send_xdr_tune_state_client(c);
-    send_xdr_b_state_client(c);
-    send_xdr_a_state_client(c);
-    send_xdr_f_state_client(c);
-    send_xdr_w_state_client(c);
-    send_xdr_d_state_client(c);
-    send_xdr_z_state_client(c);
+    send_xdr_g_state_client(c);
 }
 
 void xdr_core_on_detach(xdr_client_t *c)

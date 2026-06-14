@@ -3,7 +3,7 @@
 TEF6686 Headless Tuner - XDR-GTK Host Control CLI
 
 Talks to the firmware over USB CDC using the XDR-GTK serial protocol
-(same protocol as kkonradpl/TEF6686_ESP32 and kkonradpl/xdr-gtk).
+(compatible with kkonradpl/TEF6686_ESP32, kkonradpl/FM-DX-Tuner, and fm-dx-webserver).
 
 Usage:
     python tef_control.py               Auto-detect and connect
@@ -66,7 +66,7 @@ VOLUME_MAX = 255
 class TunerState:
     band: int = 0                    # 0=FM, 1=AM (M frame)
     frequency: int = 87500           # kHz (T frame)
-    stereo_mode: int = 0             # B frame: 0=mono, 1=auto-stereo, 2=MPX
+    stereo_mode: int = 0             # B frame: 0=auto-stereo, 1=mono, 2=MPX
     agc: int = 0                     # A frame
     deemphasis: int = 0              # D frame: 0=50us, 1=75us, 2=off
     bandwidth_hz: int = 0            # W frame
@@ -104,7 +104,7 @@ class XDRSerialClient:
         self.responses: queue.Queue[str] = queue.Queue()
         self._reader = threading.Thread(target=self._reader_loop, daemon=True)
         self._reader.start()
-        # Send handshake. Firmware replies with o1,0 then a settings dump.
+        # Send handshake. Firmware replies with OK and initial tuner state.
         self._write_line("x")
         # Give the reader time to consume the dump.
         time.sleep(0.4)
@@ -197,7 +197,7 @@ class XDRSerialClient:
             return
         if cmd == "T":
             try:
-                self.state.frequency = int(rest)
+                self.state.frequency = int(rest.split(",", 1)[0])
                 if self.state.frequency >= 64000:
                     self.state.band = 0
                 elif self.state.frequency > 0:
@@ -268,7 +268,7 @@ class XDRSerialClient:
             print(f"  Frequency out of range: {freq_khz}")
             return
         self._write_line(f"T{freq_khz}")
-        # Firmware echoes T<freq>; state will update via reader.
+        # Firmware echoes T<freq> or T<freq>,<step>; state updates via reader.
 
     def seek(self, direction: int) -> None:
         """direction: 1=up(CW), 2=down(CCW)."""
