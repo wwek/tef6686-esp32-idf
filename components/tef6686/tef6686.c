@@ -154,7 +154,8 @@ static esp_err_t tef_send_cmd(uint8_t module, uint8_t cmd, int num_words, ...)
     return tef_write_raw(buf, len);
 }
 
-// Send command header with repeated-start, then read response words
+// Send command header, then read response words. TEF6686 reference drivers
+// issue these as separate I2C transactions rather than a repeated-start read.
 static esp_err_t tef_read_cmd(uint8_t module, uint8_t cmd, uint16_t *data, int num_words)
 {
     uint8_t header[3] = {module, cmd, 0x01};
@@ -162,8 +163,10 @@ static esp_err_t tef_read_cmd(uint8_t module, uint8_t cmd, uint16_t *data, int n
     uint8_t buf[16];
     if (byte_count > (int)sizeof(buf)) return ESP_ERR_INVALID_ARG;
 
-    esp_err_t err = i2c_master_transmit_receive(s_dev, header, sizeof(header),
-                                                 buf, byte_count, pdMS_TO_TICKS(100));
+    esp_err_t err = i2c_master_transmit(s_dev, header, sizeof(header), pdMS_TO_TICKS(100));
+    if (err != ESP_OK) return err;
+
+    err = i2c_master_receive(s_dev, buf, byte_count, pdMS_TO_TICKS(100));
     if (err != ESP_OK) return err;
 
     if (data) {
