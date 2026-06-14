@@ -48,11 +48,11 @@ static tusb_desc_device_t const s_device_desc = {
 
 static char const *s_string_desc[] = {
     (const char[]){ 0x09, 0x04 },  // 0: English
-    "wwek",                         // 1: Manufacturer
-    "TEF6686 Headless Tuner",       // 2: Product
+    "Liyu",                         // 1: Manufacturer
+    "Liyu ESP32 TEF6686 Tuner",     // 2: Product
     "12345678",                      // 3: Serial
-    "TEF6686 CDC",                   // 4: CDC interface
-    "TEF6686 Audio",                 // 5: Audio interface
+    "XDR-GTK Control",              // 4: CDC interface
+    "FM Tuner Audio",               // 5: Audio interface
 };
 
 void app_main(void)
