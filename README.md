@@ -99,7 +99,7 @@ Key settings include:
 
 - I2C pins and bus frequency
 - TEF chip patch version: `102` or `205`
-- Crystal type: `4 MHz`, `9.216 MHz`, `12 MHz`, or `55 MHz`
+- Crystal type through `CONFIG_TEF_XTAL_TYPE`: `4 MHz`, `9.216 MHz`, `12 MHz`, or `55 MHz`
 - I2S pins and sample format
 - Default startup band and volume
 - Wi-Fi AP SSID prefix, channel, and STA connect timeout
@@ -178,6 +178,41 @@ After sourcing the ESP-IDF environment:
 idf.py set-target esp32s3
 idf.py build
 ```
+
+### TEF Crystal Build Parameter
+
+The firmware configures the TEF6686 reference clock from `CONFIG_TEF_XTAL_TYPE` during initialization. This value must match the tuner module hardware. If it is wrong, I2C may still respond, but tuning, signal quality, and scan results can be invalid.
+
+| Module crystal | `CONFIG_TEF_XTAL_TYPE` | Notes |
+|----------------|------------------------|-------|
+| `4 MHz` | `0` | Default; used by the 高信昌铁壳 TEF6686 10-pin module |
+| `9.216 MHz` | `1` | Used by some TEF6686 modules |
+| `12 MHz` | `2` | Used by some TEF6686 modules |
+| `55 MHz` | `3` | External high-frequency reference clock setup |
+
+Recommended configuration path:
+
+```bash
+idf.py menuconfig
+# Component config -> TEF6686 Configuration -> Crystal type
+idf.py build
+```
+
+You can also set the value directly in `sdkconfig`:
+
+```ini
+CONFIG_TEF_XTAL_TYPE=0
+```
+
+To make a fresh checkout or CI build use a specific crystal by default, put the same line in `sdkconfig.defaults`. If `sdkconfig` already exists, changing `sdkconfig.defaults` requires regenerating configuration, or updating `sdkconfig` as well.
+
+After flashing, verify the built firmware parameters through the host tool:
+
+```bash
+python3 host/tef_control.py --version-info
+```
+
+`xtal=0` in the output means the firmware was built for `4 MHz`.
 
 Flash and monitor:
 

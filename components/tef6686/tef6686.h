@@ -79,6 +79,14 @@ typedef struct {
     uint8_t xtal_type;   // 0=4MHz, 1=9.216MHz, 2=12MHz, 3=55MHz
 } tef_config_t;
 
+typedef struct {
+    uint16_t op_status;
+    uint16_t device;
+    uint16_t hw_ver;
+    uint16_t sw_ver;
+    uint16_t fm_quality[7];
+} tef_debug_snapshot_t;
+
 // --- Initialization and power ---
 
 esp_err_t tef6686_init(const tef_config_t *config);
@@ -148,5 +156,6 @@ esp_err_t tef6686_get_rds_status(tef_rds_raw_t *rds);
 esp_err_t tef6686_get_rds_data(tef_rds_raw_t *rds);
 esp_err_t tef6686_get_status(tef_status_t *status);
 esp_err_t tef6686_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_t *sw_ver);
+esp_err_t tef6686_get_debug_snapshot(tef_debug_snapshot_t *snapshot);
 
 const char *tef_band_name(tef_band_t band);

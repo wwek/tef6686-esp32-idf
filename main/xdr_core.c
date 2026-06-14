@@ -12,6 +12,7 @@
 #include "app_settings.h"
 #include "tuner_controller.h"
 #include "usb_cdc.h"
+#include "version.h"
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
 #include "esp_log.h"
@@ -165,6 +166,11 @@ static uint8_t pack_rds_error_bits(uint16_t dec_error)
     return packed;
 }
 
+static int16_t xdr_level_tenth_dbf(int16_t tef_level)
+{
+    return (int16_t)(((int32_t)tef_level * 100 + 10875) / 100);
+}
+
 static void format_signal_level(char *buf, size_t size, int16_t level_tenth_db)
 {
     int32_t abs_level = level_tenth_db;
@@ -223,7 +229,7 @@ static bool scan_uses_fm(uint32_t start_khz, uint32_t end_khz, tef_band_t curren
 
 static int xdr_scan_level_from_state(const tuner_state_t *state)
 {
-    return (int)((state->quality.level + 5) / 10);
+    return (int)(xdr_level_tenth_dbf(state->quality.level) / 10);
 }
 
 static uint32_t xdr_step_for_band(tef_band_t band)
@@ -541,6 +547,45 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'V': {
+        if (arg[0] == '?') {
+            char resp[96];
+            int len = snprintf(resp, sizeof(resp), "VER %s,%s,%s,%s,xtal=%d,chip=%d\n",
+                               FIRMWARE_VERSION,
+                               FIRMWARE_COMMIT,
+                               FIRMWARE_BRANCH,
+                               FIRMWARE_BUILD_DATE,
+                               CONFIG_TEF_XTAL_TYPE,
+                               CONFIG_TEF_CHIP_VERSION);
+            (void)xdr_tx_frame(resp, (size_t)len);
+            break;
+        }
+        if (arg[0] == 'Q') {
+            tef_debug_snapshot_t snapshot = {0};
+            esp_err_t err = tef6686_get_debug_snapshot(&snapshot);
+            if (err != ESP_OK) {
+                char resp[32];
+                int len = snprintf(resp, sizeof(resp), "DBG ERR,%s\n", esp_err_to_name(err));
+                (void)xdr_tx_frame(resp, (size_t)len);
+                break;
+            }
+            char resp[160];
+            int len = snprintf(resp, sizeof(resp),
+                               "DBG op=%04X,id=%04X/%04X/%04X,q=%04X,%04X,%04X,%04X,%04X,%04X,%04X\n",
+                               snapshot.op_status,
+                               snapshot.device,
+                               snapshot.hw_ver,
+                               snapshot.sw_ver,
+                               snapshot.fm_quality[0],
+                               snapshot.fm_quality[1],
+                               snapshot.fm_quality[2],
+                               snapshot.fm_quality[3],
+                               snapshot.fm_quality[4],
+                               snapshot.fm_quality[5],
+                               snapshot.fm_quality[6]);
+            (void)xdr_tx_frame(resp, (size_t)len);
+            break;
+        }
+
         long requested = strtol(arg, NULL, 10);
         if (requested < 0) requested = 0;
         requested = ((requested + 3) / 6) * 6;
@@ -790,7 +835,7 @@ static void push_status(xdr_client_t *c)
         stereo_ch = state.status.stereo ? 's' : 'm';
     }
 
-    format_signal_level(level_buf, sizeof(level_buf), state.quality.level);
+    format_signal_level(level_buf, sizeof(level_buf), xdr_level_tenth_dbf(state.quality.level));
     int len = snprintf(buf, sizeof(buf), "S%c%s,%u,%u,%u\n\n",
                        stereo_ch,
                        level_buf,

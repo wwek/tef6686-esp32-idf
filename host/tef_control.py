@@ -305,6 +305,32 @@ class XDRSerialClient:
     def set_squelch(self, db: int) -> None:
         self._write_line(f"Q{db}")
 
+    def read_version_info(self) -> str | None:
+        self._drain_responses()
+        self._write_line("V?")
+        deadline = time.time() + 1.0
+        while time.time() < deadline:
+            try:
+                line = self.responses.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line.startswith("VER "):
+                return line[4:]
+        return None
+
+    def read_tef_debug(self) -> str | None:
+        self._drain_responses()
+        self._write_line("VQ")
+        deadline = time.time() + 1.0
+        while time.time() < deadline:
+            try:
+                line = self.responses.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line.startswith("DBG "):
+                return line[4:]
+        return None
+
     def disconnect(self) -> None:
         self._write_line("X")
 
@@ -368,7 +394,7 @@ class XDRSerialClient:
     def show_settings(self) -> None:
         s = self.state
         band_name = "FM" if s.band == 0 else "AM"
-        stereo_name = {0: "forced-mono", 1: "auto-stereo", 2: "MPX"}.get(s.stereo_mode, "?")
+        stereo_name = {0: "auto-stereo", 1: "forced-mono", 2: "MPX"}.get(s.stereo_mode, "?")
         deemp_name = {0: "50us", 1: "75us", 2: "off"}.get(s.deemphasis, "?")
         print(f"  Band: {band_name}  Freq: {s.frequency} kHz")
         print(f"  Stereo: {stereo_name}  AGC: {s.agc}  Antenna: {s.antenna}")
@@ -529,6 +555,8 @@ def main():
     parser.add_argument("-b", "--baud", type=int, default=115200, help="Baud rate")
     parser.add_argument("-c", "--command", help="Send single XDR-GTK command and exit")
     parser.add_argument("--scan-fm", action="store_true", help="Scan FM band and exit")
+    parser.add_argument("--version-info", action="store_true", help="Read firmware version/build info and exit")
+    parser.add_argument("--tef-debug", action="store_true", help="Read raw TEF status/debug words and exit")
     args = parser.parse_args()
 
     port = args.port or discover_tef_port()
@@ -541,6 +569,18 @@ def main():
                 print(f"\n{len(results)} candidates:")
                 for freq, level in results:
                     print(f"  {freq/1000:7.2f} MHz  {level:6.1f} dB")
+        elif args.version_info:
+            info = cli.read_version_info()
+            if info:
+                print(f"Firmware: {info}")
+            else:
+                print("Firmware version info unavailable")
+        elif args.tef_debug:
+            info = cli.read_tef_debug()
+            if info:
+                print(f"TEF debug: {info}")
+            else:
+                print("TEF debug info unavailable")
         elif args.command:
             cli._write_line(args.command)
             time.sleep(0.3)

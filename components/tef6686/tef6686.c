@@ -115,7 +115,11 @@ const char *tef_band_name(tef_band_t band)
 
 static esp_err_t tef_write_raw(const uint8_t *buf, uint16_t len)
 {
-    return i2c_master_transmit(s_dev, buf, len, pdMS_TO_TICKS(100));
+    esp_err_t err = i2c_master_transmit(s_dev, buf, len, pdMS_TO_TICKS(100));
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    return err;
 }
 
 static tef_band_t tef_infer_am_band(uint32_t freq_khz)
@@ -163,7 +167,7 @@ static esp_err_t tef_read_cmd(uint8_t module, uint8_t cmd, uint16_t *data, int n
     uint8_t buf[16];
     if (byte_count > (int)sizeof(buf)) return ESP_ERR_INVALID_ARG;
 
-    esp_err_t err = i2c_master_transmit(s_dev, header, sizeof(header), pdMS_TO_TICKS(100));
+    esp_err_t err = tef_write_raw(header, sizeof(header));
     if (err != ESP_OK) return err;
 
     err = i2c_master_receive(s_dev, buf, byte_count, pdMS_TO_TICKS(100));
@@ -704,6 +708,7 @@ esp_err_t tef6686_get_quality(tef_quality_t *quality)
     uint16_t data[7] = {0};
     esp_err_t err = tef_read_cmd(MOD_FM, RADIO_GET_QUAL_STATUS, data, 7);
     if (err != ESP_OK) return err;
+    if (data[0] == 0xFFFA) return ESP_ERR_INVALID_STATE;
 
     quality->status = data[0];
     quality->level = (int16_t)data[1];
@@ -729,6 +734,7 @@ esp_err_t tef6686_get_quality_am(tef_quality_t *quality)
     uint16_t data[7] = {0};
     esp_err_t err = tef_read_cmd(MOD_AM, RADIO_GET_QUAL_STATUS, data, 7);
     if (err != ESP_OK) return err;
+    if (data[0] == 0xFFFA) return ESP_ERR_INVALID_STATE;
 
     quality->status = data[0];
     quality->level = (int16_t)data[1];
@@ -869,4 +875,24 @@ esp_err_t tef6686_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_
     if (hw_ver) *hw_ver = data[1];
     if (sw_ver) *sw_ver = data[2];
     return ESP_OK;
+}
+
+esp_err_t tef6686_get_debug_snapshot(tef_debug_snapshot_t *snapshot)
+{
+    if (!snapshot) return ESP_ERR_INVALID_ARG;
+    memset(snapshot, 0, sizeof(*snapshot));
+
+    uint16_t op_status[1] = {0};
+    esp_err_t err = tef_read_cmd(MOD_APPL, APPL_GET_OP_STATUS, op_status, 1);
+    if (err != ESP_OK) return err;
+    snapshot->op_status = op_status[0];
+
+    uint16_t ident[3] = {0};
+    err = tef_read_cmd(MOD_APPL, APPL_GET_IDENT, ident, 3);
+    if (err != ESP_OK) return err;
+    snapshot->device = ident[0];
+    snapshot->hw_ver = ident[1];
+    snapshot->sw_ver = ident[2];
+
+    return tef_read_cmd(MOD_FM, RADIO_GET_QUAL_STATUS, snapshot->fm_quality, 7);
 }

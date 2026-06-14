@@ -99,7 +99,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 - I2C 引脚和总线频率
 - TEF 芯片补丁版本：`102` 或 `205`
-- 晶振类型：`4 MHz`、`9.216 MHz`、`12 MHz`、`55 MHz`
+- 晶振类型：通过 `CONFIG_TEF_XTAL_TYPE` 选择 `4 MHz`、`9.216 MHz`、`12 MHz`、`55 MHz`
 - I2S 引脚和采样格式
 - 默认启动波段和音量
 - Wi-Fi AP SSID 前缀、信道、STA 连接超时
@@ -157,6 +157,41 @@ I2C 总线只需要一组上拉电阻，不是每个设备各加一组。TEF6686
 idf.py set-target esp32s3
 idf.py build
 ```
+
+### TEF 晶振构建参数
+
+固件初始化 TEF6686 时会按 `CONFIG_TEF_XTAL_TYPE` 配置模块晶振。晶振值必须和模块硬件一致，否则 I2C 可能能通信，但调谐、信号质量和搜台结果会异常。
+
+| 模块晶振 | `CONFIG_TEF_XTAL_TYPE` | 适用说明 |
+|----------|------------------------|----------|
+| `4 MHz` | `0` | 默认值；高信昌铁壳 TEF6686 10 针模块使用这个值 |
+| `9.216 MHz` | `1` | 部分 TEF6686 模块使用 |
+| `12 MHz` | `2` | 部分 TEF6686 模块使用 |
+| `55 MHz` | `3` | 外部高频参考时钟方案 |
+
+推荐用 `menuconfig` 修改：
+
+```bash
+idf.py menuconfig
+# Component config -> TEF6686 Configuration -> Crystal type
+idf.py build
+```
+
+也可以直接在 `sdkconfig` 中设置：
+
+```ini
+CONFIG_TEF_XTAL_TYPE=0
+```
+
+如果要让新 checkout 或 CI 默认使用某个晶振，把同一行写入 `sdkconfig.defaults`。如果已有 `sdkconfig`，修改 `sdkconfig.defaults` 后需要重新生成配置，或直接同步修改 `sdkconfig`。
+
+刷机后可以用 host 工具确认固件实际使用的参数：
+
+```bash
+python3 host/tef_control.py --version-info
+```
+
+输出里的 `xtal=0` 表示当前固件按 `4 MHz` 构建。
 
 烧录和串口监视：
 
