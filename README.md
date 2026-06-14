@@ -143,13 +143,34 @@ Default GPIO assignments (configurable via `menuconfig`):
 | USB D- | 19 | — | Native USB |
 | USB D+ | 20 | — | Native USB |
 
+### 高信昌铁壳 TEF6686 10 针模块
+
+这类模块正面靠近铁壳一侧为 1 脚，向右依次到 10 脚：
+
+| 模块脚位 | 模块标注 | 功能 | ESP32-S3 默认连接 | 说明 |
+|----------|----------|------|-------------------|------|
+| 1 | ANT | 天线输入 | 天线 | 接 FM/AM 天线 |
+| 2 | GND | 电源地 | GND | 与 ESP32-S3 共地 |
+| 3 | 空 | NC | 不接 | 保持悬空 |
+| 4 | SDA | I2C 数据 | GPIO8 | I2C 上拉必须到 3.3V |
+| 5 | SCL | I2C 时钟 | GPIO9 | I2C 上拉必须到 3.3V |
+| 6 | GND | 电源地 | GND | 与 ESP32-S3 共地 |
+| 7 | LCH | 左声道模拟输出 | 外部功放或 Line-in L | 不接 ESP32-S3 I2S 输入 |
+| 8 | RCH | 右声道模拟输出 | 外部功放或 Line-in R | 不接 ESP32-S3 I2S 输入 |
+| 9 | GND | 音频/电源地 | GND | 与音频输入端共地 |
+| 10 | B+5V | 模块电源 | 5V/VBUS/VIN | 不要接 ESP32-S3 的 3V3 |
+
+最小控制接线只需要 `B+5V`、`GND`、`SDA`、`SCL` 和 `ANT`。也就是电源 2 根、I2C 2 根，再加天线。
+
+如果需要听模拟声音，再把 `LCH`、`RCH` 和 `GND` 接到外部功放、耳放或声卡 Line-in。这个 10 针接口没有暴露当前固件默认使用的 `I2S_BCLK`、`I2S_WS`、`I2S_SDO`，因此不能直接接到 README 上方的 ESP32-S3 `GPIO4/5/6` I2S 音频输入。
+
 ### External Components
 
 - **I2C pull-up resistors**: 4.7kΩ on both SDA and SCL to 3V3 (only if not already present)
 
-I2C bus needs pull-up resistors, but only one set total — not one per device. Most TEF6686 modules and ESP32-S3 DevKits may or may not have them onboard. Check with a multimeter in resistance mode: measure between SDA/SCL and VCC on each module. If either side reads ~4.7kΩ, the pull-ups are already present and no external resistors are needed.
+I2C bus needs pull-up resistors, but only one set total — not one per device. Most TEF6686 modules and ESP32-S3 DevKits may or may not have them onboard. Check with a multimeter in resistance mode: measure between SDA/SCL and VCC on each module. If either side reads ~4.7kΩ, the pull-ups are already present and no external resistors are needed. On 5V-powered modules, verify that SDA/SCL are not pulled up to 5V before connecting them to ESP32-S3 GPIOs.
 
-No LDO needed — the ESP32-S3 DevKit onboard 3V3 output powers the TEF6686 module directly. TEF6686 metal-shielded modules include the crystal and surrounding passives onboard.
+For 3.3V TEF6686 modules, the ESP32-S3 DevKit onboard 3V3 output can power the module directly. For modules labeled `B+5V`, such as the 高信昌铁壳 10 针模块 above, power the module from the DevKit 5V/VBUS/VIN pin instead.
 
 ## Build
 
@@ -272,13 +293,22 @@ pip install pyserial
 Run it:
 
 ```bash
-python host/tef_control.py /dev/ttyACM0
+python host/tef_control.py
 ```
 
-On Windows:
+The CLI auto-detects the TEF6686 control CDC device. You can still pass a port explicitly:
 
 ```bash
+python host/tef_control.py /dev/ttyACM0
 python host/tef_control.py COM3
+```
+
+Scan FM signal candidates:
+
+```bash
+python host/tef_control.py --scan-fm
+python host/tef_control.py --scan-fm --scan-start 76000 --scan-end 108000 --scan-step 100 --scan-min-level 30
+python host/tef_control.py --scan-fm --scan-raw
 ```
 
 ## Design Notes
