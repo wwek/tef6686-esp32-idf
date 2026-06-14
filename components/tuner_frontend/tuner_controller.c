@@ -874,7 +874,16 @@ esp_err_t tuner_controller_set_xdr_eq(bool ims_enabled, bool eq_enabled)
 
 esp_err_t tuner_controller_set_antenna(uint8_t antenna_index)
 {
-    esp_err_t err = tef6686_set_gpio(antenna_index);
+    esp_err_t err = ESP_OK;
+
+    if (antenna_index < 2) {
+        uint8_t gpio_mode = antenna_index;
+        if (band_is_fm(s_active_band)) {
+            gpio_mode = (uint8_t)(antenna_index + 2U);
+        }
+        err = tef6686_set_gpio(gpio_mode);
+    }
+
     if (err == ESP_OK) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_xdr_settings.antenna_index = antenna_index;

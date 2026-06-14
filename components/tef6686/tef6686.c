@@ -535,7 +535,7 @@ esp_err_t tef6686_extend_bandwidth(bool on)
 
 esp_err_t tef6686_set_deemphasis(uint16_t timeconstant)
 {
-    return tef_send_cmd(MOD_FM, RADIO_SET_DEEMPH, 1, timeconstant);
+    return tef_send_cmd(MOD_FM, RADIO_SET_DEEMPH, 1, (int)(timeconstant * 10U));
 }
 
 esp_err_t tef6686_set_agc(uint8_t agc)
