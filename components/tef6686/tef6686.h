@@ -9,6 +9,7 @@
 
 // Chip versions for patch selection
 typedef enum {
+    TEF_VERSION_AUTO = 0,
     TEF_VERSION_V102 = 102,
     TEF_VERSION_V205 = 205,
 } tef_version_t;
@@ -90,6 +91,7 @@ typedef struct {
 // --- Initialization and power ---
 
 esp_err_t tef6686_init(const tef_config_t *config);
+tef_version_t tef6686_get_patch_version(void);
 esp_err_t tef6686_set_power(bool on);
 esp_err_t tef6686_get_op_status(uint8_t *bootstatus);
 

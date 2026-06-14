@@ -10,6 +10,7 @@
 #include "xdr_core.h"
 
 #include "app_settings.h"
+#include "tef6686.h"
 #include "tuner_controller.h"
 #include "usb_cdc.h"
 #include "version.h"
@@ -553,7 +554,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
                                FIRMWARE_BRANCH,
                                FIRMWARE_BUILD_DATE,
                                CONFIG_TEF_XTAL_TYPE,
-                               CONFIG_TEF_CHIP_VERSION);
+                               tef6686_get_patch_version());
             (void)xdr_tx_frame(resp, (size_t)len);
             break;
         }

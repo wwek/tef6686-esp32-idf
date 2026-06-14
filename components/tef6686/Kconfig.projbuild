@@ -17,10 +17,12 @@ config TEF_I2C_PORT
     default 0
 
 config TEF_CHIP_VERSION
-    int "Chip version (102 or 205)"
-    default 205
+    int "Chip patch version (0 auto, 102, or 205)"
+    default 0
     help
-        TEF6686 firmware patch version: 102 for V102/p224, 205 for V205/p512.
+        TEF6686 firmware patch version. Use 0 to auto-detect from
+        APPL_Get_Identification before loading the patch. Use 102 for V102/p224
+        or 205 for V205/p512 only when auto-detection is not desired.
 
 config TEF_XTAL_TYPE
     int "Crystal type"

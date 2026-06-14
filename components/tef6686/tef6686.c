@@ -100,6 +100,7 @@ static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_dev;
 static tef_band_t s_current_band = TEF_BAND_FM;
 static uint32_t s_current_freq = 87500;
+static tef_version_t s_patch_version = TEF_VERSION_AUTO;
 static bool s_mpx_mode;
 
 static const char *band_names[] = {"FM", "LW", "MW", "SW"};
@@ -327,6 +328,37 @@ static esp_err_t tef_load_init_tab(void)
     return ESP_OK;
 }
 
+static tef_version_t tef_detect_patch_version(tef_version_t fallback)
+{
+    uint16_t ident[3] = {0};
+    esp_err_t err = tef_read_cmd(MOD_APPL, APPL_GET_IDENT, ident, 3);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "TEF identification before patch failed: %s", esp_err_to_name(err));
+        return fallback;
+    }
+
+    uint16_t device = ident[0];
+    uint16_t hw_ver = ident[1];
+    uint16_t sw_ver = ident[2];
+    uint8_t type = (uint8_t)(device >> 8);
+    uint8_t hw_major = (uint8_t)(hw_ver >> 8);
+    uint8_t sw_major = (uint8_t)(sw_ver >> 8);
+    uint16_t detected = (uint16_t)(hw_major * 100U + sw_major);
+
+    ESP_LOGI(TAG, "TEF pre-patch identification device=%04X hw=%04X sw=%04X detected=%u",
+             device, hw_ver, sw_ver, detected);
+
+    if (type == 9 && detected == TEF_VERSION_V102) {
+        return TEF_VERSION_V102;
+    }
+    if (type == 9 && detected == TEF_VERSION_V205) {
+        return TEF_VERSION_V205;
+    }
+
+    ESP_LOGW(TAG, "Unsupported TEF patch version from identification: %u", detected);
+    return fallback;
+}
+
 // --- Public API: Initialization and power ---
 
 esp_err_t tef6686_init(const tef_config_t *config)
@@ -361,11 +393,21 @@ esp_err_t tef6686_init(const tef_config_t *config)
 
     vTaskDelay(pdMS_TO_TICKS(50));
 
-    err = tef_load_patch(config->chip_version);
+    tef_version_t patch_version = config->chip_version;
+    if (patch_version == TEF_VERSION_AUTO) {
+        patch_version = tef_detect_patch_version(TEF_VERSION_V102);
+    }
+    if (patch_version != TEF_VERSION_V102 && patch_version != TEF_VERSION_V205) {
+        ESP_LOGE(TAG, "Unsupported configured TEF patch version: %d", patch_version);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    err = tef_load_patch(patch_version);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Patch load failed: %s", esp_err_to_name(err));
         return err;
     }
+    s_patch_version = patch_version;
 
     err = tef_init_clock(config->xtal_type);
     if (err != ESP_OK) {
@@ -393,8 +435,13 @@ esp_err_t tef6686_init(const tef_config_t *config)
     }
 
     ESP_LOGI(TAG, "Initialized (I2C port %d, SDA=%d, SCL=%d, patch V%d)",
-             config->i2c_port, config->sda_pin, config->scl_pin, config->chip_version);
+             config->i2c_port, config->sda_pin, config->scl_pin, s_patch_version);
     return ESP_OK;
+}
+
+tef_version_t tef6686_get_patch_version(void)
+{
+    return s_patch_version;
 }
 
 esp_err_t tef6686_set_power(bool on)

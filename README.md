@@ -98,7 +98,7 @@ Project options are defined in `menuconfig` under:
 Key settings include:
 
 - I2C pins and bus frequency
-- TEF chip patch version: `102` or `205`
+- TEF chip patch version: `0` auto-detect, or manual `102`/`205`; the 高信昌 metal-can module identifies as `hw=0100/sw=0200` and should resolve to `102`
 - Crystal type through `CONFIG_TEF_XTAL_TYPE`: `4 MHz`, `9.216 MHz`, `12 MHz`, or `55 MHz`
 - I2S pins and sample format
 - Default startup band and volume
@@ -212,7 +212,7 @@ After flashing, verify the built firmware parameters through the host tool:
 python3 host/tef_control.py --version-info
 ```
 
-`xtal=0` in the output means the firmware was built for `4 MHz`.
+`xtal=0` in the output means the firmware was built for `4 MHz`. `chip=102` or `chip=205` shows the patch version actually selected at runtime.
 
 Flash and monitor:
 

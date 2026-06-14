@@ -98,7 +98,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 关键配置包括：
 
 - I2C 引脚和总线频率
-- TEF 芯片补丁版本：`102` 或 `205`
+- TEF 芯片补丁版本：`0` 自动检测，或手工指定 `102`/`205`；高信昌铁壳模块识别为 `hw=0100/sw=0200` 时应解析为 `102`
 - 晶振类型：通过 `CONFIG_TEF_XTAL_TYPE` 选择 `4 MHz`、`9.216 MHz`、`12 MHz`、`55 MHz`
 - I2S 引脚和采样格式
 - 默认启动波段和音量
@@ -191,7 +191,7 @@ CONFIG_TEF_XTAL_TYPE=0
 python3 host/tef_control.py --version-info
 ```
 
-输出里的 `xtal=0` 表示当前固件按 `4 MHz` 构建。
+输出里的 `xtal=0` 表示当前固件按 `4 MHz` 构建。`chip=102` 或 `chip=205` 表示固件运行时实际选择的 TEF patch 版本。
 
 烧录和串口监视：
 
