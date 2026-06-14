@@ -710,16 +710,16 @@ esp_err_t tef6686_get_quality(tef_quality_t *quality)
     if (err != ESP_OK) return err;
     if (data[0] == 0xFFFA) return ESP_ERR_INVALID_STATE;
 
+    int16_t level = (int16_t)data[1];
+    if (level < -200 || level > 1200) return ESP_ERR_INVALID_STATE;
+
     quality->status = data[0];
-    quality->level = (int16_t)data[1];
+    quality->level = level;
     quality->usn = data[2];
     quality->wam = data[3];
     quality->offset = (int16_t)data[4];
     quality->bandwidth = data[5] / 10;
     quality->modulation = data[6] / 10;
-
-    if (quality->level < -200) quality->level = -200;
-    if (quality->level > 1200) quality->level = 1200;
 
     quality->snr = (int8_t)(0.46222375f * (float)quality->level / 10.0f
                           - 0.082495118f * (float)quality->usn / 10.0f + 10.0f);
@@ -736,16 +736,16 @@ esp_err_t tef6686_get_quality_am(tef_quality_t *quality)
     if (err != ESP_OK) return err;
     if (data[0] == 0xFFFA) return ESP_ERR_INVALID_STATE;
 
+    int16_t level = (int16_t)data[1];
+    if (level < -200 || level > 1200) return ESP_ERR_INVALID_STATE;
+
     quality->status = data[0];
-    quality->level = (int16_t)data[1];
+    quality->level = level;
     quality->usn = data[2];
     quality->wam = data[3];
     quality->offset = (int16_t)data[4];
     quality->bandwidth = data[5] / 10;
     quality->modulation = data[6] / 10;
-
-    if (quality->level < -200) quality->level = -200;
-    if (quality->level > 1200) quality->level = 1200;
 
     quality->snr = (int8_t)(0.46222375f * (float)quality->level / 10.0f
                           - 0.082495118f * (float)(quality->usn / 50) / 10.0f + 10.0f);

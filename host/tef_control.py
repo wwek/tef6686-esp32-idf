@@ -569,6 +569,8 @@ def main():
                 print(f"\n{len(results)} candidates:")
                 for freq, level in results:
                     print(f"  {freq/1000:7.2f} MHz  {level:6.1f} dB")
+            else:
+                print("\nNo stations above threshold")
         elif args.version_info:
             info = cli.read_version_info()
             if info:
