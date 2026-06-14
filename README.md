@@ -98,7 +98,7 @@ Project options are defined in `menuconfig` under:
 Key settings include:
 
 - I2C pins and bus frequency
-- TEF chip patch version: `0` auto-detect, or manual `102`/`205`; the 高信昌 metal-can module identifies as `hw=0100/sw=0200` and should resolve to `102`
+- TEF chip patch version: `0` auto-detect, or manual `102`/`205`; the 高信昌 metal-can module identifies as `hw=0100/sw=0200` and should resolve to `102`. Auto-detect fails explicitly if the tuner identification cannot be read.
 - Crystal type through `CONFIG_TEF_XTAL_TYPE`: `4 MHz`, `9.216 MHz`, `12 MHz`, or `55 MHz`
 - I2S pins and sample format
 - Default startup band and volume

@@ -328,13 +328,44 @@ static esp_err_t tef_load_init_tab(void)
     return ESP_OK;
 }
 
-static tef_version_t tef_detect_patch_version(tef_version_t fallback)
+static esp_err_t tef_start_if_boot(void)
+{
+    uint16_t state_word[1] = {0};
+    esp_err_t err = tef_read_cmd(MOD_APPL, APPL_GET_OP_STATUS, state_word, 1);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "TEF operation status before patch failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    uint8_t state = (uint8_t)state_word[0];
+    ESP_LOGI(TAG, "TEF pre-patch operation state=%u", state);
+    if (state != 0) {
+        return ESP_OK;
+    }
+
+    uint8_t control_idle[3] = {0x1c, 0x00, 0x00};
+    err = tef_write_raw(control_idle, sizeof(control_idle));
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    uint8_t start[3] = {0x14, 0x00, 0x01};
+    err = tef_write_raw(start, sizeof(start));
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(50));
+    return ESP_OK;
+}
+
+static esp_err_t tef_detect_patch_version(tef_version_t *version)
 {
     uint16_t ident[3] = {0};
     esp_err_t err = tef_read_cmd(MOD_APPL, APPL_GET_IDENT, ident, 3);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "TEF identification before patch failed: %s", esp_err_to_name(err));
-        return fallback;
+        return err;
     }
 
     uint16_t device = ident[0];
@@ -349,14 +380,17 @@ static tef_version_t tef_detect_patch_version(tef_version_t fallback)
              device, hw_ver, sw_ver, detected);
 
     if (type == 9 && detected == TEF_VERSION_V102) {
-        return TEF_VERSION_V102;
+        *version = TEF_VERSION_V102;
+        return ESP_OK;
     }
     if (type == 9 && detected == TEF_VERSION_V205) {
-        return TEF_VERSION_V205;
+        *version = TEF_VERSION_V205;
+        return ESP_OK;
     }
 
-    ESP_LOGW(TAG, "Unsupported TEF patch version from identification: %u", detected);
-    return fallback;
+    ESP_LOGE(TAG, "Unsupported TEF patch version from identification: device=%04X detected=%u",
+             device, detected);
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 // --- Public API: Initialization and power ---
@@ -395,7 +429,17 @@ esp_err_t tef6686_init(const tef_config_t *config)
 
     tef_version_t patch_version = config->chip_version;
     if (patch_version == TEF_VERSION_AUTO) {
-        patch_version = tef_detect_patch_version(TEF_VERSION_V102);
+        err = tef_start_if_boot();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "TEF pre-patch start failed: %s", esp_err_to_name(err));
+            return err;
+        }
+
+        err = tef_detect_patch_version(&patch_version);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "TEF patch auto-detection failed: %s", esp_err_to_name(err));
+            return err;
+        }
     }
     if (patch_version != TEF_VERSION_V102 && patch_version != TEF_VERSION_V205) {
         ESP_LOGE(TAG, "Unsupported configured TEF patch version: %d", patch_version);
