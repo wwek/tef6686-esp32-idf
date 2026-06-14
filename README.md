@@ -1,4 +1,4 @@
-# TEF6686 Headless Tuner
+# Liyu-ESP32-TEF6686-Tuner
 
 [![CI](https://github.com/wwek/tef-headless-tuner/actions/workflows/ci.yml/badge.svg)](https://github.com/wwek/tef-headless-tuner/actions/workflows/ci.yml)
 [![Release](https://github.com/wwek/tef-headless-tuner/actions/workflows/release.yml/badge.svg)](https://github.com/wwek/tef-headless-tuner/actions/workflows/release.yml)
@@ -10,10 +10,9 @@
 
 ESP32-S3 firmware for a headless TEF6686-based tuner with multiple control interfaces:
 
-- **USB CDC ACM** — serial control, status, and command channel
+- **USB CDC ACM** — XDR-GTK serial protocol (compatible with kkonradpl/xdr-gtk, fm-dx-webserver, and similar tools)
 - **USB Audio Class (UAC)** — audio input streaming to host
 - **Wi-Fi Web UI** — browser-based control with REST API and real-time SSE updates
-- **XDR-GTK TCP** — compatible with XDR-GTK desktop tuner software
 - **I2C** — TEF6686 tuner control
 
 Wi-Fi supports AP mode (direct connection) and STA mode (join existing network), with automatic fallback.
@@ -26,7 +25,7 @@ you must adjust `sdkconfig` and `partitions.csv` before flashing.
 
 This project is open-source DIY firmware and a reference implementation. It is not a certified commercial product and is not legal advice. Before using, modifying, selling, deploying, or networking the device, you are responsible for checking the radio, broadcasting, telecom, cybersecurity, data, copyright, import/export, and other rules that apply in your jurisdiction.
 
-The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while `Wi-Fi`, the Web UI, and XDR-GTK TCP are intended only for control and status access on a trusted local network. The primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, TCP service, REST/SSE endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
+The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while the Web UI is intended only for control and status access on a trusted local network. The primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, REST/SSE endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
 
 In mainland China and other jurisdictions, radio equipment and radio signal reception, publication, use, forwarding, networking, sale, and import may be subject to specific regulation. Public official materials for China state that radio frequency use, radio stations, and radio transmitting equipment are regulated, and that accidentally received information must not be disseminated, published, or used; amateur radio and other services also have additional licensing, callsign, logging, purpose, and forwarding restrictions. This project does not grant any radio station license, frequency authorization, equipment type approval, network access permit, broadcasting authorization, copyright permission, or other administrative or civil authorization.
 
@@ -41,12 +40,11 @@ Current repository scope:
 - `ESP-IDF` firmware for `ESP32-S3`
 - TEF6686 initialization, patch loading, and tuner control
 - USB composite device descriptors for `CDC + UAC`
-- Command handler for tune, seek, status, RDS, mute, volume, and power control
+- XDR-GTK serial protocol over USB CDC (compatible with kkonradpl/TEF6686_ESP32, xdr-gtk, fm-dx-webserver)
 - Wi-Fi AP/STA with automatic mode switching and NVS credential persistence
 - HTTP REST API + SSE real-time status streaming
 - Embedded web control page (dark theme, responsive)
-- XDR-GTK TCP protocol server (port 7373, SHA1 challenge auth)
-- A small host-side Python CLI for USB CDC interaction
+- A host-side Python CLI for XDR-GTK over USB CDC
 
 ## Repository Layout
 
@@ -66,19 +64,19 @@ Current repository scope:
 - `components/tuner_frontend/`
   Frontend service layer for audio input, RDS decoding, seek logic, and unified tuner control
 - `main/usb_cdc.*`
-  USB CDC transport
+  USB CDC transport primitives
 - `main/usb_descriptors.*`
   USB composite descriptor definitions
-- `main/cmd_handler.*`
-  USB CDC command parsing
+- `main/xdr_core.*`
+  XDR-GTK protocol core (command dispatch, status push, scan task)
+- `main/xdr_usb.*`
+  USB CDC transport for XDR-GTK (read task, 15Hz status tick, attach/detach)
 - `main/wifi_manager.*`
   Wi-Fi AP/STA mode management, NVS credential storage
 - `main/web_server.*`
   HTTP REST API, SSE streaming, embedded web UI
 - `main/html/`
   Embedded HTML pages (index.html, wifi.html)
-- `main/xdr_server.*`
-  XDR-GTK TCP protocol server
 
 ## Requirements
 
@@ -92,7 +90,7 @@ Current repository scope:
 Project options are defined in `menuconfig` under:
 
 - `TEF6686 Configuration`
-- `USB CDC Configuration`
+- `USB XDR-GTK Configuration`
 - `Audio Configuration`
 - `Tuner Defaults`
 - `WiFi Manager Configuration`
@@ -199,7 +197,7 @@ This repository includes GitHub Actions workflows under `.github/workflows/`:
 
 Build artifacts produced by CI include:
 
-- `tef-headless-tuner.bin`
+- `liyu-tef6686-tuner.bin`
 - `bootloader.bin`
 - `partition-table.bin`
 - `flash_args`
@@ -223,30 +221,40 @@ The firmware is intended to enumerate as a composite USB device with:
 
 The default USB identifiers are defined in [main/usb_descriptors.h](main/usb_descriptors.h).
 
-## CDC Commands
+## USB XDR-GTK Protocol
 
-The command handler currently exposes commands such as:
+The USB CDC interface speaks the XDR-GTK serial protocol (same wire format as
+`kkonradpl/TEF6686_ESP32`, `kkonradpl/xdr-gtk`, and `fm-dx-webserver`). No
+authentication is required over USB — a client opens the CDC port, sends a
+single `x\n` line to start a session, and the firmware replies with `o1,0\n`
+followed by a one-shot settings dump (`G`, `T`, `B`, `A`, `F`, `W`, `D`, `Z`).
 
-- `HELP`
-- `STATUS`
-- `QUALITY`
-- `STEREO`
-- `RDS`
-- `RDSDEC`
-- `TUNE <freq_khz>`
-- `TUNEAM <freq_khz>`
-- `SEEK UP|DOWN`
-- `SEEKAM UP|DOWN`
-- `SEEKSTOP`
-- `BAND FM|LW|MW|SW`
-- `VOLUME <0-30>`
-- `MUTE ON|OFF`
-- `AUDIO ON|OFF`
-- `EVENTS ON|OFF`
-- `POWER ON|OFF`
-- `IDENT`
+Subsequent command lines use a single-character prefix:
 
-The current help text lives in [main/cmd_handler.c](main/cmd_handler.c).
+- `T<freq>`    — tune (kHz; FM if 64000–108000, AM if 144–27000)
+- `M0` / `M1`  — band switch (FM / last AM)
+- `C1` / `C2`  — seek up / seek down (`C0` is auto-pushed on completion)
+- `B0/1/2`     — forced-mono / auto-stereo / MPX
+- `D0/1/2`     — de-emphasis 50µs / 75µs / off
+- `F<idx>`     — FM filter index
+- `G<eq><ims>` — EQ + iMS flags (two digits, 0/1 each; 0 = enabled)
+- `W<hz>`      — FM bandwidth in Hz (0 = auto)
+- `Q<db>`      — squelch in dB (`-1` = off)
+- `Y<0-255>`   — volume (0 = mute)
+- `A<0-3>`     — AGC index
+- `Z<0-3>`     — antenna select
+- `H/J/K/I`    — auto-squelch / DX-scan / scan-hold / scan-sensitivity
+- `Sa/Sb/Sc/Sf/Sw/S` — scanner range setup + start (results pushed as `U` frames)
+- `x`          — re-dump full state
+- `X`          — disconnect
+
+The firmware pushes status at ~15 Hz:
+
+- `S<stereo><level>,<wam>,<usn>,<bw>` — live signal frame
+- `P<PI>` — RDS PI (hex) on change
+- `R<BBBB><CCCC><DDDD><EE>` — RDS group blocks B/C/D + packed error bits
+
+Reference implementation: [main/xdr_core.c](main/xdr_core.c).
 
 ## Wi-Fi & Web Control
 
@@ -276,13 +284,9 @@ Connect to `/api/events` for real-time updates:
 - `event: quality` — level, USN, WAM, bandwidth, modulation, SNR
 - `event: rds` — PI, PS, RT, PTY, TP/TA/MS flags
 
-## XDR-GTK Server
-
-TCP server on port 7373 with core XDR-GTK protocol compatibility. Supports SHA1 challenge authentication plus the main control commands `A`, `B`, `C`, `D`, `F`, `G`, `M`, `T`, `W`, `X`, `Y`, `Z`, and `x`. Status is pushed at ~15 Hz, including raw RDS frames and seek completion feedback.
-
 ## Host CLI
 
-A small Python CLI is available at [host/tef_control.py](host/tef_control.py).
+A Python CLI is available at [host/tef_control.py](host/tef_control.py). It speaks the XDR-GTK serial protocol over USB CDC and is interoperable with the firmware's USB interface.
 
 Install dependency:
 

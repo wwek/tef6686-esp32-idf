@@ -3,11 +3,10 @@
 #include "usb_cdc.h"
 #include "usb_descriptors.h"
 #include "audio.h"
-#include "cmd_handler.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
 #include "web_server.h"
-#include "xdr_server.h"
+#include "xdr_usb.h"
 #include "version.h"
 #include "tinyusb.h"
 #include "esp_log.h"
@@ -148,8 +147,6 @@ void app_main(void)
         ESP_LOGE(TAG, "Tuner controller start failed: %s", esp_err_to_name(err));
     }
 
-    cmd_handler_start();
-
     // Initialize Wi-Fi (non-fatal if it fails)
     err = wifi_manager_init();
     if (err != ESP_OK) {
@@ -176,20 +173,20 @@ void app_main(void)
         }
     }
 
-    // Start web server and XDR-GTK TCP server
+    // Start web server and XDR-GTK USB CDC transport.
     err = web_server_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Web server start failed: %s", esp_err_to_name(err));
     }
 
-    err = xdr_server_start();
+    err = xdr_usb_start();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "XDR server start failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "XDR USB start failed: %s", esp_err_to_name(err));
     }
 
 #if CFG_TUD_AUDIO
-    ESP_LOGI(TAG, "System ready - CDC + UAC + WiFi");
+    ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + WiFi");
 #else
-    ESP_LOGI(TAG, "System ready - CDC + WiFi");
+    ESP_LOGI(TAG, "System ready - XDR-GTK CDC + WiFi");
 #endif
 }

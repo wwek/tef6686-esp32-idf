@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-TEF6686 Headless Tuner - Host Control CLI
+TEF6686 Headless Tuner - XDR-GTK Host Control CLI
 
-Connect to the tuner via USB CDC serial port.
+Talks to the firmware over USB CDC using the XDR-GTK serial protocol
+(same protocol as kkonradpl/TEF6686_ESP32 and kkonradpl/xdr-gtk).
 
 Usage:
     python tef_control.py               Auto-detect and connect
@@ -14,24 +15,22 @@ Interactive commands:
     f/F       Tune down/up 100 kHz (FM)
     ,/.       Tune down/up 1 kHz (current band)
     g/G       Seek down/up (current band)
-    s         Show status
-    u         Show signal quality
-    r         Show decoded RDS
-    i         Show chip identification
-    scanfm    Scan FM band and list signal candidates
-    m         Toggle mute
-    v +/-     Volume up/down
-    e         Toggle event display
-    a         Toggle USB audio
-    P         Toggle TEF6686 power
-    b         Switch band: FM/LW/MW/SW (prompt)
-    t         Tune to <freq_khz> (prompt)
     S         Seek stop
+    s         Show status
+    u         Show signal quality (last S frame)
+    r         Show RDS (PI + last B/C/D blocks)
+    i         Show negotiated settings (B/G/A/F/W/D/Z)
+    m         Toggle mute (Y0 / Y<last>)
+    v +/-     Volume up/down (Y0-255)
+    b         Switch band: FM/AM (M0 / M1)
+    t         Tune to <freq_khz> (prompt; FM if >=64000)
+    e         Toggle event display
+    scanfm    Scan FM band and list signal candidates
     ?         Help
-    q         Quit
+    q         Quit (sends X)
     Ctrl+C    Quit
 
-Any other input is sent verbatim to the firmware as a raw CDC command.
+Any other input is sent verbatim as a raw XDR-GTK line.
 """
 
 import sys
@@ -40,7 +39,7 @@ import threading
 import argparse
 import queue
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 try:
     import serial
@@ -53,124 +52,69 @@ except ImportError:
 TEF_USB_VID = 0x303A
 TEF_USB_PID = 0x80AF
 TEF_USB_PRODUCT = "TEF6686 Headless Tuner"
+
 FM_MIN_FREQ_KHZ = 76000
 FM_MAX_FREQ_KHZ = 108000
 FM_STEP_KHZ = 100
 FM_SCAN_MIN_LEVEL_DB = 30.0
-FM_SCAN_SETTLE_SEC = 0.08
 
-# Lines that mark the end of a synchronous command response. The firmware emits
-# exactly one of these as the final line of every accepted/rejected command.
-# See main/cmd_handler.c for the authoritative list.
-RESPONSE_TERMINATORS = (
-    "OK ",
-    "OK\r\n",
-    "ERROR",
-    "RDSDEC no data",
-    "RDSDEC pi=",
-    "RDS ",
-    "STEREO decoded=",
-    "STATUS band=",
-    "QUALITY band=",
-    "IDENT device=",
-)
-
-# Numeric field suffixes as emitted by the firmware. rstrip() is unsafe for
-# multi-character suffixes ("dBf" strips any of d/B/f), so we slice instead.
-SUFFIX_LEVEL_DB = "dB"
-SUFFIX_LEVEL_DBF = "dBf"
-SUFFIX_DB = "dB"
-SUFFIX_KHZ = "kHz"
-
-
-def _strip_suffix(value: str, suffix: str) -> str:
-    return value[: -len(suffix)] if value.endswith(suffix) else value
-
-
-def _parse_float(value: str, suffix: str) -> float:
-    text = _strip_suffix(value, suffix)
-    try:
-        return float(text)
-    except ValueError:
-        return 0.0
-
-
-def _parse_int(value: str, suffix: str) -> int:
-    text = _strip_suffix(value, suffix)
-    try:
-        return int(text)
-    except ValueError:
-        return 0
+# Volume mapping mirrors firmware: Y0=mute, Y1-255 -> internal 1-30.
+VOLUME_MAX = 255
 
 
 @dataclass
 class TunerState:
-    band: str = "FM"
-    frequency: int = 87500
-    tuned: bool = False
-    stereo: bool = False
-    rds_sync: bool = False
-    level: float = 0.0
-    snr: int = 0
-    bandwidth: int = 0
-    # Quality extras (QUALITY command)
-    usn: int = 0
+    band: int = 0                    # 0=FM, 1=AM (M frame)
+    frequency: int = 87500           # kHz (T frame)
+    stereo_mode: int = 0             # B frame: 0=mono, 1=auto-stereo, 2=MPX
+    agc: int = 0                     # A frame
+    deemphasis: int = 0              # D frame: 0=50us, 1=75us, 2=off
+    bandwidth_hz: int = 0            # W frame
+    filter_code: int = 0             # F frame
+    eq_ims: int = 0                  # G frame (2-digit packed)
+    antenna: int = 0                 # Z frame
+    volume: int = 100                # Y frame (0-255)
+    squelch: int = -1                # Q frame (-1 = off)
+    # Live signal (S frame, ~15Hz)
+    stereo_flag: str = "m"           # s/S/m/M
+    level_db: float = 0.0
     wam: int = 0
-    offset: int = 0
-    modulation: int = 0
-    quality_status: int = 0
-    # RDS
-    pi: str = "0000"
-    pty: int = 0
-    tp: bool = False
-    ta: bool = False
-    ms: bool = False
-    ps: str = ""
-    rt: str = ""
-    # Settings
-    volume: int = 20
-    muted: bool = False
-    audio_on: bool = False
-    events_on: bool = False
-    power_on: bool = True
+    usn: int = 0
+    bw_khz: int = 0
+    # RDS (P + R frames, FM only)
+    pi: int = 0
+    rds_b: int = 0
+    rds_c: int = 0
+    rds_d: int = 0
+    rds_err: int = 0
+    # Seek state
+    seeking: bool = False
+    # Internal: a list of recent async frames for the `e` toggle
+    events_enabled: bool = False
 
 
-class TefControl:
+class XDRSerialClient:
+    """XDR-GTK serial client over USB CDC."""
+
     def __init__(self, port: str, baud: int = 115200):
         self.ser = serial.Serial(port, baud, timeout=0.1)
         self.state = TunerState()
         self.running = True
         self.lock = threading.Lock()
         self.responses: queue.Queue[str] = queue.Queue()
-        self._reader_thread = threading.Thread(target=self._reader, daemon=True)
-        self._reader_thread.start()
-        # Give the reader a moment to drain the firmware boot banner so it does
-        # not get mixed into the first command response.
-        time.sleep(0.3)
+        self._reader = threading.Thread(target=self._reader_loop, daemon=True)
+        self._reader.start()
+        # Send handshake. Firmware replies with o1,0 then a settings dump.
+        self._write_line("x")
+        # Give the reader time to consume the dump.
+        time.sleep(0.4)
         self._drain_responses()
 
-    def send(self, cmd: str) -> None:
-        """Fire-and-forget: write a command without waiting for a response."""
-        with self.lock:
-            self.ser.write((cmd.strip() + "\r\n").encode())
+    # ---- low-level IO ----
 
-    def send_and_wait(self, cmd: str, timeout: float = 2.0) -> str:
-        """Send command and collect lines until a response terminator appears."""
+    def _write_line(self, line: str) -> None:
         with self.lock:
-            self._drain_responses()
-            self.ser.write((cmd.strip() + "\r\n").encode())
-            deadline = time.time() + timeout
-            lines: list[str] = []
-            while time.time() < deadline:
-                remaining = max(0.05, deadline - time.time())
-                try:
-                    line = self.responses.get(timeout=remaining)
-                except queue.Empty:
-                    break
-                lines.append(line)
-                if _is_response_terminator(line):
-                    break
-            return "\r\n".join(lines).strip()
+            self.ser.write((line + "\n").encode())
 
     def _drain_responses(self) -> None:
         while True:
@@ -179,8 +123,7 @@ class TefControl:
             except queue.Empty:
                 break
 
-    def _reader(self) -> None:
-        """Background reader: route lines to state, event display, and response queue."""
+    def _reader_loop(self) -> None:
         buf = ""
         while self.running:
             try:
@@ -188,24 +131,13 @@ class TefControl:
                 if not data:
                     continue
                 buf += data
-                while "\r\n" in buf:
-                    line, buf = buf.split("\r\n", 1)
-                    line = line.strip()
+                while "\n" in buf:
+                    line, buf = buf.split("\n", 1)
+                    line = line.rstrip("\r").strip()
                     if not line:
                         continue
                     self._handle_line(line)
-                    # Synchronous responses go into a queue so send_and_wait
-                    # can collect them. Asynchronous events (EV_*) also land
-                    # here only briefly: send_and_wait drains them when waiting
-                    # for a fresh command, and idle EV_* lines get echoed via
-                    # _display_event below.
                     self.responses.put(line)
-                    if line.startswith("EV_") and not self.state.events_on:
-                        # Even if EVENTS is OFF on the firmware side, do not
-                        # expect any; this branch is mostly defensive.
-                        pass
-                    if line.startswith("EV_"):
-                        self._display_event(line)
             except SerialException as exc:
                 if self.running:
                     print(f"\nSerial connection lost: {exc}", file=sys.stderr)
@@ -213,392 +145,252 @@ class TefControl:
                 break
             except Exception as exc:
                 if self.running:
-                    print(f"\nFailed to process serial line: {exc}", file=sys.stderr)
+                    print(f"\nReader error: {exc}", file=sys.stderr)
+
+    # ---- protocol parsing ----
 
     def _handle_line(self, line: str) -> None:
-        if line.startswith("STATUS "):
-            self._parse_status(line)
-        elif line.startswith("EV_STATUS "):
-            self._parse_status(line)
-        elif line.startswith("EV_RDS ") or line.startswith("RDSDEC pi="):
-            self._parse_rds(line)
-        elif line.startswith("QUALITY "):
-            self._parse_quality(line)
-
-    def _parse_kv(self, line: str) -> dict:
-        parts = {}
-        for token in line.split():
-            if "=" in token:
-                key, _, value = token.partition("=")
-                parts[key] = value
-        return parts
-
-    def _parse_status(self, line: str) -> None:
-        kv = self._parse_kv(line)
-        self.state.band = kv.get("band", self.state.band)
-        self.state.frequency = int(kv.get("freq", self.state.frequency))
-        self.state.tuned = kv.get("tuned") == "1"
-        self.state.stereo = kv.get("stereo") == "1"
-        self.state.rds_sync = kv.get("rds") == "1"
-        # Firmware emits level as "<float>dB" (no 'f' suffix). Be tolerant of
-        # older "dBf" output by stripping either suffix.
-        level_raw = kv.get("level", "0")
-        if level_raw.endswith(SUFFIX_LEVEL_DBF):
-            self.state.level = _parse_float(level_raw, SUFFIX_LEVEL_DBF)
-        else:
-            self.state.level = _parse_float(level_raw, SUFFIX_LEVEL_DB)
-        self.state.snr = _parse_int(kv.get("snr", "0"), SUFFIX_DB)
-        if "bw" in kv:
-            self.state.bandwidth = _parse_int(kv["bw"], SUFFIX_KHZ)
-
-    def _parse_rds(self, line: str) -> None:
-        kv = self._parse_kv(line)
-        self.state.pi = kv.get("pi", self.state.pi)
-        self.state.pty = int(kv.get("pty", 0))
-        self.state.tp = kv.get("tp") == "1"
-        self.state.ta = kv.get("ta") == "1"
-        self.state.ms = kv.get("ms") == "1"
-        self.state.ps = _unquote(kv.get("ps", ""))
-        self.state.rt = _unquote(kv.get("rt", ""))
-
-    def _parse_quality(self, line: str) -> None:
-        kv = self._parse_kv(line)
-        self._apply_quality_kv(kv)
-
-    def _apply_quality_kv(self, kv: dict) -> None:
-        level_raw = kv.get("level", "0")
-        if level_raw.endswith(SUFFIX_LEVEL_DBF):
-            self.state.level = _parse_float(level_raw, SUFFIX_LEVEL_DBF)
-        else:
-            self.state.level = _parse_float(level_raw, SUFFIX_LEVEL_DB)
-        self.state.snr = _parse_int(kv.get("snr", "0"), SUFFIX_DB)
-        self.state.bandwidth = _parse_int(kv.get("bw", "0"), SUFFIX_KHZ)
-        self.state.usn = int(kv.get("usn", 0))
-        self.state.wam = int(kv.get("wam", 0))
-        self.state.offset = int(kv.get("offset", 0))
-        self.state.modulation = _parse_int(kv.get("mod", "0"), "%")
-        self.state.quality_status = int(kv.get("status", "0"), 16) if kv.get("status", "").startswith(("0x", "0X")) else int(kv.get("status", "0"), 16)
-
-    def _display_event(self, line: str) -> None:
-        print(f"\r  {line}")
-        sys.stdout.write("> ")
-        sys.stdout.flush()
-
-    # ---- Tuner actions --------------------------------------------------
-
-    def _expect_ok(self, cmd: str, timeout: float = 2.0) -> str:
-        resp = self.send_and_wait(cmd, timeout=timeout)
-        if not resp:
-            print("  (no response)")
-        elif resp.split("\r\n")[-1].startswith("ERROR"):
-            print(f"  {resp}")
-        return resp
-
-    def tune_fm(self, freq_khz: int) -> None:
-        resp = self._expect_ok(f"TUNE {freq_khz}")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            self.state.frequency = freq_khz
-            self.state.band = "FM"
-            print(f"  Tuned FM {freq_khz / 1000:.1f} MHz")
-
-    def tune_am(self, freq_khz: int) -> None:
-        resp = self._expect_ok(f"TUNEAM {freq_khz}")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            # Firmware reports the inferred AM sub-band in the OK line.
-            m = re.search(r"\bOK tuned (\w+) ", resp)
-            if m:
-                self.state.band = m.group(1)
-            self.state.frequency = freq_khz
-            print(f"  Tuned {self.state.band} {freq_khz} kHz")
-
-    def tune_step(self, delta_khz: int) -> None:
-        new_freq = self.state.frequency + delta_khz
-        if self.state.band == "FM":
-            self.tune_fm(new_freq)
-        else:
-            self.tune_am(new_freq)
-
-    def scan_fm(
-        self,
-        start_khz: int = FM_MIN_FREQ_KHZ,
-        end_khz: int = FM_MAX_FREQ_KHZ,
-        step_khz: int = FM_STEP_KHZ,
-        min_level_db: float = FM_SCAN_MIN_LEVEL_DB,
-        raw: bool = False,
-    ) -> None:
-        start_khz, end_khz, step_khz = _normalize_scan_range(start_khz, end_khz, step_khz)
-        self.send_and_wait("STATUS", timeout=1.0)
-        saved_band = self.state.band
-        saved_freq = self.state.frequency
-        total = ((end_khz - start_khz) // step_khz) + 1
-        hits: list[dict] = []
-
-        print(
-            f"  Scanning FM {start_khz / 1000:.1f}-{end_khz / 1000:.1f} MHz "
-            f"step={step_khz} kHz min={min_level_db:.1f} dB"
-        )
-        try:
-            for idx, freq in enumerate(range(start_khz, end_khz + 1, step_khz), start=1):
-                tune_resp = self.send_and_wait(f"TUNE {freq}", timeout=1.0)
-                if not tune_resp.split("\r\n")[-1].startswith("OK"):
-                    print(f"\n  {freq / 1000:.1f} MHz: {tune_resp or 'no tune response'}")
-                    continue
-                self.state.band = "FM"
-                self.state.frequency = freq
-                time.sleep(FM_SCAN_SETTLE_SEC)
-                quality = self.read_quality(timeout=1.0)
-                if quality and quality["level"] >= min_level_db:
-                    hits.append(quality)
-                if idx == 1 or idx == total or idx % 25 == 0:
-                    print(f"\r  {idx}/{total} {freq / 1000:.1f} MHz", end="", flush=True)
-        except KeyboardInterrupt:
-            print("\n  Scan interrupted")
-        finally:
-            print()
-            if saved_band == "FM":
-                self.send_and_wait(f"TUNE {saved_freq}", timeout=1.0)
-            else:
-                self.send_and_wait(f"BAND {saved_band}", timeout=1.0)
-                self.send_and_wait(f"TUNEAM {saved_freq}", timeout=1.0)
-
-        if raw:
-            self._print_scan_hits(hits, title="Signal points")
-        else:
-            self._print_scan_hits(_merge_scan_hits(hits, step_khz), title="Signal candidates")
-
-    def read_quality(self, timeout: float = 1.0) -> dict | None:
-        resp = self.send_and_wait("QUALITY", timeout=timeout)
-        for line in reversed(resp.split("\r\n")):
-            if line.startswith("QUALITY "):
-                kv = self._parse_kv(line)
-                self._apply_quality_kv(kv)
-                return {
-                    "freq": self.state.frequency,
-                    "level": self.state.level,
-                    "snr": self.state.snr,
-                    "bw": self.state.bandwidth,
-                    "mod": self.state.modulation,
-                    "status": self.state.quality_status,
-                }
-        return None
-
-    def _print_scan_hits(self, hits: list[dict], title: str) -> None:
-        if not hits:
-            print("  No signal candidates found")
+        if not line:
             return
-        print(f"  {title}:")
-        for hit in hits:
-            print(
-                f"  {hit['freq'] / 1000:7.2f} MHz  "
-                f"level={hit['level']:5.1f} dB  snr={hit['snr']:2d} dB  "
-                f"mod={hit['mod']:3d}%  bw={hit['bw']} kHz"
-            )
+        cmd = line[0]
+        rest = line[1:]
 
-    def seek(self, up: bool, am: bool) -> None:
-        direction = "UP" if up else "DOWN"
-        cmd = f"{'SEEKAM' if am else 'SEEK'} {direction}"
-
-        # Recover from a previous seek that the firmware still considers active.
-        resp = self.send_and_wait(cmd, timeout=2.0)
-        if resp.split("\r\n")[-1].startswith("ERROR seek: ESP_ERR_INVALID_STATE"):
-            self.send_and_wait("SEEKSTOP", timeout=2.0)
-            resp = self.send_and_wait(cmd, timeout=2.0)
-        if not resp or not resp.split("\r\n")[-1].startswith("OK"):
-            print(f"  {resp or '(no response)'}")
+        if cmd == "o":
+            # o<users>,<guests> — handshake ack
             return
+        if cmd == "S" and len(rest) >= 1 and rest[0] in ("s", "S", "m", "M"):
+            # S<flag><level>,<wam>,<usn>,<bw>
+            self.state.stereo_flag = rest[0]
+            payload = rest[1:]
+            parts = payload.split(",")
+            try:
+                self.state.level_db = float(parts[0]) if parts else 0.0
+                self.state.wam = int(parts[1]) if len(parts) > 1 else 0
+                self.state.usn = int(parts[2]) if len(parts) > 2 else 0
+                self.state.bw_khz = int(parts[3]) if len(parts) > 3 else 0
+            except (ValueError, IndexError):
+                pass
+            if self.state.events_enabled:
+                print(f"\r  {line}")
+                sys.stdout.write("> ")
+                sys.stdout.flush()
+            return
+        if cmd == "P":
+            try:
+                self.state.pi = int(rest, 16)
+            except ValueError:
+                pass
+            return
+        if cmd == "R":
+            # R<BBBB><CCCC><DDDD><EE>  (14 hex chars, PI sent separately via P)
+            try:
+                self.state.rds_b = int(rest[0:4], 16)
+                self.state.rds_c = int(rest[4:8], 16)
+                self.state.rds_d = int(rest[8:12], 16)
+                self.state.rds_err = int(rest[12:14], 16)
+            except (ValueError, IndexError):
+                pass
+            if self.state.events_enabled:
+                print(f"\r  {line}")
+                sys.stdout.write("> ")
+                sys.stdout.flush()
+            return
+        if cmd == "T":
+            try:
+                self.state.frequency = int(rest)
+                if self.state.frequency >= 64000:
+                    self.state.band = 0
+                elif self.state.frequency > 0:
+                    self.state.band = 1
+            except ValueError:
+                pass
+            return
+        if cmd == "M":
+            try:
+                self.state.band = int(rest)
+            except ValueError:
+                pass
+            return
+        if cmd == "B":
+            try: self.state.stereo_mode = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "A":
+            try: self.state.agc = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "D":
+            try: self.state.deemphasis = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "W":
+            try: self.state.bandwidth_hz = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "F":
+            try: self.state.filter_code = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "G":
+            try: self.state.eq_ims = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "Z":
+            try: self.state.antenna = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "Y":
+            try: self.state.volume = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "Q":
+            try: self.state.squelch = int(rest)
+            except ValueError: pass
+            return
+        if cmd == "C":
+            # C0 (idle) / C1 (CW seek) / C2 (CCW seek)
+            if rest == "0":
+                self.state.seeking = False
+            elif rest in ("1", "2"):
+                self.state.seeking = True
+            return
+        # Other frames (U scan dump, ! events, etc.) — fall through, no state.
+        if self.state.events_enabled:
+            print(f"\r  {line}")
+            sys.stdout.write("> ")
+            sys.stdout.flush()
 
-        # Firmware only emits "OK seek=STARTED"; the actual found frequency
-        # arrives later as an EV_STATUS frame (if EVENTS is on) or must be
-        # polled via STATUS. We wait for the frequency to change or for the
-        # firmware's seek task to settle, capped at a sane timeout.
-        start_freq = self.state.frequency
-        print(f"  Seeking {direction}...")
-        found = self._wait_for_seek_result(start_freq, timeout=20.0)
-        if found:
-            band_label = self.state.band
-            if band_label == "FM":
-                print(f"  Found: {self.state.frequency / 1000:.1f} MHz")
-            else:
-                print(f"  Found: {self.state.frequency} kHz ({band_label})")
-        else:
-            print("  Seek finished (no station reported)")
+    # ---- high-level commands ----
 
-    def _wait_for_seek_result(self, start_freq: int, timeout: float = 20.0) -> bool:
-        """Poll STATUS until the reported frequency changes or seek settles."""
-        deadline = time.time() + timeout
-        last_freq = start_freq
-        # Once the firmware seek task ends, the tuner will report a stable
-        # frequency for several consecutive polls. A frequency change by itself
-        # is not enough: the task may still be scanning, and a new SEEK would
-        # return ESP_ERR_INVALID_STATE.
-        stable_polls = 0
-        while time.time() < deadline:
-            self.send_and_wait("STATUS", timeout=1.0)
-            if self.state.frequency == last_freq:
-                stable_polls += 1
-            else:
-                stable_polls = 0
-                last_freq = self.state.frequency
-            # Heuristic: a stable frequency for ~1s after a change indicates the
-            # seek task has finished. Require at least one frequency movement
-            # so we don't return immediately on a no-op seek.
-            if stable_polls >= 5 and last_freq != start_freq:
-                return True
-            time.sleep(0.2)
-        return self.state.frequency != start_freq
+    def tune(self, freq_khz: int) -> None:
+        """Tune by kHz. FM if freq in 64000-108000, AM if 144-27000."""
+        if not (64000 <= freq_khz <= 108000 or 144 <= freq_khz <= 27000):
+            print(f"  Frequency out of range: {freq_khz}")
+            return
+        self._write_line(f"T{freq_khz}")
+        # Firmware echoes T<freq>; state will update via reader.
+
+    def seek(self, direction: int) -> None:
+        """direction: 1=up(CW), 2=down(CCW)."""
+        self._write_line(f"C{direction}")
+        self.state.seeking = True
 
     def seek_stop(self) -> None:
-        resp = self._expect_ok("SEEKSTOP")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            print("  Seek stopped")
+        self._write_line("C0")
+        self.state.seeking = False
 
-    def switch_band(self, band: str) -> None:
-        resp = self._expect_ok(f"BAND {band}")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            self.state.band = band
-            m = re.search(r"\bfreq=(\d+)\b", resp)
-            if m:
-                self.state.frequency = int(m.group(1))
-            print(f"  Band: {band}  Freq: {self.state.frequency}")
-
-    def get_status(self) -> None:
-        self.send_and_wait("STATUS", timeout=1.0)
-        self._print_status()
-
-    def get_quality(self) -> None:
-        self.read_quality(timeout=1.0)
-        print(
-            f"  Level: {self.state.level:.1f} dB  SNR: {self.state.snr} dB  "
-            f"BW: {self.state.bandwidth} kHz  USN: {self.state.usn}  "
-            f"WAM: {self.state.wam}  Mod: {self.state.modulation}%  "
-            f"Offset: {self.state.offset}"
-        )
-
-    def get_rds(self) -> None:
-        self.send_and_wait("RDSDEC", timeout=1.0)
-        self._print_rds()
-
-    def get_ident(self) -> None:
-        resp = self.send_and_wait("IDENT", timeout=1.0)
-        if resp:
-            print(f"  {resp.replace(chr(13), ' ').replace(chr(10), ' | ')}")
+    def set_volume(self, vol: int) -> None:
+        vol = max(0, min(VOLUME_MAX, vol))
+        self._write_line(f"Y{vol}")
 
     def toggle_mute(self) -> None:
-        new = "OFF" if self.state.muted else "ON"
-        resp = self._expect_ok(f"MUTE {new}")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            self.state.muted = not self.state.muted
-            print(f"  Mute: {'ON' if self.state.muted else 'OFF'}")
+        if self.state.volume == 0:
+            self.set_volume(100)
+        else:
+            self._write_line("Y0")
 
-    def volume_change(self, delta: int) -> None:
-        new_vol = max(0, min(30, self.state.volume + delta))
-        resp = self._expect_ok(f"VOLUME {new_vol}")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            self.state.volume = new_vol
-            print(f"  Volume: {self.state.volume}")
+    def set_band(self, band: int) -> None:
+        """0=FM, 1=AM."""
+        self._write_line(f"M{band}")
 
-    def toggle_audio(self) -> None:
-        new = "OFF" if self.state.audio_on else "ON"
-        resp = self._expect_ok(f"AUDIO {new}")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            self.state.audio_on = not self.state.audio_on
-            print(f"  Audio: {'ON' if self.state.audio_on else 'OFF'}")
+    def set_stereo_mode(self, mode: int) -> None:
+        self._write_line(f"B{mode}")
+
+    def set_filter(self, code: int) -> None:
+        self._write_line(f"F{code}")
+
+    def set_bandwidth_hz(self, hz: int) -> None:
+        self._write_line(f"W{hz}")
+
+    def set_squelch(self, db: int) -> None:
+        self._write_line(f"Q{db}")
+
+    def disconnect(self) -> None:
+        self._write_line("X")
 
     def toggle_events(self) -> None:
-        new = "OFF" if self.state.events_on else "ON"
-        resp = self._expect_ok(f"EVENTS {new}")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            self.state.events_on = not self.state.events_on
-            print(f"  Events: {'ON' if self.state.events_on else 'OFF'}")
+        self.state.events_enabled = not self.state.events_enabled
+        print(f"  Events: {'ON' if self.state.events_enabled else 'OFF'}")
 
-    def toggle_power(self) -> None:
-        new = "OFF" if self.state.power_on else "ON"
-        resp = self._expect_ok(f"POWER {new}")
-        if resp and resp.split("\r\n")[-1].startswith("OK"):
-            self.state.power_on = not self.state.power_on
-            print(f"  Power: {'ON' if self.state.power_on else 'OFF'}")
+    # ---- scan ----
 
-    def _print_status(self) -> None:
-        freq = self.state.frequency
-        if self.state.band == "FM":
-            freq_str = f"{freq / 1000:.2f} MHz"
-        else:
-            freq_str = f"{freq} kHz"
+    def scan_fm(self, start_khz: int = FM_MIN_FREQ_KHZ,
+                end_khz: int = FM_MAX_FREQ_KHZ,
+                step_khz: int = FM_STEP_KHZ,
+                min_level_db: float = FM_SCAN_MIN_LEVEL_DB) -> list:
+        """Tune through FM band, return list of (freq_khz, level_db) above threshold."""
+        results = []
+        print(f"  Scanning {start_khz/1000:.1f}-{end_khz/1000:.1f} MHz "
+              f"step {step_khz} kHz, threshold {min_level_db} dB")
+        for freq in range(start_khz, end_khz + 1, step_khz):
+            self.tune(freq)
+            time.sleep(0.15)
+            level = self.state.level_db
+            bar = "#" * max(0, int((level + 30) / 2))
+            print(f"\r  {freq/1000:7.2f} MHz  {level:6.1f} dB  {bar:<30}", end="")
+            sys.stdout.flush()
+            if level >= min_level_db:
+                results.append((freq, level))
+        print()
+        return results
+
+    # ---- status display ----
+
+    def show_status(self) -> None:
+        s = self.state
+        band_name = "FM" if s.band == 0 else "AM"
+        freq_str = (f"{s.frequency/1000:.2f} MHz"
+                    if s.band == 0 else f"{s.frequency} kHz")
         flags = []
-        if self.state.tuned:
-            flags.append("TUNED")
-        if self.state.stereo:
+        if s.stereo_flag in ("s", "S"):
             flags.append("STEREO")
-        if self.state.rds_sync:
-            flags.append("RDS")
-        print(
-            f"  {self.state.band} {freq_str}  {' '.join(flags)}  "
-            f"Level: {self.state.level:.1f} dB  SNR: {self.state.snr} dB"
-        )
+        if s.pi:
+            flags.append(f"PI={s.pi:04X}")
+        if s.seeking:
+            flags.append("SEEKING")
+        flag_str = "  ".join(flags) if flags else "-"
+        print(f"  {band_name} {freq_str}  Level: {s.level_db:.1f} dB  "
+              f"USN: {s.usn}  WAM: {s.wam}  BW: {s.bw_khz} kHz  {flag_str}")
 
-    def _print_rds(self) -> None:
-        if self.state.ps or self.state.rt:
-            print(
-                f"  PI:{self.state.pi} PS:\"{self.state.ps}\" PTY:{self.state.pty} "
-                f"TP:{int(self.state.tp)} TA:{int(self.state.ta)} MS:{int(self.state.ms)}"
-            )
-            if self.state.rt:
-                print(f"  RT: \"{self.state.rt}\"")
+    def show_quality(self) -> None:
+        s = self.state
+        print(f"  Level: {s.level_db:.1f} dB  USN: {s.usn}  WAM: {s.wam}  "
+              f"BW: {s.bw_khz} kHz  Stereo: {s.stereo_flag}")
+
+    def show_rds(self) -> None:
+        s = self.state
+        if s.pi or s.rds_b:
+            print(f"  PI:{s.pi:04X}  B:{s.rds_b:04X}  C:{s.rds_c:04X}  "
+                  f"D:{s.rds_d:04X}  err:{s.rds_err:02X}")
         else:
             print("  No RDS data")
 
+    def show_settings(self) -> None:
+        s = self.state
+        band_name = "FM" if s.band == 0 else "AM"
+        stereo_name = {0: "forced-mono", 1: "auto-stereo", 2: "MPX"}.get(s.stereo_mode, "?")
+        deemp_name = {0: "50us", 1: "75us", 2: "off"}.get(s.deemphasis, "?")
+        print(f"  Band: {band_name}  Freq: {s.frequency} kHz")
+        print(f"  Stereo: {stereo_name}  AGC: {s.agc}  Antenna: {s.antenna}")
+        print(f"  Filter: {s.filter_code}  Bandwidth: {s.bandwidth_hz} Hz")
+        print(f"  De-emphasis: {deemp_name}  EQ/iMS: {s.eq_ims:02d}")
+        print(f"  Volume: {s.volume}  Squelch: {s.squelch} dB")
+
     def close(self) -> None:
         self.running = False
-        self.ser.close()
-        self._reader_thread.join(timeout=0.5)
+        try:
+            self.ser.close()
+        except Exception:
+            pass
+        self._reader.join(timeout=0.5)
 
 
-def _unquote(value: str) -> str:
-    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
-        value = value[1:-1]
-    return value.strip()
-
-
-def _is_response_terminator(line: str) -> bool:
-    return any(line.startswith(prefix) for prefix in RESPONSE_TERMINATORS)
-
-
-def _normalize_scan_range(start_khz: int, end_khz: int, step_khz: int) -> tuple[int, int, int]:
-    start_khz = max(FM_MIN_FREQ_KHZ, min(FM_MAX_FREQ_KHZ, start_khz))
-    end_khz = max(FM_MIN_FREQ_KHZ, min(FM_MAX_FREQ_KHZ, end_khz))
-    if start_khz > end_khz:
-        start_khz, end_khz = end_khz, start_khz
-    step_khz = max(1, step_khz)
-    return start_khz, end_khz, step_khz
-
-
-def _merge_scan_hits(hits: list[dict], step_khz: int) -> list[dict]:
-    if not hits:
-        return []
-    merged: list[dict] = []
-    cluster: list[dict] = [hits[0]]
-    max_gap_khz = max(step_khz, FM_STEP_KHZ)
-
-    for hit in hits[1:]:
-        if hit["freq"] - cluster[-1]["freq"] <= max_gap_khz:
-            cluster.append(hit)
-            continue
-        merged.append(max(cluster, key=lambda item: (item["level"], item["snr"], item["mod"])))
-        cluster = [hit]
-
-    merged.append(max(cluster, key=lambda item: (item["level"], item["snr"], item["mod"])))
-    return merged
-
+# ---- port discovery ----
 
 def is_tef_port(port: list_ports.ListPortInfo) -> bool:
     if port.vid == TEF_USB_VID and port.pid == TEF_USB_PID:
         return True
-    fields = [
-        port.description,
-        port.product,
-        port.manufacturer,
-        port.hwid,
-    ]
+    fields = [port.description, port.product, port.manufacturer, port.hwid]
     return any(TEF_USB_PRODUCT in value for value in fields if value)
 
 
@@ -617,7 +409,7 @@ def format_port(port: list_ports.ListPortInfo) -> str:
 
 def discover_tef_port() -> str:
     ports = sorted(list_ports.comports(), key=lambda p: p.device)
-    matches = [port for port in ports if is_tef_port(port)]
+    matches = [p for p in ports if is_tef_port(p)]
 
     if len(matches) == 1:
         port = matches[0]
@@ -629,14 +421,13 @@ def discover_tef_port() -> str:
         print("Connect the ESP32-S3 native USB port, not the USB-UART log/flash port.", file=sys.stderr)
         if ports:
             print("\nAvailable serial ports:", file=sys.stderr)
-            for port in ports:
-                print(f"  {format_port(port)}", file=sys.stderr)
+            for p in ports:
+                print(f"  {format_port(p)}", file=sys.stderr)
         sys.exit(1)
 
     print("Multiple TEF6686 control ports found:")
     for idx, port in enumerate(matches, start=1):
         print(f"  {idx}. {format_port(port)}")
-
     while True:
         choice = input("Select device: ").strip()
         try:
@@ -649,6 +440,8 @@ def discover_tef_port() -> str:
         print("Enter a number from the list.")
 
 
+# ---- interactive REPL ----
+
 def _prompt(msg: str) -> str:
     try:
         return input(msg).strip()
@@ -656,8 +449,8 @@ def _prompt(msg: str) -> str:
         return ""
 
 
-def interactive(ctrl: TefControl) -> None:
-    ctrl.get_status()
+def interactive(cli: XDRSerialClient) -> None:
+    cli.show_status()
     print("\nInteractive mode. ?=help, q=quit\n")
 
     while True:
@@ -668,63 +461,61 @@ def interactive(ctrl: TefControl) -> None:
             if not ch:
                 continue
 
-            lower_ch = ch.lower()
-            if lower_ch in ("q", "quit"):
+            if ch in ("q", "quit"):
+                cli.disconnect()
                 break
-            elif ch == "f":
-                ctrl.tune_step(-100)
+            if ch == "f":
+                cli.tune(cli.state.frequency - 100)
             elif ch == "F":
-                ctrl.tune_step(100)
+                cli.tune(cli.state.frequency + 100)
             elif ch == ",":
-                ctrl.tune_step(-1)
+                cli.tune(cli.state.frequency - 1)
             elif ch == ".":
-                ctrl.tune_step(1)
+                cli.tune(cli.state.frequency + 1)
             elif ch == "g":
-                ctrl.seek(up=False, am=ctrl.state.band != "FM")
+                cli.seek(2)
             elif ch == "G":
-                ctrl.seek(up=True, am=ctrl.state.band != "FM")
-            elif ch == "s":
-                ctrl.get_status()
-            elif ch == "u":
-                ctrl.get_quality()
-            elif ch == "r":
-                ctrl.get_rds()
-            elif ch == "i":
-                ctrl.get_ident()
-            elif lower_ch in ("scanfm", "scan"):
-                ctrl.scan_fm()
-            elif ch == "m":
-                ctrl.toggle_mute()
-            elif ch in ("v+", "v-"):
-                ctrl.volume_change(1 if ch == "v+" else -1)
-            elif ch == "a":
-                ctrl.toggle_audio()
-            elif ch == "e":
-                ctrl.toggle_events()
-            elif ch == "P":
-                ctrl.toggle_power()
+                cli.seek(1)
             elif ch == "S":
-                ctrl.seek_stop()
+                cli.seek_stop()
+            elif ch == "s":
+                time.sleep(0.1)
+                cli.show_status()
+            elif ch == "u":
+                cli.show_quality()
+            elif ch == "r":
+                cli.show_rds()
+            elif ch == "i":
+                cli.show_settings()
+            elif ch == "m":
+                cli.toggle_mute()
+            elif ch == "v+":
+                cli.set_volume(cli.state.volume + 8)
+            elif ch == "v-":
+                cli.set_volume(cli.state.volume - 8)
             elif ch == "b":
-                band = _prompt("  Band [FM/LW/MW/SW]: ").upper()
-                if band:
-                    ctrl.switch_band(band)
+                arg = _prompt("  Band [0=FM/1=AM]: ")
+                if arg in ("0", "1"):
+                    cli.set_band(int(arg))
             elif ch == "t":
                 arg = _prompt("  Frequency (kHz): ")
                 if arg.isdigit():
-                    if ctrl.state.band == "FM":
-                        ctrl.tune_fm(int(arg))
-                    else:
-                        ctrl.tune_am(int(arg))
+                    cli.tune(int(arg))
+            elif ch == "e":
+                cli.toggle_events()
+            elif ch == "scanfm":
+                results = cli.scan_fm()
+                if results:
+                    print(f"\n  {len(results)} candidates:")
+                    for freq, level in results:
+                        print(f"    {freq/1000:7.2f} MHz  {level:6.1f} dB")
                 else:
-                    print("  Invalid frequency")
+                    print("\n  No stations above threshold")
             elif ch == "?":
                 print(__doc__)
             else:
-                # Pass through raw command
-                resp = ctrl.send_and_wait(ch)
-                if resp:
-                    print(f"  {resp}")
+                # Pass through raw XDR-GTK line
+                cli._write_line(ch)
         except KeyboardInterrupt:
             print()
             break
@@ -733,37 +524,30 @@ def interactive(ctrl: TefControl) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="TEF6686 Headless Tuner Control")
+    parser = argparse.ArgumentParser(description="TEF6686 XDR-GTK Control")
     parser.add_argument("port", nargs="?", help="Serial port (auto-detected when omitted)")
     parser.add_argument("-b", "--baud", type=int, default=115200, help="Baud rate")
-    parser.add_argument("-c", "--command", help="Send single command and exit")
-    parser.add_argument("--scan-fm", action="store_true", help="Scan FM band and list signal candidates")
-    parser.add_argument("--scan-start", type=int, default=FM_MIN_FREQ_KHZ, help="FM scan start frequency in kHz")
-    parser.add_argument("--scan-end", type=int, default=FM_MAX_FREQ_KHZ, help="FM scan end frequency in kHz")
-    parser.add_argument("--scan-step", type=int, default=FM_STEP_KHZ, help="FM scan step in kHz")
-    parser.add_argument("--scan-min-level", type=float, default=FM_SCAN_MIN_LEVEL_DB, help="Minimum signal level in dB")
-    parser.add_argument("--scan-raw", action="store_true", help="Print every scan point above the threshold")
+    parser.add_argument("-c", "--command", help="Send single XDR-GTK command and exit")
+    parser.add_argument("--scan-fm", action="store_true", help="Scan FM band and exit")
     args = parser.parse_args()
 
     port = args.port or discover_tef_port()
-    ctrl = TefControl(port, args.baud)
+    cli = XDRSerialClient(port, args.baud)
 
     try:
-        if args.command:
-            resp = ctrl.send_and_wait(args.command)
-            print(resp)
-        elif args.scan_fm:
-            ctrl.scan_fm(
-                start_khz=args.scan_start,
-                end_khz=args.scan_end,
-                step_khz=args.scan_step,
-                min_level_db=args.scan_min_level,
-                raw=args.scan_raw,
-            )
+        if args.scan_fm:
+            results = cli.scan_fm()
+            if results:
+                print(f"\n{len(results)} candidates:")
+                for freq, level in results:
+                    print(f"  {freq/1000:7.2f} MHz  {level:6.1f} dB")
+        elif args.command:
+            cli._write_line(args.command)
+            time.sleep(0.3)
         else:
-            interactive(ctrl)
+            interactive(cli)
     finally:
-        ctrl.close()
+        cli.close()
 
 
 if __name__ == "__main__":

@@ -4,10 +4,10 @@ idf_component_register(
         "app_settings.c"
         "usb_cdc.c"
         "usb_descriptors.c"
-        "cmd_handler.c"
         "wifi_manager.c"
         "web_server.c"
-        "xdr_server.c"
+        "xdr_core.c"
+        "xdr_usb.c"
     INCLUDE_DIRS "."
     REQUIRES
         driver
@@ -21,7 +21,6 @@ idf_component_register(
         tef6686
         tuner_frontend
         nvs_flash
-        mbedtls
         json
         lwip
     EMBED_TXTFILES html/index.html html/wifi.html html/system.html

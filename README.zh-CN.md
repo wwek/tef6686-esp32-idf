@@ -1,4 +1,4 @@
-# TEF6686 Headless Tuner
+# Liyu-ESP32-TEF6686-Tuner
 
 [![CI](https://github.com/wwek/tef-headless-tuner/actions/workflows/ci.yml/badge.svg)](https://github.com/wwek/tef-headless-tuner/actions/workflows/ci.yml)
 [![Release](https://github.com/wwek/tef-headless-tuner/actions/workflows/release.yml/badge.svg)](https://github.com/wwek/tef-headless-tuner/actions/workflows/release.yml)
@@ -10,10 +10,9 @@
 
 这是一个面向 `ESP32-S3` 的 `TEF6686` headless 调谐器固件项目，支持多种控制方式：
 
-- **USB CDC ACM** — 串口控制、状态查询和命令通道
+- **USB CDC ACM** — XDR-GTK 串口协议（兼容 kkonradpl/xdr-gtk、fm-dx-webserver 等工具）
 - **USB Audio Class (UAC)** — 音频输入设备
 - **Wi-Fi Web UI** — 浏览器控制页面，REST API + SSE 实时推送
-- **XDR-GTK TCP** — 兼容 XDR-GTK 桌面调谐器软件
 - **I2C** — `TEF6686` 调谐器控制
 
 Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自动回退。
@@ -26,7 +25,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 本项目是开源 DIY 固件与参考实现，不是商业成品、认证设备或法律意见。使用、改装、销售、部署和联网前，使用者应自行确认所在地无线电、广播电视、电信、网络安全、数据安全、著作权和进出口等规定，并自行承担合规责任。
 
-本项目默认定位为单收调谐器和本地控制设备：`TEF6686` 只负责接收，`Wi-Fi`、Web UI 和 XDR-GTK TCP 仅用于本地可信网络内的控制和状态查看，音频主路径为 `USB UAC`。除非你已经确认具备相应许可、资质和合法用途，请勿将本设备或其控制接口、TCP 服务、REST/SSE 接口、音频、RDS、频谱/信号数据通过公网、端口转发、反向代理、云服务、远程桌面、互联网中继或其他方式向互联网开放，也不要用于公开转播、转发、发布、记录或商业利用接收到的无线电内容。
+本项目默认定位为单收调谐器和本地控制设备：`TEF6686` 只负责接收，Web UI 仅用于本地可信网络内的控制和状态查看，音频主路径为 `USB UAC`。除非你已经确认具备相应许可、资质和合法用途，请勿将本设备或其控制接口、REST/SSE 接口、音频、RDS、频谱/信号数据通过公网、端口转发、反向代理、云服务、远程桌面、互联网中继或其他方式向互联网开放，也不要用于公开转播、转发、发布、记录或商业利用接收到的无线电内容。
 
 在中国大陆等法域，无线电设备和无线电信号的接收、传播、发布、利用、转发、联网、销售和进口可能受到专门管理。公开资料中，《中华人民共和国无线电管理条例》要求遵守无线电频率、无线电台（站）和无线电发射设备管理规定，并禁止传播、公布或者利用无意接收的信息；业余无线电等特定业务还受额外许可、呼号、日志、用途和转发限制约束。本项目不授予任何无线电台执照、频率使用许可、设备型号核准、进网许可、广播电视传播许可、著作权授权或其他行政/民事授权。
 
@@ -41,12 +40,11 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 - 面向 `ESP32-S3` 的 `ESP-IDF` 固件
 - `TEF6686` 初始化、补丁加载和基础调谐控制
 - `CDC + UAC` 复合 USB 设备描述符
-- 用于调谐、搜台、状态、RDS、静音、音量、电源控制的命令处理器
+- 基于 USB CDC 的 XDR-GTK 串口协议（兼容 kkonradpl/TEF6686_ESP32、xdr-gtk、fm-dx-webserver）
 - Wi-Fi AP/STA 双模式管理，支持 NVS 凭据持久化
 - HTTP REST API + SSE 实时状态推送
 - 内嵌 Web 控制页面（暗色主题，响应式布局）
-- XDR-GTK TCP 协议服务（端口 7373，SHA1 挑战认证）
-- 一个通过 USB CDC 交互的 Python 主机侧 CLI
+- 一个基于 USB CDC 的 XDR-GTK 主机侧 Python CLI
 
 ## 目录结构
 
@@ -66,19 +64,19 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 - `components/tuner_frontend/`
   收音前端服务层，负责音频输入、RDS 解码、搜台逻辑和统一调谐控制
 - `main/usb_cdc.*`
-  USB CDC 传输层
+  USB CDC 传输原语
 - `main/usb_descriptors.*`
   USB 复合设备描述符
-- `main/cmd_handler.*`
-  USB CDC 命令解析
+- `main/xdr_core.*`
+  XDR-GTK 协议核心：命令分发、状态推送、扫描任务
+- `main/xdr_usb.*`
+  USB CDC 上的 XDR-GTK transport：读循环、15Hz 推送、连接/断连
 - `main/wifi_manager.*`
   Wi-Fi AP/STA 模式管理、NVS 凭据存储
 - `main/web_server.*`
   HTTP REST API、SSE 推送、内嵌 Web 控制页
 - `main/html/`
   内嵌 HTML 页面（index.html、wifi.html）
-- `main/xdr_server.*`
-  XDR-GTK TCP 协议服务
 
 ## 环境要求
 
@@ -92,7 +90,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 项目配置位于 `menuconfig` 中的以下菜单：
 
 - `TEF6686 Configuration`
-- `USB CDC Configuration`
+- `USB XDR-GTK Configuration`
 - `Audio Configuration`
 - `Tuner Defaults`
 - `WiFi Manager Configuration`
@@ -178,7 +176,7 @@ idf.py monitor
 
 CI / Release 产物包括：
 
-- `tef-headless-tuner.bin`
+- `liyu-tef6686-tuner.bin`
 - `bootloader.bin`
 - `partition-table.bin`
 - `flash_args`
@@ -202,30 +200,36 @@ CI / Release 产物包括：
 
 默认 USB 标识符定义在 [main/usb_descriptors.h](main/usb_descriptors.h)。
 
-## CDC 命令
+## USB XDR-GTK 协议
 
-当前命令处理器支持的命令包括：
+USB CDC 接口使用标准 XDR-GTK 串口协议（线格式与 `kkonradpl/TEF6686_ESP32`、`kkonradpl/xdr-gtk`、`fm-dx-webserver` 一致）。USB 路径不需要鉴权 —— 客户端打开 CDC 端口后发送单行 `x\n` 启动会话，固件回复 `o1,0\n`，然后一次性下发当前状态（`G`、`T`、`B`、`A`、`F`、`W`、`D`、`Z`）。
 
-- `HELP`
-- `STATUS`
-- `QUALITY`
-- `STEREO`
-- `RDS`
-- `RDSDEC`
-- `TUNE <freq_khz>`
-- `TUNEAM <freq_khz>`
-- `SEEK UP|DOWN`
-- `SEEKAM UP|DOWN`
-- `SEEKSTOP`
-- `BAND FM|LW|MW|SW`
-- `VOLUME <0-30>`
-- `MUTE ON|OFF`
-- `AUDIO ON|OFF`
-- `EVENTS ON|OFF`
-- `POWER ON|OFF`
-- `IDENT`
+后续命令行使用单字符前缀：
 
-当前帮助文本位于 [main/cmd_handler.c](main/cmd_handler.c)。
+- `T<freq>`    — 调谐（kHz；FM 范围 64000–108000，AM 范围 144–27000）
+- `M0` / `M1`  — 切换波段（FM / 上次 AM）
+- `C1` / `C2`  — 向上 / 向下搜台（完成时自动推送 `C0`）
+- `B0/1/2`     — 强制单声道 / 自动立体声 / MPX
+- `D0/1/2`     — 去加重 50µs / 75µs / 关
+- `F<idx>`     — FM 滤波器索引
+- `G<eq><ims>` — EQ + iMS 标志（两位数字，各 0/1；0 = 启用）
+- `W<hz>`      — FM 带宽（Hz，0 = 自动）
+- `Q<db>`      — 静噪 dB（`-1` = 关）
+- `Y<0-255>`   — 音量（0 = 静音）
+- `A<0-3>`     — AGC 索引
+- `Z<0-3>`     — 天线选择
+- `H/J/K/I`    — 自动静噪 / DX 扫描 / 暂停扫描 / 扫描灵敏度
+- `Sa/Sb/Sc/Sf/Sw/S` — 扫描范围设置 + 启动（结果以 `U` 帧推送）
+- `x`          — 重新下发完整状态
+- `X`          — 断开
+
+固件约 15 Hz 推送状态：
+
+- `S<stereo><level>,<wam>,<usn>,<bw>` — 实时信号帧
+- `P<PI>` — RDS PI（十六进制，变化时推送）
+- `R<BBBB><CCCC><DDDD><EE>` — RDS B/C/D 块 + 打包的错误位
+
+参考实现：[main/xdr_core.c](main/xdr_core.c)。
 
 ## Wi-Fi 与 Web 控制
 
@@ -255,15 +259,9 @@ CI / Release 产物包括：
 - `event: quality` — 电平、USN、WAM、带宽、调制度、SNR
 - `event: rds` — PI、PS、RT、PTY、TP/TA/MS 标志
 
-## XDR-GTK 服务
-
-TCP 端口 7373，提供核心 XDR-GTK 协议兼容。支持 SHA1 挑战认证，以及 `A`、`B`、`C`、`D`、`F`、`G`、`M`、`T`、`W`、`X`、`Y`、`Z`、`x` 等主要控制命令；状态约 15 Hz 推送，并包含原始 RDS 帧和搜台结束反馈。
-
 ## 主机侧 CLI
 
-仓库提供了一个简单的 Python 主机侧控制脚本：
-
-- [host/tef_control.py](host/tef_control.py)
+仓库提供了一个 Python CLI：[host/tef_control.py](host/tef_control.py)。它通过 USB CDC 与固件交互，实现了 XDR-GTK 串口协议。
 
 安装依赖：
 
@@ -271,16 +269,25 @@ TCP 端口 7373，提供核心 XDR-GTK 协议兼容。支持 SHA1 挑战认证�
 pip install pyserial
 ```
 
-运行示例：
+运行：
+
+```bash
+python host/tef_control.py
+```
+
+CLI 会自动识别 TEF6686 控制 CDC 设备。也可以显式指定端口：
 
 ```bash
 python host/tef_control.py /dev/ttyACM0
+python host/tef_control.py COM3
 ```
 
-Windows 示例：
+扫描 FM 信号候选：
 
 ```bash
-python host/tef_control.py COM3
+python host/tef_control.py --scan-fm
+python host/tef_control.py --scan-fm --scan-start 76000 --scan-end 108000 --scan-step 100 --scan-min-level 30
+python host/tef_control.py --scan-fm --scan-raw
 ```
 
 ## 设计文档

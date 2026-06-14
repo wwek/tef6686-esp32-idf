@@ -1,4 +1,4 @@
-menu "USB CDC Configuration"
+menu "USB XDR-GTK Configuration"
 
 config USB_CDC_RX_BUF_SIZE
     int "CDC RX buffer size"
@@ -6,17 +6,17 @@ config USB_CDC_RX_BUF_SIZE
     help
         Size of the CDC receive buffer.
 
-config USB_CDC_CMD_TASK_STACK
-    int "Command task stack size"
-    default 4096
+config XDR_USB_TASK_STACK
+    int "XDR-GTK USB task stack size"
+    default 6144
     help
-        Stack size for the command processing task.
+        Stack size for the XDR-GTK over USB CDC task.
 
-config USB_CDC_CMD_TASK_PRIO
-    int "Command task priority"
-    default 5
+config XDR_USB_TASK_PRIO
+    int "XDR-GTK USB task priority"
+    default 4
     help
-        Priority for the command processing task.
+        Priority for the XDR-GTK over USB CDC task.
 
 endmenu
 

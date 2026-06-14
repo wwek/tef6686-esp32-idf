@@ -30,7 +30,7 @@ jobs:
       - name: Collect firmware artifacts
         run: |
           mkdir -p dist
-          cp build/tef-headless-tuner.bin dist/
+          cp build/liyu-tef6686-tuner.bin dist/
           cp build/bootloader/bootloader.bin dist/
           cp build/partition_table/partition-table.bin dist/
           cp build/flash_args dist/ || true
@@ -40,7 +40,7 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tef-headless-tuner-esp32s3-${{ github.sha }}
+          name: liyu-tef6686-tuner-esp32s3-${{ github.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 14
