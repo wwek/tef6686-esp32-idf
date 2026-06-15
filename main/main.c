@@ -79,10 +79,14 @@ void app_main(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 volume setup failed: %s", esp_err_to_name(err));
         }
+#if CONFIG_AUDIO_TEF_I2S_OUTPUT
         err = tef6686_set_i2s_output(CONFIG_AUDIO_SAMPLE_RATE);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 I2S output setup failed: %s", esp_err_to_name(err));
         }
+#else
+        ESP_LOGI(TAG, "TEF6686 digital I2S output setup skipped");
+#endif
         err = tef6686_set_rds(true);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 RDS setup failed: %s", esp_err_to_name(err));
@@ -122,9 +126,15 @@ void app_main(void)
         ESP_LOGE(TAG, "CDC interface init failed: %s", esp_err_to_name(err));
     }
 
-    // Initialize audio pipeline (I2S from TEF6686 -> USB UAC)
+    // Initialize audio pipeline (I2S audio input -> USB UAC)
     audio_config_t audio_cfg = {
         .i2s_port = CONFIG_AUDIO_I2S_PORT,
+#if CONFIG_AUDIO_I2S_ROLE_MASTER
+        .clock_role = AUDIO_CLOCK_ROLE_MASTER,
+#else
+        .clock_role = AUDIO_CLOCK_ROLE_SLAVE,
+#endif
+        .mclk_pin = CONFIG_AUDIO_MCLK_PIN,
         .bclk_pin = CONFIG_AUDIO_BCLK_PIN,
         .ws_pin = CONFIG_AUDIO_WS_PIN,
         .data_pin = CONFIG_AUDIO_DATA_PIN,

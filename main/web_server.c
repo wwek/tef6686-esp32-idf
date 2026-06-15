@@ -26,6 +26,12 @@
 
 static const char *TAG = "web_server";
 
+#define WEB_AUDIO_MAX_SAMPLE_RATE 48000
+#define WEB_AUDIO_MAX_BITS_PER_SAMPLE 16
+#define WEB_AUDIO_STREAM_SUPPORTED \
+    (CONFIG_AUDIO_SAMPLE_RATE <= WEB_AUDIO_MAX_SAMPLE_RATE && \
+     CONFIG_AUDIO_BITS_PER_SAMPLE <= WEB_AUDIO_MAX_BITS_PER_SAMPLE)
+
 // Embedded HTML
 extern const char html_index_start[] asm("_binary_index_html_start");
 extern const char html_index_end[]   asm("_binary_index_html_end");
@@ -1883,31 +1889,38 @@ esp_err_t web_server_start(void)
     tuner_controller_register_cb(status_cb, NULL);
 
     // --- WebSocket audio streaming setup ---
-    s_ws_ring_mutex = xSemaphoreCreateMutex();
-    s_ws_audio_ring = xRingbufferCreate(WS_AUDIO_RING_SIZE, RINGBUF_TYPE_BYTEBUF);
-    if (!s_ws_ring_mutex || !s_ws_audio_ring) {
-        ESP_LOGE(TAG, "failed to create ws audio resources");
+    if (!WEB_AUDIO_STREAM_SUPPORTED) {
+        ESP_LOGW(TAG,
+                 "ws audio disabled for %d Hz %d-bit; use USB UAC for high-rate audio",
+                 CONFIG_AUDIO_SAMPLE_RATE,
+                 CONFIG_AUDIO_BITS_PER_SAMPLE);
     } else {
-        httpd_uri_t ws_audio_uri = {
-            .uri        = "/api/audio",
-            .method     = HTTP_GET,
-            .handler    = h_ws_audio,
-            .user_ctx   = NULL,
-            .is_websocket = true,
-        };
-        err = httpd_register_uri_handler(s_server, &ws_audio_uri);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "register ws /api/audio failed: %s", esp_err_to_name(err));
-        }
-
-        s_ws_audio_running = true;
-        if (xTaskCreate(ws_audio_sender_fn, "ws_audio", WS_AUDIO_SEND_STACK, NULL,
-                        WS_AUDIO_SEND_PRIO, (TaskHandle_t *)&s_ws_audio_task) != pdPASS) {
-            s_ws_audio_running = false;
-            ESP_LOGE(TAG, "failed to create ws audio sender task");
+        s_ws_ring_mutex = xSemaphoreCreateMutex();
+        s_ws_audio_ring = xRingbufferCreate(WS_AUDIO_RING_SIZE, RINGBUF_TYPE_BYTEBUF);
+        if (!s_ws_ring_mutex || !s_ws_audio_ring) {
+            ESP_LOGE(TAG, "failed to create ws audio resources");
         } else {
-            audio_register_data_cb(ws_audio_data_cb, NULL);
-            ESP_LOGI(TAG, "ws audio streaming ready");
+            httpd_uri_t ws_audio_uri = {
+                .uri        = "/api/audio",
+                .method     = HTTP_GET,
+                .handler    = h_ws_audio,
+                .user_ctx   = NULL,
+                .is_websocket = true,
+            };
+            err = httpd_register_uri_handler(s_server, &ws_audio_uri);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "register ws /api/audio failed: %s", esp_err_to_name(err));
+            }
+
+            s_ws_audio_running = true;
+            if (xTaskCreate(ws_audio_sender_fn, "ws_audio", WS_AUDIO_SEND_STACK, NULL,
+                            WS_AUDIO_SEND_PRIO, (TaskHandle_t *)&s_ws_audio_task) != pdPASS) {
+                s_ws_audio_running = false;
+                ESP_LOGE(TAG, "failed to create ws audio sender task");
+            } else {
+                audio_register_data_cb(ws_audio_data_cb, NULL);
+                ESP_LOGI(TAG, "ws audio streaming ready");
+            }
         }
     }
 

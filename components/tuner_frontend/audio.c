@@ -123,7 +123,7 @@ static bool audio_is_muted(int channel)
     return s_mute[0] || (channel > 0 && channel <= AUDIO_CHANNEL_COUNT && s_mute[channel]);
 }
 
-static int32_t audio_apply_gain_q8(int32_t sample, int16_t volume_q8)
+static int64_t audio_apply_gain_q8(int64_t sample, int16_t volume_q8)
 {
     int32_t gain_q8 = 256 + volume_q8;
     if (gain_q8 < 0) {
@@ -132,6 +132,7 @@ static int32_t audio_apply_gain_q8(int32_t sample, int16_t volume_q8)
     return (sample * gain_q8) / 256;
 }
 
+#if CONFIG_AUDIO_BITS_PER_SAMPLE != 24 && CONFIG_AUDIO_BITS_PER_SAMPLE != 32
 static void audio_process_pcm_16(uint8_t *data, size_t len)
 {
     int16_t *samples = (int16_t *)data;
@@ -162,6 +163,7 @@ static void audio_process_pcm_16(uint8_t *data, size_t len)
         samples[i + 1] = (int16_t)right;
     }
 }
+#endif
 
 #if CONFIG_AUDIO_BITS_PER_SAMPLE == 24
 static void audio_process_pcm_24(uint8_t *data, size_t len)
@@ -199,9 +201,44 @@ static void audio_process_pcm_24(uint8_t *data, size_t len)
 }
 #endif
 
+#if CONFIG_AUDIO_BITS_PER_SAMPLE == 32
+static void audio_process_pcm_32(uint8_t *data, size_t len)
+{
+    int32_t *samples = (int32_t *)data;
+    size_t sample_count = len / sizeof(int32_t);
+
+    for (size_t i = 0; i + 1 < sample_count; i += 2) {
+        int64_t left = samples[i];
+        int64_t right = samples[i + 1];
+
+        if (audio_is_muted(1)) {
+            left = 0;
+        } else {
+            left = audio_apply_gain_q8(left, audio_effective_volume_q8(1));
+        }
+
+        if (audio_is_muted(2)) {
+            right = 0;
+        } else {
+            right = audio_apply_gain_q8(right, audio_effective_volume_q8(2));
+        }
+
+        if (left > INT32_MAX) left = INT32_MAX;
+        if (left < INT32_MIN) left = INT32_MIN;
+        if (right > INT32_MAX) right = INT32_MAX;
+        if (right < INT32_MIN) right = INT32_MIN;
+
+        samples[i] = (int32_t)left;
+        samples[i + 1] = (int32_t)right;
+    }
+}
+#endif
+
 static void audio_process_buffer(uint8_t *data, size_t len)
 {
-#if CONFIG_AUDIO_BITS_PER_SAMPLE == 24
+#if CONFIG_AUDIO_BITS_PER_SAMPLE == 32
+    audio_process_pcm_32(data, len);
+#elif CONFIG_AUDIO_BITS_PER_SAMPLE == 24
     audio_process_pcm_24(data, len);
 #else
     audio_process_pcm_16(data, len);
@@ -330,8 +367,10 @@ esp_err_t audio_init(const audio_config_t *config)
     ESP_LOGW(TAG, "TinyUSB audio class is disabled; running I2S capture without USB audio streaming");
 #endif
 
-    // Create I2S RX channel (slave mode - TEF6686 is I2S master)
-    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(config->i2s_port, I2S_ROLE_SLAVE);
+    i2s_role_t i2s_role = config->clock_role == AUDIO_CLOCK_ROLE_MASTER
+        ? I2S_ROLE_MASTER
+        : I2S_ROLE_SLAVE;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(config->i2s_port, i2s_role);
     chan_cfg.auto_clear = false;
     esp_err_t err = i2s_new_channel(&chan_cfg, NULL, &s_rx_chan);
     if (err != ESP_OK) {
@@ -349,7 +388,7 @@ esp_err_t audio_init(const audio_config_t *config)
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(config->sample_rate),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(width, I2S_SLOT_MODE_STEREO),
         .gpio_cfg = {
-            .mclk = I2S_GPIO_UNUSED,
+            .mclk = config->mclk_pin >= 0 ? config->mclk_pin : I2S_GPIO_UNUSED,
             .bclk = config->bclk_pin,
             .ws = config->ws_pin,
             .dout = I2S_GPIO_UNUSED,
@@ -361,6 +400,10 @@ esp_err_t audio_init(const audio_config_t *config)
             },
         },
     };
+
+#if SOC_I2S_SUPPORTS_APLL
+    std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
+#endif
 
     if (width == I2S_DATA_BIT_WIDTH_24BIT) {
         std_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_384;
@@ -391,11 +434,12 @@ esp_err_t audio_init(const audio_config_t *config)
     s_sample_rate_range.subrange[0].bMax = (int32_t)config->sample_rate;
     s_sample_rate_range.subrange[0].bRes = 0;
 
-    ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz %dbit stereo, frame=%u bytes, ring=%u bytes, BCLK=%d WS=%d DIN=%d",
+    ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz %dbit stereo, role=%s, frame=%u bytes, ring=%u bytes, MCLK=%d BCLK=%d WS=%d DIN=%d",
              config->sample_rate, config->bits_per_sample,
+             config->clock_role == AUDIO_CLOCK_ROLE_MASTER ? "master" : "slave",
              (unsigned)AUDIO_FRAME_BYTES,
              (unsigned)AUDIO_RING_BUF_SIZE,
-             config->bclk_pin, config->ws_pin, config->data_pin);
+             config->mclk_pin, config->bclk_pin, config->ws_pin, config->data_pin);
     return ESP_OK;
 }
 

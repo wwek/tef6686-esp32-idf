@@ -4,8 +4,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+typedef enum {
+    AUDIO_CLOCK_ROLE_SLAVE = 0,
+    AUDIO_CLOCK_ROLE_MASTER,
+} audio_clock_role_t;
+
 typedef struct {
     int i2s_port;
+    audio_clock_role_t clock_role;
+    int mclk_pin;
     int bclk_pin;
     int ws_pin;
     int data_pin;

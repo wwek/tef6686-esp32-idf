@@ -119,41 +119,54 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 ```
                        USB-C
                          |
-    +--------------------+--------------------+
-    |              ESP32-S3 DevKit           |
-    |                                        |
-    |  3V3  ------------------- VCC   模块   |
-    |  GND  ------------------- GND  TEF6686 |
-    |  GPIO  8 (SDA)  ------- SDI      (24) |
-    |  GPIO  9 (SCL)  ------- SCL      (23) |
-    |              4.7k 上拉至 3V3 (两根)     |
-    |  GPIO  4 (BCLK) ------- I2S_BCLK (13) |
-    |  GPIO  5 (WS)   ------- I2S_WS   (12) |
-    |  GPIO  6 (DATA) ------- I2S_SDO  (11) |
+    +--------------------+---------------------+
+    |              ESP32-S3 DevKit            |
+    |                                         |
+    |  GND  ------------------- GND  TEF6686  |
+    |  GPIO  8 (SDA)  ------- SDI      (24)  |
+    |  GPIO  9 (SCL)  ------- SCL      (23)  |
+    |              4.7k 上拉至 3V3 (两根)      |
+    |                                         |
+    |  GPIO  7 (MCLK) ------ SCKI   PCM1808  |
+    |  GPIO  4 (BCLK) ------ BCK             |
+    |  GPIO  5 (WS)   ------ LRCK            |
+    |  GPIO  6 (DATA) <----- DOUT            |
+    |  5V/VBUS/VIN --------- 5V              |
+    |  3V3 ----------------- 3.3V            |
+    |  GND  ---------------- GND             |
+    |                                         |
+    |  TEF LCH/RCH/GND ---> PCM1808 LIN/RIN  |
     |  GPIO 19 (D-)  ---+                    |
-    |  GPIO 20 (D+)  ---+ USB-C             |
-    +----------------------------------------+
+    |  GPIO 20 (D+)  ---+ USB-C              |
+    +-----------------------------------------+
                           |
                      ANT --- 天线口
 ```
 
 ### 引脚对照
 
-| 功能 | ESP32-S3 GPIO | TEF6686 引脚 | 说明 |
-|------|--------------|-------------|------|
-| I2C SDA | 8 | 24 (SDI) | 4.7k 上拉至 3.3V |
-| I2C SCL | 9 | 23 (SCL) | 4.7k 上拉至 3.3V |
-| I2S BCLK | 4 | 13 (I2S_BCLK) | |
-| I2S WS | 5 | 12 (I2S_WS) | |
-| I2S Data | 6 | 11 (I2S_SDO_0) | 音频数据输出到 ESP32-S3 |
-| USB D- | 19 | — | ESP32-S3 原生 USB |
-| USB D+ | 20 | — | ESP32-S3 原生 USB |
+| 功能 | ESP32-S3 GPIO | 目标 | 说明 |
+|------|--------------|------|------|
+| I2C SDA | 8 | TEF6686 SDI / 10 针 SDA | 4.7k 上拉至 3.3V |
+| I2C SCL | 9 | TEF6686 SCL / 10 针 SCL | 4.7k 上拉至 3.3V |
+| I2S MCLK | 7 | PCM1808 SCKI/MCLK | 除非 ADC 板自带时钟，否则必须接 |
+| I2S BCLK | 4 | PCM1808 BCK | 默认 ESP32-S3 作为 I2S master |
+| I2S WS | 5 | PCM1808 LRCK/WS | 默认 ESP32-S3 作为 I2S master |
+| I2S Data | 6 | PCM1808 DOUT | 音频数据输出到 ESP32-S3 |
+| ADC 模拟电源 | 5V/VBUS/VIN | PCM1808 5V | 常见紫色模块的模拟电源 |
+| ADC 数字电源 | 3V3 | PCM1808 3.3V | 数字电源和 I/O 电平 |
+| USB D- | 19 | USB-C | ESP32-S3 原生 USB |
+| USB D+ | 20 | USB-C | ESP32-S3 原生 USB |
 
 ### 音频输出策略
 
-模拟音频和 TEF I2S 不作为互斥的固件模式处理。固件可以继续配置 TEF I2S 输出，后续如果通过转接芯片把 TEF I2S 接到 ESP32-S3，USB 音频链路即可使用；模块自身提供的 `LCH/RCH` 模拟输出仍由硬件自然输出。
+当前默认音频链路是给高信昌 10 针这类无 TEF 数字 I2S 引脚模块准备的独立 ADC 方案：`TEF6686 LCH/RCH` 模拟输出进入 `PCM1808`，再由 `PCM1808 DOUT` 输出 I2S 到 ESP32-S3。固件默认配置为 ESP32-S3 I2S master、`96000 Hz`、`32-bit stereo`，并且不再配置 TEF6686 数字 I2S 输出。
 
-当前高信昌铁壳 TEF6686 10 针模块只引出 `LCH/RCH` 模拟输出，没有引出当前固件默认使用的 `I2S_BCLK`、`I2S_WS`、`I2S_SDO`，因此不能直接接到 ESP32-S3 的 `GPIO4/5/6` I2S 输入。
+常见紫色 PCM1808 模块需要同时接 `5V` 模拟电源和 `3.3V` 数字电源。只接 `3.3V` 可能导致 ADC 工作不稳定或模拟性能下降。
+
+当前高信昌铁壳 TEF6686 10 针模块只引出 `LCH/RCH` 模拟输出，没有引出 TEF6686 数字 I2S。`LCH` 接 `PCM1808 LIN`，`RCH` 接 `PCM1808 RIN`，`GND` 与 ESP32-S3 和 PCM1808 共地。MPX 模式下通常把 MPX/baseband 信号作为其中一路 ADC 输入使用。
+
+如果改用直接 TEF6686 数字 I2S 接线，需要在 `menuconfig` 中启用 `CONFIG_AUDIO_TEF_I2S_OUTPUT`，并按实际硬件把 I2S role、采样率、位深和 GPIO 改回匹配的配置。
 
 ### 外围电路
 

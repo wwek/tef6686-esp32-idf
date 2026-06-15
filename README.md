@@ -119,35 +119,44 @@ Default GPIO assignments (configurable via `menuconfig`):
 ```
                        USB-C
                          |
-    +--------------------+--------------------+
-    |              ESP32-S3 DevKit           |
-    |                                        |
-    |  3V3  ------------------- VCC   模块   |
-    |  GND  ------------------- GND  TEF6686 |
-    |  GPIO  8 (SDA)  ------- SDI      (24) |
-    |  GPIO  9 (SCL)  ------- SCL      (23) |
-    |              4.7k pull-up to 3V3       |
-    |  GPIO  4 (BCLK) ------- I2S_BCLK (13) |
-    |  GPIO  5 (WS)   ------- I2S_WS   (12) |
-    |  GPIO  6 (DATA) ------- I2S_SDO  (11) |
+    +--------------------+---------------------+
+    |              ESP32-S3 DevKit            |
+    |                                         |
+    |  GND  ------------------- GND  TEF6686  |
+    |  GPIO  8 (SDA)  ------- SDI      (24)  |
+    |  GPIO  9 (SCL)  ------- SCL      (23)  |
+    |              4.7k pull-up to 3V3        |
+    |                                         |
+    |  GPIO  7 (MCLK) ------ SCKI   PCM1808  |
+    |  GPIO  4 (BCLK) ------ BCK             |
+    |  GPIO  5 (WS)   ------ LRCK            |
+    |  GPIO  6 (DATA) <----- DOUT            |
+    |  5V/VBUS/VIN --------- 5V              |
+    |  3V3 ----------------- 3.3V            |
+    |  GND  ---------------- GND             |
+    |                                         |
+    |  TEF LCH/RCH/GND ---> PCM1808 LIN/RIN  |
     |  GPIO 19 (D-)  ---+                    |
-    |  GPIO 20 (D+)  ---+ USB-C             |
-    +----------------------------------------+
+    |  GPIO 20 (D+)  ---+ USB-C              |
+    +-----------------------------------------+
                           |
                      ANT --- 天线口
 ```
 
 ### Pin Reference
 
-| Function | ESP32-S3 GPIO | TEF6686 Pin | Notes |
-|----------|--------------|-------------|-------|
-| I2C SDA | 8 | 24 (SDI) | 4.7k pull-up to 3.3V |
-| I2C SCL | 9 | 23 (SCL) | 4.7k pull-up to 3.3V |
-| I2S BCLK | 4 | 13 (I2S_BCLK) | |
-| I2S WS | 5 | 12 (I2S_WS) | |
-| I2S Data | 6 | 11 (I2S_SDO_0) | Audio data to ESP32-S3 |
-| USB D- | 19 | — | Native USB |
-| USB D+ | 20 | — | Native USB |
+| Function | ESP32-S3 GPIO | Target | Notes |
+|----------|--------------|--------|-------|
+| I2C SDA | 8 | TEF6686 SDI / 10-pin SDA | 4.7k pull-up to 3.3V |
+| I2C SCL | 9 | TEF6686 SCL / 10-pin SCL | 4.7k pull-up to 3.3V |
+| I2S MCLK | 7 | PCM1808 SCKI/MCLK | Required unless the ADC board has its own clock |
+| I2S BCLK | 4 | PCM1808 BCK | ESP32-S3 is I2S master by default |
+| I2S WS | 5 | PCM1808 LRCK/WS | ESP32-S3 is I2S master by default |
+| I2S Data | 6 | PCM1808 DOUT | Audio data to ESP32-S3 |
+| ADC analog supply | 5V/VBUS/VIN | PCM1808 5V | Analog supply on the common purple module |
+| ADC digital supply | 3V3 | PCM1808 3.3V | Digital supply and I/O level |
+| USB D- | 19 | USB-C | Native USB |
+| USB D+ | 20 | USB-C | Native USB |
 
 ### 高信昌铁壳 TEF6686 10 针模块
 
@@ -161,16 +170,18 @@ Default GPIO assignments (configurable via `menuconfig`):
 | 4 | SDA | I2C 数据 | GPIO8 | I2C 上拉必须到 3.3V |
 | 5 | SCL | I2C 时钟 | GPIO9 | I2C 上拉必须到 3.3V |
 | 6 | GND | 电源地 | GND | 与 ESP32-S3 共地 |
-| 7 | LCH | 左声道模拟输出 | 外部功放或 Line-in L | 不接 ESP32-S3 I2S 输入 |
-| 8 | RCH | 右声道模拟输出 | 外部功放或 Line-in R | 不接 ESP32-S3 I2S 输入 |
-| 9 | GND | 音频/电源地 | GND | 与音频输入端共地 |
+| 7 | LCH | 左声道模拟输出 | PCM1808 LIN | MPX mode may use this as MPX/baseband input |
+| 8 | RCH | 右声道模拟输出 | PCM1808 RIN | Stereo audio or a duplicate/unused channel in MPX mode |
+| 9 | GND | 音频/电源地 | PCM1808 GND / ESP32-S3 GND | All audio grounds must be common |
 | 10 | B+5V | 模块电源 | 5V/VBUS/VIN | 不要接 ESP32-S3 的 3V3 |
 
 最小控制接线只需要 `B+5V`、`GND`、`SDA`、`SCL` 和 `ANT`。也就是电源 2 根、I2C 2 根，再加天线。
 
-如果需要听模拟声音，再把 `LCH`、`RCH` 和 `GND` 接到外部功放、耳放或声卡 Line-in。这个 10 针接口没有暴露当前固件默认使用的 `I2S_BCLK`、`I2S_WS`、`I2S_SDO`，因此不能直接接到 README 上方的 ESP32-S3 `GPIO4/5/6` I2S 音频输入。
+当前默认音频链路是给高信昌 10 针这类无 TEF 数字 I2S 引脚模块准备的独立 ADC 方案：`TEF6686 LCH/RCH` 模拟输出进入 `PCM1808`，再由 `PCM1808 DOUT` 输出 I2S 到 ESP32-S3。固件默认配置为 ESP32-S3 I2S master、`96000 Hz`、`32-bit stereo`，并且不再配置 TEF6686 数字 I2S 输出。
 
-模拟 `LCH/RCH` 和 TEF I2S 不作为互斥的固件模式处理。固件可以继续配置 TEF I2S 输出，后续如果通过转接芯片把 TEF I2S 接到 ESP32-S3，USB 音频链路即可使用；模块自身提供的模拟输出仍由硬件自然输出。
+常见紫色 PCM1808 模块需要同时接 `5V` 模拟电源和 `3.3V` 数字电源。只接 `3.3V` 可能导致 ADC 工作不稳定或模拟性能下降。
+
+如果改用直接 TEF6686 数字 I2S 接线，需要在 `menuconfig` 中启用 `CONFIG_AUDIO_TEF_I2S_OUTPUT`，并按实际硬件把 I2S role、采样率、位深和 GPIO 改回匹配的配置。
 
 ### External Components
 

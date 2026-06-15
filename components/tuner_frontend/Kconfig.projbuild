@@ -4,38 +4,68 @@ config AUDIO_I2S_PORT
     int "I2S port number"
     default 0
     help
-        I2S port for audio input from TEF6686.
+        I2S port for audio input from the tuner audio path.
+
+choice AUDIO_I2S_ROLE
+    prompt "I2S clock role"
+    default AUDIO_I2S_ROLE_MASTER
+    help
+        Select whether ESP32-S3 provides BCLK/WS for an external ADC such as
+        PCM1808, or receives BCLK/WS from an external I2S source.
+
+config AUDIO_I2S_ROLE_MASTER
+    bool "ESP32-S3 provides I2S clocks"
+
+config AUDIO_I2S_ROLE_SLAVE
+    bool "External audio source provides I2S clocks"
+
+endchoice
+
+config AUDIO_MCLK_PIN
+    int "I2S MCLK GPIO (-1 = disabled)"
+    default 7
+    help
+        GPIO for I2S MCLK output. PCM1808 normally needs a 256fs/384fs/512fs
+        system clock, so keep this wired unless the ADC board has its own clock.
 
 config AUDIO_BCLK_PIN
     int "I2S BCLK GPIO"
     default 4
     help
-        GPIO for I2S BCLK from TEF6686.
+        GPIO for I2S BCLK.
 
 config AUDIO_WS_PIN
     int "I2S WS (LRCLK) GPIO"
     default 5
     help
-        GPIO for I2S word select from TEF6686.
+        GPIO for I2S word select.
 
 config AUDIO_DATA_PIN
     int "I2S Data In GPIO"
     default 6
     help
-        GPIO for I2S data input from TEF6686.
+        GPIO for I2S data input.
 
 config AUDIO_SAMPLE_RATE
     int "Audio sample rate (Hz)"
-    default 48000
+    default 96000
     help
-        USB and TEF6686 I2S audio sample rate. TEF6686 supports 44100 and
-        48000 Hz; 48000 Hz is the simpler USB full-speed default.
+        USB and I2S audio sample rate. Use 96000 Hz for PCM1808-based FM
+        baseband/MPX preview. Full 192000 Hz MPX needs a different ADC.
 
 config AUDIO_BITS_PER_SAMPLE
     int "Bits per sample"
-    default 16
+    default 32
     help
-        Audio bit depth (16 or 24).
+        Audio bit depth (16, 24, or 32). S32_LE is the most convenient format
+        for MetricsMonitor on Linux.
+
+config AUDIO_TEF_I2S_OUTPUT
+    bool "Configure TEF6686 digital I2S output"
+    default n
+    help
+        Enable only when the TEF6686 digital I2S output is wired directly to
+        ESP32-S3. Leave disabled for analog TEF output through an external ADC.
 
 config AUDIO_TASK_CORE
     int "Audio task CPU core (-1 = no affinity)"

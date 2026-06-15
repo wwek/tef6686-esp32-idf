@@ -159,7 +159,7 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)}
 </div>
 <div class="row center">
 <button class="btn" id="mutebtn" onclick="toggleMute()" data-i18n="mute">Mute</button>
-<button class="btn accent" id="audiobtn" onclick="toggleAudio()" data-i18n="audio_play">Listen</button>
+<button class="btn" id="audiobtn" onclick="toggleAudio()" disabled data-i18n="audio_usb_only">USB UAC</button>
 </div>
 </div>
 
@@ -200,13 +200,14 @@ let repeatTimer=null;
 let sse=null;
 let tuneInFlight=false,tuneQueued=null,tuneLastSent=null;
 let settingsLoading=false,settingsSaveInFlight=false,settingsQueue=[];
-const AUDIO_SAMPLE_RATE=48000;
+const AUDIO_SAMPLE_RATE=96000;
+const WEB_AUDIO_ENABLED=false;
 let spectrum={active:false,status:'idle',scanId:0,start:0,end:0,step:100,total:0,points:[],holdPoints:[],drawReq:0,hoverIndex:-1,autoScale:true,hold:false};
 const SPECTRUM_KEY='tef_spectrum_v2';
 
 const LANG={
-en:{title:"TEF6686 Tuner",step_dn:"- Step",step_up:"+ Step",tune:"Tune",seek_dn:"Seek DN",seek_up:"Seek UP",stop:"Stop",vol:"Vol",mute:"Mute",unmute:"Unmute",audio_play:"Listen",audio_stop:"Stop Audio",wifi_settings:"Wi-Fi Settings",system_settings:"System",lang_label:"中文",no_signal:"No Signal",stereo:"Stereo",mono:"Mono",presets:"Presets",save_preset:"Save",empty_presets:"No saved frequencies",spectrum:"Spectrum",scan_spectrum:"Rescan",spectrum_hint:"Run a scan to populate the graph",spectrum_ready:"Hover to inspect, tap to tune",spectrum_busy:"Spectrum scan in progress",spectrum_scanning:"Scanning",spectrum_error:"Spectrum scan failed",auto_scale:"Auto scale",hold_peaks:"Hold peaks",advanced:"Advanced",audio_mode:"Audio Mode",deemphasis:"De-emphasis",bandwidth:"FM BW",agc:"AGC",antenna:"Antenna",squelch:"Squelch",ims:"iMS",eq:"EQ",softmute_fm:"FM Softmute",softmute_am:"AM Softmute",auto_squelch:"Auto Squelch"},
-zh:{title:"TEF6686 调谐器",step_dn:"- 步进",step_up:"+ 步进",tune:"调谐",seek_dn:"向下搜台",seek_up:"向上搜台",stop:"停止",vol:"音量",mute:"静音",unmute:"取消静音",audio_play:"收听",audio_stop:"停止收听",wifi_settings:"Wi-Fi 设置",system_settings:"系统",lang_label:"EN",no_signal:"无信号",stereo:"立体声",mono:"单声道",presets:"收藏频率",save_preset:"保存",empty_presets:"暂无收藏频率",spectrum:"频谱",scan_spectrum:"重扫",spectrum_hint:"先扫描后显示频谱",spectrum_ready:"悬停查看，点击调谐",spectrum_busy:"频谱扫描进行中",spectrum_scanning:"正在扫描",spectrum_error:"频谱扫描失败",auto_scale:"自动标尺",hold_peaks:"峰值保持",advanced:"高级参数",audio_mode:"音频模式",deemphasis:"去加重",bandwidth:"FM 带宽",agc:"AGC",antenna:"天线",squelch:"静噪",ims:"iMS",eq:"EQ",softmute_fm:"FM 软静音",softmute_am:"AM 软静音",auto_squelch:"自动静噪"}
+en:{title:"TEF6686 Tuner",step_dn:"- Step",step_up:"+ Step",tune:"Tune",seek_dn:"Seek DN",seek_up:"Seek UP",stop:"Stop",vol:"Vol",mute:"Mute",unmute:"Unmute",audio_play:"Listen",audio_stop:"Stop Audio",audio_usb_only:"USB UAC",wifi_settings:"Wi-Fi Settings",system_settings:"System",lang_label:"中文",no_signal:"No Signal",stereo:"Stereo",mono:"Mono",presets:"Presets",save_preset:"Save",empty_presets:"No saved frequencies",spectrum:"Spectrum",scan_spectrum:"Rescan",spectrum_hint:"Run a scan to populate the graph",spectrum_ready:"Hover to inspect, tap to tune",spectrum_busy:"Spectrum scan in progress",spectrum_scanning:"Scanning",spectrum_error:"Spectrum scan failed",auto_scale:"Auto scale",hold_peaks:"Hold peaks",advanced:"Advanced",audio_mode:"Audio Mode",deemphasis:"De-emphasis",bandwidth:"FM BW",agc:"AGC",antenna:"Antenna",squelch:"Squelch",ims:"iMS",eq:"EQ",softmute_fm:"FM Softmute",softmute_am:"AM Softmute",auto_squelch:"Auto Squelch"},
+zh:{title:"TEF6686 调谐器",step_dn:"- 步进",step_up:"+ 步进",tune:"调谐",seek_dn:"向下搜台",seek_up:"向上搜台",stop:"停止",vol:"音量",mute:"静音",unmute:"取消静音",audio_play:"收听",audio_stop:"停止收听",audio_usb_only:"USB UAC",wifi_settings:"Wi-Fi 设置",system_settings:"系统",lang_label:"EN",no_signal:"无信号",stereo:"立体声",mono:"单声道",presets:"收藏频率",save_preset:"保存",empty_presets:"暂无收藏频率",spectrum:"频谱",scan_spectrum:"重扫",spectrum_hint:"先扫描后显示频谱",spectrum_ready:"悬停查看，点击调谐",spectrum_busy:"频谱扫描进行中",spectrum_scanning:"正在扫描",spectrum_error:"频谱扫描失败",auto_scale:"自动标尺",hold_peaks:"峰值保持",advanced:"高级参数",audio_mode:"音频模式",deemphasis:"去加重",bandwidth:"FM 带宽",agc:"AGC",antenna:"天线",squelch:"静噪",ims:"iMS",eq:"EQ",softmute_fm:"FM 软静音",softmute_am:"AM 软静音",auto_squelch:"自动静噪"}
 };
 
 let curLang='en';
@@ -830,6 +831,12 @@ let audioCtx=null,audioWs=null,audioNode=null,audioPlaying=false;
 function updateAudioBtn(){
 const btn=document.getElementById('audiobtn');
 const t=LANG[curLang]||LANG.en;
+if(!WEB_AUDIO_ENABLED){
+btn.textContent=t.audio_usb_only;
+btn.disabled=true;
+btn.className='btn';
+return;
+}
 btn.textContent=audioPlaying?t.audio_stop:t.audio_play;
 btn.className='btn'+(audioPlaying?' muted-active':' accent');
 }
@@ -842,10 +849,10 @@ super();
 this.buf=new Float32Array(${AUDIO_SAMPLE_RATE}*2);
 this.wr=0;this.rd=0;this.len=0;
 this.port.onmessage=(e)=>{
-const r=new Int16Array(e.data);
+const r=new Int32Array(e.data);
 for(let i=0;i<r.length;i++){
 if(this.len>=this.buf.length)break;
-this.buf[this.wr]=r[i]/32768;
+this.buf[this.wr]=r[i]/2147483648;
 this.wr=(this.wr+1)%this.buf.length;
 this.len++;
 }
@@ -903,13 +910,13 @@ node.connect(ctx.destination);
 return{
 node,
 push(data){
-const r=new Int16Array(data);
+const r=new Int32Array(data);
 for(let i=0;i<r.length;i++){
 if(len>=buf.length){
 rd=(rd+2)%buf.length;
 len-=2;
 }
-buf[wr]=r[i]/32768;
+buf[wr]=r[i]/2147483648;
 wr=(wr+1)%buf.length;
 len++;
 }
@@ -945,7 +952,7 @@ if(audioCtx){audioCtx.close();audioCtx=null;}
 updateAudioBtn();
 }
 
-function toggleAudio(){audioPlaying?stopAudio():startAudio();}
+function toggleAudio(){if(!WEB_AUDIO_ENABLED)return;audioPlaying?stopAudio():startAudio();}
 
 function focusFreqInput(){
 const inp=document.getElementById('freqin');
