@@ -81,7 +81,7 @@ void app_main(void)
             ESP_LOGE(TAG, "TEF6686 volume setup failed: %s", esp_err_to_name(err));
         }
 #if AUDIO_PROFILE_TEF_I2S_OUTPUT
-        err = tef6686_set_i2s_output(AUDIO_PROFILE_SAMPLE_RATE);
+        err = tef6686_set_i2s_output(AUDIO_PROFILE_TEF_I2S_OUTPUT_SAMPLE_RATE);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 I2S output setup failed: %s", esp_err_to_name(err));
         }

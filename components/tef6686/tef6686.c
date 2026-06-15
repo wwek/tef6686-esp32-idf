@@ -545,7 +545,8 @@ esp_err_t tef6686_get_op_status(uint8_t *bootstatus)
 esp_err_t tef6686_tune_fm(uint32_t freq_khz)
 {
     uint16_t tef_freq = (uint16_t)(freq_khz / 10U);
-    esp_err_t err = tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, 4, tef_freq);
+    uint16_t tune_mode = (s_current_band == TEF_BAND_FM) ? 4 : 1;
+    esp_err_t err = tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, tune_mode, tef_freq);
     if (err == ESP_OK) {
         s_current_band = TEF_BAND_FM;
         s_current_freq = freq_khz;

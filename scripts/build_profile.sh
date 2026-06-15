@@ -8,7 +8,7 @@ Usage:
 
 Audio profiles:
   tef-analog-adc    TEF analog output -> external ADC -> ESP32-S3 I2S
-  tef-digital-i2s   TEF6686 digital I2S output -> ESP32-S3 I2S
+  tef-digital-i2s   TEF6686 digital I2S -> ESP32-S3 I2S input
 
 Crystal profiles:
   xtal4m

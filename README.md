@@ -116,7 +116,7 @@ Key settings include:
 
 ## Wiring
 
-Default GPIO assignments (configurable via `menuconfig`):
+GPIO assignments are configurable via `menuconfig`. The audio wiring depends on the selected profile; use the matching pin table below. The diagram here shows the `tef-analog-adc` external ADC wiring example:
 
 ```
                        USB-C
@@ -153,22 +153,45 @@ PCM1808 and ESP32-S3 wiring reference:
 
 ![PCM1808 and ESP32-S3 wiring reference](docs/assets/pcm1808-esp32s3-wiring-reference.png)
 
-Wire colors, board silkscreens, and module revisions vary. Always verify against the pin table below before powering the board.
+Wire colors, board silkscreens, and module revisions vary. Always verify against the pin tables below before powering the board. Use only the audio table that matches the selected ESP32-S3 I2S input profile.
 
 ### Pin Reference
+
+#### Common Control, Power, and USB
 
 | Function | ESP32-S3 GPIO | Target | Notes |
 |----------|--------------|--------|-------|
 | I2C SDA | 8 | TEF6686 SDI / 10-pin SDA | 4.7k pull-up to 3.3V |
 | I2C SCL | 9 | TEF6686 SCL / 10-pin SCL | 4.7k pull-up to 3.3V |
+| TEF6686 power | 5V/VBUS/VIN or 3V3 | TEF6686 power input | Use the voltage required by the module; 10-pin 高信昌 modules use `B+5V` |
+| Ground | GND | TEF6686 GND | Common ground with ESP32-S3 |
+| USB D- | 19 | USB-C | Native USB |
+| USB D+ | 20 | USB-C | Native USB |
+
+#### Audio: `tef-digital-i2s` Profile
+
+Default profile. TEF6686 drives I2S clocks and ESP32-S3 receives audio as I2S slave.
+
+| Function | ESP32-S3 GPIO | Target | Notes |
+|----------|--------------|--------|-------|
+| I2S BCLK | 4 | TEF6686 I2S BCLK | TEF6686 is I2S master |
+| I2S WS | 5 | TEF6686 I2S WS/LRCK | TEF6686 is I2S master |
+| I2S Data | 6 | TEF6686 I2S data output | Audio data to ESP32-S3 |
+| I2S MCLK | Not connected | - | ESP32-S3 does not output MCLK in this profile |
+
+#### Audio: `tef-analog-adc` / External I2S ADC Profile
+
+Use this profile when the TEF6686 module only exposes analog `LCH/RCH`, or when USB audio should come from an external I2S ADC such as PCM1808.
+
+| Function | ESP32-S3 GPIO | Target | Notes |
+|----------|--------------|--------|-------|
 | I2S MCLK | 7 | PCM1808 SCKI/MCLK | Required unless the ADC board has its own clock |
-| I2S BCLK | 4 | PCM1808 BCK | ESP32-S3 is I2S master by default |
-| I2S WS | 5 | PCM1808 LRCK/WS | ESP32-S3 is I2S master by default |
+| I2S BCLK | 4 | PCM1808 BCK | ESP32-S3 is I2S master |
+| I2S WS | 5 | PCM1808 LRCK/WS | ESP32-S3 is I2S master |
 | I2S Data | 6 | PCM1808 DOUT | Audio data to ESP32-S3 |
 | ADC analog supply | 5V/VBUS/VIN | PCM1808 5V | Analog supply on the common purple module |
 | ADC digital supply | 3V3 | PCM1808 3.3V | Digital supply and I/O level |
-| USB D- | 19 | USB-C | Native USB |
-| USB D+ | 20 | USB-C | Native USB |
+| ADC analog input | - | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | Keep audio ground common |
 
 ### 高信昌 TEF6686 10-pin Metal-can Module
 
@@ -189,11 +212,15 @@ On this module, pin 1 is on the front side near the metal can. Pin numbers then 
 
 Minimum control wiring only needs `B+5V`, `GND`, `SDA`, `SCL`, and `ANT`: two power wires, two I2C wires, and the antenna.
 
-The 高信昌 10-pin metal-can module does not expose TEF6686 digital I2S. Use the `tef-analog-adc` audio profile: TEF6686 `LCH/RCH` analog output goes into `PCM1808`, then `PCM1808 DOUT` goes to ESP32-S3 I2S. This profile sets ESP32-S3 as I2S master, uses `96000 Hz`, `32-bit stereo`, outputs MCLK to PCM1808, and does not configure TEF6686 digital I2S output.
+The default firmware profile uses TEF6686 digital I2S as the ESP32-S3 audio input. TEF6686 drives BCLK/WS, ESP32-S3 receives I2S as slave, and the effective USB/I2S format is `48000 Hz`, `16-bit stereo`.
+
+If the module does not expose TEF6686 digital I2S, use the `tef-analog-adc` audio profile instead: TEF6686 `LCH/RCH` analog output goes into an external I2S ADC such as `PCM1808`, then the ADC data output goes to ESP32-S3 I2S. That profile sets ESP32-S3 as I2S master, uses `96000 Hz`, `32-bit stereo`, and outputs MCLK to the external I2S source.
 
 The common purple PCM1808 board needs both `5V` analog supply and `3.3V` digital supply. Supplying only `3.3V` can make the ADC unstable or degrade analog performance.
 
-If you use direct TEF6686 digital I2S wiring instead, select `CONFIG_AUDIO_SOURCE_TEF6686_I2S` under `Audio input source` in `menuconfig`, or use the `tef-digital-i2s` build profile. That profile switches to TEF6686 I2S master, ESP32-S3 I2S slave, `48000 Hz`, `16-bit stereo`, disables MCLK, and configures TEF6686 digital I2S output.
+TEF6686 digital I2S output is controlled separately by `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` and is enabled by default. This means the firmware can configure TEF6686 digital I2S output while still using the external ADC / PCM1808 profile for USB audio capture, if the board exposes both analog L/R and TEF6686 I2S pins.
+
+If you use an external I2S ADC as the ESP32-S3 input instead, select `CONFIG_AUDIO_SOURCE_EXTERNAL_I2S` under `ESP32 I2S input clock profile` in `menuconfig`, or use the `tef-analog-adc` build profile.
 
 ### External Components
 
@@ -207,33 +234,34 @@ Some ESP32-S3 modules expose USB 5V to the 5V output pin only after shorting the
 
 ## Build
 
-For the common 高信昌 TEF6686 10-pin metal-can module wired through a PCM1808 board, build the default image with:
+Build the default TEF6686 digital I2S image with:
 
 ```bash
 idf.py set-target esp32s3
-scripts/build_profile.sh tef-analog-adc xtal4m
+scripts/build_profile.sh tef-digital-i2s xtal4m
 ```
 
 That command builds with these parameters:
 
 | Setting | Value |
 |---------|-------|
-| Audio profile | `tef-analog-adc` |
+| Audio profile | `tef-digital-i2s` |
 | Crystal profile | `xtal4m` |
-| `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_PCM1808=y` |
+| `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
+| `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
 | `CONFIG_TEF_XTAL_TYPE` | `0` (`4 MHz`) |
 | `CONFIG_TEF_CHIP_VERSION` | `0` (auto-detect, expected to resolve to `102` on this module) |
 
-The output directory is `output/tef-analog-adc-xtal4m/`.
+The output directory is `output/tef-digital-i2s-xtal4m/`.
 
 ### Profile Selection
 
-Use build profiles for release and hardware-specific binaries. The audio profile selects the physical audio path; the sample rate, bit depth, I2S master/slave role, and MCLK behavior are implementation details of that profile and are intentionally not encoded in firmware file names.
+Use build profiles for release and hardware-specific binaries. The audio profile selects the ESP32-S3 I2S input clock profile; the sample rate, bit depth, I2S master/slave role, and MCLK behavior are implementation details of that profile and are intentionally not encoded in firmware file names. TEF6686 digital I2S output is a separate startup setting and can stay enabled for both audio profiles.
 
-| Audio profile | Hardware path |
-|---------------|---------------|
+| Audio profile | ESP32-S3 I2S input path |
+|---------------|--------------------------|
 | `tef-analog-adc` | TEF6686 analog output -> external ADC -> ESP32-S3 I2S |
-| `tef-digital-i2s` | TEF6686 digital I2S output -> ESP32-S3 I2S |
+| `tef-digital-i2s` | TEF6686 digital I2S -> ESP32-S3 I2S |
 
 | Crystal profile | `CONFIG_TEF_XTAL_TYPE` |
 |-----------------|------------------------|
@@ -282,7 +310,8 @@ For manual development builds, `menuconfig` is still available:
 ```bash
 idf.py menuconfig
 # Component config -> TEF6686 Configuration -> Crystal type
-# Component config -> Audio Configuration -> Audio input source
+# Component config -> Audio Configuration -> ESP32 I2S input clock profile
+# Component config -> Audio Configuration -> Enable TEF6686 digital I2S output
 idf.py build
 ```
 
@@ -291,14 +320,14 @@ idf.py build
 For development, flash the profile build directory:
 
 ```bash
-idf.py -B build/tef-analog-adc-xtal4m flash
-idf.py -B build/tef-analog-adc-xtal4m monitor
+idf.py -B build/tef-digital-i2s-xtal4m flash
+idf.py -B build/tef-digital-i2s-xtal4m monitor
 ```
 
 For a generated full-flash image, write it at offset `0x0`:
 
 ```bash
-esptool.py --chip esp32s3 write_flash 0x0 output/tef-analog-adc-xtal4m/*_flash.bin
+esptool.py --chip esp32s3 write_flash 0x0 output/tef-digital-i2s-xtal4m/*_flash.bin
 ```
 
 After flashing, verify the built firmware parameters through the host tool:

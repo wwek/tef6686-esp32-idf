@@ -116,7 +116,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 ## 接线图
 
-默认 GPIO 分配（可通过 `menuconfig` 修改）：
+GPIO 分配可通过 `menuconfig` 修改。音频接线取决于当前 profile，请以下面的对应引脚表为准；这里的示意图是 `tef-analog-adc` 外部 ADC 接线示例：
 
 ```
                        USB-C
@@ -153,32 +153,57 @@ PCM1808 与 ESP32-S3 接线参考：
 
 ![PCM1808 与 ESP32-S3 接线参考](docs/assets/pcm1808-esp32s3-wiring-reference.png)
 
-线色、不同开发板丝印和模块批次可能不一致，上电前必须按下面的引脚表逐项确认。
+线色、不同开发板丝印和模块批次可能不一致，上电前必须按下面的引脚表逐项确认。音频部分只按当前选择的 ESP32-S3 I2S 输入 profile 接其中一张表。
 
 ### 引脚对照
+
+#### 公共控制、电源和 USB
 
 | 功能 | ESP32-S3 GPIO | 目标 | 说明 |
 |------|--------------|------|------|
 | I2C SDA | 8 | TEF6686 SDI / 10 针 SDA | 4.7k 上拉至 3.3V |
 | I2C SCL | 9 | TEF6686 SCL / 10 针 SCL | 4.7k 上拉至 3.3V |
-| I2S MCLK | 7 | PCM1808 SCKI/MCLK | 除非 ADC 板自带时钟，否则必须接 |
-| I2S BCLK | 4 | PCM1808 BCK | 默认 ESP32-S3 作为 I2S master |
-| I2S WS | 5 | PCM1808 LRCK/WS | 默认 ESP32-S3 作为 I2S master |
-| I2S Data | 6 | PCM1808 DOUT | 音频数据输出到 ESP32-S3 |
-| ADC 模拟电源 | 5V/VBUS/VIN | PCM1808 5V | 常见紫色模块的模拟电源 |
-| ADC 数字电源 | 3V3 | PCM1808 3.3V | 数字电源和 I/O 电平 |
+| TEF6686 电源 | 5V/VBUS/VIN 或 3V3 | TEF6686 电源输入 | 按模块要求供电；高信昌 10 针模块使用 `B+5V` |
+| 地 | GND | TEF6686 GND | 与 ESP32-S3 共地 |
 | USB D- | 19 | USB-C | ESP32-S3 原生 USB |
 | USB D+ | 20 | USB-C | ESP32-S3 原生 USB |
 
+#### 音频：`tef-digital-i2s` profile
+
+默认 profile。TEF6686 驱动 I2S 时钟，ESP32-S3 作为 I2S slave 接收音频。
+
+| 功能 | ESP32-S3 GPIO | 目标 | 说明 |
+|------|--------------|------|------|
+| I2S BCLK | 4 | TEF6686 I2S BCLK | TEF6686 作为 I2S master |
+| I2S WS | 5 | TEF6686 I2S WS/LRCK | TEF6686 作为 I2S master |
+| I2S Data | 6 | TEF6686 I2S data output | 音频数据输出到 ESP32-S3 |
+| I2S MCLK | 不接 | - | 该 profile 下 ESP32-S3 不输出 MCLK |
+
+#### 音频：`tef-analog-adc` / 外部 I2S ADC profile
+
+TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这类外部 I2S ADC 时，使用这张表。
+
+| 功能 | ESP32-S3 GPIO | 目标 | 说明 |
+|------|--------------|------|------|
+| I2S MCLK | 7 | PCM1808 SCKI/MCLK | 除非 ADC 板自带时钟，否则必须接 |
+| I2S BCLK | 4 | PCM1808 BCK | ESP32-S3 作为 I2S master |
+| I2S WS | 5 | PCM1808 LRCK/WS | ESP32-S3 作为 I2S master |
+| I2S Data | 6 | PCM1808 DOUT | 音频数据输出到 ESP32-S3 |
+| ADC 模拟电源 | 5V/VBUS/VIN | PCM1808 5V | 常见紫色模块的模拟电源 |
+| ADC 数字电源 | 3V3 | PCM1808 3.3V | 数字电源和 I/O 电平 |
+| ADC 模拟输入 | - | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | 音频地必须共地 |
+
 ### 音频输出策略
 
-当前默认音频 profile 是给高信昌 10 针这类无 TEF 数字 I2S 引脚模块准备的独立 ADC 方案：`TEF6686 LCH/RCH` 模拟输出进入 `PCM1808`，再由 `PCM1808 DOUT` 输出 I2S 到 ESP32-S3。固件默认使用 `CONFIG_AUDIO_SOURCE_PCM1808`：ESP32-S3 I2S master、`96000 Hz`、`32-bit stereo`、MCLK 输出到 PCM1808，并且不配置 TEF6686 数字 I2S 输出。
+当前默认音频 profile 使用 TEF6686 数字 I2S 作为 ESP32-S3 音频输入。TEF6686 驱动 BCLK/WS，ESP32-S3 作为 I2S slave 接收，USB/I2S 格式为 `48000 Hz`、`16-bit stereo`。
 
 常见紫色 PCM1808 模块需要同时接 `5V` 模拟电源和 `3.3V` 数字电源。只接 `3.3V` 可能导致 ADC 工作不稳定或模拟性能下降。
 
-当前高信昌铁壳 TEF6686 10 针模块只引出 `LCH/RCH` 模拟输出，没有引出 TEF6686 数字 I2S。`LCH` 接 `PCM1808 LIN`，`RCH` 接 `PCM1808 RIN`，`GND` 与 ESP32-S3 和 PCM1808 共地。MPX 模式下通常把 MPX/baseband 信号作为其中一路 ADC 输入使用。
+如果模块没有引出 TEF6686 数字 I2S，则使用 `tef-analog-adc` 音频 profile：`TEF6686 LCH/RCH` 模拟输出进入外部 I2S ADC，例如 `PCM1808`，再由 ADC 的数据输出进入 ESP32-S3 I2S。该 profile 会让 ESP32-S3 作为 I2S master，使用 `96000 Hz`、`32-bit stereo`，并向外部 I2S 源输出 MCLK。
 
-如果改用直接 TEF6686 数字 I2S 接线，在 `menuconfig` 的 `Audio input source` 中选择 `CONFIG_AUDIO_SOURCE_TEF6686_I2S`。该 profile 会自动切换为 TEF6686 I2S master、ESP32-S3 I2S slave、`48000 Hz`、`16-bit stereo`、禁用 MCLK，并配置 TEF6686 数字 I2S 输出。
+TEF6686 数字 I2S 输出由独立配置项 `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` 控制，默认启用。也就是说，即使 ESP32-S3 当前用外部 ADC / PCM1808 profile 作为 USB 音频采集路径，固件仍会同时配置 TEF6686 数字 I2S 输出；是否可用取决于板子是否同时引出了模拟 L/R 和 TEF6686 I2S 引脚。
+
+如果改用外部 I2S ADC 作为 ESP32-S3 输入，在 `menuconfig` 的 `ESP32 I2S input clock profile` 中选择 `CONFIG_AUDIO_SOURCE_EXTERNAL_I2S`，或使用 `tef-analog-adc` 构建 profile。
 
 ### 外围电路
 
@@ -192,24 +217,25 @@ I2C 总线只需要一组上拉电阻，不是每个设备各加一组。TEF6686
 
 ## 构建
 
-常见高信昌 TEF6686 10 针铁壳模块，音频走 `TEF6686 模拟输出 -> PCM1808 -> ESP32-S3` 时，直接这样构建：
+默认 TEF6686 数字 I2S 镜像直接这样构建：
 
 ```bash
 idf.py set-target esp32s3
-scripts/build_profile.sh tef-analog-adc xtal4m
+scripts/build_profile.sh tef-digital-i2s xtal4m
 ```
 
 这条命令对应的构建参数是：
 
 | 配置项 | 值 |
 |--------|----|
-| 音频 profile | `tef-analog-adc` |
+| 音频 profile | `tef-digital-i2s` |
 | 晶振 profile | `xtal4m` |
-| `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_PCM1808=y` |
+| `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
+| `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
 | `CONFIG_TEF_XTAL_TYPE` | `0`，即 `4 MHz` |
 | `CONFIG_TEF_CHIP_VERSION` | `0`，自动检测，高信昌模块通常解析为 `102` |
 
-构建产物会写入 `output/tef-analog-adc-xtal4m/`。
+构建产物会写入 `output/tef-digital-i2s-xtal4m/`。
 
 ### Profile 选择
 
@@ -220,12 +246,12 @@ scripts/build_profile.sh tef-analog-adc xtal4m
 scripts/build_profile.sh tef-digital-i2s xtal9216k
 ```
 
-音频 profile 只表达硬件路径。采样率、位深、I2S 主从、MCLK 是否启用都由硬件 profile 固定决定，不写进 bin 文件名。
+音频 profile 只表达 ESP32-S3 的 I2S 输入时钟 profile。采样率、位深、I2S 主从、MCLK 是否启用都由硬件 profile 固定决定，不写进 bin 文件名。TEF6686 数字 I2S 输出是独立启动设置，可以在两个音频 profile 下都保持启用。
 
-| 音频 profile | 硬件路径 |
-|--------------|----------|
+| 音频 profile | ESP32-S3 I2S 输入路径 |
+|--------------|------------------------|
 | `tef-analog-adc` | TEF6686 模拟输出 -> 外部 ADC -> ESP32-S3 I2S |
-| `tef-digital-i2s` | TEF6686 数字 I2S 输出 -> ESP32-S3 I2S |
+| `tef-digital-i2s` | TEF6686 数字 I2S -> ESP32-S3 I2S |
 
 | 晶振 profile | `CONFIG_TEF_XTAL_TYPE` |
 |--------------|------------------------|
@@ -269,7 +295,8 @@ CONFIG_TEF_XTAL_TYPE=0
 ```bash
 idf.py menuconfig
 # Component config -> TEF6686 Configuration -> Crystal type
-# Component config -> Audio Configuration -> Audio input source
+# Component config -> Audio Configuration -> ESP32 I2S input clock profile
+# Component config -> Audio Configuration -> Enable TEF6686 digital I2S output
 idf.py build
 ```
 
@@ -278,14 +305,14 @@ idf.py build
 开发时可以直接烧录对应 profile 的 build 目录：
 
 ```bash
-idf.py -B build/tef-analog-adc-xtal4m flash
-idf.py -B build/tef-analog-adc-xtal4m monitor
+idf.py -B build/tef-digital-i2s-xtal4m flash
+idf.py -B build/tef-digital-i2s-xtal4m monitor
 ```
 
 如果使用脚本生成的整包镜像，从 `0x0` 写入 `*_flash.bin`：
 
 ```bash
-esptool.py --chip esp32s3 write_flash 0x0 output/tef-analog-adc-xtal4m/*_flash.bin
+esptool.py --chip esp32s3 write_flash 0x0 output/tef-digital-i2s-xtal4m/*_flash.bin
 ```
 
 刷机后可以用 host 工具确认固件实际使用的参数：

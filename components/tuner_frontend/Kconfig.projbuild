@@ -7,36 +7,46 @@ config AUDIO_I2S_PORT
         I2S port for audio input from the tuner audio path.
 
 choice AUDIO_INPUT_SOURCE
-    prompt "Audio input source"
-    default AUDIO_SOURCE_PCM1808
+    prompt "ESP32 I2S input clock profile"
+    default AUDIO_SOURCE_TEF6686_I2S
     help
-        Select the physical audio path. This choice owns the I2S clock role,
-        sample rate, bit depth, MCLK usage, and whether TEF6686 digital I2S is
-        configured.
+        Select the ESP32-S3 I2S RX clock role, sample rate, bit depth, and
+        MCLK usage. TEF6686 digital I2S output is configured separately and can
+        stay enabled while this profile captures an external ADC.
 
-config AUDIO_SOURCE_PCM1808
-    bool "TEF6686 analog output through PCM1808 ADC"
+config AUDIO_SOURCE_EXTERNAL_I2S
+    bool "External I2S input"
     help
-        TEF6686 L/R analog output is sampled by PCM1808. ESP32-S3 is I2S
-        master and drives MCLK/BCLK/WS. The effective USB/I2S format is
+        ESP32-S3 receives audio from an external I2S source and acts as I2S
+        master, driving MCLK/BCLK/WS. The current reference source is a PCM1808
+        ADC fed by TEF6686 L/R analog output. The effective USB/I2S format is
         96000 Hz, 32-bit stereo.
 
 config AUDIO_SOURCE_TEF6686_I2S
-    bool "TEF6686 digital I2S output"
+    bool "TEF6686 digital I2S input"
     help
         TEF6686 drives BCLK/WS and ESP32-S3 receives I2S as slave. The
         effective USB/I2S format is 48000 Hz, 16-bit stereo.
 
 endchoice
 
-config AUDIO_PCM1808_MCLK_PIN
-    int "PCM1808 MCLK GPIO"
-    default 7
-    depends on AUDIO_SOURCE_PCM1808
+config TEF6686_ENABLE_DIGITAL_I2S_OUTPUT
+    bool "Enable TEF6686 digital I2S output"
+    default y
     help
-        GPIO for PCM1808 SCKI/MCLK. PCM1808 normally needs a
-        256fs/384fs/512fs system clock, so keep this wired unless the ADC
-        board has its own clock.
+        Configure TEF6686 digital I2S output during startup. This is independent
+        from the ESP32-S3 I2S RX profile above, so analog L/R output through an
+        external ADC and TEF6686 digital I2S output can be available at the same
+        time when the board wiring exposes both.
+
+config AUDIO_EXTERNAL_I2S_MCLK_PIN
+    int "External I2S MCLK GPIO"
+    default 7
+    depends on AUDIO_SOURCE_EXTERNAL_I2S
+    help
+        GPIO for the external I2S source MCLK input. ADC boards such as PCM1808
+        normally need a 256fs/384fs/512fs system clock, so keep this wired
+        unless the external source has its own clock.
 
 config AUDIO_BCLK_PIN
     int "I2S BCLK GPIO"

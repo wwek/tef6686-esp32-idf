@@ -443,21 +443,22 @@ static void xdr_scan_task(void *arg)
         err = err == ESP_OK ? ESP_FAIL : err;
     }
 
-    char *scan_line = NULL;
-    size_t scan_len = 0;
-    bool scan_result_ready = false;
+    bool scan_started = false;
     bool scan_result_error = false;
+    size_t scan_result_count = 0;
 
     if (err == ESP_OK) {
-        scan_line = (char *)malloc(XDR_SCAN_LINE_MAX);
-        if (scan_line) {
-            scan_line[scan_len++] = 'U';
+        if (scan_owner_is(owner)) {
+            scan_started = xdr_tx_str("U");
+            if (!scan_started) {
+                scan_result_error = true;
+            }
         }
 
         for (uint32_t freq_khz = s_scan_state.start_khz;
              freq_khz <= s_scan_state.end_khz;
              freq_khz += step_khz) {
-            if (!scan_owner_is(owner)) {
+            if (!scan_started || !scan_owner_is(owner)) {
                 break;
             }
 
@@ -477,7 +478,7 @@ static void xdr_scan_task(void *arg)
             int len = snprintf(chunk,
                                sizeof(chunk),
                                "%s%" PRIu32 "=%d",
-                               scan_len > 1 ? "," : "",
+                               scan_result_count > 0 ? "," : "",
                                freq_khz,
                                xdr_scan_level_from_quality(&quality));
             // Hold session_id stable across this write so a re-attach mid-scan
@@ -485,24 +486,18 @@ static void xdr_scan_task(void *arg)
             if (owner->session_id != owner_session_id) {
                 break;
             }
-            if (scan_line && len > 0) {
-                size_t avail = XDR_SCAN_LINE_MAX - scan_len;
-                if ((size_t)len < avail) {
-                    memcpy(scan_line + scan_len, chunk, (size_t)len);
-                    scan_len += (size_t)len;
+            if (len > 0 && len < (int)sizeof(chunk) && scan_owner_is(owner)) {
+                if (xdr_tx_frame(chunk, (size_t)len)) {
+                    scan_result_count++;
+                } else {
+                    scan_result_error = true;
+                    break;
                 }
             }
 
             if (freq_khz > UINT32_MAX - step_khz) {
                 break;
             }
-        }
-
-        if (scan_line && scan_len < XDR_SCAN_LINE_MAX) {
-            scan_line[scan_len++] = '\n';
-            scan_result_ready = true;
-        } else {
-            scan_result_error = true;
         }
     } else {
         scan_result_error = true;
@@ -536,14 +531,11 @@ static void xdr_scan_task(void *arg)
 
     scan_mark_task_idle();
     if (scan_owner_is(owner)) {
-        if (scan_result_ready && !scan_result_error) {
-            (void)xdr_tx_frame(scan_line, scan_len);
-        } else {
+        if (scan_started) {
+            (void)xdr_tx_str("\n");
+        } else if (scan_result_error) {
             (void)xdr_tx_str("E_SCAN\n");
         }
-    }
-    if (scan_line) {
-        free(scan_line);
     }
 
     scan_finish();
