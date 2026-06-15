@@ -66,6 +66,7 @@ static bool s_user_muted;
 static bool s_squelch_muted;
 static bool s_scan_muted;
 static bool s_effective_muted;
+static bool s_effective_mute_known;
 static bool s_auto_squelch_enabled;
 static int16_t s_manual_squelch_threshold_db = -1;
 static tuner_xdr_settings_t s_xdr_settings = {
@@ -116,13 +117,14 @@ static esp_err_t apply_effective_mute_locked(void)
 {
     const bool muted = s_user_muted || s_squelch_muted || s_scan_muted;
 
-    if (muted == s_effective_muted) {
+    if (s_effective_mute_known && muted == s_effective_muted) {
         return ESP_OK;
     }
 
     esp_err_t err = tef6686_set_mute(muted);
     if (err == ESP_OK) {
         s_effective_muted = muted;
+        s_effective_mute_known = true;
     }
 
     return err;
