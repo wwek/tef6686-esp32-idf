@@ -234,7 +234,7 @@ Some ESP32-S3 modules expose USB 5V to the 5V output pin only after shorting the
 
 ## Build
 
-Build the default TEF6686 digital I2S image with:
+Build the default TEF6686 digital I2S image for hardware that exposes TEF6686 I2S pins with:
 
 ```bash
 idf.py set-target esp32s3
@@ -250,7 +250,7 @@ That command builds with these parameters:
 | `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
 | `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
 | `CONFIG_TEF_XTAL_TYPE` | `0` (`4 MHz`) |
-| `CONFIG_TEF_CHIP_VERSION` | `0` (auto-detect, expected to resolve to `102` on this module) |
+| `CONFIG_TEF_CHIP_VERSION` | `0` (auto-detect) |
 
 The output directory is `output/tef-digital-i2s-xtal4m/`.
 
@@ -273,6 +273,11 @@ Use build profiles for release and hardware-specific binaries. The audio profile
 Examples:
 
 ```bash
+# 高信昌 10-pin metal-can module: analog L/R -> external PCM1808 ADC.
+scripts/build_profile.sh tef-analog-adc xtal4m
+
+# Modules that expose TEF6686 digital I2S.
+scripts/build_profile.sh tef-digital-i2s xtal4m
 scripts/build_profile.sh tef-analog-adc xtal4m
 scripts/build_profile.sh tef-digital-i2s xtal9216k
 ```

@@ -217,7 +217,7 @@ I2C 总线只需要一组上拉电阻，不是每个设备各加一组。TEF6686
 
 ## 构建
 
-默认 TEF6686 数字 I2S 镜像直接这样构建：
+已经引出 TEF6686 数字 I2S 的硬件，默认数字 I2S 镜像这样构建：
 
 ```bash
 idf.py set-target esp32s3
@@ -233,7 +233,7 @@ scripts/build_profile.sh tef-digital-i2s xtal4m
 | `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
 | `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
 | `CONFIG_TEF_XTAL_TYPE` | `0`，即 `4 MHz` |
-| `CONFIG_TEF_CHIP_VERSION` | `0`，自动检测，高信昌模块通常解析为 `102` |
+| `CONFIG_TEF_CHIP_VERSION` | `0`，自动检测 |
 
 构建产物会写入 `output/tef-digital-i2s-xtal4m/`。
 
@@ -242,6 +242,11 @@ scripts/build_profile.sh tef-digital-i2s xtal4m
 推荐使用构建 profile，不要手工记 `sdkconfig`：
 
 ```bash
+# 高信昌 10 针铁壳模块：模拟 L/R -> 外部 PCM1808 ADC。
+scripts/build_profile.sh tef-analog-adc xtal4m
+
+# 已引出 TEF6686 数字 I2S 的模块。
+scripts/build_profile.sh tef-digital-i2s xtal4m
 scripts/build_profile.sh tef-analog-adc xtal4m
 scripts/build_profile.sh tef-digital-i2s xtal9216k
 ```
