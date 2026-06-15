@@ -519,6 +519,21 @@ esp_err_t app_settings_set_bandwidth_fm(uint16_t bandwidth_khz)
     return ESP_OK;
 }
 
+esp_err_t app_settings_set_bandwidth_am(uint16_t bandwidth_khz)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = tuner_controller_set_bandwidth_am(bandwidth_khz);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    return ESP_OK;
+}
+
 esp_err_t app_settings_set_agc_index(uint8_t index)
 {
     esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);

@@ -48,6 +48,7 @@ esp_err_t app_settings_set_deemphasis(uint16_t timeconstant);
 esp_err_t app_settings_set_softmute_fm(bool on);
 esp_err_t app_settings_set_softmute_am(bool on);
 esp_err_t app_settings_set_bandwidth_fm(uint16_t bandwidth_khz);
+esp_err_t app_settings_set_bandwidth_am(uint16_t bandwidth_khz);
 esp_err_t app_settings_set_agc_index(uint8_t index);
 esp_err_t app_settings_set_xdr_audio_mode(tuner_xdr_audio_mode_t mode);
 esp_err_t app_settings_set_xdr_eq(bool ims_enabled, bool eq_enabled);

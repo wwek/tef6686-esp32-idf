@@ -2,6 +2,7 @@
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -98,6 +99,7 @@ static const uint8_t s_clock_55000[] = {0x03, 0x4E, 0x5A, 0xAE, 0x00, 0x01};
 
 static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_dev;
+static SemaphoreHandle_t s_i2c_mutex;
 static tef_band_t s_current_band = TEF_BAND_FM;
 static uint32_t s_current_freq = 87500;
 static tef_version_t s_patch_version = TEF_VERSION_AUTO;
@@ -122,6 +124,20 @@ static esp_err_t tef_write_raw(const uint8_t *buf, uint16_t len)
         vTaskDelay(pdMS_TO_TICKS(2));
     }
     return err;
+}
+
+static void tef_i2c_lock(void)
+{
+    if (s_i2c_mutex) {
+        xSemaphoreTake(s_i2c_mutex, portMAX_DELAY);
+    }
+}
+
+static void tef_i2c_unlock(void)
+{
+    if (s_i2c_mutex) {
+        xSemaphoreGive(s_i2c_mutex);
+    }
 }
 
 static tef_band_t tef_infer_am_band(uint32_t freq_khz)
@@ -157,7 +173,10 @@ static esp_err_t tef_send_cmd(uint8_t module, uint8_t cmd, int num_words, ...)
     }
     va_end(args);
 
-    return tef_write_raw(buf, len);
+    tef_i2c_lock();
+    esp_err_t err = tef_write_raw(buf, len);
+    tef_i2c_unlock();
+    return err;
 }
 
 // Send command header, then read response words. TEF6686 reference drivers
@@ -169,10 +188,15 @@ static esp_err_t tef_read_cmd(uint8_t module, uint8_t cmd, uint16_t *data, int n
     uint8_t buf[16];
     if (byte_count > (int)sizeof(buf)) return ESP_ERR_INVALID_ARG;
 
+    tef_i2c_lock();
     esp_err_t err = tef_write_raw(header, sizeof(header));
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        tef_i2c_unlock();
+        return err;
+    }
 
     err = i2c_master_receive(s_dev, buf, byte_count, pdMS_TO_TICKS(100));
+    tef_i2c_unlock();
     if (err != ESP_OK) return err;
 
     if (data) {
@@ -399,6 +423,13 @@ esp_err_t tef6686_init(const tef_config_t *config)
 {
     if (!config) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    if (!s_i2c_mutex) {
+        s_i2c_mutex = xSemaphoreCreateMutex();
+        if (!s_i2c_mutex) {
+            return ESP_ERR_NO_MEM;
+        }
     }
 
     i2c_master_bus_config_t bus_cfg = {

@@ -355,9 +355,13 @@ static void scan_mark_task_idle(void)
     xSemaphoreGive(s_state_mutex);
 }
 
-static bool abort_active_scan_and_wait(void)
+static bool abort_active_scan_and_wait(bool *aborted)
 {
     bool had_scan = false;
+
+    if (aborted) {
+        *aborted = false;
+    }
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     if (s_scan_state.active) {
@@ -369,6 +373,10 @@ static bool abort_active_scan_and_wait(void)
 
     if (!had_scan) {
         return true;
+    }
+
+    if (aborted) {
+        *aborted = true;
     }
 
     uint32_t waited_ms = 0;
@@ -388,6 +396,19 @@ static bool abort_active_scan_and_wait(void)
     }
 
     return false;
+}
+
+static bool abort_scan_for_command(void)
+{
+    bool aborted = false;
+    if (!abort_active_scan_and_wait(&aborted)) {
+        (void)xdr_tx_str("E_BUSY\n");
+        return false;
+    }
+    if (aborted) {
+        (void)xdr_tx_str("\n");
+    }
+    return true;
 }
 
 static void xdr_scan_task(void *arg)
@@ -540,6 +561,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
 
     switch (cmd) {
     case 'A': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int agc = atoi(arg);
         if (agc < 0 || agc > 3) break;
         if (app_settings_set_agc_index((uint8_t)agc) == ESP_OK) {
@@ -550,6 +574,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'B': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int mode = atoi(arg);
         tuner_xdr_audio_mode_t audio_mode;
         if (mode == 0) {
@@ -570,8 +597,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
     case 'T': {
         long freq = strtol(arg, NULL, 10);
         if (freq <= 0) break;
-        if (!abort_active_scan_and_wait()) {
-            (void)xdr_tx_str("E_BUSY\n");
+        if (!abort_scan_for_command()) {
             break;
         }
 
@@ -610,8 +636,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         int mode = atoi(arg);
         uint32_t applied_freq = 0;
         esp_err_t err;
-        if (!abort_active_scan_and_wait()) {
-            (void)xdr_tx_str("E_BUSY\n");
+        if (!abort_scan_for_command()) {
             break;
         }
         if (mode == 0) {
@@ -633,6 +658,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'Y': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int volume = atoi(arg);
         if (volume == 0) {
             if (app_settings_set_mute(true) == ESP_OK) {
@@ -654,6 +682,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'D': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int val = atoi(arg);
         uint16_t deemp;
         if (val == 0) deemp = 50;
@@ -667,6 +698,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'F': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int index = atoi(arg);
         uint16_t bandwidth_khz = bandwidth_from_index(index);
         if (bandwidth_khz == UINT16_MAX) break;
@@ -678,6 +712,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'G': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int value = atoi(arg);
         bool ims_enabled;
         bool eq_enabled;
@@ -743,6 +780,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             break;
         }
 
+        if (!abort_scan_for_command()) {
+            break;
+        }
         long requested = strtol(arg, NULL, 10);
         if (requested < 0) requested = 0;
         requested = ((requested + 3) / 6) * 6;
@@ -756,6 +796,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'H': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int value = atoi(arg);
         bool enabled;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -820,8 +863,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'W': {
-        if (!abort_active_scan_and_wait()) {
-            (void)xdr_tx_str("E_BUSY\n");
+        if (!abort_scan_for_command()) {
             break;
         }
         int bandwidth = atoi(arg);
@@ -831,7 +873,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         else if (bandwidth >= 1000) bandwidth_khz = (uint16_t)(bandwidth / 1000);
         else bandwidth_khz = (uint16_t)bandwidth;
 
-        if (app_settings_set_bandwidth_fm(bandwidth_khz) == ESP_OK) {
+        esp_err_t err = (bandwidth_khz > 0 && am_bandwidth_valid(bandwidth_khz))
+            ? app_settings_set_bandwidth_am(bandwidth_khz)
+            : app_settings_set_bandwidth_fm(bandwidth_khz);
+        if (err == ESP_OK) {
             char resp[16];
             int len = snprintf(resp, sizeof(resp), "W%d\n", bandwidth);
             (void)xdr_tx_frame(resp, (size_t)len);
@@ -839,6 +884,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'Q': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int value = atoi(arg);
         int16_t applied_squelch = (value <= 0) ? -1 : (int16_t)value;
         if (app_settings_set_squelch(applied_squelch) == ESP_OK) {
@@ -856,8 +904,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'S': {
-        if (!abort_active_scan_and_wait()) {
-            (void)xdr_tx_str("E_BUSY\n");
+        if (!abort_scan_for_command()) {
             break;
         }
         switch (arg[0]) {
@@ -939,6 +986,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'Z': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int antenna = atoi(arg);
         if (antenna < 0 || antenna > 3) break;
         if (app_settings_set_antenna((uint8_t)antenna) == ESP_OK) {
@@ -949,6 +999,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'C': {
+        if (!abort_scan_for_command()) {
+            break;
+        }
         int dir = atoi(arg);
         bool am_mode = band_mode_is_am(tuner_controller_get_state().active_band);
         tuner_controller_abort_seek();
