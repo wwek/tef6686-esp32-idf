@@ -1,8 +1,9 @@
 #pragma once
 
+#include "audio_profile.h"
 #include "sdkconfig.h"
 
-#define TUNER_AUDIO_EP_SIZE_BYTES TUD_AUDIO_EP_SIZE(CONFIG_AUDIO_SAMPLE_RATE, (CONFIG_AUDIO_BITS_PER_SAMPLE / 8), 2)
+#define TUNER_AUDIO_EP_SIZE_BYTES TUD_AUDIO_EP_SIZE(AUDIO_PROFILE_SAMPLE_RATE, (AUDIO_PROFILE_BITS_PER_SAMPLE / 8), 2)
 
 // UAC2 entity IDs for the stereo microphone path.
 #define UAC2_ENTITY_INPUT_TERMINAL 0x01

@@ -6,27 +6,37 @@ config AUDIO_I2S_PORT
     help
         I2S port for audio input from the tuner audio path.
 
-choice AUDIO_I2S_ROLE
-    prompt "I2S clock role"
-    default AUDIO_I2S_ROLE_MASTER
+choice AUDIO_INPUT_SOURCE
+    prompt "Audio input source"
+    default AUDIO_SOURCE_PCM1808
     help
-        Select whether ESP32-S3 provides BCLK/WS for an external ADC such as
-        PCM1808, or receives BCLK/WS from an external I2S source.
+        Select the physical audio path. This choice owns the I2S clock role,
+        sample rate, bit depth, MCLK usage, and whether TEF6686 digital I2S is
+        configured.
 
-config AUDIO_I2S_ROLE_MASTER
-    bool "ESP32-S3 provides I2S clocks"
+config AUDIO_SOURCE_PCM1808
+    bool "TEF6686 analog output through PCM1808 ADC"
+    help
+        TEF6686 L/R analog output is sampled by PCM1808. ESP32-S3 is I2S
+        master and drives MCLK/BCLK/WS. The effective USB/I2S format is
+        96000 Hz, 32-bit stereo.
 
-config AUDIO_I2S_ROLE_SLAVE
-    bool "External audio source provides I2S clocks"
+config AUDIO_SOURCE_TEF6686_I2S
+    bool "TEF6686 digital I2S output"
+    help
+        TEF6686 drives BCLK/WS and ESP32-S3 receives I2S as slave. The
+        effective USB/I2S format is 48000 Hz, 16-bit stereo.
 
 endchoice
 
-config AUDIO_MCLK_PIN
-    int "I2S MCLK GPIO (-1 = disabled)"
+config AUDIO_PCM1808_MCLK_PIN
+    int "PCM1808 MCLK GPIO"
     default 7
+    depends on AUDIO_SOURCE_PCM1808
     help
-        GPIO for I2S MCLK output. PCM1808 normally needs a 256fs/384fs/512fs
-        system clock, so keep this wired unless the ADC board has its own clock.
+        GPIO for PCM1808 SCKI/MCLK. PCM1808 normally needs a
+        256fs/384fs/512fs system clock, so keep this wired unless the ADC
+        board has its own clock.
 
 config AUDIO_BCLK_PIN
     int "I2S BCLK GPIO"
@@ -45,27 +55,6 @@ config AUDIO_DATA_PIN
     default 6
     help
         GPIO for I2S data input.
-
-config AUDIO_SAMPLE_RATE
-    int "Audio sample rate (Hz)"
-    default 96000
-    help
-        USB and I2S audio sample rate. Use 96000 Hz for PCM1808-based FM
-        baseband/MPX preview. Full 192000 Hz MPX needs a different ADC.
-
-config AUDIO_BITS_PER_SAMPLE
-    int "Bits per sample"
-    default 32
-    help
-        Audio bit depth (16, 24, or 32). S32_LE is the most convenient format
-        for MetricsMonitor on Linux.
-
-config AUDIO_TEF_I2S_OUTPUT
-    bool "Configure TEF6686 digital I2S output"
-    default n
-    help
-        Enable only when the TEF6686 digital I2S output is wired directly to
-        ESP32-S3. Leave disabled for analog TEF output through an external ADC.
 
 config AUDIO_TASK_CORE
     int "Audio task CPU core (-1 = no affinity)"

@@ -3,6 +3,7 @@
 #include "usb_cdc.h"
 #include "usb_descriptors.h"
 #include "audio.h"
+#include "audio_profile.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
 #include "web_server.h"
@@ -79,8 +80,8 @@ void app_main(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 volume setup failed: %s", esp_err_to_name(err));
         }
-#if CONFIG_AUDIO_TEF_I2S_OUTPUT
-        err = tef6686_set_i2s_output(CONFIG_AUDIO_SAMPLE_RATE);
+#if AUDIO_PROFILE_TEF_I2S_OUTPUT
+        err = tef6686_set_i2s_output(AUDIO_PROFILE_SAMPLE_RATE);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 I2S output setup failed: %s", esp_err_to_name(err));
         }
@@ -108,10 +109,11 @@ void app_main(void)
     uint16_t config_desc_len = 0;
     const uint8_t *config_desc = usb_composite_get_config_desc(&config_desc_len);
     ESP_LOGI(TAG,
-             "USB config: len=%u audio=%d sample_rate=%d bits=%d ep_size=%d",
+             "USB config: len=%u audio=%d profile=%s sample_rate=%d bits=%d ep_size=%d",
              config_desc_len,
              USB_COMPOSITE_AUDIO_ENABLED,
-             CONFIG_AUDIO_SAMPLE_RATE,
+             AUDIO_PROFILE_NAME,
+             AUDIO_PROFILE_SAMPLE_RATE,
              USB_AUDIO_BITS_PER_SAMPLE,
              TUNER_AUDIO_EP_SIZE_BYTES);
 
@@ -136,17 +138,17 @@ void app_main(void)
     // Initialize audio pipeline (I2S audio input -> USB UAC)
     audio_config_t audio_cfg = {
         .i2s_port = CONFIG_AUDIO_I2S_PORT,
-#if CONFIG_AUDIO_I2S_ROLE_MASTER
+#if AUDIO_PROFILE_I2S_MASTER
         .clock_role = AUDIO_CLOCK_ROLE_MASTER,
 #else
         .clock_role = AUDIO_CLOCK_ROLE_SLAVE,
 #endif
-        .mclk_pin = CONFIG_AUDIO_MCLK_PIN,
+        .mclk_pin = AUDIO_PROFILE_MCLK_PIN,
         .bclk_pin = CONFIG_AUDIO_BCLK_PIN,
         .ws_pin = CONFIG_AUDIO_WS_PIN,
         .data_pin = CONFIG_AUDIO_DATA_PIN,
-        .sample_rate = CONFIG_AUDIO_SAMPLE_RATE,
-        .bits_per_sample = CONFIG_AUDIO_BITS_PER_SAMPLE,
+        .sample_rate = AUDIO_PROFILE_SAMPLE_RATE,
+        .bits_per_sample = AUDIO_PROFILE_BITS_PER_SAMPLE,
     };
     err = audio_init(&audio_cfg);
     if (err != ESP_OK) {

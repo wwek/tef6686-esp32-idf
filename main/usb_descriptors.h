@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio_profile.h"
 #include "usb_audio_desc.h"
 #include <stdint.h>
 
@@ -10,10 +11,10 @@
 
 #define USB_COMPOSITE_AUDIO_ENABLED 1
 
-#if CONFIG_AUDIO_BITS_PER_SAMPLE == 24
+#if AUDIO_PROFILE_BITS_PER_SAMPLE == 24
 #define USB_AUDIO_BYTES_PER_SAMPLE 3
 #define USB_AUDIO_BITS_PER_SAMPLE 24
-#elif CONFIG_AUDIO_BITS_PER_SAMPLE == 32
+#elif AUDIO_PROFILE_BITS_PER_SAMPLE == 32
 #define USB_AUDIO_BYTES_PER_SAMPLE 4
 #define USB_AUDIO_BITS_PER_SAMPLE 32
 #else

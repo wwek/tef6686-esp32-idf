@@ -1,6 +1,7 @@
 #include "web_server.h"
 #include "app_settings.h"
 #include "audio.h"
+#include "audio_profile.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
 #include "version.h"
@@ -29,8 +30,8 @@ static const char *TAG = "web_server";
 #define WEB_AUDIO_MAX_SAMPLE_RATE 48000
 #define WEB_AUDIO_MAX_BITS_PER_SAMPLE 16
 #define WEB_AUDIO_STREAM_SUPPORTED \
-    (CONFIG_AUDIO_SAMPLE_RATE <= WEB_AUDIO_MAX_SAMPLE_RATE && \
-     CONFIG_AUDIO_BITS_PER_SAMPLE <= WEB_AUDIO_MAX_BITS_PER_SAMPLE)
+    (AUDIO_PROFILE_SAMPLE_RATE <= WEB_AUDIO_MAX_SAMPLE_RATE && \
+     AUDIO_PROFILE_BITS_PER_SAMPLE <= WEB_AUDIO_MAX_BITS_PER_SAMPLE)
 
 // Embedded HTML
 extern const char html_index_start[] asm("_binary_index_html_start");
@@ -177,10 +178,12 @@ static const char *get_preferred_wifi_ip(char *buf, size_t buf_len, wifi_mgr_mod
 
 typedef struct {
     httpd_req_t *req;
+    int fd;
     bool active;
 } sse_client_t;
 
 static sse_client_t s_sse_clients[MAX_SSE_CLIENTS];
+static SemaphoreHandle_t s_sse_mutex;
 static QueueHandle_t s_sse_req_queue;
 static QueueHandle_t s_sse_msg_queue;
 static TaskHandle_t s_sse_worker_task;
@@ -396,6 +399,7 @@ static void sse_remove_client(int idx)
     if (idx < 0 || idx >= MAX_SSE_CLIENTS) return;
     sse_client_t *c = &s_sse_clients[idx];
     c->req = NULL;
+    c->fd = -1;
     c->active = false;
 }
 
@@ -407,7 +411,7 @@ static int sse_find_slot(void)
     return -1;
 }
 
-static void sse_complete_client(int idx)
+static void sse_complete_client_locked(int idx)
 {
     if (idx < 0 || idx >= MAX_SSE_CLIENTS) {
         return;
@@ -419,12 +423,51 @@ static void sse_complete_client(int idx)
     sse_remove_client(idx);
 }
 
+static void sse_complete_client(int idx)
+{
+    if (!s_sse_mutex) {
+        sse_complete_client_locked(idx);
+        return;
+    }
+
+    xSemaphoreTake(s_sse_mutex, portMAX_DELAY);
+    sse_complete_client_locked(idx);
+    xSemaphoreGive(s_sse_mutex);
+}
+
+static void sse_complete_clients_for_fd(int fd)
+{
+    if (fd < 0) {
+        return;
+    }
+
+    if (!s_sse_mutex) {
+        for (int i = 0; i < MAX_SSE_CLIENTS; i++) {
+            if (s_sse_clients[i].active && s_sse_clients[i].fd == fd) {
+                sse_complete_client_locked(i);
+            }
+        }
+        return;
+    }
+
+    xSemaphoreTake(s_sse_mutex, portMAX_DELAY);
+    for (int i = 0; i < MAX_SSE_CLIENTS; i++) {
+        if (s_sse_clients[i].active && s_sse_clients[i].fd == fd) {
+            sse_complete_client_locked(i);
+        }
+    }
+    xSemaphoreGive(s_sse_mutex);
+}
+
 static void sse_send_to_active_clients(const char *msg)
 {
     if (!s_server) {
         return;
     }
 
+    if (s_sse_mutex) {
+        xSemaphoreTake(s_sse_mutex, portMAX_DELAY);
+    }
     for (int i = 0; i < MAX_SSE_CLIENTS; i++) {
         sse_client_t *c = &s_sse_clients[i];
         if (!c->active || !c->req) {
@@ -432,8 +475,11 @@ static void sse_send_to_active_clients(const char *msg)
         }
         esp_err_t err = httpd_resp_send_chunk(c->req, msg, strlen(msg));
         if (err != ESP_OK) {
-            sse_complete_client(i);
+            sse_complete_client_locked(i);
         }
+    }
+    if (s_sse_mutex) {
+        xSemaphoreGive(s_sse_mutex);
     }
 }
 
@@ -459,14 +505,27 @@ static void sse_worker(void *ctx)
                 continue;
             }
 
+            int fd = httpd_req_to_sockfd(async_req);
+            if (fd < 0) {
+                httpd_req_async_handler_complete(async_req);
+                continue;
+            }
+
+            if (s_sse_mutex) {
+                xSemaphoreTake(s_sse_mutex, portMAX_DELAY);
+            }
             int slot = sse_find_slot();
             if (slot < 0) {
+                if (s_sse_mutex) {
+                    xSemaphoreGive(s_sse_mutex);
+                }
                 httpd_resp_send_err(async_req, HTTPD_500_INTERNAL_SERVER_ERROR, "too many SSE clients");
                 httpd_req_async_handler_complete(async_req);
                 continue;
             }
 
             s_sse_clients[slot].req = async_req;
+            s_sse_clients[slot].fd = fd;
             s_sse_clients[slot].active = true;
 
             if (set_cors_headers(async_req) != ESP_OK ||
@@ -474,7 +533,10 @@ static void sse_worker(void *ctx)
                 httpd_resp_set_hdr(async_req, "Cache-Control", "no-cache") != ESP_OK ||
                 httpd_resp_set_hdr(async_req, "Connection", "keep-alive") != ESP_OK ||
                 httpd_resp_send_chunk(async_req, ": connected\n\n", strlen(": connected\n\n")) != ESP_OK) {
-                sse_complete_client(slot);
+                sse_complete_client_locked(slot);
+            }
+            if (s_sse_mutex) {
+                xSemaphoreGive(s_sse_mutex);
             }
         }
 
@@ -719,6 +781,8 @@ static void ws_audio_sender_fn(void *arg)
 static void http_session_close_cb(httpd_handle_t hd, int sockfd)
 {
     (void)hd;
+    sse_complete_clients_for_fd(sockfd);
+
     for (int i = 0; i < WS_AUDIO_MAX_CLIENTS; i++) {
         if (s_ws_clients[i].active && s_ws_clients[i].fd == sockfd) {
             ESP_LOGI(TAG, "ws audio client disconnected fd=%d", sockfd);
@@ -1825,9 +1889,14 @@ esp_err_t web_server_start(void)
         return err;
     }
 
+    s_sse_mutex = xSemaphoreCreateMutex();
     s_sse_req_queue = xQueueCreate(SSE_REQ_QUEUE_LEN, SSE_REQ_ITEM_SIZE);
     s_sse_msg_queue = xQueueCreate(SSE_MSG_QUEUE_LEN, SSE_MSG_ITEM_SIZE);
-    if (!s_sse_req_queue || !s_sse_msg_queue) {
+    if (!s_sse_mutex || !s_sse_req_queue || !s_sse_msg_queue) {
+        if (s_sse_mutex) {
+            vSemaphoreDelete(s_sse_mutex);
+            s_sse_mutex = NULL;
+        }
         if (s_sse_req_queue) {
             vQueueDelete(s_sse_req_queue);
             s_sse_req_queue = NULL;
@@ -1843,6 +1912,8 @@ esp_err_t web_server_start(void)
     }
 
     if (xTaskCreate(sse_worker, "sse_worker", SSE_WORKER_STACK, NULL, SSE_WORKER_PRIO, &s_sse_worker_task) != pdPASS) {
+        vSemaphoreDelete(s_sse_mutex);
+        s_sse_mutex = NULL;
         vQueueDelete(s_sse_req_queue);
         s_sse_req_queue = NULL;
         vQueueDelete(s_sse_msg_queue);
@@ -1857,6 +1928,8 @@ esp_err_t web_server_start(void)
     if (!s_spectrum_mutex) {
         vTaskDelete(s_sse_worker_task);
         s_sse_worker_task = NULL;
+        vSemaphoreDelete(s_sse_mutex);
+        s_sse_mutex = NULL;
         vQueueDelete(s_sse_req_queue);
         s_sse_req_queue = NULL;
         vQueueDelete(s_sse_msg_queue);
@@ -1892,8 +1965,8 @@ esp_err_t web_server_start(void)
     if (!WEB_AUDIO_STREAM_SUPPORTED) {
         ESP_LOGW(TAG,
                  "ws audio disabled for %d Hz %d-bit; use USB UAC for high-rate audio",
-                 CONFIG_AUDIO_SAMPLE_RATE,
-                 CONFIG_AUDIO_BITS_PER_SAMPLE);
+                 AUDIO_PROFILE_SAMPLE_RATE,
+                 AUDIO_PROFILE_BITS_PER_SAMPLE);
     } else {
         s_ws_ring_mutex = xSemaphoreCreateMutex();
         s_ws_audio_ring = xRingbufferCreate(WS_AUDIO_RING_SIZE, RINGBUF_TYPE_BYTEBUF);
@@ -1989,6 +2062,10 @@ void web_server_stop(void)
         }
         vQueueDelete(s_sse_msg_queue);
         s_sse_msg_queue = NULL;
+    }
+    if (s_sse_mutex) {
+        vSemaphoreDelete(s_sse_mutex);
+        s_sse_mutex = NULL;
     }
     if (s_spectrum_mutex) {
         vSemaphoreDelete(s_spectrum_mutex);

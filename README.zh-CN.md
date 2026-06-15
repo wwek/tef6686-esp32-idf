@@ -160,13 +160,13 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 ### 音频输出策略
 
-当前默认音频链路是给高信昌 10 针这类无 TEF 数字 I2S 引脚模块准备的独立 ADC 方案：`TEF6686 LCH/RCH` 模拟输出进入 `PCM1808`，再由 `PCM1808 DOUT` 输出 I2S 到 ESP32-S3。固件默认配置为 ESP32-S3 I2S master、`96000 Hz`、`32-bit stereo`，并且不再配置 TEF6686 数字 I2S 输出。
+当前默认音频 profile 是给高信昌 10 针这类无 TEF 数字 I2S 引脚模块准备的独立 ADC 方案：`TEF6686 LCH/RCH` 模拟输出进入 `PCM1808`，再由 `PCM1808 DOUT` 输出 I2S 到 ESP32-S3。固件默认使用 `CONFIG_AUDIO_SOURCE_PCM1808`：ESP32-S3 I2S master、`96000 Hz`、`32-bit stereo`、MCLK 输出到 PCM1808，并且不配置 TEF6686 数字 I2S 输出。
 
 常见紫色 PCM1808 模块需要同时接 `5V` 模拟电源和 `3.3V` 数字电源。只接 `3.3V` 可能导致 ADC 工作不稳定或模拟性能下降。
 
 当前高信昌铁壳 TEF6686 10 针模块只引出 `LCH/RCH` 模拟输出，没有引出 TEF6686 数字 I2S。`LCH` 接 `PCM1808 LIN`，`RCH` 接 `PCM1808 RIN`，`GND` 与 ESP32-S3 和 PCM1808 共地。MPX 模式下通常把 MPX/baseband 信号作为其中一路 ADC 输入使用。
 
-如果改用直接 TEF6686 数字 I2S 接线，需要在 `menuconfig` 中启用 `CONFIG_AUDIO_TEF_I2S_OUTPUT`，并按实际硬件把 I2S role、采样率、位深和 GPIO 改回匹配的配置。
+如果改用直接 TEF6686 数字 I2S 接线，在 `menuconfig` 的 `Audio input source` 中选择 `CONFIG_AUDIO_SOURCE_TEF6686_I2S`。该 profile 会自动切换为 TEF6686 I2S master、ESP32-S3 I2S slave、`48000 Hz`、`16-bit stereo`、禁用 MCLK，并配置 TEF6686 数字 I2S 输出。
 
 ### 外围电路
 

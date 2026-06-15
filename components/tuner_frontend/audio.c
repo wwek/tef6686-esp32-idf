@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "audio_profile.h"
 #include "usb_audio_desc.h"
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
@@ -17,9 +18,9 @@ static const char *TAG = "audio";
 #endif
 
 #define AUDIO_CHANNEL_COUNT 2
-#define AUDIO_BYTES_PER_SAMPLE (CONFIG_AUDIO_BITS_PER_SAMPLE / 8)
+#define AUDIO_BYTES_PER_SAMPLE (AUDIO_PROFILE_BITS_PER_SAMPLE / 8)
 #define AUDIO_SAMPLE_FRAME_BYTES (AUDIO_CHANNEL_COUNT * AUDIO_BYTES_PER_SAMPLE)
-#define AUDIO_FRAME_SAMPLES (((CONFIG_AUDIO_SAMPLE_RATE) + 999) / 1000)
+#define AUDIO_FRAME_SAMPLES (((AUDIO_PROFILE_SAMPLE_RATE) + 999) / 1000)
 #define AUDIO_FRAME_BYTES (AUDIO_FRAME_SAMPLES * AUDIO_SAMPLE_FRAME_BYTES)
 #define AUDIO_RING_BUF_SIZE (32 * 1024)
 #define AUDIO_USB_PREROLL_BYTES (AUDIO_FRAME_BYTES * 8)
@@ -132,7 +133,7 @@ static int64_t audio_apply_gain_q8(int64_t sample, int16_t volume_q8)
     return (sample * gain_q8) / 256;
 }
 
-#if CONFIG_AUDIO_BITS_PER_SAMPLE != 24 && CONFIG_AUDIO_BITS_PER_SAMPLE != 32
+#if AUDIO_PROFILE_BITS_PER_SAMPLE != 24 && AUDIO_PROFILE_BITS_PER_SAMPLE != 32
 static void audio_process_pcm_16(uint8_t *data, size_t len)
 {
     int16_t *samples = (int16_t *)data;
@@ -165,7 +166,7 @@ static void audio_process_pcm_16(uint8_t *data, size_t len)
 }
 #endif
 
-#if CONFIG_AUDIO_BITS_PER_SAMPLE == 24
+#if AUDIO_PROFILE_BITS_PER_SAMPLE == 24
 static void audio_process_pcm_24(uint8_t *data, size_t len)
 {
     size_t frame_stride = 6;
@@ -201,7 +202,7 @@ static void audio_process_pcm_24(uint8_t *data, size_t len)
 }
 #endif
 
-#if CONFIG_AUDIO_BITS_PER_SAMPLE == 32
+#if AUDIO_PROFILE_BITS_PER_SAMPLE == 32
 static void audio_process_pcm_32(uint8_t *data, size_t len)
 {
     int32_t *samples = (int32_t *)data;
@@ -236,9 +237,9 @@ static void audio_process_pcm_32(uint8_t *data, size_t len)
 
 static void audio_process_buffer(uint8_t *data, size_t len)
 {
-#if CONFIG_AUDIO_BITS_PER_SAMPLE == 32
+#if AUDIO_PROFILE_BITS_PER_SAMPLE == 32
     audio_process_pcm_32(data, len);
-#elif CONFIG_AUDIO_BITS_PER_SAMPLE == 24
+#elif AUDIO_PROFILE_BITS_PER_SAMPLE == 24
     audio_process_pcm_24(data, len);
 #else
     audio_process_pcm_16(data, len);
