@@ -348,19 +348,26 @@ static void scan_finish(void)
     xSemaphoreGive(s_state_mutex);
 }
 
-static bool abort_owned_scan_and_wait(const xdr_client_t *c)
+static void scan_mark_task_idle(void)
 {
-    bool owned_scan = false;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_scan_state.task = NULL;
+    xSemaphoreGive(s_state_mutex);
+}
+
+static bool abort_active_scan_and_wait(void)
+{
+    bool had_scan = false;
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    if (s_scan_state.active && s_scan_state.owner_session_id == c->session_id) {
+    if (s_scan_state.active) {
         s_scan_state.active = false;
         s_scan_state.owner_session_id = 0;
-        owned_scan = true;
+        had_scan = true;
     }
     xSemaphoreGive(s_state_mutex);
 
-    if (!owned_scan) {
+    if (!had_scan) {
         return true;
     }
 
@@ -415,9 +422,13 @@ static void xdr_scan_task(void *arg)
         err = err == ESP_OK ? ESP_FAIL : err;
     }
 
+    char *scan_line = NULL;
+    size_t scan_len = 0;
+    bool scan_result_ready = false;
+    bool scan_result_error = false;
+
     if (err == ESP_OK) {
-        char *scan_line = (char *)malloc(XDR_SCAN_LINE_MAX);
-        size_t scan_len = 0;
+        scan_line = (char *)malloc(XDR_SCAN_LINE_MAX);
         if (scan_line) {
             scan_line[scan_len++] = 'U';
         }
@@ -466,35 +477,53 @@ static void xdr_scan_task(void *arg)
             }
         }
 
-        if (scan_owner_is(owner)) {
-            if (scan_line && scan_len < XDR_SCAN_LINE_MAX) {
-                scan_line[scan_len++] = '\n';
-                (void)xdr_tx_frame(scan_line, scan_len);
-            } else {
-                (void)xdr_tx_str("E_SCAN\n");
-            }
-        }
-        if (scan_line) {
-            free(scan_line);
+        if (scan_line && scan_len < XDR_SCAN_LINE_MAX) {
+            scan_line[scan_len++] = '\n';
+            scan_result_ready = true;
+        } else {
+            scan_result_error = true;
         }
     } else {
-        if (scan_owner_is(owner)) {
+        scan_result_error = true;
+    }
+
+    esp_err_t restore_err;
+    if (scan_is_fm) {
+        restore_err = tuner_controller_set_bandwidth_fm(saved_settings.fm_bandwidth_khz);
+    } else {
+        restore_err = tuner_controller_set_bandwidth_am(saved_settings.am_bandwidth_khz);
+    }
+    if (restore_err != ESP_OK) {
+        ESP_LOGW(TAG, "scan bandwidth restore failed: %s", esp_err_to_name(restore_err));
+    }
+
+    if (band_mode_is_am(saved_state.active_band)) {
+        restore_err = tuner_controller_tune_am(saved_state.status.frequency);
+    } else {
+        restore_err = tuner_controller_tune_fm(saved_state.status.frequency);
+    }
+    if (restore_err != ESP_OK) {
+        ESP_LOGW(TAG, "scan frequency restore failed: %s", esp_err_to_name(restore_err));
+        scan_result_error = true;
+    }
+
+    restore_err = tuner_controller_set_scan_mute(false);
+    if (restore_err != ESP_OK) {
+        ESP_LOGW(TAG, "scan mute restore failed: %s", esp_err_to_name(restore_err));
+    }
+    app_settings_end_busy(APP_SETTINGS_BUSY_OWNER_XDR_SCAN);
+
+    scan_mark_task_idle();
+    if (scan_owner_is(owner)) {
+        if (scan_result_ready && !scan_result_error) {
+            (void)xdr_tx_frame(scan_line, scan_len);
+        } else {
             (void)xdr_tx_str("E_SCAN\n");
         }
     }
-
-    if (scan_is_fm) {
-        (void)tuner_controller_set_bandwidth_fm(saved_settings.fm_bandwidth_khz);
-    } else {
-        (void)tuner_controller_set_bandwidth_am(saved_settings.am_bandwidth_khz);
+    if (scan_line) {
+        free(scan_line);
     }
-    if (band_mode_is_am(saved_state.active_band)) {
-        (void)tuner_controller_tune_am(saved_state.status.frequency);
-    } else {
-        (void)tuner_controller_tune_fm(saved_state.status.frequency);
-    }
-    (void)tuner_controller_set_scan_mute(false);
-    app_settings_end_busy(APP_SETTINGS_BUSY_OWNER_XDR_SCAN);
 
     scan_finish();
     vTaskDelete(NULL);
@@ -541,7 +570,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
     case 'T': {
         long freq = strtol(arg, NULL, 10);
         if (freq <= 0) break;
-        if (!abort_owned_scan_and_wait(c)) {
+        if (!abort_active_scan_and_wait()) {
             (void)xdr_tx_str("E_BUSY\n");
             break;
         }
@@ -581,7 +610,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         int mode = atoi(arg);
         uint32_t applied_freq = 0;
         esp_err_t err;
-        if (!abort_owned_scan_and_wait(c)) {
+        if (!abort_active_scan_and_wait()) {
             (void)xdr_tx_str("E_BUSY\n");
             break;
         }
@@ -791,6 +820,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'W': {
+        if (!abort_active_scan_and_wait()) {
+            (void)xdr_tx_str("E_BUSY\n");
+            break;
+        }
         int bandwidth = atoi(arg);
         if (bandwidth < 0) break;
         uint16_t bandwidth_khz;
@@ -823,6 +856,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'S': {
+        if (!abort_active_scan_and_wait()) {
+            (void)xdr_tx_str("E_BUSY\n");
+            break;
+        }
         switch (arg[0]) {
         case 'a':
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
