@@ -56,7 +56,9 @@ TEF_USB_PRODUCT = "TEF6686 Headless Tuner"
 FM_MIN_FREQ_KHZ = 76000
 FM_MAX_FREQ_KHZ = 108000
 FM_STEP_KHZ = 100
-FM_SCAN_MIN_LEVEL_DB = 30.0
+FM_SCAN_MIN_PEAK_LEVEL_DB = 55.0
+FM_SCAN_MIN_PROMINENCE_DB = 6.0
+FM_SCAN_MIN_SEPARATION_KHZ = 300
 
 # Volume mapping mirrors firmware: Y0=mute, Y1-255 -> internal 1-30.
 VOLUME_MAX = 255
@@ -81,6 +83,7 @@ class TunerState:
     wam: int = 0
     usn: int = 0
     bw_khz: int = 0
+    status_seq: int = 0
     # RDS (P + R frames, FM only)
     pi: int = 0
     rds_b: int = 0
@@ -93,6 +96,25 @@ class TunerState:
     events_enabled: bool = False
 
 
+@dataclass
+class ScanReading:
+    freq_khz: int
+    level_db: float
+    wam: int
+    usn: int
+    stereo_flag: str
+
+
+@dataclass
+class ScanCandidate:
+    freq_khz: int
+    level_db: float
+    prominence_db: float
+    wam: int
+    usn: int
+    stereo_flag: str
+
+
 class XDRSerialClient:
     """XDR-GTK serial client over USB CDC."""
 
@@ -100,6 +122,7 @@ class XDRSerialClient:
         self.ser = serial.Serial(port, baud, timeout=0.1)
         self.state = TunerState()
         self.running = True
+        self.serial_error: str | None = None
         self.lock = threading.Lock()
         self.responses: queue.Queue[str] = queue.Queue()
         self._reader = threading.Thread(target=self._reader_loop, daemon=True)
@@ -113,8 +136,15 @@ class XDRSerialClient:
     # ---- low-level IO ----
 
     def _write_line(self, line: str) -> None:
+        if not self.running:
+            raise SerialException(self.serial_error or "serial connection is closed")
         with self.lock:
-            self.ser.write((line + "\n").encode())
+            try:
+                self.ser.write((line + "\n").encode())
+            except SerialException as exc:
+                self.serial_error = str(exc)
+                self.running = False
+                raise
 
     def _drain_responses(self) -> None:
         while True:
@@ -140,6 +170,7 @@ class XDRSerialClient:
                     self.responses.put(line)
             except SerialException as exc:
                 if self.running:
+                    self.serial_error = str(exc)
                     print(f"\nSerial connection lost: {exc}", file=sys.stderr)
                     self.running = False
                 break
@@ -168,6 +199,7 @@ class XDRSerialClient:
                 self.state.wam = int(parts[1]) if len(parts) > 1 else 0
                 self.state.usn = int(parts[2]) if len(parts) > 2 else 0
                 self.state.bw_khz = int(parts[3]) if len(parts) > 3 else 0
+                self.state.status_seq += 1
             except (ValueError, IndexError):
                 pass
             if self.state.events_enabled:
@@ -343,22 +375,71 @@ class XDRSerialClient:
     def scan_fm(self, start_khz: int = FM_MIN_FREQ_KHZ,
                 end_khz: int = FM_MAX_FREQ_KHZ,
                 step_khz: int = FM_STEP_KHZ,
-                min_level_db: float = FM_SCAN_MIN_LEVEL_DB) -> list:
-        """Tune through FM band, return list of (freq_khz, level_db) above threshold."""
-        results = []
+                min_peak_db: float = FM_SCAN_MIN_PEAK_LEVEL_DB,
+                min_prominence_db: float = FM_SCAN_MIN_PROMINENCE_DB,
+                min_separation_khz: int = FM_SCAN_MIN_SEPARATION_KHZ) -> list[ScanCandidate]:
+        """Tune through FM band and return local signal peaks."""
+        readings: list[ScanReading] = []
         print(f"  Scanning {start_khz/1000:.1f}-{end_khz/1000:.1f} MHz "
-              f"step {step_khz} kHz, threshold {min_level_db} dB")
+              f"step {step_khz} kHz, peak >= {min_peak_db:.1f} dB, "
+              f"prominence >= {min_prominence_db:.1f} dB")
         for freq in range(start_khz, end_khz + 1, step_khz):
+            if not self.running:
+                raise SerialException(self.serial_error or "serial connection lost")
+            status_seq = self.state.status_seq
             self.tune(freq)
-            time.sleep(0.15)
-            level = self.state.level_db
+            if not self._wait_for_status_update(status_seq, timeout=0.6):
+                raise TimeoutError(f"timed out waiting for signal status at {freq} kHz")
+            s = self.state
+            level = s.level_db
+            readings.append(ScanReading(freq, level, s.wam, s.usn, s.stereo_flag))
             bar = "#" * max(0, int((level + 30) / 2))
             print(f"\r  {freq/1000:7.2f} MHz  {level:6.1f} dB  {bar:<30}", end="")
             sys.stdout.flush()
-            if level >= min_level_db:
-                results.append((freq, level))
         print()
-        return results
+        return self._find_scan_candidates(readings, min_peak_db,
+                                          min_prominence_db,
+                                          min_separation_khz)
+
+    def _wait_for_status_update(self, previous_seq: int, timeout: float) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if not self.running:
+                raise SerialException(self.serial_error or "serial connection lost")
+            if self.state.status_seq > previous_seq:
+                return True
+            time.sleep(0.02)
+        return False
+
+    @staticmethod
+    def _find_scan_candidates(readings: list[ScanReading],
+                              min_peak_db: float,
+                              min_prominence_db: float,
+                              min_separation_khz: int) -> list[ScanCandidate]:
+        peaks: list[ScanCandidate] = []
+        for i in range(1, len(readings) - 1):
+            prev = readings[i - 1]
+            cur = readings[i]
+            nxt = readings[i + 1]
+            shoulder = max(prev.level_db, nxt.level_db)
+            prominence = cur.level_db - shoulder
+            if cur.level_db < min_peak_db:
+                continue
+            if cur.level_db < prev.level_db or cur.level_db < nxt.level_db:
+                continue
+            if prominence < min_prominence_db:
+                continue
+            peaks.append(ScanCandidate(cur.freq_khz, cur.level_db, prominence,
+                                       cur.wam, cur.usn, cur.stereo_flag))
+
+        merged: list[ScanCandidate] = []
+        for peak in peaks:
+            if merged and peak.freq_khz - merged[-1].freq_khz <= min_separation_khz:
+                if peak.level_db > merged[-1].level_db:
+                    merged[-1] = peak
+            else:
+                merged.append(peak)
+        return merged
 
     # ---- status display ----
 
@@ -555,6 +636,12 @@ def main():
     parser.add_argument("-b", "--baud", type=int, default=115200, help="Baud rate")
     parser.add_argument("-c", "--command", help="Send single XDR-GTK command and exit")
     parser.add_argument("--scan-fm", action="store_true", help="Scan FM band and exit")
+    parser.add_argument("--scan-min-peak", type=float, default=FM_SCAN_MIN_PEAK_LEVEL_DB,
+                        help="Minimum local peak level in dB for --scan-fm")
+    parser.add_argument("--scan-prominence", type=float, default=FM_SCAN_MIN_PROMINENCE_DB,
+                        help="Minimum local peak prominence in dB for --scan-fm")
+    parser.add_argument("--scan-separation", type=int, default=FM_SCAN_MIN_SEPARATION_KHZ,
+                        help="Minimum spacing in kHz between --scan-fm candidates")
     parser.add_argument("--version-info", action="store_true", help="Read firmware version/build info and exit")
     parser.add_argument("--tef-debug", action="store_true", help="Read raw TEF status/debug words and exit")
     args = parser.parse_args()
@@ -564,27 +651,49 @@ def main():
 
     try:
         if args.scan_fm:
-            results = cli.scan_fm()
+            try:
+                results = cli.scan_fm(min_peak_db=args.scan_min_peak,
+                                      min_prominence_db=args.scan_prominence,
+                                      min_separation_khz=args.scan_separation)
+            except (SerialException, TimeoutError) as exc:
+                print(f"\nScan aborted: {exc}", file=sys.stderr)
+                sys.exit(1)
             if results:
                 print(f"\n{len(results)} candidates:")
-                for freq, level in results:
-                    print(f"  {freq/1000:7.2f} MHz  {level:6.1f} dB")
+                for item in results:
+                    stereo = " stereo" if item.stereo_flag in ("s", "S") else ""
+                    print(f"  {item.freq_khz/1000:7.2f} MHz  "
+                          f"{item.level_db:6.1f} dB  "
+                          f"peak +{item.prominence_db:.1f} dB  "
+                          f"USN:{item.usn} WAM:{item.wam}{stereo}")
             else:
-                print("\nNo stations above threshold")
+                print("\nNo local signal peaks found")
         elif args.version_info:
-            info = cli.read_version_info()
+            try:
+                info = cli.read_version_info()
+            except SerialException as exc:
+                print(f"Version read failed: {exc}", file=sys.stderr)
+                sys.exit(1)
             if info:
                 print(f"Firmware: {info}")
             else:
                 print("Firmware version info unavailable")
         elif args.tef_debug:
-            info = cli.read_tef_debug()
+            try:
+                info = cli.read_tef_debug()
+            except SerialException as exc:
+                print(f"TEF debug read failed: {exc}", file=sys.stderr)
+                sys.exit(1)
             if info:
                 print(f"TEF debug: {info}")
             else:
                 print("TEF debug info unavailable")
         elif args.command:
-            cli._write_line(args.command)
+            try:
+                cli._write_line(args.command)
+            except SerialException as exc:
+                print(f"Command failed: {exc}", file=sys.stderr)
+                sys.exit(1)
             time.sleep(0.3)
         else:
             interactive(cli)
