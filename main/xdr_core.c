@@ -32,7 +32,9 @@
 #endif
 
 #define STATUS_INTERVAL_MS  67
-#define XDR_SCAN_SETTLE_MS  5
+#define XDR_SCAN_LINE_MAX   16384
+#define XDR_SCAN_QUALITY_DELAY_TICKS 20U
+#define XDR_SCAN_QUALITY_TIMEOUT_MS  8U
 
 static const char *TAG = "xdr_core";
 
@@ -113,10 +115,8 @@ static bool xdr_tx(const char *buf, size_t len, int retry_ms)
     if (written < len && retry_ms > 0) {
         int waited = 0;
         while (written < len && waited < retry_ms) {
-            xdr_tx_unlock();
             vTaskDelay(pdMS_TO_TICKS(5));
             waited += 5;
-            xdr_tx_lock();
             written += tinyusb_cdcacm_write_queue(TINYUSB_CDC_ACM_0,
                                                   (const uint8_t *)(buf + written),
                                                   len - written);
@@ -229,9 +229,9 @@ static bool scan_uses_fm(uint32_t start_khz, uint32_t end_khz, tef_band_t curren
     return !band_mode_is_am(current_band);
 }
 
-static int xdr_scan_level_from_state(const tuner_state_t *state)
+static int xdr_scan_level_from_quality(const tef_quality_t *quality)
 {
-    return (int)(xdr_level_tenth_dbf(state->quality.level) / 10);
+    return (int)(xdr_level_tenth_dbf(quality->level) / 10);
 }
 
 static uint32_t xdr_step_for_band(tef_band_t band)
@@ -239,19 +239,25 @@ static uint32_t xdr_step_for_band(tef_band_t band)
     return band_mode_is_am(band) ? 1U : 10U;
 }
 
-// ---- State dumpers ---------------------------------------------------
-
-static void send_xdr_g_state_client(const xdr_client_t *c)
+static bool read_scan_quality(bool scan_is_fm, tef_quality_t *quality)
 {
-    (void)c;
-    tuner_xdr_settings_t settings = {0};
-    char buf[8];
-    tuner_controller_get_xdr_settings(&settings);
-    int len = snprintf(buf, sizeof(buf), "G%d%d\n",
-                       settings.eq_enabled ? 0 : 1,
-                       settings.ims_enabled ? 0 : 1);
-    (void)xdr_tx_frame(buf, (size_t)len);
+    TickType_t start = xTaskGetTickCount();
+
+    while ((xTaskGetTickCount() - start) <= pdMS_TO_TICKS(XDR_SCAN_QUALITY_TIMEOUT_MS)) {
+        esp_err_t err = scan_is_fm
+            ? tef6686_get_quality(quality)
+            : tef6686_get_quality_am(quality);
+        if (err == ESP_OK
+            && (quality->status & 0x01FFU) >= XDR_SCAN_QUALITY_DELAY_TICKS) {
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+
+    return false;
 }
+
+// ---- State dumpers ---------------------------------------------------
 
 static void send_xdr_tune_state_client(const xdr_client_t *c)
 {
@@ -324,8 +330,10 @@ static void xdr_scan_task(void *arg)
     }
 
     if (err == ESP_OK) {
-        if (owner->session_id == owner_session_id) {
-            (void)xdr_tx_str("U");
+        char *scan_line = (char *)malloc(XDR_SCAN_LINE_MAX);
+        size_t scan_len = 0;
+        if (scan_line) {
+            scan_line[scan_len++] = 'U';
         }
 
         for (uint32_t freq_khz = s_scan_state.start_khz;
@@ -342,18 +350,26 @@ static void xdr_scan_task(void *arg)
                 continue;
             }
 
-            vTaskDelay(pdMS_TO_TICKS(XDR_SCAN_SETTLE_MS));
+            tef_quality_t quality = {0};
+            if (!read_scan_quality(scan_is_fm, &quality)) {
+                continue;
+            }
 
-            tuner_state_t state = tuner_controller_get_state();
             char chunk[48];
             int len = snprintf(chunk, sizeof(chunk), "%" PRIu32 " = %d, ",
-                               freq_khz, xdr_scan_level_from_state(&state));
+                               freq_khz, xdr_scan_level_from_quality(&quality));
             // Hold session_id stable across this write so a re-attach mid-scan
             // doesn't corrupt a new client's stream.
             if (owner->session_id != owner_session_id) {
                 break;
             }
-            (void)xdr_tx_frame(chunk, (size_t)len);
+            if (scan_line && len > 0) {
+                size_t avail = XDR_SCAN_LINE_MAX - scan_len;
+                if ((size_t)len < avail) {
+                    memcpy(scan_line + scan_len, chunk, (size_t)len);
+                    scan_len += (size_t)len;
+                }
+            }
 
             if (freq_khz > UINT32_MAX - step_khz) {
                 break;
@@ -361,7 +377,15 @@ static void xdr_scan_task(void *arg)
         }
 
         if (owner->session_id == owner_session_id) {
-            (void)xdr_tx_str("\n");
+            if (scan_line && scan_len < XDR_SCAN_LINE_MAX) {
+                scan_line[scan_len++] = '\n';
+                (void)xdr_tx_frame(scan_line, scan_len);
+            } else {
+                (void)xdr_tx_str("E_SCAN\n");
+            }
+        }
+        if (scan_line) {
+            free(scan_line);
         }
     } else {
         if (owner->session_id == owner_session_id) {
@@ -916,7 +940,7 @@ void xdr_core_on_attach(xdr_client_t *c)
 
     (void)xdr_tx_str("OK\n");
     send_xdr_tune_state_client(c);
-    send_xdr_g_state_client(c);
+    send_xdr_b_state_client(c);
 }
 
 void xdr_core_on_detach(xdr_client_t *c)
