@@ -679,12 +679,12 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
     }
     case 'Q': {
         int value = atoi(arg);
-        int16_t squelch = (int16_t)value;
-        if (app_settings_set_squelch(squelch) == ESP_OK) {
+        int16_t applied_squelch = (value <= 0) ? -1 : (int16_t)value;
+        if (app_settings_set_squelch(applied_squelch) == ESP_OK) {
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            s_xdr_runtime.squelch = squelch;
+            s_xdr_runtime.squelch = (int16_t)value;
             xSemaphoreGive(s_state_mutex);
-            if (squelch == -1) {
+            if (value == -1) {
                 (void)xdr_tx_str("Q-1\n");
             } else {
                 char resp[16];

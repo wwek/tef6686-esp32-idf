@@ -279,7 +279,7 @@ Subsequent command lines use a single-character prefix:
 - `F<idx>`     — FM filter index
 - `G<eq><ims>` — EQ + iMS flags (two digits, 0/1 each; 0 = enabled)
 - `W<hz>`      — FM bandwidth in Hz (0 = auto)
-- `Q<db>`      — squelch in dB (`-1` = off)
+- `Q<db>`      — squelch in dB (`0` / `-1` = off, `>0` = threshold)
 - `Y<0-255>`   — volume (0 = mute)
 - `A<0-3>`     — AGC index
 - `V<0-36>`    — antenna alignment/attenuation in dB, rounded to 6 dB steps
