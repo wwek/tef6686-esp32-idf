@@ -3,6 +3,9 @@
 #include "esp_err.h"
 #include <stdbool.h>
 
+#define WIFI_MANAGER_STA_CONFIG_WRITE_COOLDOWN_SECONDS 10
+#define WIFI_MANAGER_ERR_RATE_LIMIT ((esp_err_t)0x7F01)
+
 typedef enum {
     WIFI_MGR_MODE_AP,
     WIFI_MGR_MODE_STA,

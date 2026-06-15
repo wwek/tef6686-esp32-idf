@@ -22,6 +22,7 @@
 #include "lwip/sockets.h"
 #include "cJSON.h"
 #include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -909,6 +910,17 @@ static esp_err_t send_plain_status(httpd_req_t *req, const char *status, const c
     return err;
 }
 
+static esp_err_t send_wifi_rate_limited_response(httpd_req_t *req)
+{
+    char retry_after[12];
+    snprintf(retry_after, sizeof(retry_after), "%u", WIFI_MANAGER_STA_CONFIG_WRITE_COOLDOWN_SECONDS);
+    esp_err_t err = httpd_resp_set_hdr(req, "Retry-After", retry_after);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return send_plain_status(req, "429 Too Many Requests", "wifi config rate limited");
+}
+
 static cJSON *parse_body(httpd_req_t *req)
 {
     int len = req->content_len;
@@ -1770,6 +1782,11 @@ static esp_err_t h_post_wifi(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    if (err == WIFI_MANAGER_ERR_RATE_LIMIT) {
+        send_wifi_rate_limited_response(req);
+        return ESP_FAIL;
+    }
+
     if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
         ESP_LOGE(TAG, "wifi config failed: %s", esp_err_to_name(err));
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "wifi config failed");
@@ -1799,6 +1816,10 @@ static esp_err_t h_post_wifi_clear(httpd_req_t *req)
     ESP_LOGI(TAG, "HTTP POST %s -> clear saved STA config", req->uri);
 
     esp_err_t err = wifi_manager_clear_sta_config();
+    if (err == WIFI_MANAGER_ERR_RATE_LIMIT) {
+        send_wifi_rate_limited_response(req);
+        return ESP_FAIL;
+    }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "clear wifi config failed: %s", esp_err_to_name(err));
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "clear wifi config failed");

@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
+#include <inttypes.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -27,6 +28,7 @@ static const char *TAG = "wifi_mgr";
 #define STA_MAX_RETRY      2
 #define TRANSITION_DELAY_MS 750
 #define TRANSITION_TASK_STACK 4096
+#define STA_CONFIG_WRITE_COOLDOWN_MS (WIFI_MANAGER_STA_CONFIG_WRITE_COOLDOWN_SECONDS * 1000)
 
 typedef enum {
     WIFI_TRANSITION_NONE,
@@ -55,6 +57,8 @@ static esp_event_handler_instance_t s_wifi_event_instance;
 static esp_event_handler_instance_t s_ip_event_instance;
 static bool s_wifi_inited;
 static bool s_event_loop_owned;
+static bool s_has_last_sta_config_write_tick;
+static TickType_t s_last_sta_config_write_tick;
 
 static wifi_mgr_event_cb_t s_event_cb;
 static void *s_event_cb_ctx;
@@ -145,6 +149,31 @@ static bool active_sta_credentials_match(const char *ssid, const char *password)
     return s_has_active_sta_config
         && strcmp(s_active_ssid, ssid) == 0
         && strcmp(s_active_pass, normalized_password) == 0;
+}
+
+static esp_err_t check_sta_config_write_cooldown(const char *action)
+{
+    if (!s_has_last_sta_config_write_tick) {
+        return ESP_OK;
+    }
+
+    TickType_t cooldown_ticks = pdMS_TO_TICKS(STA_CONFIG_WRITE_COOLDOWN_MS);
+    TickType_t now = xTaskGetTickCount();
+    TickType_t elapsed = now - s_last_sta_config_write_tick;
+
+    if (elapsed >= cooldown_ticks) {
+        return ESP_OK;
+    }
+
+    uint32_t retry_ms = (uint32_t)((cooldown_ticks - elapsed) * portTICK_PERIOD_MS);
+    ESP_LOGW(TAG, "Wi-Fi %s NVS write rate-limited, retry in %" PRIu32 " ms", action, retry_ms);
+    return WIFI_MANAGER_ERR_RATE_LIMIT;
+}
+
+static void mark_sta_config_write(void)
+{
+    s_last_sta_config_write_tick = xTaskGetTickCount();
+    s_has_last_sta_config_write_tick = true;
 }
 
 // Build AP SSID from prefix + last 2 bytes of MAC
@@ -759,11 +788,21 @@ esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password)
         return ESP_ERR_INVALID_ARG;
     }
 
+    const char *normalized_password = password ? password : "";
+    if (active_sta_credentials_match(ssid, normalized_password)) {
+        return ESP_OK;
+    }
+
+    esp_err_t err = check_sta_config_write_cooldown("set");
+    if (err != ESP_OK) {
+        return err;
+    }
+
     bool can_restore = s_has_restore_sta_config;
 
     cancel_transition_task();
 
-    esp_err_t err = start_apsta_validation_mode(ssid, password ? password : "");
+    err = start_apsta_validation_mode(ssid, normalized_password);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "candidate Wi-Fi validation failed for %s", ssid);
         if (can_restore) {
@@ -777,7 +816,7 @@ esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password)
         return ESP_ERR_TIMEOUT;
     }
 
-    err = write_active_sta_credentials(ssid, password ? password : "");
+    err = write_active_sta_credentials(ssid, normalized_password);
     if (err != ESP_OK) {
         if (can_restore) {
             esp_err_t restore_err = schedule_transition(WIFI_TRANSITION_RESTORE_ACTIVE);
@@ -792,8 +831,9 @@ esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password)
         }
         return err;
     }
+    mark_sta_config_write();
 
-    set_restore_sta_state(ssid, password ? password : "");
+    set_restore_sta_state(ssid, normalized_password);
 
     err = schedule_transition(WIFI_TRANSITION_STA_ONLY);
     if (err != ESP_OK) {
@@ -807,11 +847,22 @@ esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password)
 
 esp_err_t wifi_manager_clear_sta_config(void)
 {
+    bool had_config = s_has_active_sta_config || s_has_restore_sta_config;
+    if (had_config) {
+        esp_err_t err = check_sta_config_write_cooldown("clear");
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
     cancel_transition_task();
 
     esp_err_t err = erase_active_sta_credentials();
     if (err != ESP_OK) {
         return err;
+    }
+    if (had_config) {
+        mark_sta_config_write();
     }
 
     if (s_mode != WIFI_MGR_MODE_AP || s_connected) {
