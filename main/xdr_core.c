@@ -35,6 +35,7 @@
 #define XDR_SCAN_LINE_MAX   16384
 #define XDR_SCAN_QUALITY_DELAY_TICKS 20U
 #define XDR_SCAN_QUALITY_TIMEOUT_MS  8U
+#define XDR_SCAN_AM_SETTLE_MS        8U
 
 static const char *TAG = "xdr_core";
 
@@ -223,10 +224,37 @@ static uint16_t bandwidth_from_filter_code(int filter_code)
     }
 }
 
-static bool scan_uses_fm(uint32_t start_khz, uint32_t end_khz, tef_band_t current_band)
+static bool scan_uses_fm(uint32_t start_khz, uint32_t end_khz)
 {
     if (start_khz >= 64000 || end_khz >= 64000) return true;
-    return !band_mode_is_am(current_band);
+    return false;
+}
+
+static bool fm_bandwidth_valid(uint16_t bandwidth_khz)
+{
+    return bandwidth_khz == 0 || (bandwidth_khz >= 56 && bandwidth_khz <= 311);
+}
+
+static bool am_bandwidth_valid(uint16_t bandwidth_khz)
+{
+    return bandwidth_khz == 3 || bandwidth_khz == 4 || bandwidth_khz == 6 || bandwidth_khz == 8;
+}
+
+static uint16_t scan_bandwidth_for_mode(bool scan_is_fm,
+                                        uint16_t requested_bandwidth_khz,
+                                        const tuner_xdr_settings_t *saved_settings)
+{
+    if (scan_is_fm) {
+        if (fm_bandwidth_valid(requested_bandwidth_khz)) {
+            return requested_bandwidth_khz;
+        }
+        return saved_settings->fm_bandwidth_khz;
+    }
+
+    if (am_bandwidth_valid(requested_bandwidth_khz)) {
+        return requested_bandwidth_khz;
+    }
+    return saved_settings->am_bandwidth_khz;
 }
 
 static int xdr_scan_level_from_quality(const tef_quality_t *quality)
@@ -241,6 +269,11 @@ static uint32_t xdr_step_for_band(tef_band_t band)
 
 static bool read_scan_quality(bool scan_is_fm, tef_quality_t *quality)
 {
+    if (!scan_is_fm) {
+        vTaskDelay(pdMS_TO_TICKS(XDR_SCAN_AM_SETTLE_MS));
+        return tef6686_get_quality_am(quality) == ESP_OK;
+    }
+
     TickType_t start = xTaskGetTickCount();
 
     while ((xTaskGetTickCount() - start) <= pdMS_TO_TICKS(XDR_SCAN_QUALITY_TIMEOUT_MS)) {
@@ -255,6 +288,16 @@ static bool read_scan_quality(bool scan_is_fm, tef_quality_t *quality)
     }
 
     return false;
+}
+
+static uint16_t scan_bandwidth_from_filter_code(int filter_code,
+                                                uint32_t start_khz,
+                                                uint32_t end_khz)
+{
+    if (start_khz < 64000 && end_khz < 64000 && filter_code == 0) {
+        return 3;
+    }
+    return bandwidth_from_filter_code(filter_code);
 }
 
 // ---- State dumpers ---------------------------------------------------
@@ -313,16 +356,22 @@ static void xdr_scan_task(void *arg)
     tuner_controller_get_xdr_settings(&saved_settings);
 
     const bool scan_is_fm = scan_uses_fm(s_scan_state.start_khz,
-                                         s_scan_state.end_khz,
-                                         saved_state.active_band);
+                                         s_scan_state.end_khz);
     const uint32_t step_khz = s_scan_state.step_khz == 0
         ? (scan_is_fm ? 100U : 9U)
         : s_scan_state.step_khz;
+    const uint16_t scan_bandwidth_khz = scan_bandwidth_for_mode(scan_is_fm,
+                                                                s_scan_state.bandwidth_khz,
+                                                                &saved_settings);
 
     esp_err_t err = tuner_controller_set_scan_mute(true);
 
-    if (scan_is_fm && err == ESP_OK) {
-        (void)tuner_controller_set_bandwidth_fm(s_scan_state.bandwidth_khz);
+    if (err == ESP_OK) {
+        if (scan_is_fm) {
+            (void)tuner_controller_set_bandwidth_fm(scan_bandwidth_khz);
+        } else if (scan_bandwidth_khz > 0) {
+            (void)tuner_controller_set_bandwidth_am(scan_bandwidth_khz);
+        }
     }
 
     if (err != ESP_OK || owner->session_id != owner_session_id) {
@@ -356,8 +405,12 @@ static void xdr_scan_task(void *arg)
             }
 
             char chunk[48];
-            int len = snprintf(chunk, sizeof(chunk), "%" PRIu32 " = %d, ",
-                               freq_khz, xdr_scan_level_from_quality(&quality));
+            int len = snprintf(chunk,
+                               sizeof(chunk),
+                               "%s%" PRIu32 "=%d",
+                               scan_len > 1 ? "," : "",
+                               freq_khz,
+                               xdr_scan_level_from_quality(&quality));
             // Hold session_id stable across this write so a re-attach mid-scan
             // doesn't corrupt a new client's stream.
             if (owner->session_id != owner_session_id) {
@@ -395,6 +448,8 @@ static void xdr_scan_task(void *arg)
 
     if (scan_is_fm) {
         (void)tuner_controller_set_bandwidth_fm(saved_settings.fm_bandwidth_khz);
+    } else {
+        (void)tuner_controller_set_bandwidth_am(saved_settings.am_bandwidth_khz);
     }
     if (band_mode_is_am(saved_state.active_band)) {
         (void)tuner_controller_tune_am(saved_state.status.frequency);
@@ -740,21 +795,28 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             xSemaphoreGive(s_state_mutex);
             break;
         case 'f': {
-            uint16_t bandwidth_khz = bandwidth_from_filter_code(atoi(arg + 1));
+            int filter_code = atoi(arg + 1);
+            uint32_t start_khz;
+            uint32_t end_khz;
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            start_khz = s_xdr_runtime.scanner_start_khz;
+            end_khz = s_xdr_runtime.scanner_end_khz;
+            xSemaphoreGive(s_state_mutex);
+            uint16_t bandwidth_khz = scan_bandwidth_from_filter_code(filter_code,
+                                                                      start_khz,
+                                                                      end_khz);
             if (bandwidth_khz != UINT16_MAX) {
-                if (app_settings_set_bandwidth_fm(bandwidth_khz) == ESP_OK) {
-                    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-                    s_xdr_runtime.scanner_filter = atoi(arg + 1);
-                    s_xdr_runtime.scanner_bandwidth_khz = bandwidth_khz;
-                    xSemaphoreGive(s_state_mutex);
-                }
+                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                s_xdr_runtime.scanner_filter = filter_code;
+                s_xdr_runtime.scanner_bandwidth_khz = bandwidth_khz;
+                xSemaphoreGive(s_state_mutex);
             }
             break;
         }
         case 'w': {
             uint32_t bandwidth_hz = (uint32_t)strtoul(arg + 1, NULL, 10);
             uint16_t bandwidth_khz = (uint16_t)(bandwidth_hz / 1000U);
-            if (app_settings_set_bandwidth_fm(bandwidth_khz) == ESP_OK) {
+            if (bandwidth_khz > 0) {
                 xSemaphoreTake(s_state_mutex, portMAX_DELAY);
                 s_xdr_runtime.scanner_bandwidth_khz = bandwidth_khz;
                 xSemaphoreGive(s_state_mutex);

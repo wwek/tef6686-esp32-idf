@@ -24,6 +24,7 @@
 #define SW_MAX_FREQ_KHZ         27000U
 #define SW_STEP_KHZ                 5U
 #define SW_DEFAULT_FREQ_KHZ      6000U
+#define AM_DEFAULT_BANDWIDTH_KHZ    4U
 
 #define SEEK_WAIT_SLICE_MS         10U
 #define SEEK_WAIT_TIMEOUT_MS      500U
@@ -78,6 +79,7 @@ static tuner_xdr_settings_t s_xdr_settings = {
     .softmute_fm = false,
     .softmute_am = false,
     .fm_bandwidth_khz = 0,
+    .am_bandwidth_khz = AM_DEFAULT_BANDWIDTH_KHZ,
     .antenna_index = 0,
 };
 
@@ -788,6 +790,21 @@ esp_err_t tuner_controller_set_bandwidth_fm(uint16_t bandwidth_khz)
     if (err == ESP_OK) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_xdr_settings.fm_bandwidth_khz = bandwidth_khz;
+        xSemaphoreGive(s_state_mutex);
+    }
+    return err;
+}
+
+esp_err_t tuner_controller_set_bandwidth_am(uint16_t bandwidth_khz)
+{
+    if (bandwidth_khz == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t err = tef6686_set_bandwidth_am(bandwidth_khz);
+    if (err == ESP_OK) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_xdr_settings.am_bandwidth_khz = bandwidth_khz;
         xSemaphoreGive(s_state_mutex);
     }
     return err;

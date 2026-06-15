@@ -29,6 +29,7 @@ typedef struct {
     bool softmute_fm;
     bool softmute_am;
     uint16_t fm_bandwidth_khz;
+    uint16_t am_bandwidth_khz;
     uint8_t antenna_index;
 } tuner_xdr_settings_t;
 
@@ -57,6 +58,7 @@ esp_err_t tuner_controller_set_deemphasis(uint16_t timeconstant);
 esp_err_t tuner_controller_set_softmute_fm(bool on);
 esp_err_t tuner_controller_set_softmute_am(bool on);
 esp_err_t tuner_controller_set_bandwidth_fm(uint16_t bandwidth_khz);
+esp_err_t tuner_controller_set_bandwidth_am(uint16_t bandwidth_khz);
 esp_err_t tuner_controller_set_agc_index(uint8_t index);
 esp_err_t tuner_controller_set_xdr_audio_mode(tuner_xdr_audio_mode_t mode);
 esp_err_t tuner_controller_set_xdr_eq(bool ims_enabled, bool eq_enabled);
