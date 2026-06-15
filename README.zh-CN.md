@@ -199,7 +199,7 @@ TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这
 
 常见紫色 PCM1808 模块需要同时接 `5V` 模拟电源和 `3.3V` 数字电源。只接 `3.3V` 可能导致 ADC 工作不稳定或模拟性能下降。
 
-如果模块没有引出 TEF6686 数字 I2S，则使用 `tef-analog-adc` 音频 profile：`TEF6686 LCH/RCH` 模拟输出进入外部 I2S ADC，例如 `PCM1808`，再由 ADC 的数据输出进入 ESP32-S3 I2S。该 profile 会让 ESP32-S3 作为 I2S master，使用 `96000 Hz`、`32-bit stereo`，并向外部 I2S 源输出 MCLK。
+如果模块没有引出 TEF6686 数字 I2S，则使用 `tef-analog-adc` 音频 profile：`TEF6686 LCH/RCH` 模拟输出进入外部 I2S ADC，例如 `PCM1808`，再由 ADC 的数据输出进入 ESP32-S3 I2S。该 profile 会让 ESP32-S3 作为 I2S master，使用 `48000 Hz`、`32-bit stereo`，并向外部 I2S 源输出 MCLK。
 
 TEF6686 数字 I2S 输出由独立配置项 `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` 控制，默认启用。也就是说，即使 ESP32-S3 当前用外部 ADC / PCM1808 profile 作为 USB 音频采集路径，固件仍会同时配置 TEF6686 数字 I2S 输出；是否可用取决于板子是否同时引出了模拟 L/R 和 TEF6686 I2S 引脚。
 
@@ -247,7 +247,8 @@ scripts/build_profile.sh tef-analog-adc xtal4m
 
 # 已引出 TEF6686 数字 I2S 的模块。
 scripts/build_profile.sh tef-digital-i2s xtal4m
-scripts/build_profile.sh tef-analog-adc xtal4m
+
+# 已引出 TEF6686 数字 I2S，且晶振为 9.216 MHz 的模块。
 scripts/build_profile.sh tef-digital-i2s xtal9216k
 ```
 

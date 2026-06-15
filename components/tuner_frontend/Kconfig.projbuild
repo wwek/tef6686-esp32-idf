@@ -20,7 +20,7 @@ config AUDIO_SOURCE_EXTERNAL_I2S
         ESP32-S3 receives audio from an external I2S source and acts as I2S
         master, driving MCLK/BCLK/WS. The current reference source is a PCM1808
         ADC fed by TEF6686 L/R analog output. The effective USB/I2S format is
-        96000 Hz, 32-bit stereo.
+        48000 Hz, 32-bit stereo.
 
 config AUDIO_SOURCE_TEF6686_I2S
     bool "TEF6686 digital I2S input"

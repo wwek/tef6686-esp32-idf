@@ -214,7 +214,7 @@ Minimum control wiring only needs `B+5V`, `GND`, `SDA`, `SCL`, and `ANT`: two po
 
 The default firmware profile uses TEF6686 digital I2S as the ESP32-S3 audio input. TEF6686 drives BCLK/WS, ESP32-S3 receives I2S as slave, and the effective USB/I2S format is `48000 Hz`, `16-bit stereo`.
 
-If the module does not expose TEF6686 digital I2S, use the `tef-analog-adc` audio profile instead: TEF6686 `LCH/RCH` analog output goes into an external I2S ADC such as `PCM1808`, then the ADC data output goes to ESP32-S3 I2S. That profile sets ESP32-S3 as I2S master, uses `96000 Hz`, `32-bit stereo`, and outputs MCLK to the external I2S source.
+If the module does not expose TEF6686 digital I2S, use the `tef-analog-adc` audio profile instead: TEF6686 `LCH/RCH` analog output goes into an external I2S ADC such as `PCM1808`, then the ADC data output goes to ESP32-S3 I2S. That profile sets ESP32-S3 as I2S master, uses `48000 Hz`, `32-bit stereo`, and outputs MCLK to the external I2S source.
 
 The common purple PCM1808 board needs both `5V` analog supply and `3.3V` digital supply. Supplying only `3.3V` can make the ADC unstable or degrade analog performance.
 
@@ -276,9 +276,10 @@ Examples:
 # 高信昌 10-pin metal-can module: analog L/R -> external PCM1808 ADC.
 scripts/build_profile.sh tef-analog-adc xtal4m
 
-# Modules that expose TEF6686 digital I2S.
+# Modules that expose TEF6686 digital I2S and use a 4 MHz crystal.
 scripts/build_profile.sh tef-digital-i2s xtal4m
-scripts/build_profile.sh tef-analog-adc xtal4m
+
+# Modules that expose TEF6686 digital I2S and use a 9.216 MHz crystal.
 scripts/build_profile.sh tef-digital-i2s xtal9216k
 ```
 
