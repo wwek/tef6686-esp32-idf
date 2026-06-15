@@ -1,7 +1,8 @@
-// XDR-GTK protocol core. Handles the full XDR-GTK serial protocol semantics
-// (handshake 'x', command dispatch A/B/C/D/F/G/H/I/J/K/M/Q/S/T/V/W/Y/Z, 15Hz
-// status push with S/P/R frames, spectral scan via S* commands). Keeps the
-// USB path compatible with kkonradpl/TEF6686_ESP32 and kkonradpl/FM-DX-Tuner.
+// XDR-GTK protocol core for the headless USB control path. Handles the command
+// set needed by fm-dx-webserver/xdr-gtk (handshake 'x', A/B/C/D/F/G/H/I/J/K/M/
+// Q/S/T/V/W/Y/Z, 15Hz S/P/R status push, spectral scan via S* commands). This
+// intentionally excludes reference-firmware UI, screen, preset, and logbook
+// management commands.
 //
 // Transport: USB CDC primitives from usb_cdc.{c,h}. The xdr_usb module drives
 // the reactor loop (read task + 15Hz tick + attach/detach) and calls into

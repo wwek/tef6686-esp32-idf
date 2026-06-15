@@ -141,6 +141,12 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 | USB D- | 19 | — | ESP32-S3 原生 USB |
 | USB D+ | 20 | — | ESP32-S3 原生 USB |
 
+### 音频输出策略
+
+模拟音频和 TEF I2S 不作为互斥的固件模式处理。固件可以继续配置 TEF I2S 输出，后续如果通过转接芯片把 TEF I2S 接到 ESP32-S3，USB 音频链路即可使用；模块自身提供的 `LCH/RCH` 模拟输出仍由硬件自然输出。
+
+当前高信昌铁壳 TEF6686 10 针模块只引出 `LCH/RCH` 模拟输出，没有引出当前固件默认使用的 `I2S_BCLK`、`I2S_WS`、`I2S_SDO`，因此不能直接接到 ESP32-S3 的 `GPIO4/5/6` I2S 输入。
+
 ### 外围电路
 
 - **I2C 上拉电阻**：SDA 和 SCL 各 4.7kΩ 上拉至 3V3（如果模块已带则不需要）
@@ -237,14 +243,14 @@ CI / Release 产物包括：
 
 ## USB XDR-GTK 协议
 
-USB CDC 接口使用标准 XDR-GTK 串口协议（线格式与 `kkonradpl/TEF6686_ESP32`、`kkonradpl/xdr-gtk`、`fm-dx-webserver` 一致）。USB 路径不需要鉴权 —— 客户端打开 CDC 端口后发送单行 `x\n` 启动会话，固件回复 `o1,0\n`，然后一次性下发当前状态（`G`、`T`、`B`、`A`、`F`、`W`、`D`、`Z`）。
+USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `fm-dx-webserver` / `xdr-gtk` 直连使用；线格式与 `kkonradpl/TEF6686_ESP32`、`kkonradpl/FM-DX-Tuner` 中相关 USB 控制路径一致。它不实现参考固件里的本机 UI、屏幕、preset、logbook 等管理命令。USB 路径不需要鉴权 —— 客户端打开 CDC 端口后发送单行 `x\n` 启动会话，固件回复 `OK\n`，然后一次性下发当前调谐状态（`T<freq>,<step>`）和 XDR 自定义状态（`G..`、`B..` 等）。
 
 后续命令行使用单字符前缀：
 
 - `T<freq>`    — 调谐（kHz；FM 范围 64000–108000，AM 范围 144–27000）
 - `M0` / `M1`  — 切换波段（FM / 上次 AM）
 - `C1` / `C2`  — 向上 / 向下搜台（完成时自动推送 `C0`）
-- `B0/1/2`     — 强制单声道 / 自动立体声 / MPX
+- `B0/1/2`     — 自动立体声 / 强制单声道 / MPX
 - `D0/1/2`     — 去加重 50µs / 75µs / 关
 - `F<idx>`     — FM 滤波器索引
 - `G<eq><ims>` — EQ + iMS 标志（两位数字，各 0/1；0 = 启用）

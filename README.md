@@ -162,6 +162,8 @@ Default GPIO assignments (configurable via `menuconfig`):
 
 如果需要听模拟声音，再把 `LCH`、`RCH` 和 `GND` 接到外部功放、耳放或声卡 Line-in。这个 10 针接口没有暴露当前固件默认使用的 `I2S_BCLK`、`I2S_WS`、`I2S_SDO`，因此不能直接接到 README 上方的 ESP32-S3 `GPIO4/5/6` I2S 音频输入。
 
+模拟 `LCH/RCH` 和 TEF I2S 不作为互斥的固件模式处理。固件可以继续配置 TEF I2S 输出，后续如果通过转接芯片把 TEF I2S 接到 ESP32-S3，USB 音频链路即可使用；模块自身提供的模拟输出仍由硬件自然输出。
+
 ### External Components
 
 - **I2C pull-up resistors**: 4.7kΩ on both SDA and SCL to 3V3 (only if not already present)
@@ -258,11 +260,14 @@ The default USB identifiers are defined in [main/usb_descriptors.h](main/usb_des
 
 ## USB XDR-GTK Protocol
 
-The USB CDC interface speaks the XDR-GTK serial protocol (same wire format as
-`kkonradpl/TEF6686_ESP32`, `kkonradpl/FM-DX-Tuner`, and `fm-dx-webserver`). No
-authentication is required over USB — a client opens the CDC port, sends a
-single `x\n` line to start a session, and the firmware replies with `OK\n`,
-the current tune state (`T<freq>,<step>`), and the XDR custom state (`G..`).
+The USB CDC interface implements the headless XDR-GTK control path used by
+`fm-dx-webserver`/`xdr-gtk` (same wire format as the relevant USB path in
+`kkonradpl/TEF6686_ESP32` and `kkonradpl/FM-DX-Tuner`). It intentionally does
+not implement reference-firmware UI, screen, preset, or logbook management
+commands. No authentication is required over USB — a client opens the CDC port,
+sends a single `x\n` line to start a session, and the firmware replies with
+`OK\n`, the current tune state (`T<freq>,<step>`), and the XDR custom state
+(`G..`).
 
 Subsequent command lines use a single-character prefix:
 
