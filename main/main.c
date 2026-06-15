@@ -48,8 +48,8 @@ static tusb_desc_device_t const s_device_desc = {
 
 static char const *s_string_desc[] = {
     (const char[]){ 0x09, 0x04 },  // 0: English
-    "Liyu",                         // 1: Manufacturer
-    "Liyu ESP32 TEF6686 Tuner",     // 2: Product
+    "ESP32 TEF6686",                 // 1: Manufacturer
+    "ESP32 TEF6686 Tuner",           // 2: Product
     "12345678",                      // 3: Serial
     "XDR-GTK Control",              // 4: CDC interface
     "FM Tuner Audio",               // 5: Audio interface
@@ -107,6 +107,13 @@ void app_main(void)
     // Initialize USB composite device (CDC + UAC)
     uint16_t config_desc_len = 0;
     const uint8_t *config_desc = usb_composite_get_config_desc(&config_desc_len);
+    ESP_LOGI(TAG,
+             "USB config: len=%u audio=%d sample_rate=%d bits=%d ep_size=%d",
+             config_desc_len,
+             USB_COMPOSITE_AUDIO_ENABLED,
+             CONFIG_AUDIO_SAMPLE_RATE,
+             USB_AUDIO_BITS_PER_SAMPLE,
+             TUNER_AUDIO_EP_SIZE_BYTES);
 
     tinyusb_config_t tusb_cfg = {
         .device_descriptor = &s_device_desc,
@@ -194,7 +201,7 @@ void app_main(void)
         ESP_LOGE(TAG, "XDR USB start failed: %s", esp_err_to_name(err));
     }
 
-#if CFG_TUD_AUDIO
+#if USB_COMPOSITE_AUDIO_ENABLED
     ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + WiFi");
 #else
     ESP_LOGI(TAG, "System ready - XDR-GTK CDC + WiFi");

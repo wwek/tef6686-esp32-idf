@@ -6,7 +6,20 @@
 // USB VID/PID for the USB device
 #define USBD_VID 0x303A  // Espressif
 #define USBD_PID 0x80AF  // Custom PID for TEF headless tuner
-#define USBD_VER 0x0100  // Device version 1.0
+#define USBD_VER 0x0101  // Device version 1.1
+
+#define USB_COMPOSITE_AUDIO_ENABLED 1
+
+#if CONFIG_AUDIO_BITS_PER_SAMPLE == 24
+#define USB_AUDIO_BYTES_PER_SAMPLE 3
+#define USB_AUDIO_BITS_PER_SAMPLE 24
+#elif CONFIG_AUDIO_BITS_PER_SAMPLE == 32
+#define USB_AUDIO_BYTES_PER_SAMPLE 4
+#define USB_AUDIO_BITS_PER_SAMPLE 32
+#else
+#define USB_AUDIO_BYTES_PER_SAMPLE 2
+#define USB_AUDIO_BITS_PER_SAMPLE 16
+#endif
 
 // Endpoint assignments
 #define CDC_NOTIF_EP 0x81

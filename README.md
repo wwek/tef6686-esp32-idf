@@ -1,4 +1,4 @@
-# Liyu-ESP32-TEF6686-Tuner
+# ESP32 TEF6686 Tuner
 
 [![CI](https://github.com/wwek/tef-headless-tuner/actions/workflows/ci.yml/badge.svg)](https://github.com/wwek/tef-headless-tuner/actions/workflows/ci.yml)
 [![Release](https://github.com/wwek/tef-headless-tuner/actions/workflows/release.yml/badge.svg)](https://github.com/wwek/tef-headless-tuner/actions/workflows/release.yml)
@@ -253,7 +253,7 @@ This repository includes GitHub Actions workflows under `.github/workflows/`:
 
 Build artifacts produced by CI include:
 
-- `liyu-tef6686-tuner.bin`
+- `esp32-tef6686-tuner.bin`
 - `bootloader.bin`
 - `partition-table.bin`
 - `flash_args`
