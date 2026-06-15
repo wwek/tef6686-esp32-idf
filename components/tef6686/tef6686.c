@@ -490,12 +490,13 @@ tef_version_t tef6686_get_patch_version(void)
 
 esp_err_t tef6686_set_power(bool on)
 {
-    esp_err_t err = tef_send_cmd(MOD_APPL, APPL_SET_OP_MODE, 1, on ? 1 : 0);
-    if (err == ESP_OK && !on) {
+    if (!on) {
         // Park the demodulator at 10 MHz on power off
         tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, 1, 10000);
     }
-    return err;
+
+    // TEF APPL operation mode uses 0 for run and 1 for standby.
+    return tef_send_cmd(MOD_APPL, APPL_SET_OP_MODE, 1, on ? 0 : 1);
 }
 
 esp_err_t tef6686_get_op_status(uint8_t *bootstatus)
