@@ -251,7 +251,9 @@ CI / Release 产物包括：
 
 ## USB XDR-GTK 协议
 
-USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `fm-dx-webserver` / `xdr-gtk` 直连使用；线格式与 `kkonradpl/TEF6686_ESP32`、`kkonradpl/FM-DX-Tuner` 中相关 USB 控制路径一致。它不实现参考固件里的本机 UI、屏幕、preset、logbook 等管理命令。USB 路径不需要鉴权 —— 客户端打开 CDC 端口后发送单行 `x\n` 启动会话，固件回复 `OK\n`，然后一次性下发当前调谐状态（`T<freq>,<step>`）和 XDR 自定义状态（`G..`、`B..` 等）。
+USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `fm-dx-webserver` / `xdr-gtk` 直连使用。本项目的兼容目标以 `fm-dx-webserver` 实际使用的串口 XDR 命令路径为准；`kkonradpl/TEF6686_ESP32` 的 USB 路径作为 TEF6686 硬件行为参考，`kkonradpl/FM-DX-Tuner` 在语义与 Webserver 主路径一致时作为协议参考。
+
+固件不实现参考固件里的本机 UI、屏幕、preset、logbook 等管理命令，也不追求与 `FM-DX-Tuner` 每一个 controller 语义逐字节等价。USB 路径不需要鉴权 —— 客户端打开 CDC 端口后发送单行 `x\n` 启动会话，固件回复 `OK\n`，然后一次性下发当前调谐状态（`T<freq>,<step>`）和输出模式（`B..`）。
 
 后续命令行使用单字符前缀：
 
@@ -261,7 +263,7 @@ USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `
 - `B0/1/2`     — 自动立体声 / 强制单声道 / MPX
 - `D0/1/2`     — 去加重 50µs / 75µs / 关
 - `F<idx>`     — FM 滤波器索引
-- `G<eq><ims>` — EQ + iMS 标志（两位数字，各 0/1；0 = 启用）
+- `G<eq><ims>` — EQ + iMS 标志（两位数字，各 0/1；1 = 启用）
 - `W<hz>`      — FM 带宽（Hz，0 = 自动）
 - `Q<db>`      — 静噪 dB（`0` / `-1` = 关，`>0` = 门限）
 - `Y<0-255>`   — 音量（0 = 静音）

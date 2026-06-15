@@ -829,14 +829,24 @@ static esp_err_t send_json_response(httpd_req_t *req, cJSON *root)
     return err;
 }
 
+static esp_err_t send_plain_status(httpd_req_t *req, const char *status, const char *message)
+{
+    httpd_resp_set_status(req, status);
+    esp_err_t err = httpd_resp_sendstr(req, message);
+    if (err == ESP_OK) {
+        close_http_session_after_response(req);
+    }
+    return err;
+}
+
 static cJSON *parse_body(httpd_req_t *req)
 {
     int len = req->content_len;
-    if (len <= 0 || len > 256) {
+    if (len <= 0 || len > 512) {
         return NULL;
     }
 
-    char buf[257];
+    char buf[513];
     int offset = 0;
     int timeout_count = 0;
     while (offset < len) {
@@ -857,6 +867,99 @@ static cJSON *parse_body(httpd_req_t *req)
 
     buf[len] = '\0';
     return cJSON_ParseWithLength(buf, (size_t)len);
+}
+
+static const char *audio_mode_name(tuner_xdr_audio_mode_t mode)
+{
+    switch (mode) {
+    case TUNER_XDR_AUDIO_MODE_STEREO_AUTO:
+        return "auto";
+    case TUNER_XDR_AUDIO_MODE_FORCED_MONO:
+        return "mono";
+    case TUNER_XDR_AUDIO_MODE_MPX:
+        return "mpx";
+    default:
+        return "unknown";
+    }
+}
+
+static bool parse_audio_mode(const cJSON *item, tuner_xdr_audio_mode_t *mode)
+{
+    if (item == NULL || mode == NULL) {
+        return false;
+    }
+
+    if (cJSON_IsNumber(item)) {
+        int value = item->valueint;
+        if (item->valuedouble != (double)value ||
+            value < TUNER_XDR_AUDIO_MODE_STEREO_AUTO ||
+            value > TUNER_XDR_AUDIO_MODE_MPX) {
+            return false;
+        }
+        *mode = (tuner_xdr_audio_mode_t)value;
+        return true;
+    }
+
+    if (!cJSON_IsString(item)) {
+        return false;
+    }
+
+    if (strcasecmp(item->valuestring, "auto") == 0) {
+        *mode = TUNER_XDR_AUDIO_MODE_STEREO_AUTO;
+        return true;
+    }
+    if (strcasecmp(item->valuestring, "mono") == 0) {
+        *mode = TUNER_XDR_AUDIO_MODE_FORCED_MONO;
+        return true;
+    }
+    if (strcasecmp(item->valuestring, "mpx") == 0) {
+        *mode = TUNER_XDR_AUDIO_MODE_MPX;
+        return true;
+    }
+
+    return false;
+}
+
+static bool json_bool_value(const cJSON *item, bool *value)
+{
+    if (item == NULL || value == NULL || !cJSON_IsBool(item)) {
+        return false;
+    }
+    *value = cJSON_IsTrue(item);
+    return true;
+}
+
+static bool json_uint_value(const cJSON *item, int min, int max, uint16_t *value)
+{
+    if (item == NULL || value == NULL || !cJSON_IsNumber(item)) {
+        return false;
+    }
+    int parsed = item->valueint;
+    if (item->valuedouble != (double)parsed || parsed < min || parsed > max) {
+        return false;
+    }
+    *value = (uint16_t)parsed;
+    return true;
+}
+
+static void add_settings_state(cJSON *root, const app_settings_t *settings)
+{
+    if (root == NULL || settings == NULL) {
+        return;
+    }
+
+    cJSON_AddNumberToObject(root, "deemphasis_us", settings->deemphasis_us);
+    cJSON_AddNumberToObject(root, "fm_bandwidth_khz", settings->fm_bandwidth_khz);
+    cJSON_AddNumberToObject(root, "agc_index", settings->agc_index);
+    cJSON_AddNumberToObject(root, "antenna_index", settings->antenna_index);
+    cJSON_AddNumberToObject(root, "audio_mode", settings->audio_mode);
+    cJSON_AddStringToObject(root, "audio_mode_name", audio_mode_name(settings->audio_mode));
+    cJSON_AddBoolToObject(root, "softmute_fm", settings->softmute_fm);
+    cJSON_AddBoolToObject(root, "softmute_am", settings->softmute_am);
+    cJSON_AddBoolToObject(root, "ims_enabled", settings->ims_enabled);
+    cJSON_AddBoolToObject(root, "eq_enabled", settings->eq_enabled);
+    cJSON_AddBoolToObject(root, "auto_squelch_enabled", settings->auto_squelch_enabled);
+    cJSON_AddNumberToObject(root, "squelch_threshold_db", settings->squelch_threshold_db);
 }
 
 static void add_wifi_state(cJSON *root)
@@ -1040,6 +1143,18 @@ static esp_err_t h_get_quality(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_get_settings(httpd_req_t *req)
+{
+    app_settings_t settings = {0};
+    app_settings_get(&settings);
+
+    cJSON *root = cJSON_CreateObject();
+    add_settings_state(root, &settings);
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 static esp_err_t h_get_rds(httpd_req_t *req)
 {
     tuner_state_t state = tuner_controller_get_state();
@@ -1064,7 +1179,10 @@ static esp_err_t h_post_tune(httpd_req_t *req)
     if (header_err != ESP_OK) return header_err;
 
     cJSON *body = parse_body(req);
-    if (!body) {
+    if (!body || !cJSON_IsObject(body)) {
+        if (body) {
+            cJSON_Delete(body);
+        }
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
         return ESP_FAIL;
     }
@@ -1137,7 +1255,10 @@ static esp_err_t h_post_seek(httpd_req_t *req)
 
     esp_err_t err;
     cJSON *body = parse_body(req);
-    if (!body) {
+    if (!body || !cJSON_IsObject(body)) {
+        if (body) {
+            cJSON_Delete(body);
+        }
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
         return ESP_FAIL;
     }
@@ -1267,6 +1388,222 @@ static esp_err_t h_post_mute(httpd_req_t *req)
         close_http_session_after_response(req);
     }
     return err;
+}
+
+static esp_err_t h_post_settings(httpd_req_t *req)
+{
+    esp_err_t header_err = set_short_response_headers(req);
+    if (header_err != ESP_OK) return header_err;
+
+    cJSON *body = parse_body(req);
+    if (!body || !cJSON_IsObject(body)) {
+        if (body) {
+            cJSON_Delete(body);
+        }
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
+        return ESP_FAIL;
+    }
+
+    app_settings_t current = {0};
+    app_settings_get(&current);
+
+    bool has_deemphasis = false;
+    bool has_bandwidth = false;
+    bool has_agc = false;
+    bool has_antenna = false;
+    bool has_audio_mode = false;
+    bool has_softmute_fm = false;
+    bool has_softmute_am = false;
+    bool has_ims = false;
+    bool has_eq = false;
+    bool has_auto_squelch = false;
+    bool has_squelch = false;
+
+    uint16_t deemphasis = current.deemphasis_us;
+    uint16_t bandwidth = current.fm_bandwidth_khz;
+    uint16_t agc = current.agc_index;
+    uint16_t antenna = current.antenna_index;
+    tuner_xdr_audio_mode_t audio_mode = current.audio_mode;
+    bool softmute_fm = current.softmute_fm;
+    bool softmute_am = current.softmute_am;
+    bool ims_enabled = current.ims_enabled;
+    bool eq_enabled = current.eq_enabled;
+    bool auto_squelch = current.auto_squelch_enabled;
+    uint16_t squelch_unsigned = current.squelch_threshold_db < 0 ? 0 : (uint16_t)current.squelch_threshold_db;
+
+    const cJSON *item = cJSON_GetObjectItem(body, "deemphasis_us");
+    if (item != NULL) {
+        if (!json_uint_value(item, 0, 75, &deemphasis) ||
+            (deemphasis != 0 && deemphasis != 50 && deemphasis != 75)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "deemphasis_us must be 0, 50, or 75");
+            return ESP_FAIL;
+        }
+        has_deemphasis = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "fm_bandwidth_khz");
+    if (item != NULL) {
+        if (!json_uint_value(item, 0, 311, &bandwidth) ||
+            (bandwidth != 0 && bandwidth < 56)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "fm_bandwidth_khz must be 0 or 56-311");
+            return ESP_FAIL;
+        }
+        has_bandwidth = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "agc_index");
+    if (item != NULL) {
+        if (!json_uint_value(item, 0, 3, &agc)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "agc_index must be 0-3");
+            return ESP_FAIL;
+        }
+        has_agc = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "antenna_index");
+    if (item != NULL) {
+        if (!json_uint_value(item, 0, 3, &antenna)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "antenna_index must be 0-3");
+            return ESP_FAIL;
+        }
+        has_antenna = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "audio_mode");
+    if (item != NULL) {
+        if (!parse_audio_mode(item, &audio_mode)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "audio_mode must be auto, mono, mpx, or 0-2");
+            return ESP_FAIL;
+        }
+        has_audio_mode = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "softmute_fm");
+    if (item != NULL) {
+        if (!json_bool_value(item, &softmute_fm)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "softmute_fm must be boolean");
+            return ESP_FAIL;
+        }
+        has_softmute_fm = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "softmute_am");
+    if (item != NULL) {
+        if (!json_bool_value(item, &softmute_am)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "softmute_am must be boolean");
+            return ESP_FAIL;
+        }
+        has_softmute_am = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "ims_enabled");
+    if (item != NULL) {
+        if (!json_bool_value(item, &ims_enabled)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "ims_enabled must be boolean");
+            return ESP_FAIL;
+        }
+        has_ims = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "eq_enabled");
+    if (item != NULL) {
+        if (!json_bool_value(item, &eq_enabled)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "eq_enabled must be boolean");
+            return ESP_FAIL;
+        }
+        has_eq = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "auto_squelch_enabled");
+    if (item != NULL) {
+        if (!json_bool_value(item, &auto_squelch)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "auto_squelch_enabled must be boolean");
+            return ESP_FAIL;
+        }
+        has_auto_squelch = true;
+    }
+
+    item = cJSON_GetObjectItem(body, "squelch_threshold_db");
+    if (item != NULL) {
+        if (!json_uint_value(item, 0, 80, &squelch_unsigned)) {
+            cJSON_Delete(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "squelch_threshold_db must be 0-80");
+            return ESP_FAIL;
+        }
+        has_squelch = true;
+    }
+
+    cJSON_Delete(body);
+
+    if (!has_deemphasis && !has_bandwidth && !has_agc && !has_antenna &&
+        !has_audio_mode && !has_softmute_fm && !has_softmute_am &&
+        !has_ims && !has_eq && !has_auto_squelch && !has_squelch) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no settings fields");
+        return ESP_FAIL;
+    }
+
+    int operation_count = 0;
+    if (has_deemphasis) operation_count++;
+    if (has_bandwidth) operation_count++;
+    if (has_agc) operation_count++;
+    if (has_antenna) operation_count++;
+    if (has_audio_mode) operation_count++;
+    if (has_softmute_fm) operation_count++;
+    if (has_softmute_am) operation_count++;
+    if (has_ims || has_eq) operation_count++;
+    if (has_auto_squelch) operation_count++;
+    if (has_squelch) operation_count++;
+    if (operation_count != 1) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "one setting operation per request");
+        return ESP_FAIL;
+    }
+
+    esp_err_t err = ESP_OK;
+    const char *failed_field = NULL;
+
+    if (has_deemphasis && (err = app_settings_set_deemphasis(deemphasis)) != ESP_OK) failed_field = "deemphasis_us";
+    else if (has_softmute_fm && (err = app_settings_set_softmute_fm(softmute_fm)) != ESP_OK) failed_field = "softmute_fm";
+    else if (has_softmute_am && (err = app_settings_set_softmute_am(softmute_am)) != ESP_OK) failed_field = "softmute_am";
+    else if (has_bandwidth && (err = app_settings_set_bandwidth_fm(bandwidth)) != ESP_OK) failed_field = "fm_bandwidth_khz";
+    else if (has_agc && (err = app_settings_set_agc_index((uint8_t)agc)) != ESP_OK) failed_field = "agc_index";
+    else if (has_audio_mode && (err = app_settings_set_xdr_audio_mode(audio_mode)) != ESP_OK) failed_field = "audio_mode";
+    else if ((has_ims || has_eq) && (err = app_settings_set_xdr_eq(ims_enabled, eq_enabled)) != ESP_OK) failed_field = "xdr_eq";
+    else if (has_antenna && (err = app_settings_set_antenna((uint8_t)antenna)) != ESP_OK) failed_field = "antenna_index";
+    else if (has_auto_squelch && (err = app_settings_set_auto_squelch(auto_squelch)) != ESP_OK) failed_field = "auto_squelch_enabled";
+    else if (has_squelch && (err = app_settings_set_squelch(squelch_unsigned == 0 ? -1 : (int16_t)squelch_unsigned)) != ESP_OK) failed_field = "squelch_threshold_db";
+
+    if (failed_field != NULL) {
+        char message[64];
+        snprintf(message, sizeof(message), "set %s failed", failed_field);
+        ESP_LOGE(TAG, "set %s failed: %s", failed_field, esp_err_to_name(err));
+        if (err == ESP_ERR_INVALID_STATE) {
+            (void)send_plain_status(req, "409 Conflict", message);
+        } else if (err == ESP_ERR_INVALID_ARG) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, message);
+        } else {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, message);
+        }
+        return ESP_FAIL;
+    }
+
+    app_settings_t updated = {0};
+    app_settings_get(&updated);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    add_settings_state(root, &updated);
+    esp_err_t send_err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return send_err;
 }
 
 static esp_err_t h_post_spectrum_scan(httpd_req_t *req)
@@ -1438,11 +1775,13 @@ static const uri_entry_t s_uris[] = {
     { "/api/wifi",      HTTP_GET,  h_get_wifi      },
     { "/api/system",    HTTP_GET,  h_get_system    },
     { "/api/status",    HTTP_GET,  h_get_status    },
+    { "/api/settings",  HTTP_GET,  h_get_settings  },
     { "/api/tune",      HTTP_POST, h_post_tune     },
     { "/api/seek",      HTTP_POST, h_post_seek     },
     { "/api/seekstop",  HTTP_POST, h_post_seekstop },
     { "/api/volume",    HTTP_POST, h_post_volume   },
     { "/api/mute",      HTTP_POST, h_post_mute     },
+    { "/api/settings",  HTTP_POST, h_post_settings },
     { "/api/spectrum/scan", HTTP_POST, h_post_spectrum_scan },
     { "/api/quality",   HTTP_GET,  h_get_quality   },
     { "/api/rds",       HTTP_GET,  h_get_rds       },

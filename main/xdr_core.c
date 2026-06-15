@@ -553,17 +553,17 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         bool ims_enabled;
         bool eq_enabled;
         if (value == 0) {
-            ims_enabled = true;
-            eq_enabled = true;
+            ims_enabled = false;
+            eq_enabled = false;
         } else if (value == 10) {
-            ims_enabled = true;
-            eq_enabled = false;
-        } else if (value == 1) {
             ims_enabled = false;
             eq_enabled = true;
-        } else if (value == 11) {
-            ims_enabled = false;
+        } else if (value == 1) {
+            ims_enabled = true;
             eq_enabled = false;
+        } else if (value == 11) {
+            ims_enabled = true;
+            eq_enabled = true;
         } else {
             break;
         }

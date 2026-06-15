@@ -269,13 +269,19 @@ The default USB identifiers are defined in [main/usb_descriptors.h](main/usb_des
 ## USB XDR-GTK Protocol
 
 The USB CDC interface implements the headless XDR-GTK control path used by
-`fm-dx-webserver`/`xdr-gtk` (same wire format as the relevant USB path in
-`kkonradpl/TEF6686_ESP32` and `kkonradpl/FM-DX-Tuner`). It intentionally does
-not implement reference-firmware UI, screen, preset, or logbook management
-commands. No authentication is required over USB — a client opens the CDC port,
-sends a single `x\n` line to start a session, and the firmware replies with
-`OK\n`, the current tune state (`T<freq>,<step>`), and the XDR custom state
-(`G..`).
+`fm-dx-webserver`/`xdr-gtk`. Compatibility is defined by the serial command
+path that `fm-dx-webserver` actually uses for direct XDR control. The
+`kkonradpl/TEF6686_ESP32` USB path is used as the hardware-behavior reference
+for TEF6686-specific commands, while `kkonradpl/FM-DX-Tuner` is used as a clean
+protocol reference where its semantics match the Webserver path.
+
+The firmware intentionally does not implement reference-firmware UI, screen,
+preset, logbook, or unrelated controller-management commands. It also does not
+aim to be a byte-for-byte implementation of every `FM-DX-Tuner` controller
+semantic when that semantic is not part of the Webserver direct-control path.
+No authentication is required over USB — a client opens the CDC port, sends a
+single `x\n` line to start a session, and the firmware replies with `OK\n`, the
+current tune state (`T<freq>,<step>`), and the output mode (`B..`).
 
 Subsequent command lines use a single-character prefix:
 
@@ -285,7 +291,7 @@ Subsequent command lines use a single-character prefix:
 - `B0/1/2`     — auto-stereo / forced-mono / MPX
 - `D0/1/2`     — de-emphasis 50µs / 75µs / off
 - `F<idx>`     — FM filter index
-- `G<eq><ims>` — EQ + iMS flags (two digits, 0/1 each; 0 = enabled)
+- `G<eq><ims>` — EQ + iMS flags (two digits, 0/1 each; 1 = enabled)
 - `W<hz>`      — FM bandwidth in Hz (0 = auto)
 - `Q<db>`      — squelch in dB (`0` / `-1` = off, `>0` = threshold)
 - `Y<0-255>`   — volume (0 = mute)

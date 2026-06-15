@@ -33,6 +33,14 @@ h1{text-align:center;font-size:1.3em;padding:8px 0;border-bottom:1px solid #333}
 .btn.del{background:transparent;color:#e74c3c;padding:5px 8px;min-width:auto}
 .btn.del:hover{background:#e74c3c22}
 input[type=number],select{background:#0f3460;color:#eee;border:1px solid #333;border-radius:6px;padding:6px 8px;font-size:.95em;width:100%}
+label{display:block}
+.adv-summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+.adv-summary::marker{color:#9fb3c8}
+.adv-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.adv-field span{display:block;font-size:.74em;color:#9fb3c8;margin-bottom:3px}
+.check-row{display:flex;align-items:center;gap:7px;background:#0a1628;border-radius:6px;padding:8px;font-size:.82em;color:#dbe7ff}
+.check-row input{accent-color:#e94560}
+.adv-wide{grid-column:1/-1}
 .meter{height:14px;background:#0a0a1a;border-radius:7px;overflow:hidden;flex:1}
 .meter-fill{height:100%;border-radius:7px;transition:width .3s,background .3s}
 .meter-label{min-width:64px;text-align:right;font-size:.85em}
@@ -155,6 +163,23 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)}
 </div>
 </div>
 
+<details class="card" id="advancedcard">
+<summary class="adv-summary" data-i18n="advanced">Advanced</summary>
+<div class="adv-grid">
+<label class="adv-field"><span data-i18n="audio_mode">Audio Mode</span><select id="set_audio_mode" onchange="setSetting({audio_mode:+this.value})"><option value="0">Auto</option><option value="1">Mono</option><option value="2">MPX</option></select></label>
+<label class="adv-field"><span data-i18n="deemphasis">De-emphasis</span><select id="set_deemphasis" onchange="setSetting({deemphasis_us:+this.value})"><option value="50">50 us</option><option value="75">75 us</option><option value="0">Off</option></select></label>
+<label class="adv-field"><span data-i18n="bandwidth">FM BW</span><select id="set_bandwidth" onchange="setSetting({fm_bandwidth_khz:+this.value})"><option value="0">Auto</option><option value="56">56 kHz</option><option value="64">64 kHz</option><option value="72">72 kHz</option><option value="77">77 kHz</option><option value="84">84 kHz</option><option value="97">97 kHz</option><option value="114">114 kHz</option><option value="133">133 kHz</option><option value="142">142 kHz</option><option value="151">151 kHz</option><option value="168">168 kHz</option><option value="184">184 kHz</option><option value="200">200 kHz</option><option value="217">217 kHz</option><option value="236">236 kHz</option><option value="254">254 kHz</option><option value="269">269 kHz</option><option value="287">287 kHz</option><option value="311">311 kHz</option></select></label>
+<label class="adv-field"><span data-i18n="agc">AGC</span><select id="set_agc" onchange="setSetting({agc_index:+this.value})"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+<label class="adv-field"><span data-i18n="antenna">Antenna</span><select id="set_antenna" onchange="setSetting({antenna_index:+this.value})"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+<label class="adv-field"><span data-i18n="squelch">Squelch</span><input type="number" id="set_squelch" min="0" max="80" step="1" onchange="setSetting({squelch_threshold_db:+this.value})"></label>
+<label class="check-row"><input type="checkbox" id="set_ims" onchange="setSetting({ims_enabled:this.checked})"><span data-i18n="ims">iMS</span></label>
+<label class="check-row"><input type="checkbox" id="set_eq" onchange="setSetting({eq_enabled:this.checked})"><span data-i18n="eq">EQ</span></label>
+<label class="check-row"><input type="checkbox" id="set_softmute_fm" onchange="setSetting({softmute_fm:this.checked})"><span data-i18n="softmute_fm">FM Softmute</span></label>
+<label class="check-row"><input type="checkbox" id="set_softmute_am" onchange="setSetting({softmute_am:this.checked})"><span data-i18n="softmute_am">AM Softmute</span></label>
+<label class="check-row adv-wide"><input type="checkbox" id="set_auto_squelch" onchange="setSetting({auto_squelch_enabled:this.checked})"><span data-i18n="auto_squelch">Auto Squelch</span></label>
+</div>
+</details>
+
 <div class="card" id="presetcard">
 <div class="row center" style="margin-bottom:8px">
 <span style="flex:1;font-weight:600" data-i18n="presets">Presets</span>
@@ -174,13 +199,14 @@ let curFreq=0,curBand='FM',seeking=false,muted=false,tuned=false,stereo=false,cu
 let repeatTimer=null;
 let sse=null;
 let tuneInFlight=false,tuneQueued=null,tuneLastSent=null;
+let settingsLoading=false,settingsSaveInFlight=false,settingsQueue=[];
 const AUDIO_SAMPLE_RATE=48000;
 let spectrum={active:false,status:'idle',scanId:0,start:0,end:0,step:100,total:0,points:[],holdPoints:[],drawReq:0,hoverIndex:-1,autoScale:true,hold:false};
 const SPECTRUM_KEY='tef_spectrum_v2';
 
 const LANG={
-en:{title:"TEF6686 Tuner",step_dn:"- Step",step_up:"+ Step",tune:"Tune",seek_dn:"Seek DN",seek_up:"Seek UP",stop:"Stop",vol:"Vol",mute:"Mute",unmute:"Unmute",audio_play:"Listen",audio_stop:"Stop Audio",wifi_settings:"Wi-Fi Settings",system_settings:"System",lang_label:"中文",no_signal:"No Signal",stereo:"Stereo",mono:"Mono",presets:"Presets",save_preset:"Save",empty_presets:"No saved frequencies",spectrum:"Spectrum",scan_spectrum:"Rescan",spectrum_hint:"Run a scan to populate the graph",spectrum_ready:"Hover to inspect, tap to tune",spectrum_busy:"Spectrum scan in progress",spectrum_scanning:"Scanning",spectrum_error:"Spectrum scan failed",auto_scale:"Auto scale",hold_peaks:"Hold peaks"},
-zh:{title:"TEF6686 调谐器",step_dn:"- 步进",step_up:"+ 步进",tune:"调谐",seek_dn:"向下搜台",seek_up:"向上搜台",stop:"停止",vol:"音量",mute:"静音",unmute:"取消静音",audio_play:"收听",audio_stop:"停止收听",wifi_settings:"Wi-Fi 设置",system_settings:"系统",lang_label:"EN",no_signal:"无信号",stereo:"立体声",mono:"单声道",presets:"收藏频率",save_preset:"保存",empty_presets:"暂无收藏频率",spectrum:"频谱",scan_spectrum:"重扫",spectrum_hint:"先扫描后显示频谱",spectrum_ready:"悬停查看，点击调谐",spectrum_busy:"频谱扫描进行中",spectrum_scanning:"正在扫描",spectrum_error:"频谱扫描失败",auto_scale:"自动标尺",hold_peaks:"峰值保持"}
+en:{title:"TEF6686 Tuner",step_dn:"- Step",step_up:"+ Step",tune:"Tune",seek_dn:"Seek DN",seek_up:"Seek UP",stop:"Stop",vol:"Vol",mute:"Mute",unmute:"Unmute",audio_play:"Listen",audio_stop:"Stop Audio",wifi_settings:"Wi-Fi Settings",system_settings:"System",lang_label:"中文",no_signal:"No Signal",stereo:"Stereo",mono:"Mono",presets:"Presets",save_preset:"Save",empty_presets:"No saved frequencies",spectrum:"Spectrum",scan_spectrum:"Rescan",spectrum_hint:"Run a scan to populate the graph",spectrum_ready:"Hover to inspect, tap to tune",spectrum_busy:"Spectrum scan in progress",spectrum_scanning:"Scanning",spectrum_error:"Spectrum scan failed",auto_scale:"Auto scale",hold_peaks:"Hold peaks",advanced:"Advanced",audio_mode:"Audio Mode",deemphasis:"De-emphasis",bandwidth:"FM BW",agc:"AGC",antenna:"Antenna",squelch:"Squelch",ims:"iMS",eq:"EQ",softmute_fm:"FM Softmute",softmute_am:"AM Softmute",auto_squelch:"Auto Squelch"},
+zh:{title:"TEF6686 调谐器",step_dn:"- 步进",step_up:"+ 步进",tune:"调谐",seek_dn:"向下搜台",seek_up:"向上搜台",stop:"停止",vol:"音量",mute:"静音",unmute:"取消静音",audio_play:"收听",audio_stop:"停止收听",wifi_settings:"Wi-Fi 设置",system_settings:"系统",lang_label:"EN",no_signal:"无信号",stereo:"立体声",mono:"单声道",presets:"收藏频率",save_preset:"保存",empty_presets:"暂无收藏频率",spectrum:"频谱",scan_spectrum:"重扫",spectrum_hint:"先扫描后显示频谱",spectrum_ready:"悬停查看，点击调谐",spectrum_busy:"频谱扫描进行中",spectrum_scanning:"正在扫描",spectrum_error:"频谱扫描失败",auto_scale:"自动标尺",hold_peaks:"峰值保持",advanced:"高级参数",audio_mode:"音频模式",deemphasis:"去加重",bandwidth:"FM 带宽",agc:"AGC",antenna:"天线",squelch:"静噪",ims:"iMS",eq:"EQ",softmute_fm:"FM 软静音",softmute_am:"AM 软静音",auto_squelch:"自动静噪"}
 };
 
 let curLang='en';
@@ -223,6 +249,74 @@ return'#2ecc71';
 
 async function api(path,body){
 await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+}
+function setControlValue(id,value){
+const el=document.getElementById(id);
+if(el)el.value=String(value);
+}
+function ensureSelectValue(id,value,label){
+const el=document.getElementById(id);
+if(!el)return;
+const str=String(value);
+if(!Array.from(el.options).some(o=>o.value===str)){
+const opt=document.createElement('option');
+opt.value=str;
+opt.textContent=label||str;
+el.appendChild(opt);
+}
+el.value=str;
+}
+function setControlChecked(id,value){
+const el=document.getElementById(id);
+if(el)el.checked=!!value;
+}
+function renderSettings(d){
+settingsLoading=true;
+setControlValue('set_audio_mode',d.audio_mode);
+setControlValue('set_deemphasis',d.deemphasis_us);
+ensureSelectValue('set_bandwidth',d.fm_bandwidth_khz,d.fm_bandwidth_khz?d.fm_bandwidth_khz+' kHz':'Auto');
+setControlValue('set_agc',d.agc_index);
+setControlValue('set_antenna',d.antenna_index);
+setControlValue('set_squelch',d.squelch_threshold_db>0?d.squelch_threshold_db:0);
+setControlChecked('set_ims',d.ims_enabled);
+setControlChecked('set_eq',d.eq_enabled);
+setControlChecked('set_softmute_fm',d.softmute_fm);
+setControlChecked('set_softmute_am',d.softmute_am);
+setControlChecked('set_auto_squelch',d.auto_squelch_enabled);
+settingsLoading=false;
+}
+async function loadSettings(){
+try{
+const r=await fetch('/api/settings');
+if(!r.ok)return;
+renderSettings(await r.json());
+}catch(_e){}
+}
+async function setSetting(body){
+if(settingsLoading)return;
+settingsQueue.push(body);
+flushSettingsQueue();
+}
+async function flushSettingsQueue(){
+if(settingsLoading||settingsSaveInFlight||!settingsQueue.length)return;
+const body=settingsQueue.shift();
+settingsSaveInFlight=true;
+try{
+const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+if(r.ok){
+const d=await r.json();
+if(!settingsQueue.length)renderSettings(d);
+}else if(!settingsQueue.length){
+await loadSettings();
+}
+}catch(_e){
+if(!settingsQueue.length){
+await loadSettings();
+}
+}finally{
+settingsSaveInFlight=false;
+if(settingsQueue.length)setTimeout(flushSettingsQueue,0);
+}
 }
 async function flushTuneQueue(){
 if(tuneInFlight||!tuneQueued)return;
@@ -1037,6 +1131,7 @@ const auto=navigator.language.startsWith('zh')?'zh':'en';
 loadSpectrum();
 applyLang(saved||auto);
 fetch('/api/status').then(r=>r.json()).then(d=>updateStatus(d)).catch(()=>{});
+loadSettings();
 connectSSE();
 fetch('/api/version').then(r=>r.json()).then(d=>{
 document.getElementById('footer').textContent='v'+d.version+' ('+d.commit+'@'+d.branch+' '+d.date+')';
