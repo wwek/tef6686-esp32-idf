@@ -12,7 +12,7 @@
 
 - **USB CDC ACM** — XDR-GTK 串口协议（兼容 kkonradpl/xdr-gtk、fm-dx-webserver 等工具）
 - **USB Audio Class (UAC)** — 音频输入设备
-- **Wi-Fi Web UI** — 浏览器控制页面，REST API + SSE 实时推送
+- **Wi-Fi Web UI** — 只读浏览器状态页面，REST API + SSE 实时推送
 - **I2C** — `TEF6686` 调谐器控制
 
 Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自动回退。
@@ -35,7 +35,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 任何第三方将本项目用于硬件套件、烧录服务、成品设备、商业销售、云服务、远程访问服务、公共演示或衍生项目时，应自行完成适用的产品合规、无线电合规、平台合规、消费者保护、进出口和售后责任评估。本项目作者和贡献者不参与、不控制、也不担保这些第三方行为。
 
-本项目默认定位为单收调谐器和本地控制设备：`TEF6686` 只负责接收，Web UI 仅用于本地可信网络内的控制和状态查看，音频主路径为 `USB UAC`。除非你已经确认具备相应许可、资质和合法用途，请勿将本设备或其控制接口、REST/SSE 接口、音频、RDS、频谱/信号数据通过公网、端口转发、反向代理、云服务、远程桌面、互联网中继或其他方式向互联网开放，也不要用于公开转播、转发、发布、记录或商业利用接收到的无线电内容。
+本项目默认定位为单收调谐器和本地控制设备：`TEF6686` 只负责接收，Web UI 仅用于本地可信网络内的只读状态查看，主控制路径为 `USB CDC`，音频主路径为 `USB UAC`。除非你已经确认具备相应许可、资质和合法用途，请勿将本设备或其控制接口、REST/SSE 接口、音频、RDS、频谱/信号数据通过公网、端口转发、反向代理、云服务、远程桌面、互联网中继或其他方式向互联网开放，也不要用于公开转播、转发、发布、记录或商业利用接收到的无线电内容。
 
 在中国大陆等法域，无线电设备和无线电信号的接收、传播、发布、利用、转发、联网、销售和进口可能受到专门管理。公开资料中，《中华人民共和国无线电管理条例》要求遵守无线电频率、无线电台（站）和无线电发射设备管理规定，并禁止传播、公布或者利用无意接收的信息；业余无线电等特定业务还受额外许可、呼号、日志、用途和转发限制约束。本项目不授予任何无线电台执照、频率使用许可、设备型号核准、进网许可、广播电视传播许可、著作权授权或其他行政/民事授权。
 
@@ -52,8 +52,8 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 - `CDC + UAC` 复合 USB 设备描述符
 - 基于 USB CDC 的 XDR-GTK 串口协议（兼容 kkonradpl/TEF6686_ESP32、xdr-gtk、fm-dx-webserver）
 - Wi-Fi AP/STA 双模式管理，支持 NVS 凭据持久化
-- HTTP REST API + SSE 实时状态推送
-- 内嵌 Web 控制页面（暗色主题，响应式布局）
+- HTTP 只读 REST API + SSE 实时状态推送
+- 内嵌 Web 只读状态页面（暗色主题，响应式布局）
 - 一个基于 USB CDC 的 XDR-GTK 主机侧 Python CLI
 
 ## 目录结构
@@ -84,9 +84,9 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 - `main/wifi_manager.*`
   Wi-Fi AP/STA 模式管理、NVS 凭据存储
 - `main/web_server.*`
-  HTTP REST API、SSE 推送、内嵌 Web 控制页
+  HTTP 只读 REST API、SSE 推送、内嵌 Web 状态页
 - `main/html/`
-  内嵌 HTML 页面（index.html、wifi.html）
+  内嵌 HTML 页面（index.html、system.html）
 
 ## 环境要求
 
@@ -362,26 +362,32 @@ USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `
 
 参考实现：[main/xdr_core.c](main/xdr_core.c)。
 
-## Wi-Fi 与 Web 控制
+## Wi-Fi 与 Web 状态
 
-固件默认启动 Wi-Fi 热点（`TEF6686-XXXX`，IP `192.168.4.1`）。在浏览器中打开该 IP 即可进入控制页面。也可以通过 `/wifi` 配网页面将设备接入现有网络。
+固件默认启动 Wi-Fi 热点（`TEF6686-XXXX`，IP `192.168.4.1`）。在浏览器中打开该 IP 即可进入只读状态页面。Web UI 不暴露调谐、搜台、音频、频谱扫描、设置或 Wi-Fi 配网动作。
+
+Wi-Fi STA 凭据通过 USB CDC 管理命令维护。这些命令是本固件扩展，不属于 XDR-GTK 命令。它们只在 `x` XDR-GTK 握手前生效。一旦客户端进入 XDR 会话，所有命令行都会交给 XDR core，因此正常 XDR `W<hz>` 带宽命令不会被 Wi-Fi 管理逻辑拦截。
+
+| 命令 | 说明 |
+|------|------|
+| `WI` | 查询 Wi-Fi 模式、连接状态、是否保存 STA 凭据、IP 和 AP SSID |
+| `WF,<ssid>,<password>` | 设置并验证 STA 凭据，验证成功后保存到 NVS |
+| `WC` | 清除已保存的 STA 凭据并回到 AP 模式 |
 
 ### REST API
 
 | 端点 | 方法 | 说明 |
 |------|------|------|
-| `/` | GET | Web 控制页面 |
-| `/wifi` | GET | Wi-Fi 配网页面 |
+| `/` | GET | 只读调谐器状态页面 |
+| `/system` | GET | 只读系统状态页面 |
+| `/api/wifi` | GET | Wi-Fi 状态 |
+| `/api/system` | GET | 系统与运行状态 |
 | `/api/status` | GET | 调谐器状态（波段、频率、信号等） |
+| `/api/settings` | GET | 当前调谐器设置 |
 | `/api/quality` | GET | 信号质量指标 |
 | `/api/rds` | GET | RDS 解码数据 |
 | `/api/events` | GET | SSE 实时推送（状态、质量、RDS） |
-| `/api/tune` | POST | 调谐（`{"freq":95000,"band":"FM"}`） |
-| `/api/seek` | POST | 搜台（`{"direction":"UP","band":"FM"}`） |
-| `/api/seekstop` | POST | 停止搜台 |
-| `/api/volume` | POST | 设置音量 0-30 |
-| `/api/mute` | POST | 静音/取消静音 |
-| `/api/wifi` | POST | 设置 STA 凭据 |
+| `/api/version` | GET | 固件版本信息 |
 
 ### SSE 事件
 

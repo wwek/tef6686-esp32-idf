@@ -23,7 +23,7 @@ idf_component_register(
         nvs_flash
         json
         lwip
-    EMBED_TXTFILES html/index.html html/wifi.html html/system.html
+    EMBED_TXTFILES html/index.html html/system.html
 )
 
 target_include_directories(${COMPONENT_LIB} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")

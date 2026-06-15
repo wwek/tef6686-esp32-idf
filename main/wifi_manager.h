@@ -1,6 +1,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stddef.h>
 #include <stdbool.h>
 
 #define WIFI_MANAGER_STA_CONFIG_WRITE_COOLDOWN_SECONDS 10

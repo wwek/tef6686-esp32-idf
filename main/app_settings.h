@@ -29,7 +29,6 @@ typedef struct {
 
 typedef enum {
     APP_SETTINGS_BUSY_OWNER_NONE = 0,
-    APP_SETTINGS_BUSY_OWNER_WEB_SPECTRUM,
     APP_SETTINGS_BUSY_OWNER_XDR_SCAN,
 } app_settings_busy_owner_t;
 

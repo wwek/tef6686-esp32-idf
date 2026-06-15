@@ -9,6 +9,7 @@
 
 #include "xdr_core.h"
 #include "usb_cdc.h"
+#include "wifi_manager.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -25,12 +26,118 @@
 
 #define STATUS_INTERVAL_MS  67
 #define LOOP_DELAY_MS       10
+#define WIFI_MGMT_MAX_SSID_LEN 32
+#define WIFI_MGMT_MAX_PASS_LEN 64
 
 static const char *TAG = "xdr_usb";
 
 static TaskHandle_t s_task;
 static volatile bool s_running;
 static xdr_client_t s_client;
+
+static const char *wifi_mgmt_mode_name(wifi_mgr_mode_t mode)
+{
+    switch (mode) {
+    case WIFI_MGR_MODE_AP:
+        return "AP";
+    case WIFI_MGR_MODE_STA:
+        return "STA";
+    case WIFI_MGR_MODE_APSTA:
+        return "APSTA";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+static void wifi_mgmt_send_status(const char *prefix)
+{
+    char ap_ssid[33] = {0};
+    const char *ip = wifi_manager_get_ip();
+
+    wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
+    (void)usb_cdc_write_fmt("%s,mode=%s,connected=%d,saved=%d,ip=%s,ap_ssid=%s\n",
+                            prefix,
+                            wifi_mgmt_mode_name(wifi_manager_get_mode()),
+                            wifi_manager_is_connected() ? 1 : 0,
+                            wifi_manager_has_sta_config() ? 1 : 0,
+                            ip ? ip : "",
+                            ap_ssid);
+}
+
+static void wifi_mgmt_send_error(const char *prefix, esp_err_t err)
+{
+    if (err == WIFI_MANAGER_ERR_RATE_LIMIT) {
+        (void)usb_cdc_write_fmt("%s,ERR,rate_limited,retry_after_s=%d\n",
+                                prefix,
+                                WIFI_MANAGER_STA_CONFIG_WRITE_COOLDOWN_SECONDS);
+    } else if (err == ESP_ERR_TIMEOUT) {
+        (void)usb_cdc_write_fmt("%s,ERR,validation_failed,rollback=%d\n",
+                                prefix,
+                                wifi_manager_can_restore_sta_config() ? 1 : 0);
+    } else if (err == ESP_ERR_INVALID_ARG) {
+        (void)usb_cdc_write_fmt("%s,ERR,invalid_arg\n", prefix);
+    } else {
+        (void)usb_cdc_write_fmt("%s,ERR,%s\n", prefix, esp_err_to_name(err));
+    }
+}
+
+static bool wifi_mgmt_handle_line(const char *line)
+{
+    if (strcmp(line, "WI") == 0) {
+        wifi_mgmt_send_status("WI");
+        return true;
+    }
+
+    if (strcmp(line, "WC") == 0) {
+        esp_err_t err = wifi_manager_clear_sta_config();
+        if (err == ESP_OK) {
+            wifi_mgmt_send_status("WC,OK");
+        } else {
+            wifi_mgmt_send_error("WC", err);
+        }
+        return true;
+    }
+
+    if (strncmp(line, "WF", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("WF,ERR,usage=WF,<ssid>,<password>\n");
+            return true;
+        }
+
+        const char *ssid_start = line + 3;
+        const char *ssid_end = strchr(ssid_start, ',');
+        if (!ssid_end) {
+            (void)usb_cdc_write_str("WF,ERR,usage=WF,<ssid>,<password>\n");
+            return true;
+        }
+
+        size_t ssid_len = (size_t)(ssid_end - ssid_start);
+        const char *pass_start = ssid_end + 1;
+        size_t pass_len = strlen(pass_start);
+        if (ssid_len == 0 || ssid_len > WIFI_MGMT_MAX_SSID_LEN ||
+            pass_len > WIFI_MGMT_MAX_PASS_LEN) {
+            (void)usb_cdc_write_str("WF,ERR,invalid_arg\n");
+            return true;
+        }
+
+        char ssid[WIFI_MGMT_MAX_SSID_LEN + 1];
+        char password[WIFI_MGMT_MAX_PASS_LEN + 1];
+        memcpy(ssid, ssid_start, ssid_len);
+        ssid[ssid_len] = '\0';
+        memcpy(password, pass_start, pass_len);
+        password[pass_len] = '\0';
+
+        esp_err_t err = wifi_manager_set_sta_config(ssid, password);
+        if (err == ESP_OK) {
+            wifi_mgmt_send_status("WF,OK");
+        } else {
+            wifi_mgmt_send_error("WF", err);
+        }
+        return true;
+    }
+
+    return false;
+}
 
 static void xdr_usb_task(void *arg)
 {
@@ -61,8 +168,10 @@ static void xdr_usb_task(void *arg)
                 ESP_LOGI(TAG, "client attached (session=%" PRIu32 ")",
                          s_client.session_id);
                 xdr_core_on_attach(&s_client);
+            } else if (n > 0) {
+                (void)wifi_mgmt_handle_line(line);
             }
-            // Other lines pre-handshake are ignored — not in XDR-GTK mode yet.
+            // Unrecognized pre-handshake lines are ignored.
         }
 
         // (3) Established session: dispatch commands.

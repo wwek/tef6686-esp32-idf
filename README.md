@@ -12,7 +12,7 @@ ESP32-S3 firmware for a headless TEF6686-based tuner with multiple control inter
 
 - **USB CDC ACM** — XDR-GTK serial protocol (compatible with kkonradpl/xdr-gtk, fm-dx-webserver, and similar tools)
 - **USB Audio Class (UAC)** — audio input streaming to host
-- **Wi-Fi Web UI** — browser-based control with REST API and real-time SSE updates
+- **Wi-Fi Web UI** — read-only browser status page with REST API and real-time SSE updates
 - **I2C** — TEF6686 tuner control
 
 Wi-Fi supports AP mode (direct connection) and STA mode (join existing network), with automatic fallback.
@@ -35,7 +35,7 @@ The open-source license grants rights only at the software copyright level, such
 
 Any third party that uses this project for hardware kits, flashing services, finished devices, commercial sales, cloud services, remote access services, public demonstrations, or derivative projects must complete its own product compliance, radio compliance, platform compliance, consumer protection, import/export, and after-sales responsibility review. The authors and contributors of this project do not participate in, control, or warrant those third-party activities.
 
-The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while the Web UI is intended only for control and status access on a trusted local network. The primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, REST/SSE endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
+The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while the Web UI is intended only for read-only status access on a trusted local network. The primary control path is `USB CDC`, and the primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, REST/SSE endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
 
 In mainland China and other jurisdictions, radio equipment and radio signal reception, publication, use, forwarding, networking, sale, and import may be subject to specific regulation. Public official materials for China state that radio frequency use, radio stations, and radio transmitting equipment are regulated, and that accidentally received information must not be disseminated, published, or used; amateur radio and other services also have additional licensing, callsign, logging, purpose, and forwarding restrictions. This project does not grant any radio station license, frequency authorization, equipment type approval, network access permit, broadcasting authorization, copyright permission, or other administrative or civil authorization.
 
@@ -52,8 +52,8 @@ Current repository scope:
 - USB composite device descriptors for `CDC + UAC`
 - XDR-GTK serial protocol over USB CDC (compatible with kkonradpl/TEF6686_ESP32, xdr-gtk, fm-dx-webserver)
 - Wi-Fi AP/STA with automatic mode switching and NVS credential persistence
-- HTTP REST API + SSE real-time status streaming
-- Embedded web control page (dark theme, responsive)
+- HTTP read-only REST API + SSE real-time status streaming
+- Embedded read-only web status page (dark theme, responsive)
 - A host-side Python CLI for XDR-GTK over USB CDC
 
 ## Repository Layout
@@ -86,7 +86,7 @@ Current repository scope:
 - `main/web_server.*`
   HTTP REST API, SSE streaming, embedded web UI
 - `main/html/`
-  Embedded HTML pages (index.html, wifi.html)
+  Embedded HTML pages (index.html, system.html)
 
 ## Requirements
 
@@ -387,26 +387,32 @@ The firmware pushes status at ~15 Hz:
 
 Reference implementation: [main/xdr_core.c](main/xdr_core.c).
 
-## Wi-Fi & Web Control
+## Wi-Fi & Web Status
 
-The firmware starts a Wi-Fi access point by default (`TEF6686-XXXX`, IP `192.168.4.1`). Open the IP in a browser for the control page. You can also join an existing network via the `/wifi` provisioning page.
+The firmware starts a Wi-Fi access point by default (`TEF6686-XXXX`, IP `192.168.4.1`). Open the IP in a browser for the read-only status page. The Web UI does not expose tune, seek, audio, spectrum scan, settings, or Wi-Fi provisioning actions.
+
+Wi-Fi STA credentials are managed through USB CDC management commands. These commands are firmware extensions, not XDR-GTK commands. They are accepted only before the `x` XDR-GTK handshake. After a client enters an XDR session, all command lines go to the XDR core, so normal XDR `W<hz>` bandwidth commands are never intercepted by Wi-Fi management.
+
+| Command | Description |
+|---------|-------------|
+| `WI` | Query Wi-Fi mode, connection state, saved-state flag, IP, and AP SSID |
+| `WF,<ssid>,<password>` | Set and validate STA credentials, then save them to NVS |
+| `WC` | Clear saved STA credentials and return to AP mode |
 
 ### REST API
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/` | GET | Web control page |
-| `/wifi` | GET | Wi-Fi provisioning page |
+| `/` | GET | Read-only tuner status page |
+| `/system` | GET | Read-only system status page |
+| `/api/wifi` | GET | Wi-Fi status |
+| `/api/system` | GET | System and runtime status |
 | `/api/status` | GET | Tuner status (band, freq, level, etc.) |
+| `/api/settings` | GET | Current tuner settings |
 | `/api/quality` | GET | Signal quality metrics |
 | `/api/rds` | GET | RDS decoded data |
 | `/api/events` | GET | SSE stream (real-time status, quality, RDS) |
-| `/api/tune` | POST | Tune to frequency (`{"freq":95000,"band":"FM"}`) |
-| `/api/seek` | POST | Start seek (`{"direction":"UP","band":"FM"}`) |
-| `/api/seekstop` | POST | Abort seek |
-| `/api/volume` | POST | Set volume 0-30 |
-| `/api/mute` | POST | Mute/unmute |
-| `/api/wifi` | POST | Set STA credentials |
+| `/api/version` | GET | Firmware version metadata |
 
 ### SSE Events
 

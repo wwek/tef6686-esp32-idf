@@ -36,6 +36,8 @@
 #define XDR_SCAN_QUALITY_DELAY_TICKS 20U
 #define XDR_SCAN_QUALITY_TIMEOUT_MS  8U
 #define XDR_SCAN_AM_SETTLE_MS        8U
+#define XDR_SCAN_ABORT_WAIT_MS       1500U
+#define XDR_SCAN_ABORT_POLL_MS       20U
 
 static const char *TAG = "xdr_core";
 
@@ -346,6 +348,41 @@ static void scan_finish(void)
     xSemaphoreGive(s_state_mutex);
 }
 
+static bool abort_owned_scan_and_wait(const xdr_client_t *c)
+{
+    bool owned_scan = false;
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    if (s_scan_state.active && s_scan_state.owner_session_id == c->session_id) {
+        s_scan_state.active = false;
+        s_scan_state.owner_session_id = 0;
+        owned_scan = true;
+    }
+    xSemaphoreGive(s_state_mutex);
+
+    if (!owned_scan) {
+        return true;
+    }
+
+    uint32_t waited_ms = 0;
+    while (waited_ms < XDR_SCAN_ABORT_WAIT_MS) {
+        bool scan_done;
+
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        scan_done = s_scan_state.task == NULL;
+        xSemaphoreGive(s_state_mutex);
+
+        if (scan_done) {
+            return true;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(XDR_SCAN_ABORT_POLL_MS));
+        waited_ms += XDR_SCAN_ABORT_POLL_MS;
+    }
+
+    return false;
+}
+
 static void xdr_scan_task(void *arg)
 {
     xdr_client_t *owner = (xdr_client_t *)arg;
@@ -429,7 +466,7 @@ static void xdr_scan_task(void *arg)
             }
         }
 
-        if (owner->session_id == owner_session_id) {
+        if (scan_owner_is(owner)) {
             if (scan_line && scan_len < XDR_SCAN_LINE_MAX) {
                 scan_line[scan_len++] = '\n';
                 (void)xdr_tx_frame(scan_line, scan_len);
@@ -441,7 +478,7 @@ static void xdr_scan_task(void *arg)
             free(scan_line);
         }
     } else {
-        if (owner->session_id == owner_session_id) {
+        if (scan_owner_is(owner)) {
             (void)xdr_tx_str("E_SCAN\n");
         }
     }
@@ -504,6 +541,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
     case 'T': {
         long freq = strtol(arg, NULL, 10);
         if (freq <= 0) break;
+        if (!abort_owned_scan_and_wait(c)) {
+            (void)xdr_tx_str("E_BUSY\n");
+            break;
+        }
 
         tuner_state_t before = tuner_controller_get_state();
         esp_err_t err;
@@ -540,6 +581,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         int mode = atoi(arg);
         uint32_t applied_freq = 0;
         esp_err_t err;
+        if (!abort_owned_scan_and_wait(c)) {
+            (void)xdr_tx_str("E_BUSY\n");
+            break;
+        }
         if (mode == 0) {
             err = app_settings_switch_band(TEF_BAND_FM, &applied_freq);
         } else if (mode == 1) {
