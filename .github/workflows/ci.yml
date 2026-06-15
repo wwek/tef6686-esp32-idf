@@ -10,10 +10,18 @@ concurrency:
 
 jobs:
   build-esp32s3:
-    name: Build ESP32-S3 Firmware
+    name: Build ESP32-S3 Firmware (${{ matrix.audio }} ${{ matrix.xtal }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - audio: tef-analog-adc
+            xtal: xtal4m
+          - audio: tef-digital-i2s
+            xtal: xtal4m
 
     steps:
       - name: Checkout
@@ -25,22 +33,12 @@ jobs:
           esp_idf_version: v5.3.1
           target: esp32s3
           path: .
-          command: idf.py build
-
-      - name: Collect firmware artifacts
-        run: |
-          mkdir -p dist
-          cp build/liyu-tef6686-tuner.bin dist/
-          cp build/bootloader/bootloader.bin dist/
-          cp build/partition_table/partition-table.bin dist/
-          cp build/flash_args dist/ || true
-          cp build/flasher_args.json dist/ || true
-          sha256sum dist/* > dist/SHA256SUMS.txt
+          command: scripts/build_profile.sh ${{ matrix.audio }} ${{ matrix.xtal }}
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: liyu-tef6686-tuner-esp32s3-${{ github.sha }}
-          path: dist/
+          name: esp32-tef6686-tuner-${{ matrix.audio }}-${{ matrix.xtal }}-${{ github.sha }}
+          path: output/${{ matrix.audio }}-${{ matrix.xtal }}/
           if-no-files-found: error
           retention-days: 14

@@ -1,0 +1,2 @@
+# TEF6686 module reference clock: 9.216 MHz.
+CONFIG_TEF_XTAL_TYPE=1

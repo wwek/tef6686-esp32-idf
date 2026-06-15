@@ -1,0 +1,5 @@
+# TEF analog output -> external ADC -> ESP32-S3 I2S.
+# The current reference external ADC board is PCM1808.
+CONFIG_AUDIO_SOURCE_PCM1808=y
+# CONFIG_AUDIO_SOURCE_TEF6686_I2S is not set
+CONFIG_AUDIO_PCM1808_MCLK_PIN=7

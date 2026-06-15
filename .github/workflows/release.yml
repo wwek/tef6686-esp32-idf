@@ -26,28 +26,26 @@ jobs:
           esp_idf_version: v5.3.1
           target: esp32s3
           path: .
-          command: idf.py build
+          command: scripts/build_release_profiles.sh
 
       - name: Prepare release assets
         run: |
           mkdir -p release
-          cp build/liyu-tef6686-tuner.bin release/
-          cp build/bootloader/bootloader.bin release/
-          cp build/partition_table/partition-table.bin release/
-          cp build/flash_args release/ || true
-          cp build/flasher_args.json release/ || true
+          find output -type f \( -name '*_app.bin' -o -name '*_flash.bin' \) -exec cp {} release/ \;
+          for manifest in output/*/MANIFEST.txt; do
+            variant="$(basename "$(dirname "$manifest")")"
+            cp "$manifest" "release/${variant}_MANIFEST.txt"
+          done
           sha256sum release/* > release/SHA256SUMS.txt
-          zip -j "liyu-tef6686-tuner-${GITHUB_REF_NAME}-esp32s3.zip" release/*
+          zip -j "esp32-tef6686-tuner-${GITHUB_REF_NAME}-esp32s3-profiles.zip" release/*
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            liyu-tef6686-tuner-${{ github.ref_name }}-esp32s3.zip
-            release/liyu-tef6686-tuner.bin
-            release/bootloader.bin
-            release/partition-table.bin
-            release/flash_args
-            release/flasher_args.json
+            esp32-tef6686-tuner-${{ github.ref_name }}-esp32s3-profiles.zip
+            release/*_app.bin
+            release/*_flash.bin
+            release/*_MANIFEST.txt
             release/SHA256SUMS.txt

@@ -1,6 +1,10 @@
 .local
 build/
+output/
 sdkconfig.old
+sdkconfig.*
+!sdkconfig.defaults
+!sdkconfig.defaults.*
 dependencies.lock
 managed_components/
 

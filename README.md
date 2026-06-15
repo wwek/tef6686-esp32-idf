@@ -29,6 +29,8 @@ The author publishes only open-source firmware source code and reference materia
 
 Publishing this project as open source does not mean that the authors participate in, control, endorse, or warrant any third-party use, modification, flashing, sale, deployment, networking, relay, integration, or derivative project. Any person who acts based on this project does so by their own decision and at their own risk. To the maximum extent permitted by applicable law, the authors and contributors are not responsible for unlawful use, infringement, interference, security incidents, data leakage, device damage, business loss, or any other direct or indirect consequence caused by third-party use of this project.
 
+Hardware assembly, wiring, soldering, shorting pads, power modification, and USB connection are done entirely at your own risk. Incorrect wiring, solder bridges, shorts, reverse polarity, back-powering, or feeding multiple power sources into the same board can permanently damage the ESP32-S3, tuner module, ADC board, USB hub, computer USB port, or other connected equipment. If you damage your hardware or computer while building or using this project, do not ask the authors or contributors to repair, replace, compensate, or take responsibility for it.
+
 The open-source license grants rights only at the software copyright level, such as copying, modification, and distribution. It does not grant any radio frequency authorization, radio station license, radio transmitting equipment type approval, sales filing, product certification, network access permit, broadcasting authorization, content copyright permission, network service permission, or other administrative or civil permission. This disclaimer does not exclude any liability that applicable law does not allow to be excluded, and it does not mean that any particular use case is lawful by default.
 
 Any third party that uses this project for hardware kits, flashing services, finished devices, commercial sales, cloud services, remote access services, public demonstrations, or derivative projects must complete its own product compliance, radio compliance, platform compliance, consumer protection, import/export, and after-sales responsibility review. The authors and contributors of this project do not participate in, control, or warrant those third-party activities.
@@ -143,6 +145,16 @@ Default GPIO assignments (configurable via `menuconfig`):
                      ANT --- 天线口
 ```
 
+Reference wiring photo for the 高信昌 TEF6686 module paired with an ESP32-S3 board:
+
+![高信昌 TEF6686 module paired with ESP32-S3 wiring](docs/assets/gaoxinchang-tef6686-esp32s3-wiring.jpg)
+
+PCM1808 and ESP32-S3 wiring reference:
+
+![PCM1808 and ESP32-S3 wiring reference](docs/assets/pcm1808-esp32s3-wiring-reference.png)
+
+Wire colors, board silkscreens, and module revisions vary. Always verify against the pin table below before powering the board.
+
 ### Pin Reference
 
 | Function | ESP32-S3 GPIO | Target | Notes |
@@ -158,30 +170,30 @@ Default GPIO assignments (configurable via `menuconfig`):
 | USB D- | 19 | USB-C | Native USB |
 | USB D+ | 20 | USB-C | Native USB |
 
-### 高信昌铁壳 TEF6686 10 针模块
+### 高信昌 TEF6686 10-pin Metal-can Module
 
-这类模块正面靠近铁壳一侧为 1 脚，向右依次到 10 脚：
+On this module, pin 1 is on the front side near the metal can. Pin numbers then increase from left to right.
 
-| 模块脚位 | 模块标注 | 功能 | ESP32-S3 默认连接 | 说明 |
-|----------|----------|------|-------------------|------|
-| 1 | ANT | 天线输入 | 天线 | 接 FM/AM 天线 |
-| 2 | GND | 电源地 | GND | 与 ESP32-S3 共地 |
-| 3 | 空 | NC | 不接 | 保持悬空 |
-| 4 | SDA | I2C 数据 | GPIO8 | I2C 上拉必须到 3.3V |
-| 5 | SCL | I2C 时钟 | GPIO9 | I2C 上拉必须到 3.3V |
-| 6 | GND | 电源地 | GND | 与 ESP32-S3 共地 |
-| 7 | LCH | 左声道模拟输出 | PCM1808 LIN | MPX mode may use this as MPX/baseband input |
-| 8 | RCH | 右声道模拟输出 | PCM1808 RIN | Stereo audio or a duplicate/unused channel in MPX mode |
-| 9 | GND | 音频/电源地 | PCM1808 GND / ESP32-S3 GND | All audio grounds must be common |
-| 10 | B+5V | 模块电源 | 5V/VBUS/VIN | 不要接 ESP32-S3 的 3V3 |
+| Pin | Label | Function | Default ESP32-S3 connection | Notes |
+|-----|-------|----------|-----------------------------|-------|
+| 1 | ANT | Antenna input | Antenna | Connect FM/AM antenna |
+| 2 | GND | Power ground | GND | Common ground with ESP32-S3 |
+| 3 | Empty | NC | Not connected | Leave floating |
+| 4 | SDA | I2C data | GPIO8 | I2C pull-up must go to 3.3V |
+| 5 | SCL | I2C clock | GPIO9 | I2C pull-up must go to 3.3V |
+| 6 | GND | Power ground | GND | Common ground with ESP32-S3 |
+| 7 | LCH | Left analog audio output | PCM1808 LIN | MPX mode may use this as MPX/baseband input |
+| 8 | RCH | Right analog audio output | PCM1808 RIN | Stereo audio or a duplicate/unused channel in MPX mode |
+| 9 | GND | Audio/power ground | PCM1808 GND / ESP32-S3 GND | All audio grounds must be common |
+| 10 | B+5V | Module power | 5V/VBUS/VIN | Do not connect to ESP32-S3 3V3 |
 
-最小控制接线只需要 `B+5V`、`GND`、`SDA`、`SCL` 和 `ANT`。也就是电源 2 根、I2C 2 根，再加天线。
+Minimum control wiring only needs `B+5V`, `GND`, `SDA`, `SCL`, and `ANT`: two power wires, two I2C wires, and the antenna.
 
-当前默认音频 profile 是给高信昌 10 针这类无 TEF 数字 I2S 引脚模块准备的独立 ADC 方案：`TEF6686 LCH/RCH` 模拟输出进入 `PCM1808`，再由 `PCM1808 DOUT` 输出 I2S 到 ESP32-S3。固件默认使用 `CONFIG_AUDIO_SOURCE_PCM1808`：ESP32-S3 I2S master、`96000 Hz`、`32-bit stereo`、MCLK 输出到 PCM1808，并且不配置 TEF6686 数字 I2S 输出。
+The 高信昌 10-pin metal-can module does not expose TEF6686 digital I2S. Use the `tef-analog-adc` audio profile: TEF6686 `LCH/RCH` analog output goes into `PCM1808`, then `PCM1808 DOUT` goes to ESP32-S3 I2S. This profile sets ESP32-S3 as I2S master, uses `96000 Hz`, `32-bit stereo`, outputs MCLK to PCM1808, and does not configure TEF6686 digital I2S output.
 
-常见紫色 PCM1808 模块需要同时接 `5V` 模拟电源和 `3.3V` 数字电源。只接 `3.3V` 可能导致 ADC 工作不稳定或模拟性能下降。
+The common purple PCM1808 board needs both `5V` analog supply and `3.3V` digital supply. Supplying only `3.3V` can make the ADC unstable or degrade analog performance.
 
-如果改用直接 TEF6686 数字 I2S 接线，在 `menuconfig` 的 `Audio input source` 中选择 `CONFIG_AUDIO_SOURCE_TEF6686_I2S`。该 profile 会自动切换为 TEF6686 I2S master、ESP32-S3 I2S slave、`48000 Hz`、`16-bit stereo`、禁用 MCLK，并配置 TEF6686 数字 I2S 输出。
+If you use direct TEF6686 digital I2S wiring instead, select `CONFIG_AUDIO_SOURCE_TEF6686_I2S` under `Audio input source` in `menuconfig`, or use the `tef-digital-i2s` build profile. That profile switches to TEF6686 I2S master, ESP32-S3 I2S slave, `48000 Hz`, `16-bit stereo`, disables MCLK, and configures TEF6686 digital I2S output.
 
 ### External Components
 
@@ -189,43 +201,105 @@ Default GPIO assignments (configurable via `menuconfig`):
 
 I2C bus needs pull-up resistors, but only one set total — not one per device. Most TEF6686 modules and ESP32-S3 DevKits may or may not have them onboard. Check with a multimeter in resistance mode: measure between SDA/SCL and VCC on each module. If either side reads ~4.7kΩ, the pull-ups are already present and no external resistors are needed. On 5V-powered modules, verify that SDA/SCL are not pulled up to 5V before connecting them to ESP32-S3 GPIOs.
 
-For 3.3V TEF6686 modules, the ESP32-S3 DevKit onboard 3V3 output can power the module directly. For modules labeled `B+5V`, such as the 高信昌铁壳 10 针模块 above, power the module from the DevKit 5V/VBUS/VIN pin instead.
+For 3.3V TEF6686 modules, the ESP32-S3 DevKit onboard 3V3 output can power the module directly. For modules labeled `B+5V`, such as the 高信昌 10-pin metal-can module above, power the module from the DevKit 5V/VBUS/VIN pin instead.
+
+Some ESP32-S3 modules expose USB 5V to the 5V output pin only after shorting the onboard `IN` and `OUT` pads. If you make that short, the device must be powered only from the ESP32-S3 USB port. Do not also feed 5V/VIN/B+5V from another power supply, tuner board, USB adapter, or external regulator, because that creates a back-power path between supplies.
 
 ## Build
 
-After sourcing the ESP-IDF environment:
+For the common 高信昌 TEF6686 10-pin metal-can module wired through a PCM1808 board, build the default image with:
 
 ```bash
 idf.py set-target esp32s3
-idf.py build
+scripts/build_profile.sh tef-analog-adc xtal4m
 ```
 
-### TEF Crystal Build Parameter
+That command builds with these parameters:
 
-The firmware configures the TEF6686 reference clock from `CONFIG_TEF_XTAL_TYPE` during initialization. This value must match the tuner module hardware. If it is wrong, I2C may still respond, but tuning, signal quality, and scan results can be invalid.
+| Setting | Value |
+|---------|-------|
+| Audio profile | `tef-analog-adc` |
+| Crystal profile | `xtal4m` |
+| `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_PCM1808=y` |
+| `CONFIG_TEF_XTAL_TYPE` | `0` (`4 MHz`) |
+| `CONFIG_TEF_CHIP_VERSION` | `0` (auto-detect, expected to resolve to `102` on this module) |
+
+The output directory is `output/tef-analog-adc-xtal4m/`.
+
+### Profile Selection
+
+Use build profiles for release and hardware-specific binaries. The audio profile selects the physical audio path; the sample rate, bit depth, I2S master/slave role, and MCLK behavior are implementation details of that profile and are intentionally not encoded in firmware file names.
+
+| Audio profile | Hardware path |
+|---------------|---------------|
+| `tef-analog-adc` | TEF6686 analog output -> external ADC -> ESP32-S3 I2S |
+| `tef-digital-i2s` | TEF6686 digital I2S output -> ESP32-S3 I2S |
+
+| Crystal profile | `CONFIG_TEF_XTAL_TYPE` |
+|-----------------|------------------------|
+| `xtal4m` | `0` |
+| `xtal9216k` | `1` |
+| `xtal12m` | `2` |
+| `xtal55m` | `3` |
+
+Examples:
+
+```bash
+scripts/build_profile.sh tef-analog-adc xtal4m
+scripts/build_profile.sh tef-digital-i2s xtal9216k
+```
+
+The script writes artifacts under `output/<audio>-<xtal>/`, using names such as:
+
+```text
+esp32-tef6686-tuner_v0.1.0_esp32s3_tef-analog-adc_xtal4m_app.bin
+esp32-tef6686-tuner_v0.1.0_esp32s3_tef-analog-adc_xtal4m_flash.bin
+```
+
+`*_app.bin` is the application image. `*_flash.bin` is a merged full-flash image generated from ESP-IDF flash arguments.
+
+### Crystal Parameter
 
 | Module crystal | `CONFIG_TEF_XTAL_TYPE` | Notes |
 |----------------|------------------------|-------|
-| `4 MHz` | `0` | Default; used by the 高信昌铁壳 TEF6686 10-pin module |
+| `4 MHz` | `0` | Default; used by the 高信昌 TEF6686 10-pin metal-can module |
 | `9.216 MHz` | `1` | Used by some TEF6686 modules |
 | `12 MHz` | `2` | Used by some TEF6686 modules |
 | `55 MHz` | `3` | External high-frequency reference clock setup |
 
-Recommended configuration path:
+The firmware configures the TEF6686 reference clock from `CONFIG_TEF_XTAL_TYPE` during initialization. This value must match the tuner module hardware. If it is wrong, I2C may still respond, but tuning, signal quality, and scan results can be invalid.
 
-```bash
-idf.py menuconfig
-# Component config -> TEF6686 Configuration -> Crystal type
-idf.py build
-```
-
-You can also set the value directly in `sdkconfig`:
+If you do not use the profile script, the same value can be set through `menuconfig` or directly in `sdkconfig`:
 
 ```ini
 CONFIG_TEF_XTAL_TYPE=0
 ```
 
 To make a fresh checkout or CI build use a specific crystal by default, put the same line in `sdkconfig.defaults`. If `sdkconfig` already exists, changing `sdkconfig.defaults` requires regenerating configuration, or updating `sdkconfig` as well.
+
+For manual development builds, `menuconfig` is still available:
+
+```bash
+idf.py menuconfig
+# Component config -> TEF6686 Configuration -> Crystal type
+# Component config -> Audio Configuration -> Audio input source
+idf.py build
+```
+
+### Flash and Verify
+
+For development, flash the profile build directory:
+
+```bash
+idf.py -B build/tef-analog-adc-xtal4m flash
+idf.py -B build/tef-analog-adc-xtal4m monitor
+```
+
+For a generated full-flash image, write it at offset `0x0`:
+
+```bash
+esptool.py --chip esp32s3 write_flash 0x0 output/tef-analog-adc-xtal4m/*_flash.bin
+```
 
 After flashing, verify the built firmware parameters through the host tool:
 
@@ -234,13 +308,6 @@ python3 host/tef_control.py --version-info
 ```
 
 `xtal=0` in the output means the firmware was built for `4 MHz`. `chip=102` or `chip=205` shows the patch version actually selected at runtime.
-
-Flash and monitor:
-
-```bash
-idf.py flash
-idf.py monitor
-```
 
 ## GitHub Automation
 
@@ -253,11 +320,9 @@ This repository includes GitHub Actions workflows under `.github/workflows/`:
 
 Build artifacts produced by CI include:
 
-- `esp32-tef6686-tuner.bin`
-- `bootloader.bin`
-- `partition-table.bin`
-- `flash_args`
-- `flasher_args.json`
+- `esp32-tef6686-tuner_<version>_esp32s3_<audio>_<xtal>_app.bin`
+- `esp32-tef6686-tuner_<version>_esp32s3_<audio>_<xtal>_flash.bin`
+- `<audio>-<xtal>_MANIFEST.txt`
 - `SHA256SUMS.txt`
 
 Recommended release flow:

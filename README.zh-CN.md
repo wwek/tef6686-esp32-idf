@@ -29,6 +29,8 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 本项目的开源发布不代表作者参与、控制、认可或担保任何第三方的使用、改装、烧录、销售、部署、联网、转发、集成或衍生项目。任何人基于本项目实施的行为均由其自行决定并自行承担后果；在适用法律允许的最大范围内，作者和贡献者不对第三方使用本项目产生的违法、侵权、干扰、安全事故、数据泄露、设备损坏、业务损失或其他直接/间接后果承担责任。
 
+硬件组装、接线、焊接、短接焊盘、电源改造和 USB 连接均由使用者自行承担风险。接错线、焊锡连桥、短路、反接、反灌电源或多路电源同时接入，可能永久烧毁 ESP32-S3、TEF6686 模块、ADC 板、USB Hub、电脑 USB 口或其他外接设备。如果你在制作或使用过程中把硬件或电脑搞坏了，不要要求作者或贡献者维修、换新、赔偿或承担责任。
+
 开源许可证仅在软件著作权层面授予复制、修改和分发等权利；它不授予任何无线电频率使用许可、无线电台执照、无线电发射设备型号核准、销售备案、产品认证、进网许可、广播电视传播许可、内容版权授权、网络服务许可或其他行政/民事许可。本免责声明不排除适用法律不得排除的责任，也不表示任何具体使用场景当然合法。
 
 任何第三方将本项目用于硬件套件、烧录服务、成品设备、商业销售、云服务、远程访问服务、公共演示或衍生项目时，应自行完成适用的产品合规、无线电合规、平台合规、消费者保护、进出口和售后责任评估。本项目作者和贡献者不参与、不控制、也不担保这些第三方行为。
@@ -143,6 +145,16 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
                      ANT --- 天线口
 ```
 
+高信昌 TEF6686 模块搭配 ESP32-S3 的实物接线参考：
+
+![高信昌 TEF6686 模块搭配 ESP32-S3 接线](docs/assets/gaoxinchang-tef6686-esp32s3-wiring.jpg)
+
+PCM1808 与 ESP32-S3 接线参考：
+
+![PCM1808 与 ESP32-S3 接线参考](docs/assets/pcm1808-esp32s3-wiring-reference.png)
+
+线色、不同开发板丝印和模块批次可能不一致，上电前必须按下面的引脚表逐项确认。
+
 ### 引脚对照
 
 | 功能 | ESP32-S3 GPIO | 目标 | 说明 |
@@ -174,16 +186,64 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 I2C 总线只需要一组上拉电阻，不是每个设备各加一组。TEF6686 模块和 ESP32-S3 模组可能自带也可能不带。判断方法：万用表打到电阻档，分别量模块上 SDA/SCL 与 VCC 之间的电阻，如果任一侧量到约 4.7kΩ，说明已有上拉，无需额外添加。
 
-无需外接 LDO — ESP32-S3 DevKit 板载 3V3 输出可直接给 TEF6686 模块供电。TEF6686 铁壳模块已内置晶振和周围阻容。
+3.3V 供电的 TEF6686 模块可以直接使用 ESP32-S3 DevKit 板载 3V3 输出。标有 `B+5V` 的高信昌铁壳模块应接 DevKit 的 `5V/VBUS/VIN`，不要接 3V3。TEF6686 铁壳模块已内置晶振和周围阻容。
+
+部分 ESP32-S3 模组需要短接板上的 `IN` / `OUT` 焊盘，才会把 USB 输入的 5V 引到板上的 `5V/VBUS/VIN` 输出脚。如果这样短接，本设备就必须只从 ESP32-S3 的 USB 口供电。不要再从其他 USB 转接板、调谐器模块、外部稳压板或其他电源向 `5V/VIN/B+5V` 供电，否则会形成电源之间的反灌通路。
 
 ## 构建
 
-在加载好 ESP-IDF 环境后执行：
+常见高信昌 TEF6686 10 针铁壳模块，音频走 `TEF6686 模拟输出 -> PCM1808 -> ESP32-S3` 时，直接这样构建：
 
 ```bash
 idf.py set-target esp32s3
-idf.py build
+scripts/build_profile.sh tef-analog-adc xtal4m
 ```
+
+这条命令对应的构建参数是：
+
+| 配置项 | 值 |
+|--------|----|
+| 音频 profile | `tef-analog-adc` |
+| 晶振 profile | `xtal4m` |
+| `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_PCM1808=y` |
+| `CONFIG_TEF_XTAL_TYPE` | `0`，即 `4 MHz` |
+| `CONFIG_TEF_CHIP_VERSION` | `0`，自动检测，高信昌模块通常解析为 `102` |
+
+构建产物会写入 `output/tef-analog-adc-xtal4m/`。
+
+### Profile 选择
+
+推荐使用构建 profile，不要手工记 `sdkconfig`：
+
+```bash
+scripts/build_profile.sh tef-analog-adc xtal4m
+scripts/build_profile.sh tef-digital-i2s xtal9216k
+```
+
+音频 profile 只表达硬件路径。采样率、位深、I2S 主从、MCLK 是否启用都由硬件 profile 固定决定，不写进 bin 文件名。
+
+| 音频 profile | 硬件路径 |
+|--------------|----------|
+| `tef-analog-adc` | TEF6686 模拟输出 -> 外部 ADC -> ESP32-S3 I2S |
+| `tef-digital-i2s` | TEF6686 数字 I2S 输出 -> ESP32-S3 I2S |
+
+| 晶振 profile | `CONFIG_TEF_XTAL_TYPE` |
+|--------------|------------------------|
+| `xtal4m` | `0` |
+| `xtal9216k` | `1` |
+| `xtal12m` | `2` |
+| `xtal55m` | `3` |
+
+如果是高信昌 TEF6686 10 针铁壳模块，选择 `tef-analog-adc + xtal4m`；当前参考外部 ADC 板是 PCM1808。如果是带 TEF6686 数字 I2S 引出的模块，音频 profile 通常选择 `tef-digital-i2s`，晶振 profile 仍然必须按实际模块晶振选择。
+
+脚本会把产物放到 `output/<audio>-<xtal>/`，文件名示例：
+
+```text
+esp32-tef6686-tuner_v0.1.0_esp32s3_tef-analog-adc_xtal4m_app.bin
+esp32-tef6686-tuner_v0.1.0_esp32s3_tef-analog-adc_xtal4m_flash.bin
+```
+
+`*_app.bin` 是应用分区镜像，`*_flash.bin` 是按 ESP-IDF flash 参数合成的整包烧录镜像。
 
 ### TEF 晶振构建参数
 
@@ -196,21 +256,37 @@ idf.py build
 | `12 MHz` | `2` | 部分 TEF6686 模块使用 |
 | `55 MHz` | `3` | 外部高频参考时钟方案 |
 
-推荐用 `menuconfig` 修改：
-
-```bash
-idf.py menuconfig
-# Component config -> TEF6686 Configuration -> Crystal type
-idf.py build
-```
-
-也可以直接在 `sdkconfig` 中设置：
+如果不使用 profile 脚本，也可以通过 `menuconfig` 或直接在 `sdkconfig` 中设置同一个值：
 
 ```ini
 CONFIG_TEF_XTAL_TYPE=0
 ```
 
 如果要让新 checkout 或 CI 默认使用某个晶振，把同一行写入 `sdkconfig.defaults`。如果已有 `sdkconfig`，修改 `sdkconfig.defaults` 后需要重新生成配置，或直接同步修改 `sdkconfig`。
+
+手工开发构建仍然可以使用 `menuconfig`：
+
+```bash
+idf.py menuconfig
+# Component config -> TEF6686 Configuration -> Crystal type
+# Component config -> Audio Configuration -> Audio input source
+idf.py build
+```
+
+### 烧录和验证
+
+开发时可以直接烧录对应 profile 的 build 目录：
+
+```bash
+idf.py -B build/tef-analog-adc-xtal4m flash
+idf.py -B build/tef-analog-adc-xtal4m monitor
+```
+
+如果使用脚本生成的整包镜像，从 `0x0` 写入 `*_flash.bin`：
+
+```bash
+esptool.py --chip esp32s3 write_flash 0x0 output/tef-analog-adc-xtal4m/*_flash.bin
+```
 
 刷机后可以用 host 工具确认固件实际使用的参数：
 
@@ -219,13 +295,6 @@ python3 host/tef_control.py --version-info
 ```
 
 输出里的 `xtal=0` 表示当前固件按 `4 MHz` 构建。`chip=102` 或 `chip=205` 表示固件运行时实际选择的 TEF patch 版本。
-
-烧录和串口监视：
-
-```bash
-idf.py flash
-idf.py monitor
-```
 
 ## GitHub 自动化
 
@@ -238,11 +307,9 @@ idf.py monitor
 
 CI / Release 产物包括：
 
-- `esp32-tef6686-tuner.bin`
-- `bootloader.bin`
-- `partition-table.bin`
-- `flash_args`
-- `flasher_args.json`
+- `esp32-tef6686-tuner_<version>_esp32s3_<audio>_<xtal>_app.bin`
+- `esp32-tef6686-tuner_<version>_esp32s3_<audio>_<xtal>_flash.bin`
+- `<audio>-<xtal>_MANIFEST.txt`
 - `SHA256SUMS.txt`
 
 推荐发布流程：
