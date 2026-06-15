@@ -32,7 +32,7 @@
 #endif
 
 #define STATUS_INTERVAL_MS  67
-#define XDR_SCAN_SETTLE_MS  20
+#define XDR_SCAN_SETTLE_MS  5
 
 static const char *TAG = "xdr_core";
 
@@ -324,6 +324,10 @@ static void xdr_scan_task(void *arg)
     }
 
     if (err == ESP_OK) {
+        if (owner->session_id == owner_session_id) {
+            (void)xdr_tx_str("U");
+        }
+
         for (uint32_t freq_khz = s_scan_state.start_khz;
              freq_khz <= s_scan_state.end_khz;
              freq_khz += step_khz) {

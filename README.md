@@ -4,7 +4,7 @@
 [![Release](https://github.com/wwek/tef-headless-tuner/actions/workflows/release.yml/badge.svg)](https://github.com/wwek/tef-headless-tuner/actions/workflows/release.yml)
 ![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.3.1-ff6a00)
 ![Target](https://img.shields.io/badge/Target-ESP32--S3-00979d)
-[![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-LGPL--2.1-blue.svg)](LICENSE)
 
 [中文说明](README.zh-CN.md)
 
@@ -24,6 +24,14 @@ you must adjust `sdkconfig` and `partitions.csv` before flashing.
 ## Disclaimer & Compliance Notice
 
 This project is open-source DIY firmware and a reference implementation. It is not a certified commercial product and is not legal advice. Before using, modifying, selling, deploying, or networking the device, you are responsible for checking the radio, broadcasting, telecom, cybersecurity, data, copyright, import/export, and other rules that apply in your jurisdiction.
+
+The author publishes only open-source firmware source code and reference materials. The author does not sell hardware kits, flashing services, finished devices, cloud services, remote access services, or any commercial service, and does not appoint, authorize, or designate any third party to sell, deploy, or operate related products or services on the author's behalf.
+
+Publishing this project as open source does not mean that the authors participate in, control, endorse, or warrant any third-party use, modification, flashing, sale, deployment, networking, relay, integration, or derivative project. Any person who acts based on this project does so by their own decision and at their own risk. To the maximum extent permitted by applicable law, the authors and contributors are not responsible for unlawful use, infringement, interference, security incidents, data leakage, device damage, business loss, or any other direct or indirect consequence caused by third-party use of this project.
+
+The open-source license grants rights only at the software copyright level, such as copying, modification, and distribution. It does not grant any radio frequency authorization, radio station license, radio transmitting equipment type approval, sales filing, product certification, network access permit, broadcasting authorization, content copyright permission, network service permission, or other administrative or civil permission. This disclaimer does not exclude any liability that applicable law does not allow to be excluded, and it does not mean that any particular use case is lawful by default.
+
+Any third party that uses this project for hardware kits, flashing services, finished devices, commercial sales, cloud services, remote access services, public demonstrations, or derivative projects must complete its own product compliance, radio compliance, platform compliance, consumer protection, import/export, and after-sales responsibility review. The authors and contributors of this project do not participate in, control, or warrant those third-party activities.
 
 The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while the Web UI is intended only for control and status access on a trusted local network. The primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, REST/SSE endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
 
