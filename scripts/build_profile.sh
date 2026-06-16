@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
     cat >&2 <<'EOF'
 Usage:
-  scripts/build_profile.sh <audio-profile> <xtal-profile> [--chip auto|102|205]
+  scripts/build_profile.sh <audio-profile> <xtal-profile> [--board N16R8|N8R8]
 
 Audio profiles:
   tef-analog-adc    TEF analog output -> external ADC -> ESP32-S3 I2S
@@ -16,9 +16,16 @@ Crystal profiles:
   xtal12m
   xtal55m
 
+Board profile (default: N16R8):
+  N16R8   16 MB flash + 8 MB octal PSRAM (16 MB partition table)
+  N8R8     8 MB flash + 8 MB octal PSRAM (8 MB partition table)
+
+The TEF6686 patch version (v102/v205) is auto-detected at runtime; no flag is needed.
+The selected board is always appended to artifact names (e.g. ..._N16R8_app.bin).
+
 Examples:
   scripts/build_profile.sh tef-analog-adc xtal4m
-  scripts/build_profile.sh tef-digital-i2s xtal9216k
+  scripts/build_profile.sh tef-digital-i2s xtal9216k --board N8R8
 EOF
 }
 
@@ -36,15 +43,15 @@ audio_profile="$1"
 xtal_profile="$2"
 shift 2
 
-chip_profile="auto"
+board_profile="N16R8"
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --chip)
+        --board)
             if [[ $# -lt 2 ]]; then
-                echo "--chip requires a value" >&2
+                echo "--board requires a value" >&2
                 exit 2
             fi
-            chip_profile="$2"
+            board_profile="$2"
             shift 2
             ;;
         -h|--help)
@@ -87,17 +94,21 @@ case "$xtal_profile" in
         ;;
 esac
 
-case "$chip_profile" in
-    auto)
-        chip_value="0"
-        chip_suffix=""
+# Board profile: selects the ESP32-S3 module, which sets the flash size and
+# partition table (both supported modules use 8 MB octal PSRAM via the base
+# config). The model is always appended to artifact names (e.g. _N16R8). N16R8
+# is the default and emits no overlay, matching the base sdkconfig.defaults.
+case "$board_profile" in
+    N16R8)
+        flash_defaults=""
+        board_suffix="_N16R8"
         ;;
-    102|205)
-        chip_value="$chip_profile"
-        chip_suffix="_chip${chip_profile}"
+    N8R8)
+        flash_defaults="sdkconfig.defaults.flash8m"
+        board_suffix="_N8R8"
         ;;
     *)
-        echo "Unknown chip profile: $chip_profile" >&2
+        echo "Unknown board profile: $board_profile" >&2
         usage
         exit 2
         ;;
@@ -111,20 +122,18 @@ if ! command -v idf.py >/dev/null 2>&1; then
     exit 127
 fi
 
-variant="${audio_label}-${xtal_label}${chip_suffix}"
+variant="${audio_label}-${xtal_label}${board_suffix}"
 build_dir="$repo_root/build/$variant"
 sdkconfig_file="$repo_root/sdkconfig.$variant"
 output_dir="$repo_root/output/$variant"
-chip_defaults="$output_dir/sdkconfig.defaults.chip"
 
 rm -rf "$output_dir"
 mkdir -p "$output_dir"
 rm -f "$sdkconfig_file" "$sdkconfig_file.old"
-cat > "$chip_defaults" <<EOF
-CONFIG_TEF_CHIP_VERSION=${chip_value}
-EOF
 
-defaults="sdkconfig.defaults;${audio_defaults};${xtal_defaults};${chip_defaults}"
+defaults="sdkconfig.defaults"
+[[ -n "$flash_defaults" ]] && defaults="${defaults};${flash_defaults}"
+defaults="${defaults};${audio_defaults};${xtal_defaults}"
 
 idf.py \
     -B "$build_dir" \
@@ -133,12 +142,12 @@ idf.py \
     build
 
 metadata="$(
-    python3 - "$build_dir/project_description.json" "$audio_label" "$xtal_label" "$chip_suffix" <<'PY'
+    python3 - "$build_dir/project_description.json" "$audio_label" "$xtal_label" "$board_suffix" <<'PY'
 import json
 import re
 import sys
 
-description_path, audio_label, xtal_label, chip_suffix = sys.argv[1:]
+description_path, audio_label, xtal_label, board_suffix = sys.argv[1:]
 with open(description_path, "r", encoding="utf-8") as f:
     data = json.load(f)
 
@@ -148,7 +157,7 @@ target = data.get("target") or "esp32s3"
 app_bin = data["app_bin"]
 
 safe_version = re.sub(r"[^A-Za-z0-9._-]+", "-", version)
-prefix = f"{project}_{safe_version}_{target}_{audio_label}_{xtal_label}{chip_suffix}"
+prefix = f"{project}_{safe_version}_{audio_label}_{xtal_label}{board_suffix}"
 
 print(project)
 print(version)
@@ -198,7 +207,7 @@ version=${project_version}
 target=${target_name}
 audio_profile=${audio_label}
 xtal_profile=${xtal_label}
-chip_profile=${chip_profile}
+board_profile=${board_profile}
 app_bin=$(basename "$app_output")
 flash_bin=$(basename "$flash_output")
 build_dir=${build_dir}

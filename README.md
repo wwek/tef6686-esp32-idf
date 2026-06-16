@@ -17,9 +17,9 @@ ESP32-S3 firmware for a headless TEF6686-based tuner with multiple control inter
 
 Wi-Fi supports AP mode (direct connection) and STA mode (join existing network), with automatic fallback.
 
-The default repository configuration targets an `ESP32-S3` board with `16MB` flash
-(for example an `N16R8` module or equivalent). If you use a smaller flash variant,
-you must adjust `sdkconfig` and `partitions.csv` before flashing.
+The default repository configuration targets an `N16R8` module (`16MB` flash + `8MB` octal PSRAM).
+The 8 MB flash `N8R8` module is selected via the
+`--board` build profile, with no manual `sdkconfig` or partition-table editing (see [Board profile](#board-profile---board)).
 
 ## Disclaimer & Compliance Notice
 
@@ -91,7 +91,7 @@ Current repository scope:
 ## Requirements
 
 - ESP-IDF 5.x or a compatible environment with `idf.py`
-- An `ESP32-S3` board with native USB device support and `16MB` flash for the default repository configuration
+- An `ESP32-S3` board with native USB device support; the default configuration targets `N16R8` (`16MB` flash + octal PSRAM), other modules via the `--board` profile
 - A TEF6686 or compatible TEF668X tuner module wired over I2C
 - Audio wiring that matches the configured I2S input path if USB audio is enabled
 
@@ -252,7 +252,7 @@ That command builds with these parameters:
 | `CONFIG_TEF_XTAL_TYPE` | `0` (`4 MHz`) |
 | `CONFIG_TEF_CHIP_VERSION` | `0` (auto-detect) |
 
-The output directory is `output/tef-digital-i2s-xtal4m/`.
+The output directory is `output/tef-digital-i2s-xtal4m_N16R8/`.
 
 ### Profile Selection
 
@@ -270,6 +270,22 @@ Use build profiles for release and hardware-specific binaries. The audio profile
 | `xtal12m` | `2` |
 | `xtal55m` | `3` |
 
+#### Board profile (`--board`)
+
+The `--board` flag selects the ESP32-S3 module model, which sets the flash size and partition table (both supported modules use 8 MB octal PSRAM). The model is always appended to artifact names (e.g. `..._N16R8_app.bin`) so each build target is easy to tell apart. The default is `N16R8`.
+
+| `--board` | Flash | PSRAM | Partition table | Typical module |
+|-----------|-------|-------|-----------------|----------------|
+| `N16R8` (default) | 16 MB | 8 MB octal | 16 MB dual OTA | ESP32-S3-WROOM-1 N16R8 etc. |
+| `N8R8` | 8 MB | 8 MB octal | 8 MB dual OTA | N8R8 module |
+
+```bash
+# N16R8 (default; --board can be omitted)
+scripts/build_profile.sh tef-digital-i2s xtal4m
+# 8 MB flash N8R8
+scripts/build_profile.sh tef-digital-i2s xtal4m --board N8R8
+```
+
 Examples:
 
 ```bash
@@ -283,11 +299,11 @@ scripts/build_profile.sh tef-digital-i2s xtal4m
 scripts/build_profile.sh tef-digital-i2s xtal9216k
 ```
 
-The script writes artifacts under `output/<audio>-<xtal>/`, using names such as:
+The script writes artifacts under `output/<audio>-<xtal>_<board>/`, using names such as:
 
 ```text
-esp32-tef6686-tuner_v0.1.0_esp32s3_tef-analog-adc_xtal4m_app.bin
-esp32-tef6686-tuner_v0.1.0_esp32s3_tef-analog-adc_xtal4m_flash.bin
+esp32-tef6686-tuner_v0.1.0_tef-analog-adc_xtal4m_N16R8_app.bin
+esp32-tef6686-tuner_v0.1.0_tef-analog-adc_xtal4m_N16R8_flash.bin
 ```
 
 `*_app.bin` is the application image. `*_flash.bin` is a merged full-flash image generated from ESP-IDF flash arguments.

@@ -1,0 +1,8 @@
+# Flash profile: 8 MB (e.g. N8R8 module). Overrides base 16 MB.
+# CONFIG_ESPTOOLPY_FLASHSIZE_16MB is not set
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+
+# 8 MB double-OTA table; metadata partitions stay at same offsets as 16 MB
+# so flasher arg offsets remain compatible across flash sizes.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-8mb.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions-8mb.csv"

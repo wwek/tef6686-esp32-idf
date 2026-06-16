@@ -17,9 +17,9 @@
 
 Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自动回退。
 
-当前仓库默认配置面向 `16MB` Flash 的 `ESP32-S3` 开发板
-（例如 `N16R8` 或同等级别模组）。如果你使用的是更小 Flash 的板子，
-需要先调整 `sdkconfig` 和 `partitions.csv`，再进行烧录。
+当前仓库默认配置面向 `N16R8`（`16MB` Flash + `8MB` octal PSRAM）模组。
+`8MB` Flash 的 `N8R8` 模组通过构建 profile `--board` 选择，
+无需手工调整 `sdkconfig` 和分区表（见 [板子/模块 profile](#板子模块-profile---board)）。
 
 ## 免责声明与合规提醒
 
@@ -91,7 +91,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 ## 环境要求
 
 - `ESP-IDF 5.x` 或兼容的 `idf.py` 环境
-- 支持原生 USB Device 且默认配置下具有 `16MB` Flash 的 `ESP32-S3` 开发板
+- 支持原生 USB Device 的 `ESP32-S3` 开发板；默认配置面向 `N16R8`（`16MB` Flash + octal PSRAM），其它模块通过 `--board` profile 支持
 - 通过 I2C 连接的 `TEF6686` 或兼容 `TEF668X` 模块
 - 如果启用 USB 音频，需要与当前 I2S 配置一致的音频连接
 
@@ -235,7 +235,7 @@ scripts/build_profile.sh tef-digital-i2s xtal4m
 | `CONFIG_TEF_XTAL_TYPE` | `0`，即 `4 MHz` |
 | `CONFIG_TEF_CHIP_VERSION` | `0`，自动检测 |
 
-构建产物会写入 `output/tef-digital-i2s-xtal4m/`。
+构建产物会写入 `output/tef-digital-i2s-xtal4m_N16R8/`。
 
 ### Profile 选择
 
@@ -268,11 +268,27 @@ scripts/build_profile.sh tef-digital-i2s xtal9216k
 
 如果是高信昌 TEF6686 10 针铁壳模块，选择 `tef-analog-adc + xtal4m`；当前参考外部 ADC 板是 PCM1808。如果是带 TEF6686 数字 I2S 引出的模块，音频 profile 通常选择 `tef-digital-i2s`，晶振 profile 仍然必须按实际模块晶振选择。
 
-脚本会把产物放到 `output/<audio>-<xtal>/`，文件名示例：
+#### 板子/模块 profile（`--board`）
+
+`--board` 选择 ESP32-S3 模块型号，决定 Flash 大小和分区表（两者均使用 8 MB octal PSRAM）。型号会写进构建产物文件名（例如 `..._N16R8_app.bin`），便于区分烧录目标。缺省值为 `N16R8`。
+
+| `--board` | Flash | PSRAM | 分区表 | 典型模块 |
+|-----------|-------|-------|--------|----------|
+| `N16R8`（默认） | 16 MB | 8 MB octal | 16 MB 双 OTA | ESP32-S3-WROOM-1 N16R8 等 |
+| `N8R8` | 8 MB | 8 MB octal | 8 MB 双 OTA | N8R8 模组 |
+
+```bash
+# N16R8（默认，可省略 --board）
+scripts/build_profile.sh tef-digital-i2s xtal4m
+# 8 MB Flash 的 N8R8
+scripts/build_profile.sh tef-digital-i2s xtal4m --board N8R8
+```
+
+脚本会把产物放到 `output/<audio>-<xtal>_<board>/`，文件名示例：
 
 ```text
-esp32-tef6686-tuner_v0.1.0_esp32s3_tef-analog-adc_xtal4m_app.bin
-esp32-tef6686-tuner_v0.1.0_esp32s3_tef-analog-adc_xtal4m_flash.bin
+esp32-tef6686-tuner_v0.1.0_tef-analog-adc_xtal4m_N16R8_app.bin
+esp32-tef6686-tuner_v0.1.0_tef-analog-adc_xtal4m_N16R8_flash.bin
 ```
 
 `*_app.bin` 是应用分区镜像，`*_flash.bin` 是按 ESP-IDF flash 参数合成的整包烧录镜像。

@@ -75,6 +75,7 @@
 
 ## 常用命令
 
+- source ~/esp/esp-idf-v5.3.1/export.sh
 - `idf.py set-target esp32s3`
 - `idf.py build`
 - `idf.py flash`
