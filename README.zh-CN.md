@@ -116,7 +116,34 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 ## 接线图
 
-GPIO 分配可通过 `menuconfig` 修改。音频接线取决于当前 profile，请以下面的对应引脚表为准；这里的示意图是 `tef-analog-adc` 外部 ADC 接线示例：
+GPIO 分配可通过 `menuconfig` 修改。音频接线取决于当前 profile，请以下面的对应引脚表为准。默认 profile 是 `tef-digital-i2s`：TEF6686 作为 I2S master 输出 BCLK/WS，ESP32-S3 作为 slave 接收音频：
+
+```
+                       USB-C
+                         |
+    +--------------------+---------------------+
+    |              ESP32-S3 DevKit            |
+    |                                         |
+    |  GND  ------------------- GND  TEF6686  |
+    |  GPIO  8 (SDA)  ------- SDI      (24)  |
+    |  GPIO  9 (SCL)  ------- SCL      (23)  |
+    |              4.7k 上拉至 3V3 (两根)      |
+    |                                         |
+    |  GPIO  4 (BCLK) <------ I2S BCLK        |
+    |  GPIO  5 (WS)   <------ I2S WS / LRCK   |
+    |  GPIO  6 (DATA) <------ I2S DATA        |
+    |  MCLK           --- 不接                |
+    |  5V/VBUS/VIN --------- B+5V             |
+    |  GND  ---------------- GND              |
+    |                                         |
+    |  GPIO 19 (D-)  ---+                    |
+    |  GPIO 20 (D+)  ---+ USB-C              |
+    +-----------------------------------------+
+                          |
+                     ANT --- 天线口
+```
+
+如果模块只引出模拟 `LCH/RCH`，或 USB 音频希望走 PCM1808 这类外部 I2S ADC，则使用 `tef-analog-adc` 外部 ADC 接线示例：
 
 ```
                        USB-C

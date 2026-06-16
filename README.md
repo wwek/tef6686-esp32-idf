@@ -116,7 +116,34 @@ Key settings include:
 
 ## Wiring
 
-GPIO assignments are configurable via `menuconfig`. The audio wiring depends on the selected profile; use the matching pin table below. The diagram here shows the `tef-analog-adc` external ADC wiring example:
+GPIO assignments are configurable via `menuconfig`. The audio wiring depends on the selected profile; use the matching pin table below. The default profile is `tef-digital-i2s`, where TEF6686 drives BCLK/WS and ESP32-S3 receives audio as I2S slave:
+
+```
+                       USB-C
+                         |
+    +--------------------+---------------------+
+    |              ESP32-S3 DevKit            |
+    |                                         |
+    |  GND  ------------------- GND  TEF6686  |
+    |  GPIO  8 (SDA)  ------- SDI      (24)  |
+    |  GPIO  9 (SCL)  ------- SCL      (23)  |
+    |              4.7k pull-up to 3V3        |
+    |                                         |
+    |  GPIO  4 (BCLK) <------ I2S BCLK        |
+    |  GPIO  5 (WS)   <------ I2S WS / LRCK   |
+    |  GPIO  6 (DATA) <------ I2S DATA        |
+    |  MCLK           --- not connected       |
+    |  5V/VBUS/VIN --------- B+5V             |
+    |  GND  ---------------- GND              |
+    |                                         |
+    |  GPIO 19 (D-)  ---+                    |
+    |  GPIO 20 (D+)  ---+ USB-C              |
+    +-----------------------------------------+
+                          |
+                     ANT --- antenna port
+```
+
+If the module only exposes analog `LCH/RCH`, or USB audio must come from an external I2S ADC such as PCM1808, use the `tef-analog-adc` example below:
 
 ```
                        USB-C
@@ -142,7 +169,7 @@ GPIO assignments are configurable via `menuconfig`. The audio wiring depends on 
     |  GPIO 20 (D+)  ---+ USB-C              |
     +-----------------------------------------+
                           |
-                     ANT --- 天线口
+                     ANT --- antenna port
 ```
 
 Reference wiring photo for the 高信昌 TEF6686 module paired with an ESP32-S3 board:
