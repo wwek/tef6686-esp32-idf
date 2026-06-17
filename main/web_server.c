@@ -24,15 +24,23 @@
 
 static const char *TAG = "web_server";
 
-// Embedded HTML
+// Embedded web assets
 extern const char html_index_start[] asm("_binary_index_html_start");
 extern const char html_index_end[]   asm("_binary_index_html_end");
+extern const char html_index_css_start[] asm("_binary_index_css_start");
+extern const char html_index_css_end[]   asm("_binary_index_css_end");
+extern const char html_index_js_start[] asm("_binary_index_js_start");
+extern const char html_index_js_end[]   asm("_binary_index_js_end");
 extern const char html_system_start[] asm("_binary_system_html_start");
 extern const char html_system_end[]   asm("_binary_system_html_end");
+extern const char html_system_css_start[] asm("_binary_system_css_start");
+extern const char html_system_css_end[]   asm("_binary_system_css_end");
+extern const char html_system_js_start[] asm("_binary_system_js_start");
+extern const char html_system_js_end[]   asm("_binary_system_js_end");
 
 static httpd_handle_t s_server;
 
-static esp_err_t set_cors_headers(httpd_req_t *req);
+static esp_err_t set_common_response_headers(httpd_req_t *req);
 
 static void close_http_session_after_response(httpd_req_t *req)
 {
@@ -162,19 +170,17 @@ static void http_session_close_cb(httpd_handle_t hd, int sockfd)
 
 // --- Helpers ---
 
-static esp_err_t set_cors_headers(httpd_req_t *req)
+static esp_err_t set_common_response_headers(httpd_req_t *req)
 {
-    esp_err_t err;
-    err = httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
-    if (err != ESP_OK) return err;
-    err = httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET,OPTIONS");
-    if (err != ESP_OK) return err;
-    return httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
+    (void)req;
+    return ESP_OK;
 }
 
 static esp_err_t set_short_response_headers(httpd_req_t *req)
 {
-    esp_err_t err = set_cors_headers(req);
+    esp_err_t err = set_common_response_headers(req);
+    if (err != ESP_OK) return err;
+    err = httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     if (err != ESP_OK) return err;
     return httpd_resp_set_hdr(req, "Connection", "close");
 }
@@ -219,6 +225,22 @@ static esp_err_t send_json_error(httpd_req_t *req, const char *status, const cha
     char body[96];
     snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}", error);
     err = httpd_resp_sendstr(req, body);
+    if (err == ESP_OK) {
+        close_http_session_after_response(req);
+    }
+    return err;
+}
+
+static esp_err_t send_rate_limited_error(httpd_req_t *req)
+{
+    esp_err_t err = set_short_response_headers(req);
+    if (err != ESP_OK) return err;
+    err = httpd_resp_set_hdr(req, "Retry-After", "10");
+    if (err != ESP_OK) return err;
+    err = httpd_resp_set_type(req, "application/json");
+    if (err != ESP_OK) return err;
+    httpd_resp_set_status(req, "429 Too Many Requests");
+    err = httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"rate_limited\"}");
     if (err == ESP_OK) {
         close_http_session_after_response(req);
     }
@@ -643,39 +665,60 @@ static void add_system_state(cJSON *root)
 
 // --- URI handlers ---
 
-static esp_err_t h_index(httpd_req_t *req)
+static esp_err_t send_embedded_asset(httpd_req_t *req, const char *type, const char *start, const char *end, const char *label)
 {
     esp_err_t err = set_short_response_headers(req);
     if (err != ESP_OK) return err;
-    err = httpd_resp_set_type(req, "text/html; charset=utf-8");
+    err = httpd_resp_set_type(req, type);
     if (err != ESP_OK) return err;
-    size_t len = html_index_end - html_index_start;
-    ESP_LOGI(TAG, "HTTP GET %s -> index (%u bytes)", req->uri, (unsigned)len);
-    err = httpd_resp_send(req, html_index_start, len);
+    size_t len = end - start;
+    ESP_LOGI(TAG, "HTTP GET %s -> %s (%u bytes)", req->uri, label, (unsigned)len);
+    err = httpd_resp_send(req, start, len);
     if (err == ESP_OK) {
         close_http_session_after_response(req);
     }
     return err;
+}
+
+static esp_err_t h_index(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "text/html; charset=utf-8",
+                               html_index_start, html_index_end, "index");
+}
+
+static esp_err_t h_index_css(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "text/css; charset=utf-8",
+                               html_index_css_start, html_index_css_end, "index css");
+}
+
+static esp_err_t h_index_js(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "application/javascript; charset=utf-8",
+                               html_index_js_start, html_index_js_end, "index js");
 }
 
 static esp_err_t h_system_page(httpd_req_t *req)
 {
-    esp_err_t err = set_short_response_headers(req);
-    if (err != ESP_OK) return err;
-    err = httpd_resp_set_type(req, "text/html; charset=utf-8");
-    if (err != ESP_OK) return err;
-    size_t len = html_system_end - html_system_start;
-    ESP_LOGI(TAG, "HTTP GET %s -> system page (%u bytes)", req->uri, (unsigned)len);
-    err = httpd_resp_send(req, html_system_start, len);
-    if (err == ESP_OK) {
-        close_http_session_after_response(req);
-    }
-    return err;
+    return send_embedded_asset(req, "text/html; charset=utf-8",
+                               html_system_start, html_system_end, "system page");
+}
+
+static esp_err_t h_system_css(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "text/css; charset=utf-8",
+                               html_system_css_start, html_system_css_end, "system css");
+}
+
+static esp_err_t h_system_js(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "application/javascript; charset=utf-8",
+                               html_system_js_start, html_system_js_end, "system js");
 }
 
 static esp_err_t h_get_version(httpd_req_t *req)
 {
-    esp_err_t err = set_cors_headers(req);
+    esp_err_t err = set_common_response_headers(req);
     if (err != ESP_OK) return err;
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "version", FIRMWARE_VERSION);
@@ -692,6 +735,57 @@ static esp_err_t h_get_wifi(httpd_req_t *req)
     cJSON *root = cJSON_CreateObject();
     add_wifi_state(root);
     esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_wifi(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    bool clear_saved = false;
+    bool clear_present = false;
+    err = json_read_bool(body, "clear", &clear_saved, &clear_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (clear_saved) {
+        err = wifi_manager_clear_sta_config();
+    } else {
+        const char *ssid = json_get_string(body, "ssid");
+        const char *password = json_get_string(body, "password");
+        if (ssid == NULL || ssid[0] == '\0') {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_ssid");
+        }
+        err = wifi_manager_set_sta_config(ssid, password != NULL ? password : "");
+    }
+    cJSON_Delete(body);
+
+    if (err == ESP_ERR_INVALID_ARG) {
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (err == WIFI_MANAGER_ERR_RATE_LIMIT) {
+        return send_rate_limited_error(req);
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    add_wifi_state(root);
+    err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;
 }
@@ -918,8 +1012,13 @@ typedef struct {
 
 static const uri_entry_t s_uris[] = {
     { "/",              HTTP_GET,  h_index        },
+    { "/index.css",     HTTP_GET,  h_index_css    },
+    { "/index.js",      HTTP_GET,  h_index_js     },
     { "/system",        HTTP_GET,  h_system_page   },
+    { "/system.css",    HTTP_GET,  h_system_css   },
+    { "/system.js",     HTTP_GET,  h_system_js    },
     { "/api/wifi",      HTTP_GET,  h_get_wifi      },
+    { "/api/wifi",      HTTP_POST, h_post_wifi     },
     { "/api/system",    HTTP_GET,  h_get_system    },
     { "/api/state",     HTTP_GET,  h_get_state     },
     { "/api/settings",  HTTP_GET,  h_get_settings  },

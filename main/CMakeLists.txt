@@ -25,7 +25,13 @@ idf_component_register(
         mbedtls
         json
         lwip
-    EMBED_TXTFILES html/index.html html/system.html
+    EMBED_TXTFILES
+        html/index.html
+        html/index.css
+        html/index.js
+        html/system.html
+        html/system.css
+        html/system.js
 )
 
 target_include_directories(${COMPONENT_LIB} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")

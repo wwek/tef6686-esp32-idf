@@ -465,9 +465,9 @@ Reference implementation: [main/xdr_core.c](main/xdr_core.c).
 
 The firmware starts a Wi-Fi access point by default (`TEF6686-XXXX`, IP `192.168.4.1`). Open the IP in a browser for the local status and settings page.
 
-Read-only status APIs are available without login. Settings writes require the local Web admin password. The factory default Web admin password is `tef6686`; change it from the Web UI after first login. This password protects local management actions only and is not a substitute for network-level security. USB CDC can reset the Web admin password back to the firmware default.
+Read-only status APIs are available without login. Settings and Wi-Fi writes require the local Web admin password. The factory default Web admin password is `tef6686`; change it from the Web UI after first login. This password protects local management actions only and is not a substitute for network-level security. USB CDC can reset the Web admin password back to the firmware default.
 
-Wi-Fi STA credentials are managed through USB CDC management commands. These commands are firmware extensions, not XDR-GTK commands. They are accepted only before the `x` XDR-GTK handshake. After a client enters an XDR session, all command lines go to the XDR core, so normal XDR `W<hz>` bandwidth commands are never intercepted by Wi-Fi management.
+Wi-Fi STA credentials can be configured from the Web UI after Web admin login. The firmware validates candidate credentials in APSTA mode before saving them to NVS; if validation fails, the AP recovery path remains available. The same operations are also available through USB CDC management commands. These commands are firmware extensions, not XDR-GTK commands. They are accepted only before the `x` XDR-GTK handshake. After a client enters an XDR session, all command lines go to the XDR core, so normal XDR `W<hz>` bandwidth commands are never intercepted by Wi-Fi management.
 
 | Command | Description |
 |---------|-------------|
@@ -487,6 +487,7 @@ Wi-Fi STA credentials are managed through USB CDC management commands. These com
 | `/` | GET | Tuner status and local settings page |
 | `/system` | GET | Read-only system status page |
 | `/api/wifi` | GET | Wi-Fi status |
+| `/api/wifi` | POST | Set or clear Wi-Fi STA credentials; requires `Authorization: Bearer <token>` |
 | `/api/system` | GET | System and runtime status |
 | `/api/state` | GET | Aggregated tuner status, signal quality, and RDS for the embedded page |
 | `/api/settings` | GET | Current tuner settings |

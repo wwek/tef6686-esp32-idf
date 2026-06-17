@@ -438,9 +438,9 @@ USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `
 
 固件默认启动 Wi-Fi 热点（`TEF6686-XXXX`，IP `192.168.4.1`）。在浏览器中打开该 IP 即可进入本地状态与设置页面。
 
-只读状态接口无需登录；写入设置需要 Web 管理密码。出厂默认 Web 管理密码是 `tef6686`，首次登录后建议在 Web 页面修改。这个密码只用于本地管理保护，不能替代网络层安全。忘记密码时，可通过 USB CDC 将 Web 管理密码重置回固件默认值。
+只读状态接口无需登录；写入设置和 Wi-Fi 配置需要 Web 管理密码。出厂默认 Web 管理密码是 `tef6686`，首次登录后建议在 Web 页面修改。这个密码只用于本地管理保护，不能替代网络层安全。忘记密码时，可通过 USB CDC 将 Web 管理密码重置回固件默认值。
 
-Wi-Fi STA 凭据通过 USB CDC 管理命令维护。这些命令是本固件扩展，不属于 XDR-GTK 命令。它们只在 `x` XDR-GTK 握手前生效。一旦客户端进入 XDR 会话，所有命令行都会交给 XDR core，因此正常 XDR `W<hz>` 带宽命令不会被 Wi-Fi 管理逻辑拦截。
+Wi-Fi STA 凭据可以在 Web 管理登录后配置。固件会先进入 APSTA 模式验证候选凭据，验证成功后才保存到 NVS；验证失败时仍保留 AP 恢复路径。同样的操作也可以通过 USB CDC 管理命令完成。这些命令是本固件扩展，不属于 XDR-GTK 命令。它们只在 `x` XDR-GTK 握手前生效。一旦客户端进入 XDR 会话，所有命令行都会交给 XDR core，因此正常 XDR `W<hz>` 带宽命令不会被 Wi-Fi 管理逻辑拦截。
 
 | 命令 | 说明 |
 |------|------|
@@ -460,6 +460,7 @@ Wi-Fi STA 凭据通过 USB CDC 管理命令维护。这些命令是本固件扩�
 | `/` | GET | 调谐器状态与本地设置页面 |
 | `/system` | GET | 只读系统状态页面 |
 | `/api/wifi` | GET | Wi-Fi 状态 |
+| `/api/wifi` | POST | 设置或清除 Wi-Fi STA 凭据；需要 `Authorization: Bearer <token>` |
 | `/api/system` | GET | 系统与运行状态 |
 | `/api/state` | GET | 内嵌页面使用的聚合状态：调谐器状态、信号质量、RDS |
 | `/api/settings` | GET | 当前调谐器设置 |

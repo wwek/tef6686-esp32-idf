@@ -4,52 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TEF6686 Status</title>
-<style>
-:root{color-scheme:dark;--bg:#101214;--panel:#191d21;--panel2:#20252b;--text:#f0f3f6;--muted:#9aa5ae;--line:#2f363d;--good:#2ecc71;--warn:#f1c40f;--bad:#e74c3c;--info:#3498db}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.wrap{width:min(960px,100%);margin:0 auto;padding:18px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
-h1{font-size:1.25rem;margin:0;font-weight:650}
-.top{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.9rem}
-.dot{width:10px;height:10px;border-radius:999px;background:var(--bad);box-shadow:0 0 12px transparent}
-.dot.on{background:var(--good);box-shadow:0 0 14px rgba(46,204,113,.45)}
-.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:12px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
-.hero{display:grid;gap:8px;align-content:center;min-height:170px}
-.freq{font-family:"SFMono-Regular","Consolas",monospace;font-size:clamp(2.5rem,9vw,5.2rem);line-height:1;text-align:center}
-.unit{font-size:.32em;color:var(--muted);margin-left:.15em}
-.band{text-align:center;color:var(--muted);font-size:1.05rem}
-.state-row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
-.stat{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}
-.label{color:var(--muted);font-size:.78rem;margin-bottom:5px}
-.value{font-size:1.05rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.meters{display:grid;gap:12px}
-.meter-head{display:flex;justify-content:space-between;gap:10px;margin-bottom:6px;color:var(--muted);font-size:.85rem}
-.meter{height:10px;border-radius:999px;background:#0d0f11;overflow:hidden;border:1px solid var(--line)}
-.fill{height:100%;width:0%;background:var(--good);transition:width .18s ease,background .18s ease}
-.rds-ps{font-family:"SFMono-Regular","Consolas",monospace;font-size:2rem;text-align:center;letter-spacing:.08em;margin-bottom:8px}
-.rds-ps.empty{color:#555}
-.rds-rt{min-height:42px;color:#d7dde3;text-align:center;line-height:1.4}
-.rds-info{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:.85rem}
-	.details{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-	.footer{margin-top:12px;color:var(--muted);font-size:.8rem;text-align:center}
-	.links{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
-	.manage{margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
-	.form{display:grid;gap:10px}
-	.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-	label{display:grid;gap:5px;color:var(--muted);font-size:.78rem}
-	input,select{width:100%;background:#0d0f11;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:9px;font:inherit}
-	input[type=checkbox]{width:auto}
-	button{background:#2b6cb0;color:white;border:0;border-radius:6px;padding:9px 12px;font:inherit;cursor:pointer}
-	button.secondary{background:var(--panel2);border:1px solid var(--line)}
-	button:disabled{opacity:.5;cursor:not-allowed}
-	.msg{min-height:18px;color:var(--muted);font-size:.85rem}
-	.hidden{display:none}
-	a{color:#8ab4f8;text-decoration:none}
-	a:hover{text-decoration:underline}
-	@media(max-width:760px){.grid,.state-row,.details,.manage,.row{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}.links{justify-content:flex-start}.freq{font-size:3.1rem}}
-</style>
+<link rel="stylesheet" href="/index.css">
 </head>
 <body>
 <div class="wrap">
@@ -120,6 +75,15 @@ h1{font-size:1.25rem;margin:0;font-weight:650}
 	</div>
 	<div class="card form hidden" id="settingsBox">
 	<h2 style="margin:0;font-size:1rem">Settings</h2>
+	<div class="stat"><div class="label">Wi-Fi</div><div class="value" id="wifiState">--</div></div>
+	<div class="row">
+	<label>Wi-Fi SSID<input id="wifiSsid" maxlength="32" autocomplete="off"></label>
+	<label>Wi-Fi password<input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
+	</div>
+	<div class="row">
+	<button class="secondary" id="saveWifiBtn">Save Wi-Fi</button>
+	<button class="secondary" id="clearWifiBtn">Clear Wi-Fi</button>
+	</div>
 	<div class="row">
 	<label>Volume<input id="setVolume" type="number" min="0" max="30"></label>
 	<label>Deemphasis<select id="setDeemphasis"><option value="50">50 us</option><option value="75">75 us</option><option value="0">Off</option></select></label>
@@ -147,8 +111,12 @@ h1{font-size:1.25rem;margin:0;font-weight:650}
 	<label><span><input id="setEq" type="checkbox"> EQ</span></label>
 	<label><span><input id="setAutoSq" type="checkbox"> Auto squelch</span></label>
 	<button id="saveSettingsBtn">Save settings</button>
+	<div class="stat"><div class="label">Web Admin</div><div class="value" id="adminPasswordState">--</div></div>
 	<div class="row">
 	<label>New password<input id="newPassword" type="password" autocomplete="new-password"></label>
+	<label>Confirm password<input id="confirmPassword" type="password" autocomplete="new-password"></label>
+	</div>
+	<div class="row">
 	<button class="secondary" id="changePasswordBtn">Change password</button>
 	</div>
 	<div class="msg" id="settingsMsg"></div>
@@ -158,214 +126,6 @@ h1{font-size:1.25rem;margin:0;font-weight:650}
 	<div class="footer">Web writes require the local admin password. USB CDC can reset the password.</div>
 	</div>
 
-<script>
-	let currentBand='FM';
-	let pollTimer=null;
-	let polling=false;
-	let authToken=sessionStorage.getItem('adminToken')||'';
-
-function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
-function setConn(on){
-document.getElementById('conn').className='dot'+(on?' on':'');
-text('conntext',on?'Connected':'Disconnected');
-}
-function fmtFreq(freq,band){
-if(!freq)return'--';
-return band==='FM'?(freq/1000).toFixed(1):String(freq);
-}
-function unitFor(band){return band==='FM'?'MHz':'kHz'}
-function pct(value,min,max){
-if(!Number.isFinite(value))return 0;
-return Math.max(0,Math.min(100,((value-min)/(max-min))*100));
-}
-function levelColor(value){
-if(value<20)return'var(--bad)';
-if(value<45)return'var(--warn)';
-return'var(--good)';
-}
-function updateStatus(d){
-if(!d)return;
-currentBand=d.band||currentBand;
-text('freq',fmtFreq(d.freq,currentBand));
-document.getElementById('freq').innerHTML=fmtFreq(d.freq,currentBand)+'<span class="unit">'+unitFor(currentBand)+'</span>';
-text('band',currentBand);
-text('tuned',d.tuned?'Yes':'No');
-text('stereo',d.stereo?'Yes':'No');
-text('seeking',d.seeking?'Yes':'No');
-if(Number.isFinite(d.level))updateLevel(d.level);
-if(Number.isFinite(d.snr))updateSnr(d.snr);
-}
-function updateQuality(d){
-if(!d)return;
-if(Number.isFinite(d.level))updateLevel(d.level);
-if(Number.isFinite(d.snr))updateSnr(d.snr);
-text('bw',d.bw?d.bw+' kHz':'--');
-text('usn',Number.isFinite(d.usn)?String(d.usn):'--');
-text('wam',Number.isFinite(d.wam)?String(d.wam):'--');
-text('offset',Number.isFinite(d.offset)?String(d.offset):'--');
-}
-function updateLevel(value){
-const p=pct(value,0,80);
-const fill=document.getElementById('levelfill');
-fill.style.width=p+'%';
-fill.style.background=levelColor(p);
-text('levelv',value.toFixed(1)+' dBf');
-}
-function updateSnr(value){
-const p=pct(value,0,50);
-document.getElementById('snrfill').style.width=p+'%';
-text('snrv',value+' dB');
-}
-function updateRds(d){
-if(!d)return;
-const ps=document.getElementById('rdsps');
-ps.textContent=d.ps||'--------';
-ps.className='rds-ps'+(d.ps&&d.ps!=='--------'?'':' empty');
-text('rdsrt',d.rt||'');
-text('rdspi','PI:'+(d.pi||'----'));
-text('rdspty','PTY:'+(Number.isFinite(d.pty)?d.pty:'-'));
-document.getElementById('rdstp').style.opacity=d.tp?1:.35;
-document.getElementById('rdsta').style.opacity=d.ta?1:.35;
-}
-	async function getJson(path,handler){
-try{
-const r=await fetch(path);
-if(r.ok)handler(await r.json());
-}catch(_e){}
-	}
-	function setLoginState(on){
-	document.getElementById('loginBox').classList.toggle('hidden',on);
-	document.getElementById('settingsBox').classList.toggle('hidden',!on);
-	if(on)loadSettings();
-	}
-	async function apiPost(path,data,auth){
-	const headers={'Content-Type':'application/json'};
-	if(auth)headers.Authorization='Bearer '+authToken;
-	const r=await fetch(path,{method:'POST',headers,body:JSON.stringify(data)});
-	const json=await r.json().catch(()=>({}));
-	if(!r.ok)throw new Error(json.error||r.statusText);
-	return json;
-	}
-	async function login(){
-	const password=document.getElementById('loginPassword').value;
-	try{
-	const d=await apiPost('/api/auth/login',{password},false);
-	authToken=d.token||'';
-	sessionStorage.setItem('adminToken',authToken);
-	text('loginMsg','');
-	setLoginState(true);
-	}catch(e){text('loginMsg',e.message)}
-	}
-	function fillSettings(d){
-	document.getElementById('setVolume').value=d.volume??'';
-	document.getElementById('setMuted').checked=!!d.muted;
-	document.getElementById('setDeemphasis').value=String(d.deemphasis_us??50);
-	document.getElementById('setFmBw').value=d.fm_bandwidth_khz??0;
-	document.getElementById('setAmBw').value=d.am_bandwidth_khz??4;
-	document.getElementById('setAgc').value=String(d.agc_index??0);
-	document.getElementById('setAntenna').value=String(d.antenna_index??0);
-	document.getElementById('setAudioMode').value=String(d.audio_mode??0);
-	document.getElementById('setSquelch').value=d.squelch_threshold_db??-1;
-	document.getElementById('setSoftFm').checked=!!d.softmute_fm;
-	document.getElementById('setSoftAm').checked=!!d.softmute_am;
-	document.getElementById('setIms').checked=!!d.ims_enabled;
-	document.getElementById('setEq').checked=!!d.eq_enabled;
-	document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
-	}
-	async function loadSettings(){
-	try{
-	const r=await fetch('/api/settings');
-	if(r.ok)fillSettings(await r.json());
-	const s=await fetch('/api/system');
-	if(s.ok){
-	const sys=await s.json();
-	if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;
-	}
-	}catch(_e){}
-	}
-	async function saveSettings(){
-	const data={
-	volume:Number(document.getElementById('setVolume').value),
-	muted:document.getElementById('setMuted').checked,
-	deemphasis_us:Number(document.getElementById('setDeemphasis').value),
-	fm_bandwidth_khz:Number(document.getElementById('setFmBw').value),
-	am_bandwidth_khz:Number(document.getElementById('setAmBw').value),
-	agc_index:Number(document.getElementById('setAgc').value),
-	antenna_index:Number(document.getElementById('setAntenna').value),
-	audio_mode:Number(document.getElementById('setAudioMode').value),
-	squelch_threshold_db:Number(document.getElementById('setSquelch').value),
-	softmute_fm:document.getElementById('setSoftFm').checked,
-	softmute_am:document.getElementById('setSoftAm').checked,
-	ims_enabled:document.getElementById('setIms').checked,
-	eq_enabled:document.getElementById('setEq').checked,
-	auto_squelch_enabled:document.getElementById('setAutoSq').checked
-	};
-	try{
-	const d=await apiPost('/api/settings',data,true);
-	fillSettings(d);
-	text('settingsMsg','Saved');
-	}catch(e){
-	text('settingsMsg',e.message);
-	if(e.message==='auth_required')setLoginState(false);
-	}
-	}
-	async function changePassword(){
-	const newPassword=document.getElementById('newPassword').value;
-	try{
-	await apiPost('/api/auth/password',{new_password:newPassword},true);
-	authToken='';
-	sessionStorage.removeItem('adminToken');
-	text('settingsMsg','Password changed. Log in again.');
-	setLoginState(false);
-	}catch(e){text('settingsMsg',e.message)}
-	}
-	async function saveProfile(){
-	const profile=document.getElementById('setInputProfile').value;
-	try{
-	await apiPost('/api/audio-profile',{profile},true);
-	text('settingsMsg','Profile saved. Reboot required.');
-	}catch(e){text('settingsMsg',e.message)}
-	}
-function poll(){
-if(polling)return;
-polling=true;
-fetch('/api/state')
-.then(r=>{if(!r.ok)throw new Error('state');return r.json()})
-.then(d=>{
-setConn(true);
-updateStatus(d.status);
-updateQuality(d.quality);
-updateRds(d.rds);
-})
-.catch(()=>setConn(false))
-.finally(()=>{polling=false});
-}
-function startPoll(){
-if(pollTimer)return;
-poll();
-pollTimer=setInterval(poll,3000);
-}
-function stopPoll(){
-if(!pollTimer)return;
-clearInterval(pollTimer);
-pollTimer=null;
-}
-	getJson('/api/version',d=>{
-text('fw',d.version||'--');
-text('branch',d.branch||'--');
-text('builddate',d.date||'--');
-	});
-	document.getElementById('loginBtn').addEventListener('click',login);
-	document.getElementById('loginPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
-	document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
-	document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
-	document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
-	if(authToken)setLoginState(true);
-	document.addEventListener('visibilitychange',()=>{
-if(document.hidden)stopPoll();
-else startPoll();
-});
-startPoll();
-</script>
+<script src="/index.js"></script>
 </body>
 </html>
