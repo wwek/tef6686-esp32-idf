@@ -15,7 +15,7 @@ btn.disabled=on;
 btn.textContent=on?busyText:btn.dataset.label;
 }
 function clearMessages(){
-['loginMsg','profileMsg','wifiMsg','passwordMsg','tunerMsg'].forEach(id=>msg(id,''));
+['loginMsg','profileMsg','wifiMsg','passwordMsg','rebootMsg','tunerMsg'].forEach(id=>msg(id,''));
 }
 function setLoginState(on){
 document.getElementById('loginBox').classList.toggle('hidden',on);
@@ -221,6 +221,17 @@ handleAuthError(e,'profileMsg');
 setBusy('saveProfileBtn',false);
 }
 }
+async function rebootDevice(){
+if(!confirm('Reboot device now?'))return;
+setBusy('rebootBtn',true,'Rebooting...');
+try{
+await apiPost('/api/reboot',{},true);
+msg('rebootMsg','Device is rebooting. Reopen the page after it comes back.','warn');
+}catch(e){
+handleAuthError(e,'rebootMsg');
+setBusy('rebootBtn',false);
+}
+}
 
 document.getElementById('loginBtn').addEventListener('click',login);
 document.getElementById('loginPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
@@ -230,4 +241,5 @@ document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
 document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
+document.getElementById('rebootBtn').addEventListener('click',rebootDevice);
 if(authToken)setLoginState(true);

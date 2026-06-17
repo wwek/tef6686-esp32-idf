@@ -15,6 +15,8 @@
 #include "esp_psram.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "cJSON.h"
 #include <inttypes.h>
@@ -47,6 +49,14 @@ extern const char html_system_js_end[]   asm("_binary_system_js_end");
 static httpd_handle_t s_server;
 
 static esp_err_t set_common_response_headers(httpd_req_t *req);
+
+static void reboot_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(750));
+    ESP_LOGW(TAG, "reboot requested from web admin");
+    esp_restart();
+}
 
 static void close_http_session_after_response(httpd_req_t *req)
 {
@@ -993,6 +1003,26 @@ static esp_err_t h_post_audio_profile(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_reboot(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    BaseType_t task_ok = xTaskCreate(reboot_task, "web_reboot", 2048, NULL, 5, NULL);
+    if (task_ok != pdPASS) {
+        return send_json_error(req, "500 Internal Server Error", "reboot_task_failed");
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "rebooting", true);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 static esp_err_t h_options(httpd_req_t *req)
 {
     esp_err_t err = set_short_response_headers(req);
@@ -1061,6 +1091,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/auth/login", HTTP_POST, h_post_auth_login },
     { "/api/auth/password", HTTP_POST, h_post_auth_password },
     { "/api/audio-profile", HTTP_POST, h_post_audio_profile },
+    { "/api/reboot",    HTTP_POST, h_post_reboot   },
     { "/api/version",   HTTP_GET,  h_get_version   },
     { "/*",             HTTP_OPTIONS, h_options     },
 };

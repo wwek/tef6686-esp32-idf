@@ -28,6 +28,7 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #8ab4f8;outline-
 input[type=checkbox]{width:auto}
 button{background:#2b6cb0;color:white;border:0;border-radius:6px;padding:9px 12px;font:inherit;cursor:pointer}
 button.secondary{background:var(--panel2);border:1px solid var(--line)}
+button.danger{background:#8e2f2f}
 button.compact{padding:6px 10px;font-size:.85rem}
 button:disabled{opacity:.55;cursor:not-allowed}
 .msg{min-height:18px;color:var(--muted);font-size:.85rem}
