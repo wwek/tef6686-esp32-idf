@@ -14,6 +14,7 @@
 <div class="top"><span class="dot" id="conn"></span><span id="conntext">Disconnected</span></div>
 </div>
 <div class="links">
+<a href="/settings">Settings</a>
 <a href="/system">System</a>
 </div>
 </header>
@@ -66,64 +67,7 @@
 </section>
 	</main>
 
-	<section class="manage">
-	<div class="card form" id="loginBox">
-	<h2 style="margin:0;font-size:1rem">Web Admin</h2>
-	<label>Password<input id="loginPassword" type="password" autocomplete="current-password"></label>
-	<button id="loginBtn">Log in</button>
-	<div class="msg" id="loginMsg"></div>
-	</div>
-	<div class="card form hidden" id="settingsBox">
-	<h2 style="margin:0;font-size:1rem">Settings</h2>
-	<div class="stat"><div class="label">Wi-Fi</div><div class="value" id="wifiState">--</div></div>
-	<div class="row">
-	<label>Wi-Fi SSID<input id="wifiSsid" maxlength="32" autocomplete="off"></label>
-	<label>Wi-Fi password<input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
-	</div>
-	<div class="row">
-	<button class="secondary" id="saveWifiBtn">Save Wi-Fi</button>
-	<button class="secondary" id="clearWifiBtn">Clear Wi-Fi</button>
-	</div>
-	<div class="row">
-	<label>Volume<input id="setVolume" type="number" min="0" max="30"></label>
-	<label>Deemphasis<select id="setDeemphasis"><option value="50">50 us</option><option value="75">75 us</option><option value="0">Off</option></select></label>
-	</div>
-	<div class="row">
-	<label>FM bandwidth kHz<input id="setFmBw" type="number" min="0" max="999"></label>
-	<label>AM bandwidth kHz<input id="setAmBw" type="number" min="1" max="999"></label>
-	</div>
-	<div class="row">
-	<label>AGC<select id="setAgc"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
-	<label>Antenna<select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
-	</div>
-	<div class="row">
-	<label>Audio mode<select id="setAudioMode"><option value="0">Auto stereo</option><option value="1">Mono</option><option value="2">MPX</option></select></label>
-	<label>Squelch dB<input id="setSquelch" type="number" min="-120" max="120"></label>
-	</div>
-	<div class="row">
-	<label>Input profile<select id="setInputProfile"><option value="tef-digital-i2s">TEF digital I2S</option><option value="tef-analog-adc">External ADC</option></select></label>
-	<button class="secondary" id="saveProfileBtn">Save profile</button>
-	</div>
-	<label><span><input id="setMuted" type="checkbox"> Muted</span></label>
-	<label><span><input id="setSoftFm" type="checkbox"> FM softmute</span></label>
-	<label><span><input id="setSoftAm" type="checkbox"> AM softmute</span></label>
-	<label><span><input id="setIms" type="checkbox"> IMS</span></label>
-	<label><span><input id="setEq" type="checkbox"> EQ</span></label>
-	<label><span><input id="setAutoSq" type="checkbox"> Auto squelch</span></label>
-	<button id="saveSettingsBtn">Save settings</button>
-	<div class="stat"><div class="label">Web Admin</div><div class="value" id="adminPasswordState">--</div></div>
-	<div class="row">
-	<label>New password<input id="newPassword" type="password" autocomplete="new-password"></label>
-	<label>Confirm password<input id="confirmPassword" type="password" autocomplete="new-password"></label>
-	</div>
-	<div class="row">
-	<button class="secondary" id="changePasswordBtn">Change password</button>
-	</div>
-	<div class="msg" id="settingsMsg"></div>
-	</div>
-	</section>
-
-	<div class="footer">Web writes require the local admin password. USB CDC can reset the password.</div>
+	<div class="footer">Settings are available from the dedicated Web Admin page.</div>
 	</div>
 
 <script src="/index.js"></script>

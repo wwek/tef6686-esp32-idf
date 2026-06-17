@@ -31,6 +31,12 @@ extern const char html_index_css_start[] asm("_binary_index_css_start");
 extern const char html_index_css_end[]   asm("_binary_index_css_end");
 extern const char html_index_js_start[] asm("_binary_index_js_start");
 extern const char html_index_js_end[]   asm("_binary_index_js_end");
+extern const char html_settings_start[] asm("_binary_settings_html_start");
+extern const char html_settings_end[]   asm("_binary_settings_html_end");
+extern const char html_settings_css_start[] asm("_binary_settings_css_start");
+extern const char html_settings_css_end[]   asm("_binary_settings_css_end");
+extern const char html_settings_js_start[] asm("_binary_settings_js_start");
+extern const char html_settings_js_end[]   asm("_binary_settings_js_end");
 extern const char html_system_start[] asm("_binary_system_html_start");
 extern const char html_system_end[]   asm("_binary_system_html_end");
 extern const char html_system_css_start[] asm("_binary_system_css_start");
@@ -672,6 +678,13 @@ static esp_err_t send_embedded_asset(httpd_req_t *req, const char *type, const c
     err = httpd_resp_set_type(req, type);
     if (err != ESP_OK) return err;
     size_t len = end - start;
+    // EMBED_TXTFILES appends a NUL terminator after the file content, so the
+    // _end symbol points one byte past it. Drop that trailing NUL before
+    // sending, otherwise text assets (JS/CSS/HTML) end up with a stray byte
+    // that browsers refuse to decode as UTF-8.
+    while (len > 0 && start[len - 1] == '\0') {
+        len--;
+    }
     ESP_LOGI(TAG, "HTTP GET %s -> %s (%u bytes)", req->uri, label, (unsigned)len);
     err = httpd_resp_send(req, start, len);
     if (err == ESP_OK) {
@@ -696,6 +709,24 @@ static esp_err_t h_index_js(httpd_req_t *req)
 {
     return send_embedded_asset(req, "application/javascript; charset=utf-8",
                                html_index_js_start, html_index_js_end, "index js");
+}
+
+static esp_err_t h_settings_page(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "text/html; charset=utf-8",
+                               html_settings_start, html_settings_end, "settings page");
+}
+
+static esp_err_t h_settings_css(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "text/css; charset=utf-8",
+                               html_settings_css_start, html_settings_css_end, "settings css");
+}
+
+static esp_err_t h_settings_js(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "application/javascript; charset=utf-8",
+                               html_settings_js_start, html_settings_js_end, "settings js");
 }
 
 static esp_err_t h_system_page(httpd_req_t *req)
@@ -1014,6 +1045,9 @@ static const uri_entry_t s_uris[] = {
     { "/",              HTTP_GET,  h_index        },
     { "/index.css",     HTTP_GET,  h_index_css    },
     { "/index.js",      HTTP_GET,  h_index_js     },
+    { "/settings",      HTTP_GET,  h_settings_page },
+    { "/settings.css",  HTTP_GET,  h_settings_css },
+    { "/settings.js",   HTTP_GET,  h_settings_js  },
     { "/system",        HTTP_GET,  h_system_page   },
     { "/system.css",    HTTP_GET,  h_system_css   },
     { "/system.js",     HTTP_GET,  h_system_js    },

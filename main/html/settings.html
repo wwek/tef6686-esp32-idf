@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TEF6686 Settings</title>
+<link rel="stylesheet" href="/settings.css">
+</head>
+<body>
+<div class="wrap">
+<header>
+<div>
+<h1>TEF6686 Settings</h1>
+<div class="top" id="adminSummary">Web Admin</div>
+</div>
+<div class="links">
+<a href="/">Status</a>
+<a href="/system">System</a>
+</div>
+</header>
+
+<main>
+<section class="card form login-card" id="loginBox">
+<h2>Web Admin</h2>
+<label>Password<input id="loginPassword" type="password" autocomplete="current-password"></label>
+<button id="loginBtn">Log in</button>
+<div class="msg" id="loginMsg" aria-live="polite"></div>
+</section>
+
+<section class="settings hidden" id="settingsBox">
+<div class="session-bar wide">
+<span id="sessionState">Logged in</span>
+<button class="secondary compact" id="logoutBtn">Log out</button>
+</div>
+
+<div class="card form wide">
+<div class="section-head">
+<h2>Audio Input</h2>
+<span class="pill">Reboot required</span>
+</div>
+<div class="row">
+<label>Input profile<select id="setInputProfile"><option value="default">Default</option><option value="tef-digital-i2s">TEF digital I2S</option><option value="tef-analog-adc">External ADC</option></select></label>
+<div class="action-align"><button class="secondary" id="saveProfileBtn">Save profile</button></div>
+</div>
+<div class="msg" id="profileMsg" aria-live="polite"></div>
+</div>
+
+<div class="card form">
+<h2>Wi-Fi</h2>
+<div class="stat"><div class="label">Current</div><div class="value" id="wifiState">--</div></div>
+<div class="row">
+<label>SSID<input id="wifiSsid" maxlength="32" autocomplete="off"></label>
+<label>Password<input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
+</div>
+<div class="actions">
+<button class="secondary" id="saveWifiBtn">Save Wi-Fi</button>
+<button class="secondary" id="clearWifiBtn">Clear Wi-Fi</button>
+</div>
+<div class="msg" id="wifiMsg" aria-live="polite"></div>
+</div>
+
+<div class="card form">
+<h2>Web Admin Password</h2>
+<div class="stat"><div class="label">Password</div><div class="value" id="adminPasswordState">--</div></div>
+<div class="row">
+<label>New password<input id="newPassword" type="password" autocomplete="new-password"></label>
+<label>Confirm password<input id="confirmPassword" type="password" autocomplete="new-password"></label>
+</div>
+<div class="actions">
+<button class="secondary" id="changePasswordBtn">Change password</button>
+</div>
+<div class="msg" id="passwordMsg" aria-live="polite"></div>
+</div>
+
+<div class="card form wide">
+<h2>Tuner</h2>
+<div class="row">
+<label>Volume<input id="setVolume" type="number" inputmode="numeric" min="0" max="30"></label>
+<label>Deemphasis<select id="setDeemphasis"><option value="50">50 us</option><option value="75">75 us</option><option value="0">Off</option></select></label>
+</div>
+<div class="row">
+<label>FM bandwidth kHz<input id="setFmBw" type="number" inputmode="numeric" min="0" max="999"></label>
+<label>AM bandwidth kHz<input id="setAmBw" type="number" inputmode="numeric" min="1" max="999"></label>
+</div>
+<div class="row">
+<label>AGC<select id="setAgc"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+<label>Antenna<select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
+</div>
+<div class="row">
+<label>Audio mode<select id="setAudioMode"><option value="0">Auto stereo</option><option value="1">Mono</option><option value="2">MPX</option></select></label>
+<label>Squelch dB<input id="setSquelch" type="number" inputmode="numeric" min="-120" max="120"></label>
+</div>
+<div class="checks">
+<label><span><input id="setMuted" type="checkbox"> Muted</span></label>
+<label><span><input id="setSoftFm" type="checkbox"> FM softmute</span></label>
+<label><span><input id="setSoftAm" type="checkbox"> AM softmute</span></label>
+<label><span><input id="setIms" type="checkbox"> IMS</span></label>
+<label><span><input id="setEq" type="checkbox"> EQ</span></label>
+<label><span><input id="setAutoSq" type="checkbox"> Auto squelch</span></label>
+</div>
+<div class="actions">
+<button id="saveSettingsBtn">Save tuner settings</button>
+</div>
+<div class="msg" id="tunerMsg" aria-live="polite"></div>
+</div>
+</section>
+</main>
+
+<div class="footer">USB CDC can reset the Web Admin password.</div>
+</div>
+
+<script src="/settings.js"></script>
+</body>
+</html>

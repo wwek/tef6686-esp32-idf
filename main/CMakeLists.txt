@@ -29,6 +29,9 @@ idf_component_register(
         html/index.html
         html/index.css
         html/index.js
+        html/settings.html
+        html/settings.css
+        html/settings.js
         html/system.html
         html/system.css
         html/system.js
