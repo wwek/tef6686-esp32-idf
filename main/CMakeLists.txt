@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "app_settings.c"
+        "auth_manager.c"
         "usb_cdc.c"
         "usb_descriptors.c"
         "wifi_manager.c"
@@ -21,6 +22,7 @@ idf_component_register(
         tef6686
         tuner_frontend
         nvs_flash
+        mbedtls
         json
         lwip
     EMBED_TXTFILES html/index.html html/system.html

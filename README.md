@@ -12,7 +12,7 @@ ESP32-S3 firmware for a headless TEF6686-based tuner with multiple control inter
 
 - **USB CDC ACM** — XDR-GTK serial protocol (compatible with kkonradpl/xdr-gtk, fm-dx-webserver, and similar tools)
 - **USB Audio Class (UAC)** — audio input streaming to host
-- **Wi-Fi Web UI** — read-only browser status page with a low-rate REST API
+- **Wi-Fi Web UI** — local status page and password-protected settings API
 - **I2C** — TEF6686 tuner control
 
 Wi-Fi supports AP mode (direct connection) and STA mode (join existing network), with automatic fallback.
@@ -35,7 +35,7 @@ The open-source license grants rights only at the software copyright level, such
 
 Any third party that uses this project for hardware kits, flashing services, finished devices, commercial sales, cloud services, remote access services, public demonstrations, or derivative projects must complete its own product compliance, radio compliance, platform compliance, consumer protection, import/export, and after-sales responsibility review. The authors and contributors of this project do not participate in, control, or warrant those third-party activities.
 
-The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while the Web UI is intended only for read-only status access on a trusted local network. The primary control path is `USB CDC`, and the primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, REST endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
+The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while the Web UI is intended only for status access and password-protected settings on a trusted local network. The primary control path is `USB CDC`, and the primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, REST endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
 
 In mainland China and other jurisdictions, radio equipment and radio signal reception, publication, use, forwarding, networking, sale, and import may be subject to specific regulation. Public official materials for China state that radio frequency use, radio stations, and radio transmitting equipment are regulated, and that accidentally received information must not be disseminated, published, or used; amateur radio and other services also have additional licensing, callsign, logging, purpose, and forwarding restrictions. This project does not grant any radio station license, frequency authorization, equipment type approval, network access permit, broadcasting authorization, copyright permission, or other administrative or civil authorization.
 
@@ -52,8 +52,8 @@ Current repository scope:
 - USB composite device descriptors for `CDC + UAC`
 - XDR-GTK serial protocol over USB CDC (compatible with kkonradpl/TEF6686_ESP32, xdr-gtk, fm-dx-webserver)
 - Wi-Fi AP/STA with automatic mode switching and NVS credential persistence
-- HTTP read-only REST API for low-rate status polling
-- Embedded read-only web status page (dark theme, responsive)
+- HTTP REST API for status polling and password-protected local settings
+- Embedded web status and settings page (dark theme, responsive)
 - A host-side Python CLI for XDR-GTK over USB CDC
 
 ## Repository Layout
@@ -84,7 +84,7 @@ Current repository scope:
 - `main/wifi_manager.*`
   Wi-Fi AP/STA mode management, NVS credential storage
 - `main/web_server.*`
-  HTTP read-only REST API, embedded web UI
+  HTTP status/settings REST API, embedded web UI
 - `main/html/`
   Embedded HTML pages (index.html, system.html)
 
@@ -247,7 +247,7 @@ The common purple PCM1808 board needs both `5V` analog supply and `3.3V` digital
 
 TEF6686 digital I2S output is controlled separately by `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` and is enabled by default. This means the firmware can configure TEF6686 digital I2S output while still using the external ADC / PCM1808 profile for USB audio capture, if the board exposes both analog L/R and TEF6686 I2S pins.
 
-If you use an external I2S ADC as the ESP32-S3 input instead, select `CONFIG_AUDIO_SOURCE_EXTERNAL_I2S` under `ESP32 I2S input clock profile` in `menuconfig`, or use the `tef-analog-adc` build profile.
+The firmware can store the ESP32-S3 audio input profile in NVS. Use the USB CDC `AS,<profile>` management command before the XDR-GTK `x` handshake, then reboot for the new USB audio descriptor and I2S role to take effect. If no audio profile is saved in NVS, the firmware uses `tef-digital-i2s`.
 
 ### External Components
 
@@ -265,25 +265,25 @@ Build the default TEF6686 digital I2S image for hardware that exposes TEF6686 I2
 
 ```bash
 idf.py set-target esp32s3
-scripts/build_profile.sh tef-digital-i2s xtal4m
+scripts/build_profile.sh xtal4m
 ```
 
 That command builds with these parameters:
 
 | Setting | Value |
 |---------|-------|
-| Audio profile | `tef-digital-i2s` |
+| Default audio profile | `tef-digital-i2s` when no NVS override exists |
 | Crystal profile | `xtal4m` |
 | `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
 | `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
 | `CONFIG_TEF_XTAL_TYPE` | `0` (`4 MHz`) |
 | `CONFIG_TEF_CHIP_VERSION` | `0` (auto-detect) |
 
-The output directory is `output/tef-digital-i2s-xtal4m_N16R8/`.
+The output directory is `output/xtal4m_N16R8/`.
 
 ### Profile Selection
 
-Use build profiles for release and hardware-specific binaries. The audio profile selects the ESP32-S3 I2S input clock profile; the sample rate, bit depth, I2S master/slave role, and MCLK behavior are implementation details of that profile and are intentionally not encoded in firmware file names. TEF6686 digital I2S output is a separate startup setting and can stay enabled for both audio profiles.
+Use build profiles for release and hardware-specific binaries. Audio is no longer a firmware artifact variant: at runtime, the active audio profile is loaded from NVS before USB is installed; when the saved key is absent or invalid, the firmware falls back to `tef-digital-i2s`. Changing the saved audio profile requires a reboot because the USB UAC descriptor and I2S role are fixed for each boot. TEF6686 digital I2S output is a separate startup setting and can stay enabled for both audio profiles.
 
 | Audio profile | ESP32-S3 I2S input path |
 |---------------|--------------------------|
@@ -308,29 +308,26 @@ The `--board` flag selects the ESP32-S3 module model, which sets the flash size 
 
 ```bash
 # N16R8 (default; --board can be omitted)
-scripts/build_profile.sh tef-digital-i2s xtal4m
+scripts/build_profile.sh xtal4m
 # 8 MB flash N8R8
-scripts/build_profile.sh tef-digital-i2s xtal4m --board N8R8
+scripts/build_profile.sh xtal4m --board N8R8
 ```
 
 Examples:
 
 ```bash
-# 高信昌 10-pin metal-can module: analog L/R -> external PCM1808 ADC.
-scripts/build_profile.sh tef-analog-adc xtal4m
+# Modules that use a 4 MHz crystal.
+scripts/build_profile.sh xtal4m
 
-# Modules that expose TEF6686 digital I2S and use a 4 MHz crystal.
-scripts/build_profile.sh tef-digital-i2s xtal4m
-
-# Modules that expose TEF6686 digital I2S and use a 9.216 MHz crystal.
-scripts/build_profile.sh tef-digital-i2s xtal9216k
+# Modules that use a 9.216 MHz crystal.
+scripts/build_profile.sh xtal9216k
 ```
 
-The script writes artifacts under `output/<audio>-<xtal>_<board>/`, using names such as:
+The script writes artifacts under `output/<xtal>_<board>/`, using names such as:
 
 ```text
-esp32-tef6686-tuner_v0.1.0_tef-analog-adc_xtal4m_N16R8_app.bin
-esp32-tef6686-tuner_v0.1.0_tef-analog-adc_xtal4m_N16R8_flash.bin
+esp32s3-N16R8-tef6686-xtal4m_v0.1.0_app.bin
+esp32s3-N16R8-tef6686-xtal4m_v0.1.0_flash.bin
 ```
 
 `*_app.bin` is the application image. `*_flash.bin` is a merged full-flash image generated from ESP-IDF flash arguments.
@@ -359,7 +356,6 @@ For manual development builds, `menuconfig` is still available:
 ```bash
 idf.py menuconfig
 # Component config -> TEF6686 Configuration -> Crystal type
-# Component config -> Audio Configuration -> ESP32 I2S input clock profile
 # Component config -> Audio Configuration -> Enable TEF6686 digital I2S output
 idf.py build
 ```
@@ -369,14 +365,14 @@ idf.py build
 For development, flash the profile build directory:
 
 ```bash
-idf.py -B build/tef-digital-i2s-xtal4m flash
-idf.py -B build/tef-digital-i2s-xtal4m monitor
+idf.py -B build/xtal4m_N16R8 flash
+idf.py -B build/xtal4m_N16R8 monitor
 ```
 
 For a generated full-flash image, write it at offset `0x0`:
 
 ```bash
-esptool.py --chip esp32s3 write_flash 0x0 output/tef-digital-i2s-xtal4m/*_flash.bin
+esptool.py --chip esp32s3 write_flash 0x0 output/xtal4m_N16R8/*_flash.bin
 ```
 
 After flashing, verify the built firmware parameters through the host tool:
@@ -398,9 +394,9 @@ This repository includes GitHub Actions workflows under `.github/workflows/`:
 
 Build artifacts produced by CI include:
 
-- `esp32-tef6686-tuner_<version>_esp32s3_<audio>_<xtal>_app.bin`
-- `esp32-tef6686-tuner_<version>_esp32s3_<audio>_<xtal>_flash.bin`
-- `<audio>-<xtal>_MANIFEST.txt`
+- `esp32s3-<board>-tef6686-<xtal>_<version>_app.bin`
+- `esp32s3-<board>-tef6686-<xtal>_<version>_flash.bin`
+- `<xtal>_<board>_MANIFEST.txt`
 - `SHA256SUMS.txt`
 
 Recommended release flow:
@@ -467,7 +463,9 @@ Reference implementation: [main/xdr_core.c](main/xdr_core.c).
 
 ## Wi-Fi & Web Status
 
-The firmware starts a Wi-Fi access point by default (`TEF6686-XXXX`, IP `192.168.4.1`). Open the IP in a browser for the read-only status page. The Web UI does not expose tune, seek, audio, spectrum scan, settings, or Wi-Fi provisioning actions.
+The firmware starts a Wi-Fi access point by default (`TEF6686-XXXX`, IP `192.168.4.1`). Open the IP in a browser for the local status and settings page.
+
+Read-only status APIs are available without login. Settings writes require the local Web admin password. The factory default Web admin password is `tef6686`; change it from the Web UI after first login. This password protects local management actions only and is not a substitute for network-level security. USB CDC can reset the Web admin password back to the firmware default.
 
 Wi-Fi STA credentials are managed through USB CDC management commands. These commands are firmware extensions, not XDR-GTK commands. They are accepted only before the `x` XDR-GTK handshake. After a client enters an XDR session, all command lines go to the XDR core, so normal XDR `W<hz>` bandwidth commands are never intercepted by Wi-Fi management.
 
@@ -476,17 +474,27 @@ Wi-Fi STA credentials are managed through USB CDC management commands. These com
 | `WI` | Query Wi-Fi mode, connection state, saved-state flag, IP, and AP SSID |
 | `WF,<ssid>,<password>` | Set and validate STA credentials, then save them to NVS |
 | `WC` | Clear saved STA credentials and return to AP mode |
+| `AI` | Query active audio profile, sample rate, bit depth, I2S role, and MCLK GPIO |
+| `AS,<tef-digital-i2s\|tef-analog-adc>` | Save the audio input profile to NVS; reboot is required before it becomes active |
+| `AS,` | Clear the saved audio input profile; reboot to use the default `tef-digital-i2s` profile |
+| `PI` | Query Web admin password state without returning the password |
+| `PR` | Reset the Web admin password to the firmware default by deleting only auth keys |
 
 ### REST API
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/` | GET | Read-only tuner status page |
+| `/` | GET | Tuner status and local settings page |
 | `/system` | GET | Read-only system status page |
 | `/api/wifi` | GET | Wi-Fi status |
 | `/api/system` | GET | System and runtime status |
 | `/api/state` | GET | Aggregated tuner status, signal quality, and RDS for the embedded page |
 | `/api/settings` | GET | Current tuner settings |
+| `/api/settings` | POST | Update tuner settings; requires `Authorization: Bearer <token>` |
+| `/api/audio-profile` | POST | Save audio input profile; requires auth and reboot |
+| `/api/auth/status` | GET | Web admin password state |
+| `/api/auth/login` | POST | Create a RAM-only Web admin session token |
+| `/api/auth/password` | POST | Change Web admin password; requires auth |
 | `/api/version` | GET | Firmware version metadata |
 
 ## Host CLI

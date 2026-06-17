@@ -20,6 +20,18 @@ config XDR_USB_TASK_PRIO
 
 endmenu
 
+menu "Web Admin Configuration"
+
+config WEB_ADMIN_DEFAULT_PASSWORD
+    string "Default Web admin password"
+    default "tef6686"
+    help
+        Default password for local Web management when no user password is
+        saved in NVS. USB CDC can reset the Web admin password back to this
+        default by deleting only the auth keys.
+
+endmenu
+
 menu "WiFi Manager Configuration"
 
 config WIFI_AP_SSID_PREFIX

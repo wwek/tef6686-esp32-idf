@@ -1,5 +1,7 @@
 #include "web_server.h"
 #include "app_settings.h"
+#include "auth_manager.h"
+#include "audio_profile.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
 #include "version.h"
@@ -207,6 +209,283 @@ static esp_err_t send_json_response(httpd_req_t *req, cJSON *root)
     return err;
 }
 
+static esp_err_t send_json_error(httpd_req_t *req, const char *status, const char *error)
+{
+    esp_err_t err = set_short_response_headers(req);
+    if (err != ESP_OK) return err;
+    err = httpd_resp_set_type(req, "application/json");
+    if (err != ESP_OK) return err;
+    httpd_resp_set_status(req, status);
+    char body[96];
+    snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}", error);
+    err = httpd_resp_sendstr(req, body);
+    if (err == ESP_OK) {
+        close_http_session_after_response(req);
+    }
+    return err;
+}
+
+static esp_err_t read_json_body(httpd_req_t *req, cJSON **root)
+{
+    if (root == NULL || req->content_len == 0 || req->content_len > 1024) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    char body[1025];
+    size_t received = 0;
+    while (received < req->content_len) {
+        int ret = httpd_req_recv(req, body + received, req->content_len - received);
+        if (ret <= 0) {
+            return ESP_FAIL;
+        }
+        received += (size_t)ret;
+    }
+    body[received] = '\0';
+
+    *root = cJSON_ParseWithLength(body, received);
+    return *root != NULL ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
+
+static bool request_has_valid_auth(httpd_req_t *req)
+{
+    char header[96] = {0};
+    if (httpd_req_get_hdr_value_str(req, "Authorization", header, sizeof(header)) != ESP_OK) {
+        return false;
+    }
+
+    const char prefix[] = "Bearer ";
+    if (strncmp(header, prefix, strlen(prefix)) != 0) {
+        return false;
+    }
+    return auth_manager_verify_token(header + strlen(prefix));
+}
+
+static esp_err_t require_auth(httpd_req_t *req)
+{
+    if (request_has_valid_auth(req)) {
+        return ESP_OK;
+    }
+    return send_json_error(req, "401 Unauthorized", "auth_required");
+}
+
+static bool json_get_bool(cJSON *root, const char *name, bool *value)
+{
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    if (item == NULL) {
+        return false;
+    }
+    if (!cJSON_IsBool(item)) {
+        return false;
+    }
+    *value = cJSON_IsTrue(item);
+    return true;
+}
+
+static esp_err_t json_read_bool(cJSON *root, const char *name, bool *value, bool *present)
+{
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    *present = item != NULL;
+    if (item == NULL) {
+        return ESP_OK;
+    }
+    if (!cJSON_IsBool(item)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *value = cJSON_IsTrue(item);
+    return ESP_OK;
+}
+
+static esp_err_t json_read_int(cJSON *root, const char *name, int *value, bool *present)
+{
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    *present = item != NULL;
+    if (item == NULL) {
+        return ESP_OK;
+    }
+    if (!cJSON_IsNumber(item)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *value = item->valueint;
+    return ESP_OK;
+}
+
+static const char *json_get_string(cJSON *root, const char *name)
+{
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    if (item == NULL || !cJSON_IsString(item)) {
+        return NULL;
+    }
+    return item->valuestring;
+}
+
+static esp_err_t json_read_string(cJSON *root, const char *name, const char **value, bool *present)
+{
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    *present = item != NULL;
+    if (item == NULL) {
+        return ESP_OK;
+    }
+    if (!cJSON_IsString(item)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *value = item->valuestring;
+    return ESP_OK;
+}
+
+static esp_err_t parse_band_name(const char *band, tef_band_t *target_band)
+{
+    if (band == NULL || target_band == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (strcmp(band, "FM") == 0) {
+        *target_band = TEF_BAND_FM;
+    } else if (strcmp(band, "MW") == 0 || strcmp(band, "AM") == 0) {
+        *target_band = TEF_BAND_MW;
+    } else if (strcmp(band, "LW") == 0) {
+        *target_band = TEF_BAND_LW;
+    } else if (strcmp(band, "SW") == 0) {
+        *target_band = TEF_BAND_SW;
+    } else {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return ESP_OK;
+}
+
+static void set_candidate_frequency(app_settings_t *settings, tef_band_t band, uint32_t freq_khz)
+{
+    settings->active_band = band;
+    switch (band) {
+    case TEF_BAND_FM:
+        settings->fm_freq_khz = freq_khz;
+        break;
+    case TEF_BAND_LW:
+        settings->lw_freq_khz = freq_khz;
+        break;
+    case TEF_BAND_MW:
+        settings->mw_freq_khz = freq_khz;
+        break;
+    case TEF_BAND_SW:
+        settings->sw_freq_khz = freq_khz;
+        break;
+    default:
+        break;
+    }
+}
+
+static esp_err_t apply_settings_from_json(cJSON *root)
+{
+    int int_value = 0;
+    bool bool_value = false;
+    esp_err_t err = ESP_OK;
+    bool present = false;
+    app_settings_t candidate = {0};
+
+    if (root == NULL || !cJSON_IsObject(root)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    app_settings_get(&candidate);
+
+    err = json_read_int(root, "volume", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value < 0 || int_value > 30) return ESP_ERR_INVALID_ARG;
+        candidate.volume = (uint8_t)int_value;
+    }
+    err = json_read_bool(root, "muted", &bool_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        candidate.muted = bool_value;
+    }
+    err = json_read_int(root, "deemphasis_us", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value != 0 && int_value != 50 && int_value != 75) return ESP_ERR_INVALID_ARG;
+        candidate.deemphasis_us = (uint16_t)int_value;
+    }
+    err = json_read_bool(root, "softmute_fm", &bool_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        candidate.softmute_fm = bool_value;
+    }
+    err = json_read_bool(root, "softmute_am", &bool_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        candidate.softmute_am = bool_value;
+    }
+    err = json_read_int(root, "fm_bandwidth_khz", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value < 0 || int_value > UINT16_MAX) return ESP_ERR_INVALID_ARG;
+        candidate.fm_bandwidth_khz = (uint16_t)int_value;
+    }
+    err = json_read_int(root, "am_bandwidth_khz", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value <= 0 || int_value > UINT16_MAX) return ESP_ERR_INVALID_ARG;
+        candidate.am_bandwidth_khz = (uint16_t)int_value;
+    }
+    err = json_read_int(root, "agc_index", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value < 0 || int_value > UINT8_MAX) return ESP_ERR_INVALID_ARG;
+        candidate.agc_index = (uint8_t)int_value;
+    }
+    err = json_read_int(root, "antenna_index", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value < 0 || int_value > UINT8_MAX) return ESP_ERR_INVALID_ARG;
+        candidate.antenna_index = (uint8_t)int_value;
+    }
+    err = json_read_int(root, "audio_mode", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value < TUNER_XDR_AUDIO_MODE_STEREO_AUTO || int_value > TUNER_XDR_AUDIO_MODE_MPX) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        candidate.audio_mode = (tuner_xdr_audio_mode_t)int_value;
+    }
+    err = json_read_bool(root, "ims_enabled", &bool_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        candidate.ims_enabled = bool_value;
+    }
+    err = json_read_bool(root, "eq_enabled", &bool_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        candidate.eq_enabled = bool_value;
+    }
+    err = json_read_bool(root, "auto_squelch_enabled", &bool_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        candidate.auto_squelch_enabled = bool_value;
+    }
+    err = json_read_int(root, "squelch_threshold_db", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value < INT16_MIN || int_value > INT16_MAX) return ESP_ERR_INVALID_ARG;
+        candidate.squelch_threshold_db = (int16_t)int_value;
+    }
+
+    const char *band = NULL;
+    err = json_read_string(root, "band", &band, &present);
+    if (err != ESP_OK) return err;
+    tef_band_t target_band = candidate.active_band;
+    if (present) {
+        err = parse_band_name(band, &target_band);
+        if (err != ESP_OK) return err;
+        candidate.active_band = target_band;
+    }
+    err = json_read_int(root, "freq_khz", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value <= 0) return ESP_ERR_INVALID_ARG;
+        set_candidate_frequency(&candidate, target_band, (uint32_t)int_value);
+    }
+
+    return app_settings_update(&candidate, "web_settings");
+}
+
 static const char *audio_mode_name(tuner_xdr_audio_mode_t mode)
 {
     switch (mode) {
@@ -227,8 +506,16 @@ static void add_settings_state(cJSON *root, const app_settings_t *settings)
         return;
     }
 
+    cJSON_AddNumberToObject(root, "volume", settings->volume);
+    cJSON_AddBoolToObject(root, "muted", settings->muted);
+    cJSON_AddStringToObject(root, "active_band", tef_band_name(settings->active_band));
+    cJSON_AddNumberToObject(root, "fm_freq_khz", settings->fm_freq_khz);
+    cJSON_AddNumberToObject(root, "lw_freq_khz", settings->lw_freq_khz);
+    cJSON_AddNumberToObject(root, "mw_freq_khz", settings->mw_freq_khz);
+    cJSON_AddNumberToObject(root, "sw_freq_khz", settings->sw_freq_khz);
     cJSON_AddNumberToObject(root, "deemphasis_us", settings->deemphasis_us);
     cJSON_AddNumberToObject(root, "fm_bandwidth_khz", settings->fm_bandwidth_khz);
+    cJSON_AddNumberToObject(root, "am_bandwidth_khz", settings->am_bandwidth_khz);
     cJSON_AddNumberToObject(root, "agc_index", settings->agc_index);
     cJSON_AddNumberToObject(root, "antenna_index", settings->antenna_index);
     cJSON_AddNumberToObject(root, "audio_mode", settings->audio_mode);
@@ -318,6 +605,7 @@ static void add_system_state(cJSON *root)
     const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
     esp_chip_info_t chip_info = {0};
     wifi_mgr_mode_t wifi_mode = wifi_manager_get_mode();
+    const audio_profile_config_t *audio_profile = audio_profile_get_active();
     bool psram_enabled = esp_psram_is_initialized();
     char wifi_ip[16] = {0};
     char ap_ssid[32] = {0};
@@ -341,6 +629,11 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "free_heap_bytes", esp_get_free_heap_size());
     cJSON_AddNumberToObject(root, "minimum_free_heap_bytes", esp_get_minimum_free_heap_size());
     cJSON_AddNumberToObject(root, "uptime_seconds", esp_timer_get_time() / 1000000LL);
+    cJSON_AddStringToObject(root, "audio_profile", audio_profile->name);
+    cJSON_AddNumberToObject(root, "audio_sample_rate", audio_profile->sample_rate);
+    cJSON_AddNumberToObject(root, "audio_bits_per_sample", audio_profile->bits_per_sample);
+    cJSON_AddStringToObject(root, "audio_i2s_role", audio_profile->i2s_master ? "master" : "slave");
+    cJSON_AddNumberToObject(root, "audio_mclk_pin", audio_profile->mclk_pin);
     cJSON_AddStringToObject(root, "wifi_mode", wifi_mode_name(wifi_mode));
     cJSON_AddBoolToObject(root, "wifi_connected", wifi_manager_is_connected());
     cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode != WIFI_MGR_MODE_STA);
@@ -424,6 +717,168 @@ static esp_err_t h_get_settings(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_settings(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    err = apply_settings_from_json(body);
+    cJSON_Delete(body);
+    if (err == ESP_ERR_INVALID_ARG) {
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_json_error(req, "409 Conflict", "busy");
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    app_settings_t settings = {0};
+    app_settings_get(&settings);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    add_settings_state(root, &settings);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_get_auth_status(httpd_req_t *req)
+{
+    auth_manager_status_t status = {0};
+    auth_manager_get_status(&status);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "password_changed", status.password_changed);
+    cJSON_AddBoolToObject(root, "default_password_active", status.default_password_active);
+    cJSON_AddNumberToObject(root, "failed_attempts", status.failed_attempts);
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_auth_login(httpd_req_t *req)
+{
+    cJSON *body = NULL;
+    esp_err_t err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    const char *password = json_get_string(body, "password");
+    char token[AUTH_MANAGER_TOKEN_HEX_LEN + 1] = {0};
+    err = auth_manager_create_session(password, token, sizeof(token));
+    cJSON_Delete(body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "401 Unauthorized", "invalid_password");
+    }
+
+    auth_manager_status_t status = {0};
+    auth_manager_get_status(&status);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddStringToObject(root, "token", token);
+    cJSON_AddBoolToObject(root, "password_changed", status.password_changed);
+    cJSON_AddBoolToObject(root, "default_password_active", status.default_password_active);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_auth_password(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    const char *new_password = json_get_string(body, "new_password");
+    err = auth_manager_set_password(new_password);
+    cJSON_Delete(body);
+    if (err == ESP_ERR_INVALID_ARG) {
+        return send_json_error(req, "400 Bad Request", "invalid_password");
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "password_changed", true);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_audio_profile(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    const char *profile_name = json_get_string(body, "profile");
+    bool clear_saved = false;
+    (void)json_get_bool(body, "clear", &clear_saved);
+
+    if (clear_saved) {
+        err = audio_profile_clear_saved();
+        profile_name = "default";
+    } else {
+        audio_input_profile_t profile;
+        if (!audio_profile_parse_name(profile_name, &profile)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_profile");
+        }
+        err = audio_profile_save(profile);
+    }
+    cJSON_Delete(body);
+
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddStringToObject(root, "profile", profile_name);
+    cJSON_AddBoolToObject(root, "reboot_required", true);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_options(httpd_req_t *req)
+{
+    esp_err_t err = set_short_response_headers(req);
+    if (err != ESP_OK) return err;
+    err = httpd_resp_send(req, NULL, 0);
+    if (err == ESP_OK) {
+        close_http_session_after_response(req);
+    }
+    return err;
+}
+
 static esp_err_t h_get_state(httpd_req_t *req)
 {
     tuner_state_t state = tuner_controller_get_state();
@@ -468,7 +923,13 @@ static const uri_entry_t s_uris[] = {
     { "/api/system",    HTTP_GET,  h_get_system    },
     { "/api/state",     HTTP_GET,  h_get_state     },
     { "/api/settings",  HTTP_GET,  h_get_settings  },
+    { "/api/settings",  HTTP_POST, h_post_settings },
+    { "/api/auth/status", HTTP_GET, h_get_auth_status },
+    { "/api/auth/login", HTTP_POST, h_post_auth_login },
+    { "/api/auth/password", HTTP_POST, h_post_auth_password },
+    { "/api/audio-profile", HTTP_POST, h_post_audio_profile },
     { "/api/version",   HTTP_GET,  h_get_version   },
+    { "/*",             HTTP_OPTIONS, h_options     },
 };
 
 #define NUM_URIS (sizeof(s_uris) / sizeof(s_uris[0]))

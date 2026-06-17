@@ -18,12 +18,10 @@ static const char *TAG = "audio";
 #endif
 
 #define AUDIO_CHANNEL_COUNT 2
-#define AUDIO_BYTES_PER_SAMPLE (AUDIO_PROFILE_BITS_PER_SAMPLE / 8)
-#define AUDIO_SAMPLE_FRAME_BYTES (AUDIO_CHANNEL_COUNT * AUDIO_BYTES_PER_SAMPLE)
-#define AUDIO_FRAME_SAMPLES (((AUDIO_PROFILE_SAMPLE_RATE) + 999) / 1000)
-#define AUDIO_FRAME_BYTES (AUDIO_FRAME_SAMPLES * AUDIO_SAMPLE_FRAME_BYTES)
+#define AUDIO_FRAME_SAMPLES (((AUDIO_PROFILE_FIXED_SAMPLE_RATE) + 999) / 1000)
+#define AUDIO_MAX_FRAME_BYTES (AUDIO_FRAME_SAMPLES * AUDIO_CHANNEL_COUNT * AUDIO_PROFILE_MAX_BYTES_PER_SAMPLE)
 #define AUDIO_RING_BUF_SIZE (32 * 1024)
-#define AUDIO_USB_PREROLL_BYTES (AUDIO_FRAME_BYTES * 8)
+#define AUDIO_USB_PREROLL_FRAMES 8
 #define AUDIO_I2S_DMA_DESC_NUM 8
 #define AUDIO_I2S_DMA_FRAME_NUM AUDIO_FRAME_SAMPLES
 #define AUDIO_VOLUME_RANGE_MIN (-90 * 256)
@@ -40,8 +38,11 @@ static uint32_t s_sample_rate_hz;
 static uint8_t s_clock_valid = 1;
 static bool s_mute[AUDIO_CHANNEL_COUNT + 1];
 static int16_t s_volume[AUDIO_CHANNEL_COUNT + 1];
+static int s_bits_per_sample;
+static size_t s_frame_bytes;
+static size_t s_usb_preroll_bytes;
 static size_t s_ring_queued_bytes;
-static uint8_t s_usb_stage_buf[AUDIO_FRAME_BYTES];
+static uint8_t s_usb_stage_buf[AUDIO_MAX_FRAME_BYTES];
 static size_t s_usb_stage_len;
 static size_t s_usb_stage_offset;
 static bool s_usb_preroll_done;
@@ -136,7 +137,6 @@ static int64_t audio_apply_gain_q8(int64_t sample, int16_t volume_q8)
     return (sample * gain_q8) / 256;
 }
 
-#if AUDIO_PROFILE_BITS_PER_SAMPLE != 24 && AUDIO_PROFILE_BITS_PER_SAMPLE != 32
 static void audio_process_pcm_16(uint8_t *data, size_t len)
 {
     int16_t *samples = (int16_t *)data;
@@ -167,9 +167,7 @@ static void audio_process_pcm_16(uint8_t *data, size_t len)
         samples[i + 1] = (int16_t)right;
     }
 }
-#endif
 
-#if AUDIO_PROFILE_BITS_PER_SAMPLE == 24
 static void audio_process_pcm_24(uint8_t *data, size_t len)
 {
     size_t frame_stride = 6;
@@ -203,9 +201,7 @@ static void audio_process_pcm_24(uint8_t *data, size_t len)
         data[i + 5] = (uint8_t)((right >> 16) & 0xFF);
     }
 }
-#endif
 
-#if AUDIO_PROFILE_BITS_PER_SAMPLE == 32
 static void audio_process_pcm_32(uint8_t *data, size_t len)
 {
     int32_t *samples = (int32_t *)data;
@@ -236,17 +232,16 @@ static void audio_process_pcm_32(uint8_t *data, size_t len)
         samples[i + 1] = (int32_t)right;
     }
 }
-#endif
 
 static void audio_process_buffer(uint8_t *data, size_t len)
 {
-#if AUDIO_PROFILE_BITS_PER_SAMPLE == 32
-    audio_process_pcm_32(data, len);
-#elif AUDIO_PROFILE_BITS_PER_SAMPLE == 24
-    audio_process_pcm_24(data, len);
-#else
-    audio_process_pcm_16(data, len);
-#endif
+    if (s_bits_per_sample == 32) {
+        audio_process_pcm_32(data, len);
+    } else if (s_bits_per_sample == 24) {
+        audio_process_pcm_24(data, len);
+    } else {
+        audio_process_pcm_16(data, len);
+    }
 }
 
 static void audio_ring_reset(void)
@@ -356,6 +351,12 @@ esp_err_t audio_init(const audio_config_t *config)
     }
 
     i2s_data_bit_width_t width = audio_data_bit_width_from_config(config->bits_per_sample);
+    size_t bytes_per_sample = (size_t)config->bits_per_sample / 8;
+    if (config->sample_rate != AUDIO_PROFILE_FIXED_SAMPLE_RATE ||
+        (config->bits_per_sample != 16 && config->bits_per_sample != 24 && config->bits_per_sample != 32)) {
+        ESP_LOGE(TAG, "Unsupported audio config: %" PRIu32 "Hz %dbit", config->sample_rate, config->bits_per_sample);
+        return ESP_ERR_INVALID_ARG;
+    }
 
 #if CFG_TUD_AUDIO
     s_ring_buf = xRingbufferCreateWithCaps(
@@ -434,6 +435,9 @@ esp_err_t audio_init(const audio_config_t *config)
     }
 
     s_sample_rate_hz = config->sample_rate;
+    s_bits_per_sample = config->bits_per_sample;
+    s_frame_bytes = AUDIO_FRAME_SAMPLES * AUDIO_CHANNEL_COUNT * bytes_per_sample;
+    s_usb_preroll_bytes = s_frame_bytes * AUDIO_USB_PREROLL_FRAMES;
     s_clock_valid = 1;
     memset(s_mute, 0, sizeof(s_mute));
     memset(s_volume, 0, sizeof(s_volume));
@@ -447,7 +451,7 @@ esp_err_t audio_init(const audio_config_t *config)
     ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz %dbit stereo, role=%s, frame=%u bytes, dma=%ux%u frames, ring=%u bytes, MCLK=%d BCLK=%d WS=%d DIN=%d",
              config->sample_rate, config->bits_per_sample,
              config->clock_role == AUDIO_CLOCK_ROLE_MASTER ? "master" : "slave",
-             (unsigned)AUDIO_FRAME_BYTES,
+             (unsigned)s_frame_bytes,
              (unsigned)AUDIO_I2S_DMA_DESC_NUM,
              (unsigned)AUDIO_I2S_DMA_FRAME_NUM,
              (unsigned)AUDIO_RING_BUF_SIZE,
@@ -467,7 +471,7 @@ static void feed_usb_audio(void)
     }
 
     if (!s_usb_preroll_done) {
-        if (audio_ring_fill_bytes() < AUDIO_USB_PREROLL_BYTES) {
+        if (audio_ring_fill_bytes() < s_usb_preroll_bytes) {
             return;
         }
         s_usb_preroll_done = true;
@@ -482,7 +486,7 @@ static void feed_usb_audio(void)
                              "USB audio ring underflow: count=%" PRIu32 " queued=%u preroll=%u",
                              s_ring_underflow_count,
                              (unsigned)audio_ring_fill_bytes(),
-                             (unsigned)AUDIO_USB_PREROLL_BYTES);
+                             (unsigned)s_usb_preroll_bytes);
                 }
                 break;
             }
@@ -509,7 +513,7 @@ static void audio_task_fn(void *arg)
 {
     (void)arg;
     ESP_LOGI(TAG, "Audio task started");
-    uint8_t buf[AUDIO_FRAME_BYTES];
+    uint8_t buf[AUDIO_MAX_FRAME_BYTES];
 
     audio_ring_reset();
     audio_usb_state_reset();
@@ -525,7 +529,7 @@ static void audio_task_fn(void *arg)
 
     while (s_running) {
         size_t bytes_read = 0;
-        err = i2s_channel_read(s_rx_chan, buf, sizeof(buf), &bytes_read, pdMS_TO_TICKS(100));
+        err = i2s_channel_read(s_rx_chan, buf, s_frame_bytes, &bytes_read, pdMS_TO_TICKS(100));
         if (err == ESP_OK && bytes_read > 0) {
             for (int i = 0; i < MAX_AUDIO_CONSUMERS; i++) {
                 if (s_consumers[i].cb) {

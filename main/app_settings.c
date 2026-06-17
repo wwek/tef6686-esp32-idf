@@ -1,17 +1,24 @@
 #include "app_settings.h"
 
 #include "esp_log.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include <inttypes.h>
 #include <string.h>
 
 #define SETTINGS_VERSION   1U
+#define SETTINGS_NVS_NAMESPACE "settings"
+#define SETTINGS_NVS_KEY_BLOB "app"
 
 #define DEFAULT_FM_FREQ_KHZ 87500U
 #define DEFAULT_LW_FREQ_KHZ   153U
 #define DEFAULT_MW_FREQ_KHZ   999U
 #define DEFAULT_SW_FREQ_KHZ  6000U
+#define DEFAULT_AM_BANDWIDTH_KHZ 4U
+
+static const char *TAG = "app_settings";
 
 static SemaphoreHandle_t s_settings_mutex;
 static app_settings_t s_settings;
@@ -44,6 +51,8 @@ static void app_settings_set_defaults(app_settings_t *settings)
     memset(settings, 0, sizeof(*settings));
     settings->version = SETTINGS_VERSION;
     settings->deemphasis_us = 50;
+    settings->fm_bandwidth_khz = 0;
+    settings->am_bandwidth_khz = DEFAULT_AM_BANDWIDTH_KHZ;
     settings->fm_freq_khz = DEFAULT_FM_FREQ_KHZ;
     settings->lw_freq_khz = DEFAULT_LW_FREQ_KHZ;
     settings->mw_freq_khz = DEFAULT_MW_FREQ_KHZ;
@@ -84,6 +93,9 @@ static void app_settings_normalize(app_settings_t *settings)
     if (settings->deemphasis_us != 0 && settings->deemphasis_us != 50 && settings->deemphasis_us != 75) {
         settings->deemphasis_us = 50;
     }
+    if (settings->am_bandwidth_khz == 0) {
+        settings->am_bandwidth_khz = DEFAULT_AM_BANDWIDTH_KHZ;
+    }
     if (settings->fm_freq_khz == 0) {
         settings->fm_freq_khz = DEFAULT_FM_FREQ_KHZ;
     }
@@ -100,7 +112,24 @@ static void app_settings_normalize(app_settings_t *settings)
 
 static esp_err_t persist_settings_locked(const char *reason)
 {
-    (void)reason;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open settings NVS for %s failed: %s", reason, esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_set_blob(handle, SETTINGS_NVS_KEY_BLOB, &s_settings, sizeof(s_settings));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "persist settings for %s failed: %s", reason, esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGD(TAG, "settings persisted: %s", reason);
     return ESP_OK;
 }
 
@@ -164,6 +193,75 @@ static void sync_tuned_frequency_from_state_locked(const tuner_state_t *state, u
     update_band_frequency_locked(state->active_band, applied_freq_khz);
 }
 
+static esp_err_t apply_to_tuner(const app_settings_t *settings)
+{
+    if (settings == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint32_t target_freq_khz = frequency_for_band(settings, settings->active_band);
+    esp_err_t err;
+
+    if (settings->active_band == TEF_BAND_FM) {
+        err = tuner_controller_tune_fm(target_freq_khz);
+    } else {
+        err = tuner_controller_tune_am(target_freq_khz);
+    }
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = tuner_controller_set_volume(settings->volume);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_deemphasis(settings->deemphasis_us);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_softmute_fm(settings->softmute_fm);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_softmute_am(settings->softmute_am);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_bandwidth_fm(settings->fm_bandwidth_khz);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_bandwidth_am(settings->am_bandwidth_khz);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_agc_index(settings->agc_index);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_xdr_audio_mode(settings->audio_mode);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_xdr_eq(settings->ims_enabled, settings->eq_enabled);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_antenna(settings->antenna_index);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_auto_squelch(settings->auto_squelch_enabled);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_squelch(settings->squelch_threshold_db);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return tuner_controller_set_mute(settings->muted);
+}
+
 esp_err_t app_settings_init(void)
 {
     if (s_initialized) {
@@ -177,6 +275,27 @@ esp_err_t app_settings_init(void)
 
     app_settings_t loaded = {0};
     app_settings_set_defaults(&loaded);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+        size_t len = sizeof(loaded);
+        err = nvs_get_blob(handle, SETTINGS_NVS_KEY_BLOB, &loaded, &len);
+        nvs_close(handle);
+        if (err == ESP_OK && len != sizeof(loaded)) {
+            ESP_LOGW(TAG, "saved settings size mismatch: %u", (unsigned)len);
+            app_settings_set_defaults(&loaded);
+        } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGI(TAG, "no saved app settings, using defaults");
+            app_settings_set_defaults(&loaded);
+        } else if (err != ESP_OK) {
+            ESP_LOGE(TAG, "read app settings failed: %s", esp_err_to_name(err));
+            app_settings_set_defaults(&loaded);
+        }
+    } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGI(TAG, "settings namespace absent, using defaults");
+    } else {
+        ESP_LOGE(TAG, "open settings NVS failed: %s", esp_err_to_name(err));
+    }
     app_settings_normalize(&loaded);
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
@@ -213,63 +332,33 @@ esp_err_t app_settings_apply(void)
     app_settings_t settings;
     app_settings_get(&settings);
 
-    uint32_t target_freq_khz = frequency_for_band(&settings, settings.active_band);
-    esp_err_t err;
+    return apply_to_tuner(&settings);
+}
 
-    if (settings.active_band == TEF_BAND_FM) {
-        err = tuner_controller_tune_fm(target_freq_khz);
-    } else {
-        err = tuner_controller_tune_am(target_freq_khz);
-    }
-    if (err != ESP_OK) {
-        return err;
+esp_err_t app_settings_update(const app_settings_t *settings, const char *reason)
+{
+    if (settings == NULL || !app_settings_ready()) {
+        return ESP_ERR_INVALID_ARG;
     }
 
-    err = tuner_controller_set_volume(settings.volume);
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
     if (err != ESP_OK) {
         return err;
     }
-    err = tuner_controller_set_deemphasis(settings.deemphasis_us);
+
+    app_settings_t normalized = *settings;
+    app_settings_normalize(&normalized);
+
+    err = apply_to_tuner(&normalized);
     if (err != ESP_OK) {
         return err;
     }
-    err = tuner_controller_set_softmute_fm(settings.softmute_fm);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = tuner_controller_set_softmute_am(settings.softmute_am);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = tuner_controller_set_bandwidth_fm(settings.fm_bandwidth_khz);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = tuner_controller_set_agc_index(settings.agc_index);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = tuner_controller_set_xdr_audio_mode(settings.audio_mode);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = tuner_controller_set_xdr_eq(settings.ims_enabled, settings.eq_enabled);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = tuner_controller_set_antenna(settings.antenna_index);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = tuner_controller_set_auto_squelch(settings.auto_squelch_enabled);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = tuner_controller_set_squelch(settings.squelch_threshold_db);
-    if (err != ESP_OK) {
-        return err;
-    }
-    return tuner_controller_set_mute(settings.muted);
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_settings = normalized;
+    err = persist_settings_locked(reason != NULL ? reason : "update");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
 }
 
 esp_err_t app_settings_begin_busy(app_settings_busy_owner_t owner)
@@ -322,9 +411,9 @@ esp_err_t app_settings_tune_fm(uint32_t freq_khz)
     tuner_state_t state = tuner_controller_get_state();
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     sync_tuned_frequency_from_state_locked(&state, freq_khz);
-    (void)persist_settings_locked("tune_fm");
+    err = persist_settings_locked("tune_fm");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_tune_am(uint32_t freq_khz)
@@ -345,9 +434,9 @@ esp_err_t app_settings_tune_am(uint32_t freq_khz)
     tuner_state_t state = tuner_controller_get_state();
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     sync_tuned_frequency_from_state_locked(&state, freq_khz);
-    (void)persist_settings_locked("tune_am");
+    err = persist_settings_locked("tune_am");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_switch_band(tef_band_t band, uint32_t *applied_freq_khz)
@@ -372,9 +461,9 @@ esp_err_t app_settings_switch_band(tef_band_t band, uint32_t *applied_freq_khz)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     update_band_frequency_locked(band, applied_freq > 0 ? applied_freq : default_freq_for_band(band));
-    (void)persist_settings_locked("switch_band");
+    err = persist_settings_locked("switch_band");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_start_seek(bool up, bool am_mode)
@@ -404,9 +493,9 @@ esp_err_t app_settings_set_volume(uint8_t volume)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.volume = volume;
-    (void)persist_settings_locked("set_volume");
+    err = persist_settings_locked("set_volume");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_mute(bool mute)
@@ -426,9 +515,9 @@ esp_err_t app_settings_set_mute(bool mute)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.muted = mute;
-    (void)persist_settings_locked("set_mute");
+    err = persist_settings_locked("set_mute");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_deemphasis(uint16_t timeconstant)
@@ -448,9 +537,9 @@ esp_err_t app_settings_set_deemphasis(uint16_t timeconstant)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.deemphasis_us = timeconstant;
-    (void)persist_settings_locked("set_deemphasis");
+    err = persist_settings_locked("set_deemphasis");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_softmute_fm(bool on)
@@ -470,9 +559,9 @@ esp_err_t app_settings_set_softmute_fm(bool on)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.softmute_fm = on;
-    (void)persist_settings_locked("set_softmute_fm");
+    err = persist_settings_locked("set_softmute_fm");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_softmute_am(bool on)
@@ -492,9 +581,9 @@ esp_err_t app_settings_set_softmute_am(bool on)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.softmute_am = on;
-    (void)persist_settings_locked("set_softmute_am");
+    err = persist_settings_locked("set_softmute_am");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_bandwidth_fm(uint16_t bandwidth_khz)
@@ -514,9 +603,9 @@ esp_err_t app_settings_set_bandwidth_fm(uint16_t bandwidth_khz)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.fm_bandwidth_khz = bandwidth_khz;
-    (void)persist_settings_locked("set_bandwidth_fm");
+    err = persist_settings_locked("set_bandwidth_fm");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_bandwidth_am(uint16_t bandwidth_khz)
@@ -530,8 +619,15 @@ esp_err_t app_settings_set_bandwidth_am(uint16_t bandwidth_khz)
     if (err != ESP_OK) {
         return err;
     }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
 
-    return ESP_OK;
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_settings.am_bandwidth_khz = bandwidth_khz;
+    err = persist_settings_locked("set_bandwidth_am");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
 }
 
 esp_err_t app_settings_set_agc_index(uint8_t index)
@@ -551,9 +647,9 @@ esp_err_t app_settings_set_agc_index(uint8_t index)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.agc_index = index;
-    (void)persist_settings_locked("set_agc_index");
+    err = persist_settings_locked("set_agc_index");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_xdr_audio_mode(tuner_xdr_audio_mode_t mode)
@@ -573,9 +669,9 @@ esp_err_t app_settings_set_xdr_audio_mode(tuner_xdr_audio_mode_t mode)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.audio_mode = mode;
-    (void)persist_settings_locked("set_audio_mode");
+    err = persist_settings_locked("set_audio_mode");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_xdr_eq(bool ims_enabled, bool eq_enabled)
@@ -596,9 +692,9 @@ esp_err_t app_settings_set_xdr_eq(bool ims_enabled, bool eq_enabled)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.ims_enabled = ims_enabled;
     s_settings.eq_enabled = eq_enabled;
-    (void)persist_settings_locked("set_xdr_eq");
+    err = persist_settings_locked("set_xdr_eq");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_antenna(uint8_t antenna_index)
@@ -618,9 +714,9 @@ esp_err_t app_settings_set_antenna(uint8_t antenna_index)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.antenna_index = antenna_index;
-    (void)persist_settings_locked("set_antenna");
+    err = persist_settings_locked("set_antenna");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_auto_squelch(bool on)
@@ -640,9 +736,9 @@ esp_err_t app_settings_set_auto_squelch(bool on)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.auto_squelch_enabled = on;
-    (void)persist_settings_locked("set_auto_squelch");
+    err = persist_settings_locked("set_auto_squelch");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t app_settings_set_squelch(int16_t threshold_db)
@@ -662,7 +758,7 @@ esp_err_t app_settings_set_squelch(int16_t threshold_db)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings.squelch_threshold_db = threshold_db;
-    (void)persist_settings_locked("set_squelch");
+    err = persist_settings_locked("set_squelch");
     xSemaphoreGive(s_settings_mutex);
-    return ESP_OK;
+    return err;
 }

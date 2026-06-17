@@ -639,14 +639,9 @@ esp_err_t wifi_manager_init(void)
 {
     // Init NVS
     esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES) {
-        ESP_LOGW(TAG, "NVS partition needs erase, erasing...");
-        err = nvs_flash_erase();
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "NVS erase failed: %s", esp_err_to_name(err));
-            return err;
-        }
-        err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGE(TAG, "NVS partition is not readable; refusing to erase shared NVS automatically: %s", esp_err_to_name(err));
+        return err;
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(err));

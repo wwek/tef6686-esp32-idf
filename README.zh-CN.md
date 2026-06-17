@@ -12,7 +12,7 @@
 
 - **USB CDC ACM** — XDR-GTK 串口协议（兼容 kkonradpl/xdr-gtk、fm-dx-webserver 等工具）
 - **USB Audio Class (UAC)** — 音频输入设备
-- **Wi-Fi Web UI** — 只读浏览器状态页面，低频 REST API
+- **Wi-Fi Web UI** — 本地状态页面和受密码保护的设置 API
 - **I2C** — `TEF6686` 调谐器控制
 
 Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自动回退。
@@ -35,7 +35,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 任何第三方将本项目用于硬件套件、烧录服务、成品设备、商业销售、云服务、远程访问服务、公共演示或衍生项目时，应自行完成适用的产品合规、无线电合规、平台合规、消费者保护、进出口和售后责任评估。本项目作者和贡献者不参与、不控制、也不担保这些第三方行为。
 
-本项目默认定位为单收调谐器和本地控制设备：`TEF6686` 只负责接收，Web UI 仅用于本地可信网络内的只读状态查看，主控制路径为 `USB CDC`，音频主路径为 `USB UAC`。除非你已经确认具备相应许可、资质和合法用途，请勿将本设备或其控制接口、REST 接口、音频、RDS、频谱/信号数据通过公网、端口转发、反向代理、云服务、远程桌面、互联网中继或其他方式向互联网开放，也不要用于公开转播、转发、发布、记录或商业利用接收到的无线电内容。
+本项目默认定位为单收调谐器和本地控制设备：`TEF6686` 只负责接收，Web UI 仅用于本地可信网络内的状态查看和受密码保护的本地设置，主控制路径为 `USB CDC`，音频主路径为 `USB UAC`。除非你已经确认具备相应许可、资质和合法用途，请勿将本设备或其控制接口、REST 接口、音频、RDS、频谱/信号数据通过公网、端口转发、反向代理、云服务、远程桌面、互联网中继或其他方式向互联网开放，也不要用于公开转播、转发、发布、记录或商业利用接收到的无线电内容。
 
 在中国大陆等法域，无线电设备和无线电信号的接收、传播、发布、利用、转发、联网、销售和进口可能受到专门管理。公开资料中，《中华人民共和国无线电管理条例》要求遵守无线电频率、无线电台（站）和无线电发射设备管理规定，并禁止传播、公布或者利用无意接收的信息；业余无线电等特定业务还受额外许可、呼号、日志、用途和转发限制约束。本项目不授予任何无线电台执照、频率使用许可、设备型号核准、进网许可、广播电视传播许可、著作权授权或其他行政/民事授权。
 
@@ -52,8 +52,8 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 - `CDC + UAC` 复合 USB 设备描述符
 - 基于 USB CDC 的 XDR-GTK 串口协议（兼容 kkonradpl/TEF6686_ESP32、xdr-gtk、fm-dx-webserver）
 - Wi-Fi AP/STA 双模式管理，支持 NVS 凭据持久化
-- HTTP 只读 REST API，用于低频状态轮询
-- 内嵌 Web 只读状态页面（暗色主题，响应式布局）
+- HTTP REST API，用于状态轮询和受密码保护的本地设置
+- 内嵌 Web 状态与设置页面（暗色主题，响应式布局）
 - 一个基于 USB CDC 的 XDR-GTK 主机侧 Python CLI
 
 ## 目录结构
@@ -84,7 +84,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 - `main/wifi_manager.*`
   Wi-Fi AP/STA 模式管理、NVS 凭据存储
 - `main/web_server.*`
-  HTTP 只读 REST API、内嵌 Web 状态页
+  HTTP 状态/设置 REST API、内嵌 Web 页面
 - `main/html/`
   内嵌 HTML 页面（index.html、system.html）
 
@@ -230,7 +230,7 @@ TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这
 
 TEF6686 数字 I2S 输出由独立配置项 `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` 控制，默认启用。也就是说，即使 ESP32-S3 当前用外部 ADC / PCM1808 profile 作为 USB 音频采集路径，固件仍会同时配置 TEF6686 数字 I2S 输出；是否可用取决于板子是否同时引出了模拟 L/R 和 TEF6686 I2S 引脚。
 
-如果改用外部 I2S ADC 作为 ESP32-S3 输入，在 `menuconfig` 的 `ESP32 I2S input clock profile` 中选择 `CONFIG_AUDIO_SOURCE_EXTERNAL_I2S`，或使用 `tef-analog-adc` 构建 profile。
+固件可以把 ESP32-S3 音频输入 profile 保存到 NVS。需要切换时，在 XDR-GTK 的 `x` 握手之前通过 USB CDC 管理命令发送 `AS,<profile>`，然后重启；新的 USB 音频描述符和 I2S 主从角色会在下次启动生效。如果 NVS 中没有保存音频 profile，固件默认使用 `tef-digital-i2s`。
 
 ### 外围电路
 
@@ -248,38 +248,35 @@ I2C 总线只需要一组上拉电阻，不是每个设备各加一组。TEF6686
 
 ```bash
 idf.py set-target esp32s3
-scripts/build_profile.sh tef-digital-i2s xtal4m
+scripts/build_profile.sh xtal4m
 ```
 
 这条命令对应的构建参数是：
 
 | 配置项 | 值 |
 |--------|----|
-| 音频 profile | `tef-digital-i2s` |
+| 默认音频 profile | NVS 没有覆盖值时使用 `tef-digital-i2s` |
 | 晶振 profile | `xtal4m` |
 | `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
 | `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
 | `CONFIG_TEF_XTAL_TYPE` | `0`，即 `4 MHz` |
 | `CONFIG_TEF_CHIP_VERSION` | `0`，自动检测 |
 
-构建产物会写入 `output/tef-digital-i2s-xtal4m_N16R8/`。
+构建产物会写入 `output/xtal4m_N16R8/`。
 
 ### Profile 选择
 
-推荐使用构建 profile，不要手工记 `sdkconfig`：
+构建 profile 仍用于 release 和硬件特定产物，不需要手工记 `sdkconfig`。音频输入不再是固件产物变体，而是 NVS 运行期配置：
 
 ```bash
-# 高信昌 10 针铁壳模块：模拟 L/R -> 外部 PCM1808 ADC。
-scripts/build_profile.sh tef-analog-adc xtal4m
+# 使用 4 MHz 晶振的模块。
+scripts/build_profile.sh xtal4m
 
-# 已引出 TEF6686 数字 I2S 的模块。
-scripts/build_profile.sh tef-digital-i2s xtal4m
-
-# 已引出 TEF6686 数字 I2S，且晶振为 9.216 MHz 的模块。
-scripts/build_profile.sh tef-digital-i2s xtal9216k
+# 使用 9.216 MHz 晶振的模块。
+scripts/build_profile.sh xtal9216k
 ```
 
-音频 profile 只表达 ESP32-S3 的 I2S 输入时钟 profile。采样率、位深、I2S 主从、MCLK 是否启用都由硬件 profile 固定决定，不写进 bin 文件名。TEF6686 数字 I2S 输出是独立启动设置，可以在两个音频 profile 下都保持启用。
+音频 profile 表达 ESP32-S3 的 I2S 输入时钟 profile。固件启动时会先从 NVS 读取当前音频 profile，再安装 USB；如果保存项不存在或无效，则回落到 `tef-digital-i2s`。切换 profile 后必须重启，不能在同一次 USB 枚举中热切换。TEF6686 数字 I2S 输出是独立启动设置，可以在两个音频 profile 下都保持启用。
 
 | 音频 profile | ESP32-S3 I2S 输入路径 |
 |--------------|------------------------|
@@ -293,7 +290,7 @@ scripts/build_profile.sh tef-digital-i2s xtal9216k
 | `xtal12m` | `2` |
 | `xtal55m` | `3` |
 
-如果是高信昌 TEF6686 10 针铁壳模块，选择 `tef-analog-adc + xtal4m`；当前参考外部 ADC 板是 PCM1808。如果是带 TEF6686 数字 I2S 引出的模块，音频 profile 通常选择 `tef-digital-i2s`，晶振 profile 仍然必须按实际模块晶振选择。
+如果是高信昌 TEF6686 10 针铁壳模块，晶振 profile 通常选择 `xtal4m`；当前参考外部 ADC 板是 PCM1808。音频输入 profile 通过 USB CDC 的 `AS,<profile>` 保存到 NVS，晶振 profile 仍然必须按实际模块晶振选择。
 
 #### 板子/模块 profile（`--board`）
 
@@ -306,16 +303,16 @@ scripts/build_profile.sh tef-digital-i2s xtal9216k
 
 ```bash
 # N16R8（默认，可省略 --board）
-scripts/build_profile.sh tef-digital-i2s xtal4m
+scripts/build_profile.sh xtal4m
 # 8 MB Flash 的 N8R8
-scripts/build_profile.sh tef-digital-i2s xtal4m --board N8R8
+scripts/build_profile.sh xtal4m --board N8R8
 ```
 
-脚本会把产物放到 `output/<audio>-<xtal>_<board>/`，文件名示例：
+脚本会把产物放到 `output/<xtal>_<board>/`，文件名示例：
 
 ```text
-esp32-tef6686-tuner_v0.1.0_tef-analog-adc_xtal4m_N16R8_app.bin
-esp32-tef6686-tuner_v0.1.0_tef-analog-adc_xtal4m_N16R8_flash.bin
+esp32s3-N16R8-tef6686-xtal4m_v0.1.0_app.bin
+esp32s3-N16R8-tef6686-xtal4m_v0.1.0_flash.bin
 ```
 
 `*_app.bin` 是应用分区镜像，`*_flash.bin` 是按 ESP-IDF flash 参数合成的整包烧录镜像。
@@ -344,7 +341,6 @@ CONFIG_TEF_XTAL_TYPE=0
 ```bash
 idf.py menuconfig
 # Component config -> TEF6686 Configuration -> Crystal type
-# Component config -> Audio Configuration -> ESP32 I2S input clock profile
 # Component config -> Audio Configuration -> Enable TEF6686 digital I2S output
 idf.py build
 ```
@@ -354,14 +350,14 @@ idf.py build
 开发时可以直接烧录对应 profile 的 build 目录：
 
 ```bash
-idf.py -B build/tef-digital-i2s-xtal4m flash
-idf.py -B build/tef-digital-i2s-xtal4m monitor
+idf.py -B build/xtal4m_N16R8 flash
+idf.py -B build/xtal4m_N16R8 monitor
 ```
 
 如果使用脚本生成的整包镜像，从 `0x0` 写入 `*_flash.bin`：
 
 ```bash
-esptool.py --chip esp32s3 write_flash 0x0 output/tef-digital-i2s-xtal4m/*_flash.bin
+esptool.py --chip esp32s3 write_flash 0x0 output/xtal4m_N16R8/*_flash.bin
 ```
 
 刷机后可以用 host 工具确认固件实际使用的参数：
@@ -383,9 +379,9 @@ python3 host/tef_control.py --version-info
 
 CI / Release 产物包括：
 
-- `esp32-tef6686-tuner_<version>_esp32s3_<audio>_<xtal>_app.bin`
-- `esp32-tef6686-tuner_<version>_esp32s3_<audio>_<xtal>_flash.bin`
-- `<audio>-<xtal>_MANIFEST.txt`
+- `esp32s3-<board>-tef6686-<xtal>_<version>_app.bin`
+- `esp32s3-<board>-tef6686-<xtal>_<version>_flash.bin`
+- `<xtal>_<board>_MANIFEST.txt`
 - `SHA256SUMS.txt`
 
 推荐发布流程：
@@ -440,7 +436,9 @@ USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `
 
 ## Wi-Fi 与 Web 状态
 
-固件默认启动 Wi-Fi 热点（`TEF6686-XXXX`，IP `192.168.4.1`）。在浏览器中打开该 IP 即可进入只读状态页面。Web UI 不暴露调谐、搜台、音频、频谱扫描、设置或 Wi-Fi 配网动作。
+固件默认启动 Wi-Fi 热点（`TEF6686-XXXX`，IP `192.168.4.1`）。在浏览器中打开该 IP 即可进入本地状态与设置页面。
+
+只读状态接口无需登录；写入设置需要 Web 管理密码。出厂默认 Web 管理密码是 `tef6686`，首次登录后建议在 Web 页面修改。这个密码只用于本地管理保护，不能替代网络层安全。忘记密码时，可通过 USB CDC 将 Web 管理密码重置回固件默认值。
 
 Wi-Fi STA 凭据通过 USB CDC 管理命令维护。这些命令是本固件扩展，不属于 XDR-GTK 命令。它们只在 `x` XDR-GTK 握手前生效。一旦客户端进入 XDR 会话，所有命令行都会交给 XDR core，因此正常 XDR `W<hz>` 带宽命令不会被 Wi-Fi 管理逻辑拦截。
 
@@ -449,17 +447,27 @@ Wi-Fi STA 凭据通过 USB CDC 管理命令维护。这些命令是本固件扩�
 | `WI` | 查询 Wi-Fi 模式、连接状态、是否保存 STA 凭据、IP 和 AP SSID |
 | `WF,<ssid>,<password>` | 设置并验证 STA 凭据，验证成功后保存到 NVS |
 | `WC` | 清除已保存的 STA 凭据并回到 AP 模式 |
+| `AI` | 查询当前音频 profile、采样率、位深、I2S 主从角色和 MCLK GPIO |
+| `AS,<tef-digital-i2s\|tef-analog-adc>` | 将音频输入 profile 保存到 NVS；重启后生效 |
+| `AS,` | 清除已保存的音频输入 profile；重启后使用默认 `tef-digital-i2s` |
+| `PI` | 查询 Web 管理密码状态，不返回密码 |
+| `PR` | 只删除 auth key，将 Web 管理密码重置为固件默认值 |
 
 ### REST API
 
 | 端点 | 方法 | 说明 |
 |------|------|------|
-| `/` | GET | 只读调谐器状态页面 |
+| `/` | GET | 调谐器状态与本地设置页面 |
 | `/system` | GET | 只读系统状态页面 |
 | `/api/wifi` | GET | Wi-Fi 状态 |
 | `/api/system` | GET | 系统与运行状态 |
 | `/api/state` | GET | 内嵌页面使用的聚合状态：调谐器状态、信号质量、RDS |
 | `/api/settings` | GET | 当前调谐器设置 |
+| `/api/settings` | POST | 更新调谐器设置；需要 `Authorization: Bearer <token>` |
+| `/api/audio-profile` | POST | 保存音频输入 profile；需要登录并重启后生效 |
+| `/api/auth/status` | GET | Web 管理密码状态 |
+| `/api/auth/login` | POST | 创建仅保存在 RAM 中的 Web 管理 session token |
+| `/api/auth/password` | POST | 修改 Web 管理密码；需要登录 |
 | `/api/version` | GET | 固件版本信息 |
 
 ## 主机侧 CLI

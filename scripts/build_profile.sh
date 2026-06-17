@@ -4,11 +4,13 @@ set -euo pipefail
 usage() {
     cat >&2 <<'EOF'
 Usage:
-  scripts/build_profile.sh <audio-profile> <xtal-profile> [--board N16R8|N8R8]
+  scripts/build_profile.sh <xtal-profile> [--board N16R8|N8R8]
 
-Audio profiles:
-  tef-analog-adc    TEF analog output -> external ADC -> ESP32-S3 I2S
-  tef-digital-i2s   TEF6686 digital I2S -> ESP32-S3 I2S input
+Legacy compatibility:
+  scripts/build_profile.sh <audio-profile> <xtal-profile> [--board N16R8|N8R8]
+  The audio-profile argument is accepted for old commands but ignored. Audio
+  input is selected at runtime through NVS and defaults to tef-digital-i2s when
+  no saved value exists.
 
 Crystal profiles:
   xtal4m
@@ -24,8 +26,8 @@ The TEF6686 patch version (v102/v205) is auto-detected at runtime; no flag is ne
 The selected board is always appended to artifact names (e.g. ..._N16R8_app.bin).
 
 Examples:
-  scripts/build_profile.sh tef-analog-adc xtal4m
-  scripts/build_profile.sh tef-digital-i2s xtal9216k --board N8R8
+  scripts/build_profile.sh xtal4m
+  scripts/build_profile.sh xtal9216k --board N8R8
 EOF
 }
 
@@ -34,14 +36,26 @@ if [[ $# -eq 1 && ( "$1" == "-h" || "$1" == "--help" ) ]]; then
     exit 0
 fi
 
-if [[ $# -lt 2 ]]; then
+if [[ $# -lt 1 ]]; then
     usage
     exit 2
 fi
 
-audio_profile="$1"
-xtal_profile="$2"
-shift 2
+case "$1" in
+    tef-analog-adc|tef-digital-i2s)
+        if [[ $# -lt 2 ]]; then
+            usage
+            exit 2
+        fi
+        echo "Warning: audio profile '$1' is ignored; audio input is runtime-configured through NVS." >&2
+        xtal_profile="$2"
+        shift 2
+        ;;
+    *)
+        xtal_profile="$1"
+        shift 1
+        ;;
+esac
 
 board_profile="N16R8"
 while [[ $# -gt 0 ]]; do
@@ -65,22 +79,6 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
-
-case "$audio_profile" in
-    tef-analog-adc)
-        audio_defaults="sdkconfig.defaults.audio-tef-analog-adc"
-        audio_label="tef-analog-adc"
-        ;;
-    tef-digital-i2s)
-        audio_defaults="sdkconfig.defaults.audio-tef-digital-i2s"
-        audio_label="tef-digital-i2s"
-        ;;
-    *)
-        echo "Unknown audio profile: $audio_profile" >&2
-        usage
-        exit 2
-        ;;
-esac
 
 case "$xtal_profile" in
     xtal4m|xtal9216k|xtal12m|xtal55m)
@@ -122,7 +120,7 @@ if ! command -v idf.py >/dev/null 2>&1; then
     exit 127
 fi
 
-variant="${audio_label}-${xtal_label}${board_suffix}"
+variant="${xtal_label}${board_suffix}"
 build_dir="$repo_root/build/$variant"
 sdkconfig_file="$repo_root/sdkconfig.$variant"
 output_dir="$repo_root/output/$variant"
@@ -133,7 +131,7 @@ rm -f "$sdkconfig_file" "$sdkconfig_file.old"
 
 defaults="sdkconfig.defaults"
 [[ -n "$flash_defaults" ]] && defaults="${defaults};${flash_defaults}"
-defaults="${defaults};${audio_defaults};${xtal_defaults}"
+defaults="${defaults};${xtal_defaults}"
 
 idf.py \
     -B "$build_dir" \
@@ -142,12 +140,12 @@ idf.py \
     build
 
 metadata="$(
-    python3 - "$build_dir/project_description.json" "$audio_label" "$xtal_label" "$board_suffix" <<'PY'
+    python3 - "$build_dir/project_description.json" "$xtal_label" "$board_suffix" <<'PY'
 import json
 import re
 import sys
 
-description_path, audio_label, xtal_label, board_suffix = sys.argv[1:]
+description_path, xtal_label, board_suffix = sys.argv[1:]
 with open(description_path, "r", encoding="utf-8") as f:
     data = json.load(f)
 
@@ -157,7 +155,8 @@ target = data.get("target") or "esp32s3"
 app_bin = data["app_bin"]
 
 safe_version = re.sub(r"[^A-Za-z0-9._-]+", "-", version)
-prefix = f"{project}_{safe_version}_{audio_label}_{xtal_label}{board_suffix}"
+board_label = board_suffix.lstrip("_")
+prefix = f"{target}-{board_label}-tef6686-{xtal_label}_{safe_version}"
 
 print(project)
 print(version)
@@ -205,7 +204,8 @@ cat > "$output_dir/MANIFEST.txt" <<EOF
 project=${project_name}
 version=${project_version}
 target=${target_name}
-audio_profile=${audio_label}
+audio_profile=runtime-nvs
+default_audio_profile=tef-digital-i2s
 xtal_profile=${xtal_label}
 board_profile=${board_profile}
 app_bin=$(basename "$app_output")

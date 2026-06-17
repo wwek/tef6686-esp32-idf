@@ -1,5 +1,6 @@
 #include "tef6686.h"
 #include "app_settings.h"
+#include "auth_manager.h"
 #include "usb_cdc.h"
 #include "usb_descriptors.h"
 #include "audio.h"
@@ -11,8 +12,10 @@
 #include "version.h"
 #include "tinyusb.h"
 #include "esp_log.h"
+#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <inttypes.h>
 
 static const char *TAG = "main";
 
@@ -59,6 +62,24 @@ static char const *s_string_desc[] = {
 void app_main(void)
 {
     ESP_LOGI(TAG, "TEF6686 Headless Tuner v" FIRMWARE_VERSION " (" FIRMWARE_COMMIT "@" FIRMWARE_BRANCH " " FIRMWARE_BUILD_DATE ")");
+
+    esp_err_t nvs_err = nvs_flash_init();
+    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGE(TAG, "NVS partition is not readable and will not be erased automatically: %s", esp_err_to_name(nvs_err));
+    } else if (nvs_err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(nvs_err));
+    }
+
+    esp_err_t profile_err = audio_profile_init();
+    if (profile_err != ESP_OK) {
+        ESP_LOGW(TAG, "Audio profile storage unavailable, using default profile: %s", audio_profile_get_active()->name);
+    }
+    const audio_profile_config_t *audio_profile = audio_profile_get_active();
+
+    esp_err_t auth_err = auth_manager_init();
+    if (auth_err != ESP_OK) {
+        ESP_LOGW(TAG, "Web admin auth storage unavailable, using default password");
+    }
 
     // Initialize TEF6686 via I2C
     esp_err_t err;
@@ -109,13 +130,13 @@ void app_main(void)
     uint16_t config_desc_len = 0;
     const uint8_t *config_desc = usb_composite_get_config_desc(&config_desc_len);
     ESP_LOGI(TAG,
-             "USB config: len=%u audio=%d profile=%s sample_rate=%d bits=%d ep_size=%d",
+             "USB config: len=%u audio=%d profile=%s sample_rate=%" PRIu32 " bits=%d ep_size=%u",
              config_desc_len,
              USB_COMPOSITE_AUDIO_ENABLED,
-             AUDIO_PROFILE_NAME,
-             AUDIO_PROFILE_SAMPLE_RATE,
-             USB_AUDIO_BITS_PER_SAMPLE,
-             TUNER_AUDIO_EP_SIZE_BYTES);
+             audio_profile->name,
+             audio_profile->sample_rate,
+             audio_profile->bits_per_sample,
+             (unsigned)audio_profile->usb_ep_size);
 
     tinyusb_config_t tusb_cfg = {
         .device_descriptor = &s_device_desc,
@@ -138,17 +159,13 @@ void app_main(void)
     // Initialize audio pipeline (I2S audio input -> USB UAC)
     audio_config_t audio_cfg = {
         .i2s_port = CONFIG_AUDIO_I2S_PORT,
-#if AUDIO_PROFILE_I2S_MASTER
-        .clock_role = AUDIO_CLOCK_ROLE_MASTER,
-#else
-        .clock_role = AUDIO_CLOCK_ROLE_SLAVE,
-#endif
-        .mclk_pin = AUDIO_PROFILE_MCLK_PIN,
+        .clock_role = audio_profile->i2s_master ? AUDIO_CLOCK_ROLE_MASTER : AUDIO_CLOCK_ROLE_SLAVE,
+        .mclk_pin = audio_profile->mclk_pin,
         .bclk_pin = CONFIG_AUDIO_BCLK_PIN,
         .ws_pin = CONFIG_AUDIO_WS_PIN,
         .data_pin = CONFIG_AUDIO_DATA_PIN,
-        .sample_rate = AUDIO_PROFILE_SAMPLE_RATE,
-        .bits_per_sample = AUDIO_PROFILE_BITS_PER_SAMPLE,
+        .sample_rate = audio_profile->sample_rate,
+        .bits_per_sample = audio_profile->bits_per_sample,
     };
     err = audio_init(&audio_cfg);
     if (err != ESP_OK) {

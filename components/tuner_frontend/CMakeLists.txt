@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "audio.c"
+        "audio_profile.c"
         "rds_decode.c"
         "tuner_controller.c"
     INCLUDE_DIRS
@@ -11,4 +12,5 @@ idf_component_register(
         esp_ringbuf
         esp_tinyusb
         freertos
+        nvs_flash
 )

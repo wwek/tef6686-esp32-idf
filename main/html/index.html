@@ -32,12 +32,23 @@ h1{font-size:1.25rem;margin:0;font-weight:650}
 .rds-ps.empty{color:#555}
 .rds-rt{min-height:42px;color:#d7dde3;text-align:center;line-height:1.4}
 .rds-info{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:.85rem}
-.details{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.footer{margin-top:12px;color:var(--muted);font-size:.8rem;text-align:center}
-.links{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
-a{color:#8ab4f8;text-decoration:none}
-a:hover{text-decoration:underline}
-@media(max-width:760px){.grid,.state-row,.details{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}.links{justify-content:flex-start}.freq{font-size:3.1rem}}
+	.details{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+	.footer{margin-top:12px;color:var(--muted);font-size:.8rem;text-align:center}
+	.links{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+	.manage{margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+	.form{display:grid;gap:10px}
+	.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+	label{display:grid;gap:5px;color:var(--muted);font-size:.78rem}
+	input,select{width:100%;background:#0d0f11;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:9px;font:inherit}
+	input[type=checkbox]{width:auto}
+	button{background:#2b6cb0;color:white;border:0;border-radius:6px;padding:9px 12px;font:inherit;cursor:pointer}
+	button.secondary{background:var(--panel2);border:1px solid var(--line)}
+	button:disabled{opacity:.5;cursor:not-allowed}
+	.msg{min-height:18px;color:var(--muted);font-size:.85rem}
+	.hidden{display:none}
+	a{color:#8ab4f8;text-decoration:none}
+	a:hover{text-decoration:underline}
+	@media(max-width:760px){.grid,.state-row,.details,.manage,.row{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}.links{justify-content:flex-start}.freq{font-size:3.1rem}}
 </style>
 </head>
 <body>
@@ -98,15 +109,60 @@ a:hover{text-decoration:underline}
 <div class="stat"><div class="label">Build</div><div class="value" id="builddate">--</div></div>
 </div>
 </section>
-</main>
+	</main>
 
-<div class="footer">Read-only web view. Use USB CDC / XDR host for control.</div>
-</div>
+	<section class="manage">
+	<div class="card form" id="loginBox">
+	<h2 style="margin:0;font-size:1rem">Web Admin</h2>
+	<label>Password<input id="loginPassword" type="password" autocomplete="current-password"></label>
+	<button id="loginBtn">Log in</button>
+	<div class="msg" id="loginMsg"></div>
+	</div>
+	<div class="card form hidden" id="settingsBox">
+	<h2 style="margin:0;font-size:1rem">Settings</h2>
+	<div class="row">
+	<label>Volume<input id="setVolume" type="number" min="0" max="30"></label>
+	<label>Deemphasis<select id="setDeemphasis"><option value="50">50 us</option><option value="75">75 us</option><option value="0">Off</option></select></label>
+	</div>
+	<div class="row">
+	<label>FM bandwidth kHz<input id="setFmBw" type="number" min="0" max="999"></label>
+	<label>AM bandwidth kHz<input id="setAmBw" type="number" min="1" max="999"></label>
+	</div>
+	<div class="row">
+	<label>AGC<select id="setAgc"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+	<label>Antenna<select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
+	</div>
+	<div class="row">
+	<label>Audio mode<select id="setAudioMode"><option value="0">Auto stereo</option><option value="1">Mono</option><option value="2">MPX</option></select></label>
+	<label>Squelch dB<input id="setSquelch" type="number" min="-120" max="120"></label>
+	</div>
+	<div class="row">
+	<label>Input profile<select id="setInputProfile"><option value="tef-digital-i2s">TEF digital I2S</option><option value="tef-analog-adc">External ADC</option></select></label>
+	<button class="secondary" id="saveProfileBtn">Save profile</button>
+	</div>
+	<label><span><input id="setMuted" type="checkbox"> Muted</span></label>
+	<label><span><input id="setSoftFm" type="checkbox"> FM softmute</span></label>
+	<label><span><input id="setSoftAm" type="checkbox"> AM softmute</span></label>
+	<label><span><input id="setIms" type="checkbox"> IMS</span></label>
+	<label><span><input id="setEq" type="checkbox"> EQ</span></label>
+	<label><span><input id="setAutoSq" type="checkbox"> Auto squelch</span></label>
+	<button id="saveSettingsBtn">Save settings</button>
+	<div class="row">
+	<label>New password<input id="newPassword" type="password" autocomplete="new-password"></label>
+	<button class="secondary" id="changePasswordBtn">Change password</button>
+	</div>
+	<div class="msg" id="settingsMsg"></div>
+	</div>
+	</section>
+
+	<div class="footer">Web writes require the local admin password. USB CDC can reset the password.</div>
+	</div>
 
 <script>
-let currentBand='FM';
-let pollTimer=null;
-let polling=false;
+	let currentBand='FM';
+	let pollTimer=null;
+	let polling=false;
+	let authToken=sessionStorage.getItem('adminToken')||'';
 
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
 function setConn(on){
@@ -171,12 +227,105 @@ text('rdspty','PTY:'+(Number.isFinite(d.pty)?d.pty:'-'));
 document.getElementById('rdstp').style.opacity=d.tp?1:.35;
 document.getElementById('rdsta').style.opacity=d.ta?1:.35;
 }
-async function getJson(path,handler){
+	async function getJson(path,handler){
 try{
 const r=await fetch(path);
 if(r.ok)handler(await r.json());
 }catch(_e){}
-}
+	}
+	function setLoginState(on){
+	document.getElementById('loginBox').classList.toggle('hidden',on);
+	document.getElementById('settingsBox').classList.toggle('hidden',!on);
+	if(on)loadSettings();
+	}
+	async function apiPost(path,data,auth){
+	const headers={'Content-Type':'application/json'};
+	if(auth)headers.Authorization='Bearer '+authToken;
+	const r=await fetch(path,{method:'POST',headers,body:JSON.stringify(data)});
+	const json=await r.json().catch(()=>({}));
+	if(!r.ok)throw new Error(json.error||r.statusText);
+	return json;
+	}
+	async function login(){
+	const password=document.getElementById('loginPassword').value;
+	try{
+	const d=await apiPost('/api/auth/login',{password},false);
+	authToken=d.token||'';
+	sessionStorage.setItem('adminToken',authToken);
+	text('loginMsg','');
+	setLoginState(true);
+	}catch(e){text('loginMsg',e.message)}
+	}
+	function fillSettings(d){
+	document.getElementById('setVolume').value=d.volume??'';
+	document.getElementById('setMuted').checked=!!d.muted;
+	document.getElementById('setDeemphasis').value=String(d.deemphasis_us??50);
+	document.getElementById('setFmBw').value=d.fm_bandwidth_khz??0;
+	document.getElementById('setAmBw').value=d.am_bandwidth_khz??4;
+	document.getElementById('setAgc').value=String(d.agc_index??0);
+	document.getElementById('setAntenna').value=String(d.antenna_index??0);
+	document.getElementById('setAudioMode').value=String(d.audio_mode??0);
+	document.getElementById('setSquelch').value=d.squelch_threshold_db??-1;
+	document.getElementById('setSoftFm').checked=!!d.softmute_fm;
+	document.getElementById('setSoftAm').checked=!!d.softmute_am;
+	document.getElementById('setIms').checked=!!d.ims_enabled;
+	document.getElementById('setEq').checked=!!d.eq_enabled;
+	document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
+	}
+	async function loadSettings(){
+	try{
+	const r=await fetch('/api/settings');
+	if(r.ok)fillSettings(await r.json());
+	const s=await fetch('/api/system');
+	if(s.ok){
+	const sys=await s.json();
+	if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;
+	}
+	}catch(_e){}
+	}
+	async function saveSettings(){
+	const data={
+	volume:Number(document.getElementById('setVolume').value),
+	muted:document.getElementById('setMuted').checked,
+	deemphasis_us:Number(document.getElementById('setDeemphasis').value),
+	fm_bandwidth_khz:Number(document.getElementById('setFmBw').value),
+	am_bandwidth_khz:Number(document.getElementById('setAmBw').value),
+	agc_index:Number(document.getElementById('setAgc').value),
+	antenna_index:Number(document.getElementById('setAntenna').value),
+	audio_mode:Number(document.getElementById('setAudioMode').value),
+	squelch_threshold_db:Number(document.getElementById('setSquelch').value),
+	softmute_fm:document.getElementById('setSoftFm').checked,
+	softmute_am:document.getElementById('setSoftAm').checked,
+	ims_enabled:document.getElementById('setIms').checked,
+	eq_enabled:document.getElementById('setEq').checked,
+	auto_squelch_enabled:document.getElementById('setAutoSq').checked
+	};
+	try{
+	const d=await apiPost('/api/settings',data,true);
+	fillSettings(d);
+	text('settingsMsg','Saved');
+	}catch(e){
+	text('settingsMsg',e.message);
+	if(e.message==='auth_required')setLoginState(false);
+	}
+	}
+	async function changePassword(){
+	const newPassword=document.getElementById('newPassword').value;
+	try{
+	await apiPost('/api/auth/password',{new_password:newPassword},true);
+	authToken='';
+	sessionStorage.removeItem('adminToken');
+	text('settingsMsg','Password changed. Log in again.');
+	setLoginState(false);
+	}catch(e){text('settingsMsg',e.message)}
+	}
+	async function saveProfile(){
+	const profile=document.getElementById('setInputProfile').value;
+	try{
+	await apiPost('/api/audio-profile',{profile},true);
+	text('settingsMsg','Profile saved. Reboot required.');
+	}catch(e){text('settingsMsg',e.message)}
+	}
 function poll(){
 if(polling)return;
 polling=true;
@@ -201,12 +350,18 @@ if(!pollTimer)return;
 clearInterval(pollTimer);
 pollTimer=null;
 }
-getJson('/api/version',d=>{
+	getJson('/api/version',d=>{
 text('fw',d.version||'--');
 text('branch',d.branch||'--');
 text('builddate',d.date||'--');
-});
-document.addEventListener('visibilitychange',()=>{
+	});
+	document.getElementById('loginBtn').addEventListener('click',login);
+	document.getElementById('loginPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
+	document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
+	document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
+	document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
+	if(authToken)setLoginState(true);
+	document.addEventListener('visibilitychange',()=>{
 if(document.hidden)stopPoll();
 else startPoll();
 });

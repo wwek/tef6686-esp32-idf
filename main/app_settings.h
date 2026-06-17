@@ -9,6 +9,7 @@ typedef struct {
     uint16_t version;
     uint16_t deemphasis_us;
     uint16_t fm_bandwidth_khz;
+    uint16_t am_bandwidth_khz;
     uint32_t fm_freq_khz;
     uint32_t lw_freq_khz;
     uint32_t mw_freq_khz;
@@ -35,6 +36,7 @@ typedef enum {
 esp_err_t app_settings_init(void);
 esp_err_t app_settings_apply(void);
 void app_settings_get(app_settings_t *settings);
+esp_err_t app_settings_update(const app_settings_t *settings, const char *reason);
 esp_err_t app_settings_begin_busy(app_settings_busy_owner_t owner);
 void app_settings_end_busy(app_settings_busy_owner_t owner);
 

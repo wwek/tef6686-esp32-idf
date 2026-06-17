@@ -8,6 +8,8 @@
 #include "xdr_usb.h"
 
 #include "xdr_core.h"
+#include "audio_profile.h"
+#include "auth_manager.h"
 #include "usb_cdc.h"
 #include "wifi_manager.h"
 #include "esp_err.h"
@@ -79,6 +81,101 @@ static void wifi_mgmt_send_error(const char *prefix, esp_err_t err)
     } else {
         (void)usb_cdc_write_fmt("%s,ERR,%s\n", prefix, esp_err_to_name(err));
     }
+}
+
+static void audio_profile_mgmt_send_status(const char *prefix)
+{
+    const audio_profile_config_t *active = audio_profile_get_active();
+
+    (void)usb_cdc_write_fmt("%s,profile=%s,sample_rate=%" PRIu32 ",bits=%d,role=%s,mclk=%d\n",
+                            prefix,
+                            active->name,
+                            active->sample_rate,
+                            active->bits_per_sample,
+                            active->i2s_master ? "master" : "slave",
+                            active->mclk_pin);
+}
+
+static void audio_profile_mgmt_send_error(const char *prefix, esp_err_t err)
+{
+    if (err == ESP_ERR_INVALID_ARG) {
+        (void)usb_cdc_write_fmt("%s,ERR,invalid_arg,allowed=tef-digital-i2s|tef-analog-adc|empty\n", prefix);
+    } else {
+        (void)usb_cdc_write_fmt("%s,ERR,%s\n", prefix, esp_err_to_name(err));
+    }
+}
+
+static bool audio_profile_mgmt_handle_line(const char *line)
+{
+    if (strcmp(line, "AI") == 0) {
+        audio_profile_mgmt_send_status("AI");
+        return true;
+    }
+
+    if (strncmp(line, "AS", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("AS,ERR,usage=AS,<tef-digital-i2s|tef-analog-adc|empty>\n");
+            return true;
+        }
+
+        if (line[3] == '\0') {
+            esp_err_t err = audio_profile_clear_saved();
+            if (err == ESP_OK) {
+                (void)usb_cdc_write_str("AS,OK,profile=default,reboot_required=1\n");
+            } else {
+                audio_profile_mgmt_send_error("AS", err);
+            }
+            return true;
+        }
+
+        audio_input_profile_t profile;
+        if (!audio_profile_parse_name(line + 3, &profile)) {
+            audio_profile_mgmt_send_error("AS", ESP_ERR_INVALID_ARG);
+            return true;
+        }
+
+        esp_err_t err = audio_profile_save(profile);
+        if (err == ESP_OK) {
+            (void)usb_cdc_write_fmt("AS,OK,profile=%s,reboot_required=1\n", audio_profile_name(profile));
+        } else {
+            audio_profile_mgmt_send_error("AS", err);
+        }
+        return true;
+    }
+
+    return false;
+}
+
+static void auth_mgmt_send_status(const char *prefix)
+{
+    auth_manager_status_t status = {0};
+    auth_manager_get_status(&status);
+
+    (void)usb_cdc_write_fmt("%s,changed=%d,auth=%s,failed=%" PRIu32 "\n",
+                            prefix,
+                            status.password_changed ? 1 : 0,
+                            status.default_password_active ? "default" : "user",
+                            status.failed_attempts);
+}
+
+static bool auth_mgmt_handle_line(const char *line)
+{
+    if (strcmp(line, "PI") == 0) {
+        auth_mgmt_send_status("PI");
+        return true;
+    }
+
+    if (strcmp(line, "PR") == 0) {
+        esp_err_t err = auth_manager_reset_password();
+        if (err == ESP_OK) {
+            auth_mgmt_send_status("PR,OK");
+        } else {
+            (void)usb_cdc_write_fmt("PR,ERR,%s\n", esp_err_to_name(err));
+        }
+        return true;
+    }
+
+    return false;
 }
 
 static bool wifi_mgmt_handle_line(const char *line)
@@ -169,7 +266,11 @@ static void xdr_usb_task(void *arg)
                          s_client.session_id);
                 xdr_core_on_attach(&s_client);
             } else if (n > 0) {
-                (void)wifi_mgmt_handle_line(line);
+                if (auth_mgmt_handle_line(line)) {
+                    // handled
+                } else if (!audio_profile_mgmt_handle_line(line)) {
+                    (void)wifi_mgmt_handle_line(line);
+                }
             }
             // Unrecognized pre-handshake lines are ignored.
         }
