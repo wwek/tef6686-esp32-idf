@@ -47,6 +47,7 @@ extern const char html_system_js_start[] asm("_binary_system_js_start");
 extern const char html_system_js_end[]   asm("_binary_system_js_end");
 
 static httpd_handle_t s_server;
+static bool s_reboot_pending;
 
 static esp_err_t set_common_response_headers(httpd_req_t *req);
 
@@ -1010,8 +1011,32 @@ static esp_err_t h_post_reboot(httpd_req_t *req)
         return err;
     }
 
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    const char *confirm = json_get_string(body, "confirm");
+    if (confirm == NULL || strcmp(confirm, "reboot") != 0) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "confirmation_required");
+    }
+    cJSON_Delete(body);
+
+    if (s_reboot_pending) {
+        cJSON *root = cJSON_CreateObject();
+        cJSON_AddBoolToObject(root, "ok", true);
+        cJSON_AddBoolToObject(root, "rebooting", true);
+        err = send_json_response(req, root);
+        cJSON_Delete(root);
+        return err;
+    }
+
+    s_reboot_pending = true;
     BaseType_t task_ok = xTaskCreate(reboot_task, "web_reboot", 2048, NULL, 5, NULL);
     if (task_ok != pdPASS) {
+        s_reboot_pending = false;
         return send_json_error(req, "500 Internal Server Error", "reboot_task_failed");
     }
 

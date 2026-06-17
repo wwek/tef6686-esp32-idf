@@ -225,7 +225,7 @@ async function rebootDevice(){
 if(!confirm('Reboot device now?'))return;
 setBusy('rebootBtn',true,'Rebooting...');
 try{
-await apiPost('/api/reboot',{},true);
+await apiPost('/api/reboot',{confirm:'reboot'},true);
 msg('rebootMsg','Device is rebooting. Reopen the page after it comes back.','warn');
 }catch(e){
 handleAuthError(e,'rebootMsg');
