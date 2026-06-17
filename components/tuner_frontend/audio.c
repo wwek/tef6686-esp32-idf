@@ -24,6 +24,8 @@ static const char *TAG = "audio";
 #define AUDIO_FRAME_BYTES (AUDIO_FRAME_SAMPLES * AUDIO_SAMPLE_FRAME_BYTES)
 #define AUDIO_RING_BUF_SIZE (32 * 1024)
 #define AUDIO_USB_PREROLL_BYTES (AUDIO_FRAME_BYTES * 8)
+#define AUDIO_I2S_DMA_DESC_NUM 8
+#define AUDIO_I2S_DMA_FRAME_NUM AUDIO_FRAME_SAMPLES
 #define AUDIO_VOLUME_RANGE_MIN (-90 * 256)
 #define AUDIO_VOLUME_RANGE_MAX 0
 #define AUDIO_VOLUME_RANGE_RES 256
@@ -44,6 +46,7 @@ static size_t s_usb_stage_len;
 static size_t s_usb_stage_offset;
 static bool s_usb_preroll_done;
 static uint32_t s_ring_drop_count;
+static uint32_t s_ring_underflow_count;
 
 #define MAX_AUDIO_CONSUMERS 4
 
@@ -272,6 +275,7 @@ static void audio_usb_state_reset(void)
     s_usb_stage_len = 0;
     s_usb_stage_offset = 0;
     s_usb_preroll_done = false;
+    s_ring_underflow_count = 0;
 }
 
 static size_t audio_ring_fill_bytes(void)
@@ -373,6 +377,8 @@ esp_err_t audio_init(const audio_config_t *config)
         : I2S_ROLE_SLAVE;
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(config->i2s_port, i2s_role);
     chan_cfg.auto_clear = false;
+    chan_cfg.dma_desc_num = AUDIO_I2S_DMA_DESC_NUM;
+    chan_cfg.dma_frame_num = AUDIO_I2S_DMA_FRAME_NUM;
     esp_err_t err = i2s_new_channel(&chan_cfg, NULL, &s_rx_chan);
     if (err != ESP_OK) {
 #if CFG_TUD_AUDIO
@@ -406,7 +412,10 @@ esp_err_t audio_init(const audio_config_t *config)
     std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
 #endif
 
-    if (width == I2S_DATA_BIT_WIDTH_24BIT) {
+    if (width == I2S_DATA_BIT_WIDTH_32BIT) {
+        // PCM1808 needs SCKI = 256*fs as system clock
+        std_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+    } else if (width == I2S_DATA_BIT_WIDTH_24BIT) {
         std_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_384;
     }
 
@@ -435,10 +444,12 @@ esp_err_t audio_init(const audio_config_t *config)
     s_sample_rate_range.subrange[0].bMax = (int32_t)config->sample_rate;
     s_sample_rate_range.subrange[0].bRes = 0;
 
-    ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz %dbit stereo, role=%s, frame=%u bytes, ring=%u bytes, MCLK=%d BCLK=%d WS=%d DIN=%d",
+    ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz %dbit stereo, role=%s, frame=%u bytes, dma=%ux%u frames, ring=%u bytes, MCLK=%d BCLK=%d WS=%d DIN=%d",
              config->sample_rate, config->bits_per_sample,
              config->clock_role == AUDIO_CLOCK_ROLE_MASTER ? "master" : "slave",
              (unsigned)AUDIO_FRAME_BYTES,
+             (unsigned)AUDIO_I2S_DMA_DESC_NUM,
+             (unsigned)AUDIO_I2S_DMA_FRAME_NUM,
              (unsigned)AUDIO_RING_BUF_SIZE,
              config->mclk_pin, config->bclk_pin, config->ws_pin, config->data_pin);
     return ESP_OK;
@@ -465,6 +476,14 @@ static void feed_usb_audio(void)
     while (true) {
         if (s_usb_stage_offset >= s_usb_stage_len) {
             if (!audio_load_usb_stage_buffer()) {
+                s_ring_underflow_count++;
+                if (s_ring_underflow_count == 1 || (s_ring_underflow_count % 128) == 0) {
+                    ESP_LOGW(TAG,
+                             "USB audio ring underflow: count=%" PRIu32 " queued=%u preroll=%u",
+                             s_ring_underflow_count,
+                             (unsigned)audio_ring_fill_bytes(),
+                             (unsigned)AUDIO_USB_PREROLL_BYTES);
+                }
                 break;
             }
         }
