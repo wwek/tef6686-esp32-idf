@@ -11,6 +11,7 @@
 #include "xdr_core.h"
 
 #include "app_settings.h"
+#include "quality_history.h"
 #include "tef6686.h"
 #include "tuner_controller.h"
 #include "usb_cdc.h"
@@ -36,6 +37,7 @@
 #define XDR_SCAN_QUALITY_DELAY_TICKS 20U
 #define XDR_SCAN_QUALITY_TIMEOUT_MS  8U
 #define XDR_SCAN_AM_SETTLE_MS        8U
+#define XDR_SCAN_SAMPLE_GAP_MS       2U
 #define XDR_SCAN_ABORT_WAIT_MS       1500U
 #define XDR_SCAN_ABORT_POLL_MS       20U
 
@@ -271,25 +273,43 @@ static uint32_t xdr_step_for_band(tef_band_t band)
 
 static bool read_scan_quality(bool scan_is_fm, tef_quality_t *quality)
 {
+    quality_history_t history = {0};
+
+    if (!quality) {
+        return false;
+    }
+
+    quality_history_reset(&history);
     if (!scan_is_fm) {
         vTaskDelay(pdMS_TO_TICKS(XDR_SCAN_AM_SETTLE_MS));
-        return tef6686_get_quality_am(quality) == ESP_OK;
+        for (size_t i = 0; i < 2; i++) {
+            tef_quality_t sample = {0};
+            if (tef6686_get_quality_am(&sample) == ESP_OK) {
+                (void)quality_history_add(&history, &sample);
+            }
+            if (i == 0) {
+                vTaskDelay(pdMS_TO_TICKS(XDR_SCAN_SAMPLE_GAP_MS));
+            }
+        }
+        return quality_history_average(&history, quality);
     }
 
     TickType_t start = xTaskGetTickCount();
 
     while ((xTaskGetTickCount() - start) <= pdMS_TO_TICKS(XDR_SCAN_QUALITY_TIMEOUT_MS)) {
-        esp_err_t err = scan_is_fm
-            ? tef6686_get_quality(quality)
-            : tef6686_get_quality_am(quality);
+        tef_quality_t sample = {0};
+        esp_err_t err = tef6686_get_quality(&sample);
         if (err == ESP_OK
-            && (quality->status & 0x01FFU) >= XDR_SCAN_QUALITY_DELAY_TICKS) {
-            return true;
+            && (sample.status & 0x01FFU) >= XDR_SCAN_QUALITY_DELAY_TICKS) {
+            (void)quality_history_add(&history, &sample);
+            if (quality_history_count(&history) >= 2) {
+                return quality_history_average(&history, quality);
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(1));
     }
 
-    return false;
+    return quality_history_average(&history, quality);
 }
 
 static uint16_t scan_bandwidth_from_filter_code(int filter_code,

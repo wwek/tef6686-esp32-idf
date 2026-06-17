@@ -1,11 +1,10 @@
 #include "audio.h"
+#include "audio_buffer.h"
 #include "audio_profile.h"
 #include "usb_audio_desc.h"
 #include "driver/i2s_std.h"
-#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/ringbuf.h"
 #include "freertos/task.h"
 #include "tusb.h"
 #include <inttypes.h>
@@ -20,8 +19,6 @@ static const char *TAG = "audio";
 #define AUDIO_CHANNEL_COUNT 2
 #define AUDIO_FRAME_SAMPLES (((AUDIO_PROFILE_FIXED_SAMPLE_RATE) + 999) / 1000)
 #define AUDIO_MAX_FRAME_BYTES (AUDIO_FRAME_SAMPLES * AUDIO_CHANNEL_COUNT * AUDIO_PROFILE_MAX_BYTES_PER_SAMPLE)
-#define AUDIO_RING_BUF_SIZE (32 * 1024)
-#define AUDIO_USB_PREROLL_FRAMES 8
 #define AUDIO_I2S_DMA_DESC_NUM 8
 #define AUDIO_I2S_DMA_FRAME_NUM AUDIO_FRAME_SAMPLES
 #define AUDIO_VOLUME_RANGE_MIN (-90 * 256)
@@ -33,21 +30,17 @@ static const char *TAG = "audio";
 static i2s_chan_handle_t s_rx_chan;
 static TaskHandle_t s_audio_task;
 static volatile bool s_running;
-static RingbufHandle_t s_ring_buf;
 static uint32_t s_sample_rate_hz;
 static uint8_t s_clock_valid = 1;
 static bool s_mute[AUDIO_CHANNEL_COUNT + 1];
 static int16_t s_volume[AUDIO_CHANNEL_COUNT + 1];
 static int s_bits_per_sample;
 static size_t s_frame_bytes;
-static size_t s_usb_preroll_bytes;
-static size_t s_ring_queued_bytes;
 static uint8_t s_usb_stage_buf[AUDIO_MAX_FRAME_BYTES];
 static size_t s_usb_stage_len;
 static size_t s_usb_stage_offset;
-static bool s_usb_preroll_done;
-static uint32_t s_ring_drop_count;
-static uint32_t s_ring_underflow_count;
+static volatile bool s_usb_streaming;
+static volatile bool s_usb_tx_ready;
 
 #define MAX_AUDIO_CONSUMERS 4
 
@@ -244,104 +237,11 @@ static void audio_process_buffer(uint8_t *data, size_t len)
     }
 }
 
-static void audio_ring_reset(void)
-{
-    if (!s_ring_buf) {
-        s_ring_queued_bytes = 0;
-        s_ring_drop_count = 0;
-        return;
-    }
-
-    while (true) {
-        size_t item_size = 0;
-        void *item = xRingbufferReceive(s_ring_buf, &item_size, 0);
-        if (!item) {
-            break;
-        }
-        vRingbufferReturnItem(s_ring_buf, item);
-    }
-
-    s_ring_queued_bytes = 0;
-    s_ring_drop_count = 0;
-}
-
 static void audio_usb_state_reset(void)
 {
     s_usb_stage_len = 0;
     s_usb_stage_offset = 0;
-    s_usb_preroll_done = false;
-    s_ring_underflow_count = 0;
-}
-
-static size_t audio_ring_fill_bytes(void)
-{
-    return s_ring_queued_bytes;
-}
-
-static bool audio_load_usb_stage_buffer(void)
-{
-    size_t item_size = 0;
-    uint8_t *data = (uint8_t *)xRingbufferReceive(s_ring_buf, &item_size, 0);
-    if (!data || item_size == 0) {
-        return false;
-    }
-
-    if (item_size > sizeof(s_usb_stage_buf)) {
-        item_size = sizeof(s_usb_stage_buf);
-    }
-
-    memcpy(s_usb_stage_buf, data, item_size);
-    vRingbufferReturnItem(s_ring_buf, data);
-    if (s_ring_queued_bytes >= item_size) {
-        s_ring_queued_bytes -= item_size;
-    } else {
-        s_ring_queued_bytes = 0;
-    }
-
-    audio_process_buffer(s_usb_stage_buf, item_size);
-    s_usb_stage_len = item_size;
-    s_usb_stage_offset = 0;
-    return true;
-}
-
-static void audio_ring_push(const uint8_t *data, size_t len)
-{
-    if (!s_ring_buf || !data || len == 0) {
-        return;
-    }
-
-    BaseType_t wr = xRingbufferSend(s_ring_buf, data, len, 0);
-    if (wr == pdTRUE) {
-        s_ring_queued_bytes += len;
-        return;
-    }
-
-    size_t dropped_size = 0;
-    void *dropped = xRingbufferReceive(s_ring_buf, &dropped_size, 0);
-    if (dropped) {
-        vRingbufferReturnItem(s_ring_buf, dropped);
-        if (s_ring_queued_bytes >= dropped_size) {
-            s_ring_queued_bytes -= dropped_size;
-        } else {
-            s_ring_queued_bytes = 0;
-        }
-        s_ring_drop_count++;
-        if (s_ring_drop_count == 1 || (s_ring_drop_count % 128) == 0) {
-            ESP_LOGW(TAG,
-                     "USB audio ring overflow: dropped=%" PRIu32 " last_drop=%u queued=%u capacity=%u",
-                     s_ring_drop_count,
-                     (unsigned)dropped_size,
-                     (unsigned)s_ring_queued_bytes,
-                     (unsigned)AUDIO_RING_BUF_SIZE);
-        }
-    }
-
-    if (xRingbufferSend(s_ring_buf, data, len, 0) == pdTRUE) {
-        s_ring_queued_bytes += len;
-    } else {
-        ESP_LOGW(TAG, "USB audio ring write failed after drop: len=%u queued=%u",
-                 (unsigned)len, (unsigned)s_ring_queued_bytes);
-    }
+    s_usb_tx_ready = false;
 }
 
 esp_err_t audio_init(const audio_config_t *config)
@@ -352,6 +252,8 @@ esp_err_t audio_init(const audio_config_t *config)
 
     i2s_data_bit_width_t width = audio_data_bit_width_from_config(config->bits_per_sample);
     size_t bytes_per_sample = (size_t)config->bits_per_sample / 8;
+    size_t frame_bytes = AUDIO_FRAME_SAMPLES * AUDIO_CHANNEL_COUNT * bytes_per_sample;
+    esp_err_t err = ESP_OK;
     if (config->sample_rate != AUDIO_PROFILE_FIXED_SAMPLE_RATE ||
         (config->bits_per_sample != 16 && config->bits_per_sample != 24 && config->bits_per_sample != 32)) {
         ESP_LOGE(TAG, "Unsupported audio config: %" PRIu32 "Hz %dbit", config->sample_rate, config->bits_per_sample);
@@ -359,17 +261,12 @@ esp_err_t audio_init(const audio_config_t *config)
     }
 
 #if CFG_TUD_AUDIO
-    s_ring_buf = xRingbufferCreateWithCaps(
-        AUDIO_RING_BUF_SIZE,
-        RINGBUF_TYPE_NOSPLIT,
-        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT
-    );
-    if (!s_ring_buf) {
-        ESP_LOGE(TAG, "Failed to create internal audio ring buffer");
-        return ESP_ERR_NO_MEM;
+    err = audio_buffer_init(frame_bytes, config->bits_per_sample);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize audio buffer: %s", esp_err_to_name(err));
+        return err;
     }
 #else
-    s_ring_buf = NULL;
     ESP_LOGW(TAG, "TinyUSB audio class is disabled; running I2S capture without USB audio streaming");
 #endif
 
@@ -380,13 +277,10 @@ esp_err_t audio_init(const audio_config_t *config)
     chan_cfg.auto_clear = false;
     chan_cfg.dma_desc_num = AUDIO_I2S_DMA_DESC_NUM;
     chan_cfg.dma_frame_num = AUDIO_I2S_DMA_FRAME_NUM;
-    esp_err_t err = i2s_new_channel(&chan_cfg, NULL, &s_rx_chan);
+    err = i2s_new_channel(&chan_cfg, NULL, &s_rx_chan);
     if (err != ESP_OK) {
 #if CFG_TUD_AUDIO
-        if (s_ring_buf) {
-            vRingbufferDeleteWithCaps(s_ring_buf);
-            s_ring_buf = NULL;
-        }
+        audio_buffer_deinit();
 #endif
         ESP_LOGE(TAG, "Failed to create I2S channel: %s", esp_err_to_name(err));
         return err;
@@ -425,10 +319,7 @@ esp_err_t audio_init(const audio_config_t *config)
         (void)i2s_del_channel(s_rx_chan);
         s_rx_chan = NULL;
 #if CFG_TUD_AUDIO
-        if (s_ring_buf) {
-            vRingbufferDeleteWithCaps(s_ring_buf);
-            s_ring_buf = NULL;
-        }
+        audio_buffer_deinit();
 #endif
         ESP_LOGE(TAG, "Failed to init I2S std mode: %s", esp_err_to_name(err));
         return err;
@@ -436,25 +327,27 @@ esp_err_t audio_init(const audio_config_t *config)
 
     s_sample_rate_hz = config->sample_rate;
     s_bits_per_sample = config->bits_per_sample;
-    s_frame_bytes = AUDIO_FRAME_SAMPLES * AUDIO_CHANNEL_COUNT * bytes_per_sample;
-    s_usb_preroll_bytes = s_frame_bytes * AUDIO_USB_PREROLL_FRAMES;
+    s_frame_bytes = frame_bytes;
     s_clock_valid = 1;
     memset(s_mute, 0, sizeof(s_mute));
     memset(s_volume, 0, sizeof(s_volume));
-    audio_ring_reset();
+#if CFG_TUD_AUDIO
+    audio_buffer_reset();
+#endif
+    s_usb_streaming = false;
     audio_usb_state_reset();
     s_sample_rate_range.wNumSubRanges = tu_htole16(1);
     s_sample_rate_range.subrange[0].bMin = (int32_t)config->sample_rate;
     s_sample_rate_range.subrange[0].bMax = (int32_t)config->sample_rate;
     s_sample_rate_range.subrange[0].bRes = 0;
 
-    ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz %dbit stereo, role=%s, frame=%u bytes, dma=%ux%u frames, ring=%u bytes, MCLK=%d BCLK=%d WS=%d DIN=%d",
+    ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz %dbit stereo, role=%s, frame=%u bytes, dma=%ux%u frames, buffer_queued=%u bytes, MCLK=%d BCLK=%d WS=%d DIN=%d",
              config->sample_rate, config->bits_per_sample,
              config->clock_role == AUDIO_CLOCK_ROLE_MASTER ? "master" : "slave",
              (unsigned)s_frame_bytes,
              (unsigned)AUDIO_I2S_DMA_DESC_NUM,
              (unsigned)AUDIO_I2S_DMA_FRAME_NUM,
-             (unsigned)AUDIO_RING_BUF_SIZE,
+             (unsigned)audio_buffer_fill_bytes(),
              config->mclk_pin, config->bclk_pin, config->ws_pin, config->data_pin);
     return ESP_OK;
 }
@@ -462,49 +355,35 @@ esp_err_t audio_init(const audio_config_t *config)
 static void feed_usb_audio(void)
 {
 #if CFG_TUD_AUDIO
-    if (!s_ring_buf) {
-        return;
-    }
     if (!tud_audio_mounted()) {
+        s_usb_streaming = false;
         audio_usb_state_reset();
         return;
     }
+    if (!s_usb_streaming) {
+        audio_usb_state_reset();
+        return;
+    }
+    s_usb_tx_ready = false;
 
-    if (!s_usb_preroll_done) {
-        if (audio_ring_fill_bytes() < s_usb_preroll_bytes) {
+    if (s_usb_stage_offset >= s_usb_stage_len) {
+        size_t item_size = 0;
+        if (!audio_buffer_pop(s_usb_stage_buf, sizeof(s_usb_stage_buf), &item_size) || item_size == 0) {
             return;
         }
-        s_usb_preroll_done = true;
+        audio_process_buffer(s_usb_stage_buf, item_size);
+        s_usb_stage_len = item_size;
+        s_usb_stage_offset = 0;
     }
 
-    while (true) {
-        if (s_usb_stage_offset >= s_usb_stage_len) {
-            if (!audio_load_usb_stage_buffer()) {
-                s_ring_underflow_count++;
-                if (s_ring_underflow_count == 1 || (s_ring_underflow_count % 128) == 0) {
-                    ESP_LOGW(TAG,
-                             "USB audio ring underflow: count=%" PRIu32 " queued=%u preroll=%u",
-                             s_ring_underflow_count,
-                             (unsigned)audio_ring_fill_bytes(),
-                             (unsigned)s_usb_preroll_bytes);
-                }
-                break;
-            }
-        }
-
-        size_t remaining = s_usb_stage_len - s_usb_stage_offset;
-        uint16_t written = tud_audio_write(s_usb_stage_buf + s_usb_stage_offset, (uint16_t)remaining);
-        if (written == 0) {
-            break;
-        }
-
+    size_t remaining = s_usb_stage_len - s_usb_stage_offset;
+    uint16_t written = tud_audio_write(s_usb_stage_buf + s_usb_stage_offset, (uint16_t)remaining);
+    if (written > 0) {
         s_usb_stage_offset += written;
-        if (s_usb_stage_offset < s_usb_stage_len) {
-            break;
+        if (s_usb_stage_offset >= s_usb_stage_len) {
+            s_usb_stage_len = 0;
+            s_usb_stage_offset = 0;
         }
-
-        s_usb_stage_len = 0;
-        s_usb_stage_offset = 0;
     }
 #endif
 }
@@ -515,7 +394,9 @@ static void audio_task_fn(void *arg)
     ESP_LOGI(TAG, "Audio task started");
     uint8_t buf[AUDIO_MAX_FRAME_BYTES];
 
-    audio_ring_reset();
+#if CFG_TUD_AUDIO
+    audio_buffer_reset();
+#endif
     audio_usb_state_reset();
 
     esp_err_t err = i2s_channel_enable(s_rx_chan);
@@ -537,11 +418,17 @@ static void audio_task_fn(void *arg)
                 }
             }
 
-            audio_ring_push(buf, bytes_read);
+#if CFG_TUD_AUDIO
+            (void)audio_buffer_push_frame(buf, bytes_read);
+#endif
         }
 
-        // Try to feed USB if TinyUSB audio is ready
-        feed_usb_audio();
+        // Try to feed USB only while the host has selected the streaming alt setting.
+#if CFG_TUD_AUDIO
+        if (s_usb_streaming && (s_usb_tx_ready || audio_buffer_fill_bytes() > 0)) {
+            feed_usb_audio();
+        }
+#endif
     }
 
     (void)i2s_channel_disable(s_rx_chan);
@@ -581,7 +468,10 @@ esp_err_t audio_stop(void)
     while (s_audio_task != NULL) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    audio_ring_reset();
+#if CFG_TUD_AUDIO
+    s_usb_streaming = false;
+    audio_buffer_reset();
+#endif
     audio_usb_state_reset();
 #if CFG_TUD_AUDIO
     (void)tud_audio_clear_ep_in_ff();
@@ -755,11 +645,34 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request)
 
     uint8_t alt_setting = TU_U16_LOW(tu_le16toh(request->wValue));
     if (alt_setting != 0) {
-        audio_ring_reset();
+        s_usb_streaming = true;
+        audio_buffer_reset();
+        audio_usb_state_reset();
+        (void)tud_audio_clear_ep_in_ff();
+    } else {
+        s_usb_streaming = false;
+        audio_buffer_reset();
         audio_usb_state_reset();
         (void)tud_audio_clear_ep_in_ff();
     }
 
+    return true;
+}
+
+bool tud_audio_tx_done_isr(uint8_t rhport,
+                           uint16_t n_bytes_sent,
+                           uint8_t func_id,
+                           uint8_t ep_in,
+                           uint8_t cur_alt_setting)
+{
+    (void)rhport;
+    (void)n_bytes_sent;
+    (void)func_id;
+    (void)ep_in;
+
+    if (cur_alt_setting != 0 && s_usb_streaming) {
+        s_usb_tx_ready = true;
+    }
     return true;
 }
 
@@ -814,7 +727,8 @@ bool tud_audio_set_itf_close_ep_cb(uint8_t rhport, tusb_control_request_t const 
     (void)rhport;
     (void)request;
 
-    audio_ring_reset();
+    s_usb_streaming = false;
+    audio_buffer_reset();
     audio_usb_state_reset();
     (void)tud_audio_clear_ep_in_ff();
     return true;

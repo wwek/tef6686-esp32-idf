@@ -1,6 +1,7 @@
 #include "tuner_controller.h"
 
 #include "audio.h"
+#include "quality_history.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -31,6 +32,8 @@
 #define SEEK_SETTLE_DELAY_MS       80U
 #define EVENT_POLL_INTERVAL_MS    100U
 #define EVENT_REPORT_INTERVAL_MS 2000U
+#define SEEK_QUALITY_SAMPLE_COUNT   2U
+#define SEEK_QUALITY_SAMPLE_GAP_MS 10U
 
 typedef struct {
     status_cb_t cb;
@@ -70,6 +73,9 @@ static bool s_effective_muted;
 static bool s_effective_mute_known;
 static bool s_auto_squelch_enabled;
 static int16_t s_manual_squelch_threshold_db = -1;
+static quality_history_t s_quality_history;
+static bool s_quality_history_band_valid;
+static tef_band_t s_quality_history_band;
 static tuner_xdr_settings_t s_xdr_settings = {
     .agc_index = 0,
     .audio_mode = TUNER_XDR_AUDIO_MODE_STEREO_AUTO,
@@ -90,6 +96,8 @@ static bool band_is_am(tef_band_t band);
 static bool band_is_fm(tef_band_t band);
 static esp_err_t read_live_status(tef_status_t *status);
 static esp_err_t read_quality_for_band(tef_band_t band, tef_quality_t *quality);
+static esp_err_t read_and_record_quality_for_band(tef_band_t band, tef_quality_t *quality);
+static esp_err_t read_snapshot_quality_for_band(tef_band_t band, tef_quality_t *quality);
 
 static bool squelch_enabled_state(bool auto_squelch_enabled, int16_t manual_squelch_threshold_db)
 {
@@ -185,7 +193,7 @@ static esp_err_t refresh_squelch_state_now(void)
         return err;
     }
 
-    err = read_quality_for_band(s_active_band, &quality);
+    err = read_snapshot_quality_for_band(s_active_band, &quality);
     if (err != ESP_OK) {
         return err;
     }
@@ -268,6 +276,112 @@ static esp_err_t read_quality_for_band(tef_band_t band, tef_quality_t *quality)
     return tef6686_get_quality_am(quality);
 }
 
+static void reset_quality_history_locked(void)
+{
+    quality_history_reset(&s_quality_history);
+    s_quality_history_band_valid = false;
+}
+
+static void reset_quality_history(void)
+{
+    if (!s_state_mutex) {
+        reset_quality_history_locked();
+        return;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    reset_quality_history_locked();
+    xSemaphoreGive(s_state_mutex);
+}
+
+static bool record_quality_sample(tef_band_t band, const tef_quality_t *sample, tef_quality_t *smoothed)
+{
+    bool averaged = false;
+
+    if (!sample || !smoothed) {
+        return false;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    if (!s_quality_history_band_valid || s_quality_history_band != band) {
+        reset_quality_history_locked();
+        s_quality_history_band = band;
+        s_quality_history_band_valid = true;
+    }
+    (void)quality_history_add(&s_quality_history, sample);
+    averaged = quality_history_average(&s_quality_history, smoothed);
+    xSemaphoreGive(s_state_mutex);
+
+    if (!averaged) {
+        *smoothed = *sample;
+    }
+
+    return averaged;
+}
+
+static bool read_quality_history_average(tef_band_t band, tef_quality_t *quality)
+{
+    bool averaged = false;
+
+    if (!quality) {
+        return false;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    if (s_quality_history_band_valid && s_quality_history_band == band) {
+        averaged = quality_history_average(&s_quality_history, quality);
+    }
+    xSemaphoreGive(s_state_mutex);
+
+    return averaged;
+}
+
+static esp_err_t read_and_record_quality_for_band(tef_band_t band, tef_quality_t *quality)
+{
+    tef_quality_t raw_quality = {0};
+    esp_err_t err = read_quality_for_band(band, &raw_quality);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    (void)record_quality_sample(band, &raw_quality, quality);
+    return ESP_OK;
+}
+
+static esp_err_t read_snapshot_quality_for_band(tef_band_t band, tef_quality_t *quality)
+{
+    if (read_quality_history_average(band, quality)) {
+        return ESP_OK;
+    }
+
+    return read_quality_for_band(band, quality);
+}
+
+static bool read_seek_quality(tef_band_t band, tef_quality_t *quality)
+{
+    quality_history_t history = {0};
+    bool have_sample = false;
+
+    if (!quality) {
+        return false;
+    }
+
+    quality_history_reset(&history);
+    for (size_t i = 0; i < SEEK_QUALITY_SAMPLE_COUNT; i++) {
+        tef_quality_t sample = {0};
+        if (read_quality_for_band(band, &sample) == ESP_OK) {
+            (void)quality_history_add(&history, &sample);
+            have_sample = true;
+        }
+
+        if ((i + 1U) < SEEK_QUALITY_SAMPLE_COUNT) {
+            vTaskDelay(pdMS_TO_TICKS(SEEK_QUALITY_SAMPLE_GAP_MS));
+        }
+    }
+
+    return have_sample && quality_history_average(&history, quality);
+}
+
 static uint32_t next_seek_freq(uint32_t current_freq_khz, bool up, const band_profile_t *profile)
 {
     int64_t next_freq_khz = up
@@ -339,6 +453,7 @@ static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq
     }
 
     active_band_sync(band);
+    reset_quality_history();
     if (applied_freq_khz) {
         *applied_freq_khz = current_freq_khz;
     }
@@ -379,7 +494,7 @@ static void dispatch_status_update(void)
         return;
     }
 
-    (void)read_quality_for_band(snapshot.status.band, &snapshot.quality);
+    (void)read_snapshot_quality_for_band(snapshot.status.band, &snapshot.quality);
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     snapshot.rds = s_rds;
@@ -415,7 +530,7 @@ static void event_task(void *arg)
         // Quality for squelch — single I2C read instead of read_live_status + read_quality
         tef_quality_t quality = {0};
         tef_band_t band = s_active_band;
-        if (read_quality_for_band(band, &quality) == ESP_OK) {
+        if (read_and_record_quality_for_band(band, &quality) == ESP_OK) {
             update_squelch_state(band, (quality.status & 0x0001) != 0, &quality);
         }
 
@@ -453,10 +568,11 @@ static void do_seek_fm(bool up)
         vTaskDelay(pdMS_TO_TICKS(SEEK_SETTLE_DELAY_MS));
 
         tef_quality_t quality = {0};
-        if (tef6686_get_quality(&quality) == ESP_OK
+        if (read_seek_quality(TEF_BAND_FM, &quality)
             && quality.level > seek_threshold
             && (quality.status & 0x0001) != 0) {
             active_band_sync(TEF_BAND_FM);
+            reset_quality_history();
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
             rds_state_reset_locked();
             xSemaphoreGive(s_state_mutex);
@@ -504,10 +620,11 @@ static void do_seek_am(bool up)
         vTaskDelay(pdMS_TO_TICKS(SEEK_SETTLE_DELAY_MS));
 
         tef_quality_t quality = {0};
-        if (tef6686_get_quality_am(&quality) == ESP_OK
+        if (read_seek_quality(band, &quality)
             && quality.level > seek_threshold
             && (quality.status & 0x0001) != 0) {
             active_band_sync(band);
+            reset_quality_history();
             break;
         }
     }
@@ -543,6 +660,7 @@ esp_err_t tuner_controller_start(void)
     tef_status_t status = {0};
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     rds_state_reset_locked();
+    reset_quality_history_locked();
     xSemaphoreGive(s_state_mutex);
     if (read_live_status(&status) != ESP_OK) {
         active_band_sync(TEF_BAND_FM);
@@ -599,7 +717,7 @@ tuner_state_t tuner_controller_get_state(void)
 {
     tuner_state_t state = {0};
     if (read_live_status(&state.status) == ESP_OK) {
-        (void)read_quality_for_band(state.status.band, &state.quality);
+        (void)read_snapshot_quality_for_band(state.status.band, &state.quality);
     }
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     state.rds = s_rds;
@@ -672,6 +790,7 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
     esp_err_t err = tef6686_tune_fm(freq_khz);
     if (err == ESP_OK) {
         active_band_sync(TEF_BAND_FM);
+        reset_quality_history();
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         rds_state_reset_locked();
         xSemaphoreGive(s_state_mutex);
@@ -689,6 +808,7 @@ esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
     esp_err_t err = tef6686_tune_am(freq_khz);
     if (err == ESP_OK) {
         active_band_sync(infer_am_band_from_freq(freq_khz));
+        reset_quality_history();
     }
 
     return err;
