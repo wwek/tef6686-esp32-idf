@@ -13,7 +13,7 @@
 ```
 main/
   wifi_manager.*     Wi-Fi AP+STA 双模式管理、NVS 配网
-  web_server.*       HTTP REST API + SSE 状态推送 + 嵌入式 Web 页面
+  web_server.*       HTTP 只读 REST API + 嵌入式 Web 页面
   xdr_server.*       XDR-GTK TCP 协议服务 (端口 7373)
 ```
 
@@ -41,43 +41,18 @@ HTTP 服务，基于 ESP-IDF `esp_http_server` 组件。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/status` | 调谐器完整状态（频点、band、stereo、RDS、信号） |
-| POST | `/api/tune` | 调频 `{"freq": 87500, "band": "FM"}` |
-| POST | `/api/seek` | 寻台 `{"direction": "UP", "band": "FM"}` |
-| POST | `/api/seekstop` | 终止寻台 |
-| POST | `/api/volume` | 设置音量 `{"volume": 20}` |
-| POST | `/api/mute` | 静音 `{"mute": true}` |
-| GET | `/api/quality` | 信号质量详情 |
-| GET | `/api/rds` | 解码后 RDS 数据 |
-| GET | `/api/events` | SSE 端点，推送实时状态变化 |
-
-**SSE 事件格式：**
-
-```
-event: status
-data: {"band":"FM","freq":87500,"tuned":true,"stereo":true,"rds":true,"level":42.5,"snr":35}
-
-event: rds
-data: {"pi":"C123","ps":"RADIO FM","rt":"Now playing...","pty":2,"tp":true,"ta":false}
-
-event: quality
-data: {"level":42.5,"snr":35,"usn":12,"wam":5,"bw":180,"mod":45}
-```
-
-推送频率：状态 ~1Hz，RDS 仅在数据变化时推送，信号质量 ~2Hz。
+| GET | `/api/state` | 页面使用的聚合状态：调谐器状态、信号质量、RDS |
+| GET | `/api/wifi` | Wi-Fi 状态 |
+| GET | `/api/system` | 系统状态 |
 
 **Web 页面：**
 
 嵌入式 HTML+JS+CSS，功能包括：
-- 频率显示和调谐（数字键盘 + 上下步进）
-- Seek 按钮（上/下）
+- 频率显示
 - 信号强度条（level + SNR）
 - RDS 信息显示（PI、PS、RadioText）
-- 音量滑块、静音按钮
-- Band 切换
-- Wi-Fi 配网入口
 
-页面通过 SSE 接收实时更新，通过 REST API 发送控制命令。
+页面通过 `/api/state` 低频短轮询接收状态，不提供 Web 控制命令。
 静态文件以 C 字符串数组形式嵌入固件（不依赖 SPIFFS），减少 flash 分区复杂度。
 
 ### xdr_server
@@ -134,12 +109,12 @@ P<pi_hex>\n
 ```
 event_task (100ms 轮询)
     ├── usb_cdc (现有 EVENTS 命令)
-    ├── web_server SSE 客户端列表
     └── xdr_server TCP 客户端列表
 ```
 
 具体实现：event_task 读取状态后，调用注册的回调函数列表。
-web_server 和 xdr_server 各注册自己的回调。
+web_server 不注册实时推送回调，页面按需读取 `tuner_controller_get_state()`。
+xdr_server 注册自己的回调。
 回调在 event_task 上下文中执行，需快速返回（只拷贝数据到队列/缓冲区）。
 
 ## Wi-Fi 配网流程
@@ -181,7 +156,6 @@ ESP32-S3 有 512KB SRAM + 8MB PSRAM，资源充足。
 | web_server | tef6686.* | 调谐器控制 API |
 | xdr_server | tef6686.* | 调谐器控制 API |
 | web_server | wifi_manager | 配网页面路由 |
-| cmd_handler event_task | web_server | SSE 状态广播 |
 | cmd_handler event_task | xdr_server | TCP 状态广播 |
 
 web_server 和 xdr_server 不互相调用。
@@ -195,6 +169,6 @@ web_server 和 xdr_server 不互相调用。
 - SPIFFS 文件系统：Web 页面以 C 数组嵌入，不新增 flash 分区
 - mDNS：简化初始实现，用 IP 直连
 - HTTPS：嵌入式设备不需要 TLS 开销
-- WebSocket：SSE 足够，实现更简单
+- WebSocket/SSE：状态页使用低频短轮询，避免长连接占用 ESP32 HTTPD 资源
 - OTA 升级：不在本次范围
 - RDSSPY 协议：只做 XDR-GTK

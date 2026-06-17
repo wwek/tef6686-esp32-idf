@@ -12,7 +12,7 @@ ESP32-S3 firmware for a headless TEF6686-based tuner with multiple control inter
 
 - **USB CDC ACM** — XDR-GTK serial protocol (compatible with kkonradpl/xdr-gtk, fm-dx-webserver, and similar tools)
 - **USB Audio Class (UAC)** — audio input streaming to host
-- **Wi-Fi Web UI** — read-only browser status page with REST API and real-time SSE updates
+- **Wi-Fi Web UI** — read-only browser status page with a low-rate REST API
 - **I2C** — TEF6686 tuner control
 
 Wi-Fi supports AP mode (direct connection) and STA mode (join existing network), with automatic fallback.
@@ -35,7 +35,7 @@ The open-source license grants rights only at the software copyright level, such
 
 Any third party that uses this project for hardware kits, flashing services, finished devices, commercial sales, cloud services, remote access services, public demonstrations, or derivative projects must complete its own product compliance, radio compliance, platform compliance, consumer protection, import/export, and after-sales responsibility review. The authors and contributors of this project do not participate in, control, or warrant those third-party activities.
 
-The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while the Web UI is intended only for read-only status access on a trusted local network. The primary control path is `USB CDC`, and the primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, REST/SSE endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
+The default product boundary is a receive-only tuner with local control: `TEF6686` receives radio signals, while the Web UI is intended only for read-only status access on a trusted local network. The primary control path is `USB CDC`, and the primary audio path is `USB UAC`. Unless you have confirmed that you have the required permission, qualifications, and lawful purpose, do not expose the device, control APIs, REST endpoints, received audio, RDS, spectrum, or signal data to the public Internet through port forwarding, reverse proxies, cloud services, remote desktop, Internet relays, or similar mechanisms. Do not use it to publicly rebroadcast, relay, publish, record, or commercially exploit received radio content.
 
 In mainland China and other jurisdictions, radio equipment and radio signal reception, publication, use, forwarding, networking, sale, and import may be subject to specific regulation. Public official materials for China state that radio frequency use, radio stations, and radio transmitting equipment are regulated, and that accidentally received information must not be disseminated, published, or used; amateur radio and other services also have additional licensing, callsign, logging, purpose, and forwarding restrictions. This project does not grant any radio station license, frequency authorization, equipment type approval, network access permit, broadcasting authorization, copyright permission, or other administrative or civil authorization.
 
@@ -52,7 +52,7 @@ Current repository scope:
 - USB composite device descriptors for `CDC + UAC`
 - XDR-GTK serial protocol over USB CDC (compatible with kkonradpl/TEF6686_ESP32, xdr-gtk, fm-dx-webserver)
 - Wi-Fi AP/STA with automatic mode switching and NVS credential persistence
-- HTTP read-only REST API + SSE real-time status streaming
+- HTTP read-only REST API for low-rate status polling
 - Embedded read-only web status page (dark theme, responsive)
 - A host-side Python CLI for XDR-GTK over USB CDC
 
@@ -84,7 +84,7 @@ Current repository scope:
 - `main/wifi_manager.*`
   Wi-Fi AP/STA mode management, NVS credential storage
 - `main/web_server.*`
-  HTTP REST API, SSE streaming, embedded web UI
+  HTTP read-only REST API, embedded web UI
 - `main/html/`
   Embedded HTML pages (index.html, system.html)
 
@@ -485,19 +485,9 @@ Wi-Fi STA credentials are managed through USB CDC management commands. These com
 | `/system` | GET | Read-only system status page |
 | `/api/wifi` | GET | Wi-Fi status |
 | `/api/system` | GET | System and runtime status |
-| `/api/status` | GET | Tuner status (band, freq, level, etc.) |
+| `/api/state` | GET | Aggregated tuner status, signal quality, and RDS for the embedded page |
 | `/api/settings` | GET | Current tuner settings |
-| `/api/quality` | GET | Signal quality metrics |
-| `/api/rds` | GET | RDS decoded data |
-| `/api/events` | GET | SSE stream (real-time status, quality, RDS) |
 | `/api/version` | GET | Firmware version metadata |
-
-### SSE Events
-
-Connect to `/api/events` for real-time updates:
-- `event: status` — band, frequency, signal, seek state
-- `event: quality` — level, USN, WAM, bandwidth, modulation, SNR
-- `event: rds` — PI, PS, RT, PTY, TP/TA/MS flags
 
 ## Host CLI
 

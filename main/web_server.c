@@ -13,9 +13,6 @@
 #include "esp_psram.h"
 #include "esp_system.h"
 #include "esp_timer.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
-#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "cJSON.h"
 #include <inttypes.h>
@@ -34,7 +31,6 @@ extern const char html_system_end[]   asm("_binary_system_html_end");
 static httpd_handle_t s_server;
 
 static esp_err_t set_cors_headers(httpd_req_t *req);
-static void sse_broadcast(const char *event, const char *json);
 
 static void close_http_session_after_response(httpd_req_t *req)
 {
@@ -155,265 +151,10 @@ static const char *get_preferred_wifi_ip(char *buf, size_t buf_len, wifi_mgr_mod
     return NULL;
 }
 
-// --- SSE ---
-
-#define MAX_SSE_CLIENTS 4
-#define SSE_REQ_QUEUE_LEN   MAX_SSE_CLIENTS
-#define SSE_REQ_ITEM_SIZE   sizeof(httpd_req_t *)
-#define SSE_MSG_QUEUE_LEN   16
-#define SSE_MSG_ITEM_SIZE   sizeof(char *)
-#define SSE_WORKER_STACK 4096
-#define SSE_WORKER_PRIO  5
-#define SSE_KEEPALIVE_MS 1000
-
-typedef struct {
-    httpd_req_t *req;
-    int fd;
-    bool active;
-} sse_client_t;
-
-static sse_client_t s_sse_clients[MAX_SSE_CLIENTS];
-static SemaphoreHandle_t s_sse_mutex;
-static QueueHandle_t s_sse_req_queue;
-static QueueHandle_t s_sse_msg_queue;
-static TaskHandle_t s_sse_worker_task;
-
-static void sse_remove_client(int idx)
-{
-    if (idx < 0 || idx >= MAX_SSE_CLIENTS) return;
-    sse_client_t *c = &s_sse_clients[idx];
-    c->req = NULL;
-    c->fd = -1;
-    c->active = false;
-}
-
-static int sse_find_slot(void)
-{
-    for (int i = 0; i < MAX_SSE_CLIENTS; i++) {
-        if (!s_sse_clients[i].active) return i;
-    }
-    return -1;
-}
-
-static void sse_complete_client_locked(int idx)
-{
-    if (idx < 0 || idx >= MAX_SSE_CLIENTS) {
-        return;
-    }
-    sse_client_t *c = &s_sse_clients[idx];
-    if (c->req) {
-        httpd_req_async_handler_complete(c->req);
-    }
-    sse_remove_client(idx);
-}
-
-static void sse_complete_client(int idx)
-{
-    if (!s_sse_mutex) {
-        sse_complete_client_locked(idx);
-        return;
-    }
-
-    xSemaphoreTake(s_sse_mutex, portMAX_DELAY);
-    sse_complete_client_locked(idx);
-    xSemaphoreGive(s_sse_mutex);
-}
-
-static void sse_complete_clients_for_fd(int fd)
-{
-    if (fd < 0) {
-        return;
-    }
-
-    if (!s_sse_mutex) {
-        for (int i = 0; i < MAX_SSE_CLIENTS; i++) {
-            if (s_sse_clients[i].active && s_sse_clients[i].fd == fd) {
-                sse_complete_client_locked(i);
-            }
-        }
-        return;
-    }
-
-    xSemaphoreTake(s_sse_mutex, portMAX_DELAY);
-    for (int i = 0; i < MAX_SSE_CLIENTS; i++) {
-        if (s_sse_clients[i].active && s_sse_clients[i].fd == fd) {
-            sse_complete_client_locked(i);
-        }
-    }
-    xSemaphoreGive(s_sse_mutex);
-}
-
-static void sse_send_to_active_clients(const char *msg)
-{
-    if (!s_server) {
-        return;
-    }
-
-    if (s_sse_mutex) {
-        xSemaphoreTake(s_sse_mutex, portMAX_DELAY);
-    }
-    for (int i = 0; i < MAX_SSE_CLIENTS; i++) {
-        sse_client_t *c = &s_sse_clients[i];
-        if (!c->active || !c->req) {
-            continue;
-        }
-        esp_err_t err = httpd_resp_send_chunk(c->req, msg, strlen(msg));
-        if (err != ESP_OK) {
-            sse_complete_client_locked(i);
-        }
-    }
-    if (s_sse_mutex) {
-        xSemaphoreGive(s_sse_mutex);
-    }
-}
-
-static void sse_broadcast(const char *event, const char *json)
-{
-    // Format: "event: <name>\ndata: <json>\n\n"
-    int len = strlen(event) + strlen(json) + 16;
-    char *msg = malloc(len);
-    if (!msg) return;
-    snprintf(msg, len, "event: %s\ndata: %s\n\n", event, json);
-    if (!s_sse_msg_queue || xQueueSend(s_sse_msg_queue, &msg, 0) != pdTRUE) {
-        free(msg);
-    }
-}
-
-static void sse_worker(void *ctx)
-{
-    (void)ctx;
-    for (;;) {
-        httpd_req_t *async_req = NULL;
-        while (xQueueReceive(s_sse_req_queue, &async_req, 0) == pdTRUE) {
-            if (!async_req) {
-                continue;
-            }
-
-            int fd = httpd_req_to_sockfd(async_req);
-            if (fd < 0) {
-                httpd_req_async_handler_complete(async_req);
-                continue;
-            }
-
-            if (s_sse_mutex) {
-                xSemaphoreTake(s_sse_mutex, portMAX_DELAY);
-            }
-            int slot = sse_find_slot();
-            if (slot < 0) {
-                if (s_sse_mutex) {
-                    xSemaphoreGive(s_sse_mutex);
-                }
-                httpd_resp_send_err(async_req, HTTPD_500_INTERNAL_SERVER_ERROR, "too many SSE clients");
-                httpd_req_async_handler_complete(async_req);
-                continue;
-            }
-
-            s_sse_clients[slot].req = async_req;
-            s_sse_clients[slot].fd = fd;
-            s_sse_clients[slot].active = true;
-
-            if (set_cors_headers(async_req) != ESP_OK ||
-                httpd_resp_set_type(async_req, "text/event-stream") != ESP_OK ||
-                httpd_resp_set_hdr(async_req, "Cache-Control", "no-cache") != ESP_OK ||
-                httpd_resp_set_hdr(async_req, "Connection", "keep-alive") != ESP_OK ||
-                httpd_resp_send_chunk(async_req, ": connected\n\n", strlen(": connected\n\n")) != ESP_OK) {
-                sse_complete_client_locked(slot);
-            }
-            if (s_sse_mutex) {
-                xSemaphoreGive(s_sse_mutex);
-            }
-        }
-
-        char *msg = NULL;
-        if (xQueueReceive(s_sse_msg_queue, &msg, pdMS_TO_TICKS(SSE_KEEPALIVE_MS)) == pdTRUE) {
-            if (msg) {
-                sse_send_to_active_clients(msg);
-                free(msg);
-            }
-        } else {
-            sse_send_to_active_clients(": keepalive\n\n");
-        }
-    }
-}
-
-static esp_err_t sse_submit_async(httpd_req_t *req)
-{
-    if (!s_sse_req_queue) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    httpd_req_t *copy = NULL;
-    esp_err_t err = httpd_req_async_handler_begin(req, &copy);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    if (xQueueSend(s_sse_req_queue, &copy, pdMS_TO_TICKS(100)) != pdTRUE) {
-        httpd_req_async_handler_complete(copy);
-        return ESP_ERR_HTTPD_HANDLERS_FULL;
-    }
-
-    return ESP_OK;
-}
-
-// Status callback registered with cmd_handler
-static void status_cb(const tuner_state_t *state, bool rds_changed, void *ctx)
-{
-    (void)ctx;
-
-    // Status event
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "band", tef_band_name(state->active_band));
-    cJSON_AddNumberToObject(root, "freq", state->status.frequency);
-    cJSON_AddBoolToObject(root, "tuned", state->status.tuned);
-    cJSON_AddBoolToObject(root, "stereo", state->status.stereo);
-    cJSON_AddBoolToObject(root, "rds", state->status.rds_sync);
-    cJSON_AddNumberToObject(root, "level", state->status.level / 10.0);
-    cJSON_AddNumberToObject(root, "snr", state->status.snr);
-    cJSON_AddBoolToObject(root, "seeking", state->seeking);
-    char *json = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    sse_broadcast("status", json);
-    free(json);
-
-    // Quality event
-    root = cJSON_CreateObject();
-    cJSON_AddNumberToObject(root, "level", state->quality.level / 10.0);
-    cJSON_AddNumberToObject(root, "usn", state->quality.usn);
-    cJSON_AddNumberToObject(root, "wam", state->quality.wam);
-    cJSON_AddNumberToObject(root, "offset", state->quality.offset);
-    cJSON_AddNumberToObject(root, "bw", state->quality.bandwidth);
-    cJSON_AddNumberToObject(root, "mod", state->quality.modulation);
-    cJSON_AddNumberToObject(root, "snr", state->quality.snr);
-    json = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    sse_broadcast("quality", json);
-    free(json);
-
-    // RDS event
-    if (rds_changed && state->rds.has_data) {
-        root = cJSON_CreateObject();
-        char pi[5];
-        snprintf(pi, sizeof(pi), "%04X", state->rds.pi);
-        cJSON_AddStringToObject(root, "pi", pi);
-        cJSON_AddStringToObject(root, "ps", state->rds.ps);
-        cJSON_AddStringToObject(root, "rt", state->rds.rt);
-        cJSON_AddNumberToObject(root, "pty", state->rds.pty);
-        cJSON_AddBoolToObject(root, "tp", state->rds.tp);
-        cJSON_AddBoolToObject(root, "ta", state->rds.ta);
-        cJSON_AddBoolToObject(root, "ms", state->rds.ms);
-        json = cJSON_PrintUnformatted(root);
-        cJSON_Delete(root);
-        sse_broadcast("rds", json);
-        free(json);
-    }
-}
-
 // Called by httpd when ANY session closes.
 static void http_session_close_cb(httpd_handle_t hd, int sockfd)
 {
     (void)hd;
-    sse_complete_clients_for_fd(sockfd);
     close(sockfd);
 }
 
@@ -516,6 +257,54 @@ static void add_wifi_state(cJSON *root)
     cJSON_AddBoolToObject(root, "has_saved", wifi_manager_has_sta_config());
     cJSON_AddStringToObject(root, "ap_ssid", ap_ssid);
     cJSON_AddStringToObject(root, "ip", ip ? ip : "");
+}
+
+static void add_tuner_state(cJSON *root, const tuner_state_t *state)
+{
+    if (root == NULL || state == NULL) {
+        return;
+    }
+
+    cJSON_AddStringToObject(root, "band", tef_band_name(state->active_band));
+    cJSON_AddNumberToObject(root, "freq", state->status.frequency);
+    cJSON_AddBoolToObject(root, "tuned", state->status.tuned);
+    cJSON_AddBoolToObject(root, "stereo", state->status.stereo);
+    cJSON_AddBoolToObject(root, "rds", state->status.rds_sync);
+    cJSON_AddNumberToObject(root, "level", state->status.level / 10.0);
+    cJSON_AddNumberToObject(root, "snr", state->status.snr);
+    cJSON_AddBoolToObject(root, "seeking", state->seeking);
+}
+
+static void add_quality_state(cJSON *root, const tef_quality_t *quality)
+{
+    if (root == NULL || quality == NULL) {
+        return;
+    }
+
+    cJSON_AddNumberToObject(root, "level", quality->level / 10.0);
+    cJSON_AddNumberToObject(root, "usn", quality->usn);
+    cJSON_AddNumberToObject(root, "wam", quality->wam);
+    cJSON_AddNumberToObject(root, "offset", quality->offset);
+    cJSON_AddNumberToObject(root, "bw", quality->bandwidth);
+    cJSON_AddNumberToObject(root, "mod", quality->modulation);
+    cJSON_AddNumberToObject(root, "snr", quality->snr);
+}
+
+static void add_rds_state(cJSON *root, const rds_decoded_t *rds)
+{
+    if (root == NULL || rds == NULL) {
+        return;
+    }
+
+    char pi[5];
+    snprintf(pi, sizeof(pi), "%04X", rds->pi);
+    cJSON_AddStringToObject(root, "pi", pi);
+    cJSON_AddStringToObject(root, "ps", rds->ps);
+    cJSON_AddStringToObject(root, "rt", rds->rt);
+    cJSON_AddNumberToObject(root, "pty", rds->pty);
+    cJSON_AddBoolToObject(root, "tp", rds->tp);
+    cJSON_AddBoolToObject(root, "ta", rds->ta);
+    cJSON_AddBoolToObject(root, "ms", rds->ms);
 }
 
 static void add_system_state(cJSON *root)
@@ -623,39 +412,6 @@ static esp_err_t h_get_system(httpd_req_t *req)
     return err;
 }
 
-static esp_err_t h_get_status(httpd_req_t *req)
-{
-    tuner_state_t state = tuner_controller_get_state();
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "band", tef_band_name(state.active_band));
-    cJSON_AddNumberToObject(root, "freq", state.status.frequency);
-    cJSON_AddBoolToObject(root, "tuned", state.status.tuned);
-    cJSON_AddBoolToObject(root, "stereo", state.status.stereo);
-    cJSON_AddBoolToObject(root, "rds", state.status.rds_sync);
-    cJSON_AddNumberToObject(root, "level", state.status.level / 10.0);
-    cJSON_AddNumberToObject(root, "snr", state.status.snr);
-    cJSON_AddBoolToObject(root, "seeking", state.seeking);
-    esp_err_t err = send_json_response(req, root);
-    cJSON_Delete(root);
-    return err;
-}
-
-static esp_err_t h_get_quality(httpd_req_t *req)
-{
-    tuner_state_t state = tuner_controller_get_state();
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddNumberToObject(root, "level", state.quality.level / 10.0);
-    cJSON_AddNumberToObject(root, "usn", state.quality.usn);
-    cJSON_AddNumberToObject(root, "wam", state.quality.wam);
-    cJSON_AddNumberToObject(root, "offset", state.quality.offset);
-    cJSON_AddNumberToObject(root, "bw", state.quality.bandwidth);
-    cJSON_AddNumberToObject(root, "mod", state.quality.modulation);
-    cJSON_AddNumberToObject(root, "snr", state.quality.snr);
-    esp_err_t err = send_json_response(req, root);
-    cJSON_Delete(root);
-    return err;
-}
-
 static esp_err_t h_get_settings(httpd_req_t *req)
 {
     app_settings_t settings = {0};
@@ -668,38 +424,33 @@ static esp_err_t h_get_settings(httpd_req_t *req)
     return err;
 }
 
-static esp_err_t h_get_rds(httpd_req_t *req)
+static esp_err_t h_get_state(httpd_req_t *req)
 {
     tuner_state_t state = tuner_controller_get_state();
     cJSON *root = cJSON_CreateObject();
-    char pi[5];
-    snprintf(pi, sizeof(pi), "%04X", state.rds.pi);
-    cJSON_AddStringToObject(root, "pi", pi);
-    cJSON_AddStringToObject(root, "ps", state.rds.ps);
-    cJSON_AddStringToObject(root, "rt", state.rds.rt);
-    cJSON_AddNumberToObject(root, "pty", state.rds.pty);
-    cJSON_AddBoolToObject(root, "tp", state.rds.tp);
-    cJSON_AddBoolToObject(root, "ta", state.rds.ta);
-    cJSON_AddBoolToObject(root, "ms", state.rds.ms);
+    cJSON *status = cJSON_CreateObject();
+    cJSON *quality = cJSON_CreateObject();
+    cJSON *rds = cJSON_CreateObject();
+
+    if (root == NULL || status == NULL || quality == NULL || rds == NULL) {
+        cJSON_Delete(root);
+        cJSON_Delete(status);
+        cJSON_Delete(quality);
+        cJSON_Delete(rds);
+        return send_json_response(req, NULL);
+    }
+
+    add_tuner_state(status, &state);
+    add_quality_state(quality, &state.quality);
+    add_rds_state(rds, &state.rds);
+
+    cJSON_AddItemToObject(root, "status", status);
+    cJSON_AddItemToObject(root, "quality", quality);
+    cJSON_AddItemToObject(root, "rds", rds);
+
     esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;
-}
-
-// SSE handler: long-lived connection
-static esp_err_t h_sse_events(httpd_req_t *req)
-{
-    esp_err_t err = sse_submit_async(req);
-    if (err == ESP_OK) {
-        return ESP_OK;
-    }
-    if (err == ESP_ERR_HTTPD_HANDLERS_FULL) {
-        httpd_resp_set_status(req, "503 Service Unavailable");
-        httpd_resp_sendstr(req, "too many SSE clients");
-    } else {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sse unavailable");
-    }
-    return ESP_FAIL;
 }
 
 // --- Registration ---
@@ -715,11 +466,8 @@ static const uri_entry_t s_uris[] = {
     { "/system",        HTTP_GET,  h_system_page   },
     { "/api/wifi",      HTTP_GET,  h_get_wifi      },
     { "/api/system",    HTTP_GET,  h_get_system    },
-    { "/api/status",    HTTP_GET,  h_get_status    },
+    { "/api/state",     HTTP_GET,  h_get_state     },
     { "/api/settings",  HTTP_GET,  h_get_settings  },
-    { "/api/quality",   HTTP_GET,  h_get_quality   },
-    { "/api/rds",       HTTP_GET,  h_get_rds       },
-    { "/api/events",    HTTP_GET,  h_sse_events    },
     { "/api/version",   HTTP_GET,  h_get_version   },
 };
 
@@ -732,6 +480,8 @@ esp_err_t web_server_start(void)
     config.max_open_sockets = 7;
     config.max_uri_handlers  = 24;
     config.max_resp_headers  = 8;
+    config.recv_wait_timeout = 1;
+    config.send_wait_timeout = 1;
     config.lru_purge_enable  = true;
     config.uri_match_fn      = httpd_uri_match_wildcard;
     config.close_fn          = http_session_close_cb;
@@ -751,41 +501,6 @@ esp_err_t web_server_start(void)
         return err;
     }
 
-    s_sse_mutex = xSemaphoreCreateMutex();
-    s_sse_req_queue = xQueueCreate(SSE_REQ_QUEUE_LEN, SSE_REQ_ITEM_SIZE);
-    s_sse_msg_queue = xQueueCreate(SSE_MSG_QUEUE_LEN, SSE_MSG_ITEM_SIZE);
-    if (!s_sse_mutex || !s_sse_req_queue || !s_sse_msg_queue) {
-        if (s_sse_mutex) {
-            vSemaphoreDelete(s_sse_mutex);
-            s_sse_mutex = NULL;
-        }
-        if (s_sse_req_queue) {
-            vQueueDelete(s_sse_req_queue);
-            s_sse_req_queue = NULL;
-        }
-        if (s_sse_msg_queue) {
-            vQueueDelete(s_sse_msg_queue);
-            s_sse_msg_queue = NULL;
-        }
-        httpd_stop(s_server);
-        s_server = NULL;
-        ESP_LOGE(TAG, "failed to create SSE worker resources");
-        return ESP_ERR_NO_MEM;
-    }
-
-    if (xTaskCreate(sse_worker, "sse_worker", SSE_WORKER_STACK, NULL, SSE_WORKER_PRIO, &s_sse_worker_task) != pdPASS) {
-        vSemaphoreDelete(s_sse_mutex);
-        s_sse_mutex = NULL;
-        vQueueDelete(s_sse_req_queue);
-        s_sse_req_queue = NULL;
-        vQueueDelete(s_sse_msg_queue);
-        s_sse_msg_queue = NULL;
-        httpd_stop(s_server);
-        s_server = NULL;
-        ESP_LOGE(TAG, "failed to create SSE worker task");
-        return ESP_ERR_NO_MEM;
-    }
-
     for (size_t i = 0; i < NUM_URIS; i++) {
         httpd_uri_t uri = {
             .uri      = s_uris[i].uri,
@@ -802,8 +517,6 @@ esp_err_t web_server_start(void)
         }
     }
 
-    tuner_controller_register_cb(status_cb, NULL);
-
     ESP_LOGI(TAG, "web server started");
     return ESP_OK;
 }
@@ -812,40 +525,6 @@ void web_server_stop(void)
 {
     if (!s_server) return;
 
-    tuner_controller_unregister_cb(status_cb);
-
-    for (int i = 0; i < MAX_SSE_CLIENTS; i++) {
-        if (s_sse_clients[i].active) {
-            sse_complete_client(i);
-        }
-    }
-
-    if (s_sse_worker_task) {
-        vTaskDelete(s_sse_worker_task);
-        s_sse_worker_task = NULL;
-    }
-    if (s_sse_req_queue) {
-        httpd_req_t *pending_req = NULL;
-        while (xQueueReceive(s_sse_req_queue, &pending_req, 0) == pdTRUE) {
-            if (pending_req) {
-                httpd_req_async_handler_complete(pending_req);
-            }
-        }
-        vQueueDelete(s_sse_req_queue);
-        s_sse_req_queue = NULL;
-    }
-    if (s_sse_msg_queue) {
-        char *pending_msg = NULL;
-        while (xQueueReceive(s_sse_msg_queue, &pending_msg, 0) == pdTRUE) {
-            free(pending_msg);
-        }
-        vQueueDelete(s_sse_msg_queue);
-        s_sse_msg_queue = NULL;
-    }
-    if (s_sse_mutex) {
-        vSemaphoreDelete(s_sse_mutex);
-        s_sse_mutex = NULL;
-    }
     httpd_stop(s_server);
     s_server = NULL;
     ESP_LOGI(TAG, "web server stopped");

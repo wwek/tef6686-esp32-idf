@@ -105,7 +105,8 @@ a:hover{text-decoration:underline}
 
 <script>
 let currentBand='FM';
-let sse=null;
+let pollTimer=null;
+let polling=false;
 
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
 function setConn(on){
@@ -177,26 +178,39 @@ if(r.ok)handler(await r.json());
 }catch(_e){}
 }
 function poll(){
-getJson('/api/status',updateStatus);
-getJson('/api/quality',updateQuality);
-getJson('/api/rds',updateRds);
+if(polling)return;
+polling=true;
+fetch('/api/state')
+.then(r=>{if(!r.ok)throw new Error('state');return r.json()})
+.then(d=>{
+setConn(true);
+updateStatus(d.status);
+updateQuality(d.quality);
+updateRds(d.rds);
+})
+.catch(()=>setConn(false))
+.finally(()=>{polling=false});
 }
-function connectEvents(){
-if(sse)sse.close();
-sse=new EventSource('/api/events');
-sse.onopen=()=>setConn(true);
-sse.onerror=()=>setConn(false);
-sse.addEventListener('status',e=>updateStatus(JSON.parse(e.data)));
-sse.addEventListener('rds',e=>updateRds(JSON.parse(e.data)));
+function startPoll(){
+if(pollTimer)return;
+poll();
+pollTimer=setInterval(poll,3000);
+}
+function stopPoll(){
+if(!pollTimer)return;
+clearInterval(pollTimer);
+pollTimer=null;
 }
 getJson('/api/version',d=>{
 text('fw',d.version||'--');
 text('branch',d.branch||'--');
 text('builddate',d.date||'--');
 });
-poll();
-connectEvents();
-setInterval(poll,2000);
+document.addEventListener('visibilitychange',()=>{
+if(document.hidden)stopPoll();
+else startPoll();
+});
+startPoll();
 </script>
 </body>
 </html>

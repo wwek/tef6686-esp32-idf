@@ -21,7 +21,7 @@ PCM1808 ADC (I2S slave, 48kHz/32bit/stereo)
 │       │                                              │
 │       │                                              │
 │       │              consumer callback                │
-│       │              (web audio disabled at 48k/32)   │
+│       │              (reserved for local consumers)   │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -47,8 +47,6 @@ PCM1808 ADC (I2S slave, 48kHz/32bit/stereo)
 |------|----------|-------|------|
 | audio_task | 6 | 4096 | I2S read → USB ring buffer → consumer dispatch (pinned to CPU1 by default) |
 | tusb_task | (TinyUSB internal) | 4096 | USB UAC2 endpoint (runs on CPU1) |
-| ws_audio | 4 | 6144 | Optional low-rate WebSocket monitor, disabled for 48k/32-bit |
-| sse_worker | 5 | 4096 | SSE status push to web clients |
 | httpd | (system) | 8192 | HTTP request handling |
 | wifi_transition | 2 | 4096 | WiFi mode switching |
 
@@ -57,15 +55,14 @@ PCM1808 ADC (I2S slave, 48kHz/32bit/stereo)
 The core design principle is that **no task blocks another task's critical path**:
 
 1. `audio_task` runs at the highest application priority (6). It reads I2S, writes to the USB ring buffer, and dispatches data to registered consumers — all non-blocking.
-2. The WS audio consumer callback only does a ring buffer write (0 timeout). If the buffer is full, oldest data is dropped. This never blocks the audio task.
-3. WebSocket audio is not part of the USB audio path. At the current 48k/32-bit format the firmware does not register `/api/audio`, does not start `ws_audio_sender_fn`, and does not attach a web audio consumer callback.
-4. httpd worker threads are never involved in USB audio streaming.
+2. Web audio is intentionally not implemented. The firmware does not register `/api/audio`, does not create a WebSocket sender task, and does not attach a web audio consumer callback.
+3. httpd worker threads are never involved in USB audio streaming.
 
 ### 3.3 Why Not Reference Counting
 
 A zero-copy reference counting approach was considered but rejected for this project:
 
-- In the default 48k/32-bit external ADC build, USB UAC is the only audio streaming consumer. The callback API remains available for low-rate monitoring and future local processing.
+- In the default 48k/32-bit external ADC build, USB UAC is the only audio streaming consumer. The callback API remains available for future local processing.
 - Per-frame malloc/free introduces heap fragmentation risk in a long-running embedded system.
 - The ring buffer approach has predictable memory usage and simple overflow behavior (drop oldest).
 - Reference counting adds atomic operation overhead and complex free-timing bugs that are hard to debug.
@@ -105,7 +102,6 @@ Internal SRAM (~300KB available)
 └── System overhead: remaining
 
 PSRAM (8MB, enabled via CONFIG_SPIRAM=y, Octal 80MHz)
-├── WS audio ring buffer: 32KB (RINGBUF_TYPE_BYTEBUF)
 ├── Available for future use: ~7.9MB
 └── (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384)
     Allocations > 16KB automatically go to PSRAM
@@ -113,7 +109,7 @@ PSRAM (8MB, enabled via CONFIG_SPIRAM=y, Octal 80MHz)
 
 ### 4.1 Ring Buffer Flow Control
 
-Both ring buffers use the same overflow strategy:
+The USB audio ring buffer uses the following overflow strategy:
 
 ```
 write(data, timeout=0):
@@ -126,79 +122,24 @@ write(data, timeout=0):
 
 This ensures the I2S reader never blocks, and data loss is graceful (oldest dropped first).
 
-## 5. WebSocket Audio Monitor
+## 5. Web Audio Boundary
 
-The ESP32 web audio path is only intended as a low-rate monitoring path. It is disabled when the firmware is configured above `48000 Hz` or above `16-bit` because the current WiFi/WebSocket implementation is not sized for 32-bit PCM streaming. Use USB UAC for the PCM1808 audio path.
+The ESP32 web server does not carry audio. Audio is exposed through USB UAC only.
+The embedded Web UI is a read-only status page using low-rate REST polling.
 
-### 5.1 Endpoint
+This keeps the Wi-Fi and HTTP paths out of the audio critical path and avoids long-lived browser audio sockets competing with USB CDC and tuner control.
 
-- URI: `/api/audio`
-- Current 48k/32-bit external ADC build: not registered
-- Low-rate build only: WebSocket binary PCM frames
-
-### 5.2 Low-Rate Data Format
-
-Raw PCM binary frames:
-- up to 48000 Hz sample rate
-- 16-bit signed little-endian
-- Stereo, interleaved (L R L R ...)
-- No header or framing — each WebSocket binary message is a contiguous PCM chunk
-
-## 6. WiFi Configuration for Real-Time Audio
+## 6. WiFi Configuration
 
 ### 6.1 Power Save Must Be Disabled
 
-WiFi power save mode (Minimum Retention, `WIFI_PS_MIN_MODEM`) causes the radio to sleep periodically, introducing **20-70ms latency spikes**. For real-time audio streaming:
+WiFi power save mode (Minimum Retention, `WIFI_PS_MIN_MODEM`) can cause the radio to sleep periodically, adding latency spikes to HTTP status reads and management responses:
 
 ```c
 esp_wifi_set_ps(WIFI_PS_NONE);
 ```
 
-This must be called after `esp_wifi_start()`. Power consumption increases by ~30mA but latency becomes predictable.
-
-### 6.2 TCP/LWIP Tuning
-
-| Parameter | Current Value | Notes |
-|-----------|--------------|-------|
-| TCP send buffer | 5760 bytes | Default, sufficient for ~32ms of audio |
-| TCP write timeout | Default | `httpd_ws_send_frame_async` handles internally |
-
-## 7. Browser-Side Playback
-
-Browser-side playback is disabled in the PCM1808 48k/32-bit build. The web UI leaves the audio button disabled and labels the active path as USB UAC.
-
-### 7.1 Low-Rate Architecture
-
-```
-WebSocket onmessage (binary ArrayBuffer)
-    │
-    ▼
-AudioWorklet (via Blob URL)
-    │  PCMPlayer processor:
-    │  - Circular Float32 buffer
-    │  - S16_LE → Float32 conversion on receive
-    │  - Dequeues 128-sample frames
-    ▼
-AudioContext (stereo)
-    │
-    ▼
-Audio Output (speakers)
-```
-
-### 7.2 Jitter Buffer
-
-The low-rate AudioWorklet maintains a circular jitter buffer for browser monitoring. This path is intentionally separate from the USB UAC path.
-
-### 7.3 Latency Budget
-
-| Stage | Typical | Worst Case |
-|-------|---------|-----------|
-| I2S read → ring buffer | < 1ms | 1ms |
-| WS ring buffer → sender task | 10ms (poll) | 20ms |
-| TCP send (WiFi) | 1-5ms | 20ms (no PS) |
-| Browser jitter buffer | 100ms | 200ms |
-| AudioWorklet output | 3ms | 3ms |
-| **Total** | **~115ms** | **~244ms** |
+This must be called after `esp_wifi_start()`. Power consumption increases by ~30mA but latency becomes more predictable.
 
 ## 8. CPU Load Estimate
 
@@ -207,11 +148,9 @@ The low-rate AudioWorklet maintains a circular jitter buffer for browser monitor
 | I2S read (DMA → buffer) | 2-3% | Either |
 | USB UAC2 (TinyUSB) | 2-3% | CPU1 |
 | PCM volume processing | 1-2% | Either |
-| WS ring buffer write | < 1% | Either |
-| WS send (TCP/WiFi) | 5-10% | Either |
 | WiFi/LWIP stack | 5-8% | System |
-| HTTP/SSE/XDR | 2-5% | Either |
-| **Total** | **~18-32%** | **Both cores** |
+| HTTP/XDR | 2-5% | Either |
+| **Total** | **~13-21%** | **Both cores** |
 
 Sufficient headroom remains for tuner control, I2C communication, and future features.
 
@@ -227,9 +166,6 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
-
-# HTTP Server WebSocket support
-CONFIG_HTTPD_WS_SUPPORT=y
 
 # HTTP Server
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
@@ -251,21 +187,18 @@ CONFIG_SPIRAM=y
 |------|---------------|
 | `components/tuner_frontend/audio.h` | Audio init/start/stop + consumer callback API |
 | `components/tuner_frontend/audio.c` | I2S driver, USB ring buffer, consumer dispatch |
-| `main/web_server.c` | HTTP server, SSE, optional low-rate WebSocket audio monitor |
+| `main/web_server.c` | HTTP server and read-only REST status API |
 | `main/wifi_manager.c` | WiFi init, STA/AP management, power save control |
-| `main/html/index.html` | Web UI; browser audio button disabled for the 32-bit USB UAC path |
+| `main/html/index.html` | Read-only Web status page using low-rate REST polling |
 
 ## 11. Implementation Checklist
 
 - [x] PSRAM enabled in sdkconfig
-- [x] HTTPD WebSocket support enabled
 - [x] Audio consumer callback API (audio.h/audio.c)
 - [x] Consumer dispatch from audio_task
-- [x] WebSocket `/api/audio` disabled for 48k/32-bit audio
-- [x] Independent ws_audio_sender task retained for low-rate builds
+- [x] Web audio path not registered
 - [x] Ring buffer overflow handling (drop oldest)
-- [x] Client lifecycle management (connect/disconnect/cleanup)
-- [x] Browser audio disabled for the 32-bit USB UAC path
+- [x] Browser audio disabled; audio is exposed through USB UAC only
 - [x] WiFi power save disabled
 - [ ] UAC clock-domain synchronization strategy verified on real hardware
 - [ ] Long-run USB audio capture shows no periodic underflow/overflow artifacts
