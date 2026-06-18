@@ -111,7 +111,7 @@ Current implementation details:
 |-------|------------------|-------|
 | DC removal | Per-channel 20 Hz high-pass via `dsps_biquad_f32` | Prevents DC offset from consuming limiter headroom |
 | Pre-gain | Float scratch-buffer gain, default Q8 value 576 | About +7 dB; intentionally lower than the earlier external ADC-only gain |
-| EQ | Per-channel ESP-DSP biquad stages: 110 Hz low shelf, 1.7 kHz peak, 8 kHz high shelf | Left and right channels keep independent filter state and use mono `dsps_biquad_f32` buffers |
+| EQ | Per-channel ESP-DSP biquad stages: 110 Hz low shelf at 0 dB, 2.2 kHz peak at +10 dB, 2.8 kHz high shelf at +9 dB, 8.5 kHz air shelf at +12 dB | Strong high-frequency test tuning from simultaneous digital/analog captures where the ESP UAC path already had stronger bass but weaker upper-band energy |
 | RMS leveling | Per-frame wideband RMS gain smoothing | Attack and release derive from the active sample rate |
 | Soft limit | Curved limit above 28000, ceiling 30000 | Avoids hard int16 clipping before USB output |
 

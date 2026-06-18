@@ -6,6 +6,8 @@
 #include "wifi_manager.h"
 #include "version.h"
 #include "esp_chip_info.h"
+#include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_flash.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -55,6 +57,8 @@ static esp_err_t set_common_response_headers(httpd_req_t *req);
 
 #define OTA_RECV_BUFFER_SIZE 2048
 #define OTA_RECV_TIMEOUT_LIMIT 30
+#define OTA_APP_DESC_OFFSET (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t))
+#define OTA_APP_HEADER_MIN_SIZE (OTA_APP_DESC_OFFSET + sizeof(uint32_t))
 
 static void reboot_task(void *arg)
 {
@@ -62,6 +66,43 @@ static void reboot_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(750));
     ESP_LOGW(TAG, "reboot requested from web admin");
     esp_restart();
+}
+
+static bool ota_upload_has_app_header(const char *data, size_t len)
+{
+    if (data == NULL || len < OTA_APP_HEADER_MIN_SIZE) {
+        return false;
+    }
+
+    if ((uint8_t)data[0] != ESP_IMAGE_HEADER_MAGIC) {
+        return false;
+    }
+
+    uint32_t app_magic = 0;
+    memcpy(&app_magic, data + OTA_APP_DESC_OFFSET, sizeof(app_magic));
+    return app_magic == ESP_APP_DESC_MAGIC_WORD;
+}
+
+static int ota_recv_chunk(httpd_req_t *req, char *buffer, size_t max_len,
+                          const esp_partition_t *update, size_t received, size_t total)
+{
+    int timeout_count = 0;
+    while (true) {
+        int ret = httpd_req_recv(req, buffer, max_len);
+        if (ret == HTTPD_SOCK_ERR_TIMEOUT && timeout_count < OTA_RECV_TIMEOUT_LIMIT) {
+            timeout_count++;
+            continue;
+        }
+        if (ret <= 0) {
+            ESP_LOGE(TAG,
+                     "OTA recv failed for %s after %u/%u bytes: ret=%d",
+                     update ? update->label : "unknown",
+                     (unsigned)received,
+                     (unsigned)total,
+                     ret);
+        }
+        return ret;
+    }
 }
 
 static void close_http_session_after_response(httpd_req_t *req)
@@ -1079,8 +1120,9 @@ static esp_err_t h_post_ota(httpd_req_t *req)
         ESP_LOGE(TAG, "OTA upload rejected: no update partition");
         return send_json_error(req, "500 Internal Server Error", "no_update_partition");
     }
-    if (req->content_len == 0) {
-        ESP_LOGW(TAG, "OTA upload rejected: empty body");
+    if (req->content_len < OTA_APP_HEADER_MIN_SIZE) {
+        ESP_LOGW(TAG, "OTA upload rejected: size=%u is smaller than app header",
+                 (unsigned)req->content_len);
         return send_json_error(req, "400 Bad Request", "invalid_size");
     }
     if ((size_t)req->content_len > update->size) {
@@ -1092,6 +1134,26 @@ static esp_err_t h_post_ota(httpd_req_t *req)
         return send_json_error(req, "413 Payload Too Large", "invalid_size");
     }
 
+    char buffer[OTA_RECV_BUFFER_SIZE];
+    size_t received = 0;
+    while (received < OTA_APP_HEADER_MIN_SIZE) {
+        size_t remaining = req->content_len - received;
+        size_t want = remaining > sizeof(buffer) - received ? sizeof(buffer) - received : remaining;
+        int ret = ota_recv_chunk(req, buffer + received, want, update, received, req->content_len);
+        if (ret <= 0) {
+            return send_json_error(req, "500 Internal Server Error", "ota_recv_failed");
+        }
+        received += (size_t)ret;
+    }
+
+    if (!ota_upload_has_app_header(buffer, received)) {
+        ESP_LOGW(TAG,
+                 "OTA upload rejected: invalid app image header size=%u partition=%s",
+                 (unsigned)req->content_len,
+                 update->label);
+        return send_json_error(req, "400 Bad Request", "invalid_ota_app_image");
+    }
+
     esp_ota_handle_t ota_handle = 0;
     err = esp_ota_begin(update, req->content_len, &ota_handle);
     if (err != ESP_OK) {
@@ -1099,27 +1161,25 @@ static esp_err_t h_post_ota(httpd_req_t *req)
         return send_json_error(req, "500 Internal Server Error", "ota_begin_failed");
     }
 
-    char buffer[OTA_RECV_BUFFER_SIZE];
-    size_t received = 0;
-    int timeout_count = 0;
+    err = esp_ota_write(ota_handle, buffer, received);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG,
+                 "esp_ota_write failed for %s after %u bytes: %s",
+                 update->label,
+                 (unsigned)received,
+                 esp_err_to_name(err));
+        (void)esp_ota_abort(ota_handle);
+        return send_json_error(req, "500 Internal Server Error", "ota_write_failed");
+    }
+
     while (received < req->content_len) {
         size_t remaining = req->content_len - received;
-        int ret = httpd_req_recv(req, buffer, remaining > sizeof(buffer) ? sizeof(buffer) : remaining);
-        if (ret == HTTPD_SOCK_ERR_TIMEOUT && timeout_count < OTA_RECV_TIMEOUT_LIMIT) {
-            timeout_count++;
-            continue;
-        }
+        int ret = ota_recv_chunk(req, buffer, remaining > sizeof(buffer) ? sizeof(buffer) : remaining,
+                                 update, received, req->content_len);
         if (ret <= 0) {
-            ESP_LOGE(TAG,
-                     "OTA recv failed for %s after %u/%u bytes: ret=%d",
-                     update->label,
-                     (unsigned)received,
-                     (unsigned)req->content_len,
-                     ret);
             (void)esp_ota_abort(ota_handle);
             return send_json_error(req, "500 Internal Server Error", "ota_recv_failed");
         }
-        timeout_count = 0;
 
         err = esp_ota_write(ota_handle, buffer, ret);
         if (err != ESP_OK) {

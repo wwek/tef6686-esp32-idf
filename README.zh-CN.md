@@ -466,7 +466,7 @@ Wi-Fi STA 凭据可以在 Web 管理登录后配置。固件会先进入 APSTA �
 | `/api/settings` | GET | 当前调谐器设置 |
 | `/api/settings` | POST | 更新调谐器设置；需要 `Authorization: Bearer <token>` |
 | `/api/audio-profile` | POST | 保存音频输入 profile；需要登录并重启后生效 |
-| `/api/ota` | POST | 上传固件 `.bin`，写入下一个 OTA 槽并设为下次启动分区；需要登录 |
+| `/api/ota` | POST | 上传 OTA app 镜像（`*_app.bin` 或原始 app 镜像），写入下一个 OTA 槽并设为下次启动分区；需要登录；不要上传整包烧录用的 `*_flash.bin` |
 | `/api/reboot` | POST | 重启设备；需要登录 |
 | `/api/auth/status` | GET | Web 管理密码状态 |
 | `/api/auth/login` | POST | 创建仅保存在 RAM 中的 Web 管理 session token |

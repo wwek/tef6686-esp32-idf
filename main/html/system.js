@@ -176,6 +176,10 @@ if(!file){
 setMessage('system_ota_no_file',null,'err');
 return;
 }
+if(/_flash\.bin$/i.test(file.name||'')){
+setMessage('system_ota_flash_file',null,'err');
+return;
+}
 
 setOtaBusy(true);
 setProgress(0);

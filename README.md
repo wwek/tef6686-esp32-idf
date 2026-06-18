@@ -493,7 +493,7 @@ Wi-Fi STA credentials can be configured from the Web UI after Web admin login. T
 | `/api/settings` | GET | Current tuner settings |
 | `/api/settings` | POST | Update tuner settings; requires `Authorization: Bearer <token>` |
 | `/api/audio-profile` | POST | Save audio input profile; requires auth and reboot |
-| `/api/ota` | POST | Upload a firmware `.bin`, write it to the next OTA slot, and set it as the next boot partition; requires auth |
+| `/api/ota` | POST | Upload an OTA app image (`*_app.bin` or a raw app image), write it to the next OTA slot, and set it as the next boot partition; requires auth; do not upload the merged full-flash `*_flash.bin` |
 | `/api/reboot` | POST | Reboot the device; requires auth |
 | `/api/auth/status` | GET | Web admin password state |
 | `/api/auth/login` | POST | Create a RAM-only Web admin session token |
