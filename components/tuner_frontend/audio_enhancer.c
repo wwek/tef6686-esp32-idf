@@ -23,7 +23,7 @@
 #endif
 
 #define AUDIO_ENHANCER_CHANNELS 2
-#define AUDIO_ENHANCER_BIQUADS 5
+#define AUDIO_ENHANCER_BIQUADS 6
 #define AUDIO_ENHANCER_COEFFS 5
 #define AUDIO_ENHANCER_STATE_VALUES 2
 #define AUDIO_ENHANCER_MAX_SAMPLES 128
@@ -33,15 +33,18 @@
 #define AUDIO_ENHANCER_LIMIT_CEILING (30000.0f / 32768.0f)
 #define AUDIO_ENHANCER_MIN_COMPRESSOR_GAIN 0.25f
 #define AUDIO_ENHANCER_LOW_SHELF_GAIN_DB -4.0f
-#define AUDIO_ENHANCER_PEAK_FREQ_HZ 2400.0f
-#define AUDIO_ENHANCER_PEAK_Q 0.8f
-#define AUDIO_ENHANCER_PEAK_GAIN_DB 13.0f
-#define AUDIO_ENHANCER_HIGH_SHELF_FREQ_HZ 3200.0f
-#define AUDIO_ENHANCER_HIGH_SHELF_GAIN_DB 14.0f
+#define AUDIO_ENHANCER_BODY_FREQ_HZ 750.0f
+#define AUDIO_ENHANCER_BODY_Q 0.8f
+#define AUDIO_ENHANCER_BODY_GAIN_DB 8.0f
+#define AUDIO_ENHANCER_PEAK_FREQ_HZ 2200.0f
+#define AUDIO_ENHANCER_PEAK_Q 0.9f
+#define AUDIO_ENHANCER_PEAK_GAIN_DB 16.0f
+#define AUDIO_ENHANCER_HIGH_SHELF_FREQ_HZ 3500.0f
+#define AUDIO_ENHANCER_HIGH_SHELF_GAIN_DB 20.0f
 #define AUDIO_ENHANCER_HIGH_SHELF_Q 0.75f
-#define AUDIO_ENHANCER_AIR_SHELF_FREQ_HZ 8500.0f
-#define AUDIO_ENHANCER_AIR_SHELF_GAIN_DB 15.0f
-#define AUDIO_ENHANCER_AIR_SHELF_Q 0.7f
+#define AUDIO_ENHANCER_AIR_PEAK_FREQ_HZ 8500.0f
+#define AUDIO_ENHANCER_AIR_PEAK_Q 0.9f
+#define AUDIO_ENHANCER_AIR_PEAK_GAIN_DB 8.0f
 
 typedef struct {
     float coeffs[AUDIO_ENHANCER_BIQUADS][AUDIO_ENHANCER_COEFFS];
@@ -246,19 +249,19 @@ void audio_enhancer_init(uint32_t sample_rate_hz)
             err = dsps_biquad_gen_lowShelf_f32(s_enhancer.coeffs[1], 110.0f / sample_rate,
                                                AUDIO_ENHANCER_LOW_SHELF_GAIN_DB, 0.7f);
         }
-        audio_enhancer_gen_peaking(s_enhancer.coeffs[2], AUDIO_ENHANCER_PEAK_FREQ_HZ / sample_rate,
+        audio_enhancer_gen_peaking(s_enhancer.coeffs[2], AUDIO_ENHANCER_BODY_FREQ_HZ / sample_rate,
+                                   AUDIO_ENHANCER_BODY_Q, AUDIO_ENHANCER_BODY_GAIN_DB);
+        audio_enhancer_gen_peaking(s_enhancer.coeffs[3], AUDIO_ENHANCER_PEAK_FREQ_HZ / sample_rate,
                                    AUDIO_ENHANCER_PEAK_Q, AUDIO_ENHANCER_PEAK_GAIN_DB);
         if (err == ESP_OK) {
-            err = dsps_biquad_gen_highShelf_f32(s_enhancer.coeffs[3],
+            err = dsps_biquad_gen_highShelf_f32(s_enhancer.coeffs[4],
                                                 AUDIO_ENHANCER_HIGH_SHELF_FREQ_HZ / sample_rate,
                                                 AUDIO_ENHANCER_HIGH_SHELF_GAIN_DB,
                                                 AUDIO_ENHANCER_HIGH_SHELF_Q);
         }
         if (err == ESP_OK) {
-            err = dsps_biquad_gen_highShelf_f32(s_enhancer.coeffs[4],
-                                                AUDIO_ENHANCER_AIR_SHELF_FREQ_HZ / sample_rate,
-                                                AUDIO_ENHANCER_AIR_SHELF_GAIN_DB,
-                                                AUDIO_ENHANCER_AIR_SHELF_Q);
+            audio_enhancer_gen_peaking(s_enhancer.coeffs[5], AUDIO_ENHANCER_AIR_PEAK_FREQ_HZ / sample_rate,
+                                       AUDIO_ENHANCER_AIR_PEAK_Q, AUDIO_ENHANCER_AIR_PEAK_GAIN_DB);
         }
 
         if (err == ESP_OK) {
