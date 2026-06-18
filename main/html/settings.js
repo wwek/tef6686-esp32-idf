@@ -109,7 +109,7 @@ async function loadSettings(){
 try{
 const r=await fetch('/api/settings');
 if(r.ok)fillSettings(await r.json());
-const s=await fetch('/api/system');
+const s=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken}});
 if(s.ok){
 const sys=await s.json();
 if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;

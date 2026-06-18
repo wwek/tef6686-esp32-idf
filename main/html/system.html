@@ -9,6 +9,14 @@
 <body>
 <h1><span data-i18n="system_title">TEF6686 System</span><button class="lang-btn" id="langbtn" type="button" data-lang-toggle>中文</button></h1>
 
+<div class="card" id="systemLoginBox">
+<div class="section" data-i18n="system_title">TEF6686 System</div>
+<label class="text-label"><span data-i18n="system_admin_password">Web Admin password</span><input id="systemLoginPassword" type="password" autocomplete="current-password"></label>
+<button class="primary" id="systemLoginBtn" type="button" data-i18n="system_login">Log in</button>
+<div class="msg" id="systemLoginMsg" aria-live="polite"></div>
+</div>
+
+<div id="systemInfo" class="hidden">
 <div class="card">
 <div class="section" data-i18n="system_firmware">Firmware</div>
 <div class="row"><span class="label" data-i18n="system_version">Version</span><span class="value" id="version">--</span></div>
@@ -17,7 +25,7 @@
 <div class="row"><span class="label" data-i18n="system_next">Next OTA</span><span class="value" id="next">--</span></div>
 </div>
 
-<div class="card">
+<div class="card" id="otaBox">
 <div class="section" data-i18n="system_maintenance">OTA Upgrade</div>
 <div class="row"><span class="label" data-i18n="system_ota_current">Current firmware</span><span class="value" id="otaCurrent">--</span></div>
 <div class="row"><span class="label" data-i18n="system_ota_target">Target slot</span><span class="value" id="otaTarget">--</span></div>
@@ -52,6 +60,7 @@
 
 <div class="card">
 <div class="note" data-i18n="system_note">This page shows system status and handles local firmware upgrades.</div>
+</div>
 </div>
 
 <div class="back">

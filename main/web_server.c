@@ -848,9 +848,14 @@ static esp_err_t h_post_wifi(httpd_req_t *req)
 
 static esp_err_t h_get_system(httpd_req_t *req)
 {
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
     cJSON *root = cJSON_CreateObject();
     add_system_state(root);
-    esp_err_t err = send_json_response(req, root);
+    err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;
 }
