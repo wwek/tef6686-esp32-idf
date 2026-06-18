@@ -31,7 +31,7 @@ static const audio_profile_config_t s_profiles[] = {
         .sample_rate = AUDIO_PROFILE_FIXED_SAMPLE_RATE,
         .i2s_bits_per_sample = 32,
         .usb_bits_per_sample = 16,
-        .usb_gain_q8 = 512,
+        .usb_gain_q8 = CONFIG_AUDIO_EXTERNAL_USB_GAIN_Q8,
         .usb_ep_size = TUD_AUDIO_EP_SIZE(AUDIO_PROFILE_FIXED_SAMPLE_RATE, 2, 2),
     },
 };

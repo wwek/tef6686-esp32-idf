@@ -76,6 +76,15 @@ config AUDIO_TASK_CORE
         core 1 so Wi-Fi/control work on core 0 does not compete with the
         audio hot path.
 
+config AUDIO_EXTERNAL_USB_GAIN_Q8
+    int "External I2S ADC USB output gain (Q8)"
+    default 724
+    range 256 4096
+    help
+        Fixed digital gain applied only when converting the external I2S ADC
+        32-bit input stream to the 16-bit USB audio stream. 256 is unity,
+        512 is +6 dB, 724 is about +9 dB, and 1024 is +12 dB.
+
 endmenu
 
 menu "Tuner Defaults"
