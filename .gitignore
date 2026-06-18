@@ -11,3 +11,4 @@ managed_components/
 *.pyc
 
 fm-dx-webserver/
+analysis_audio/

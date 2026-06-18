@@ -13,9 +13,9 @@ PCM1808 ADC (I2S slave, 48kHz/32bit/stereo)
 │  ESP32-S3 (N16R8: 16MB Flash, 8MB PSRAM)            │
 │                                                      │
 │  Task_I2S (prio 6)                                   │
-│    I2S RX (master clocks)                            │
+│    I2S RX (master or slave clocks by profile)        │
 │       │                                              │
-│       ├─► 32-to-16 +6 dB USB frame ─► Ring Buffer    │
+│       ├─► 16-bit USB frame ─► DSP enhance ─► Ring    │
 │       │                         │                    │
 │       │                  feed_usb_audio()             │
 │       │                         ▼                    │
@@ -33,7 +33,7 @@ PCM1808 ADC (I2S slave, 48kHz/32bit/stereo)
 | Sample rate | **48000 Hz** | Configured for the PCM1808-based analog audio path and USB UAC |
 | I2S bit depth | 32-bit | PCM1808 24-bit samples are transported in a 32-bit I2S slot |
 | USB bit depth | 16-bit | UAC exposes S16_LE stereo for host compatibility |
-| USB gain | +6 dB | Fixed gain for the external ADC path, with int16 saturation |
+| USB gain | Local DSP enhancement | ESP-DSP biquad EQ, RMS leveling, and soft limiting before UAC output |
 | Channels | Stereo (2) | Standard I2S Philips format |
 | USB bitrate | 48000 x 2 x 16 = **1.54 Mbps** (192 KB/s) | Fits USB full-speed isochronous stereo 16-bit at 48 kHz |
 | CPU | Dual-core Xtensa LX7, 240 MHz | Currently 160 MHz, can increase |
@@ -94,6 +94,35 @@ Anti-patterns to avoid:
 - Treating rare buffer recovery behavior as acceptable steady-state behavior
 - Assuming that matching nominal sample-rate numbers alone solves drift
 
+## 3.5 Local USB Audio Enhancement
+
+The USB output path applies a local ESP-DSP-based enhancement chain after I2S
+sample conversion and before the USB ring buffer:
+
+```
+I2S frame -> 16-bit USB PCM -> per-channel float buffers
+          -> DC removal -> pre-gain -> 3-band EQ
+          -> frame RMS leveling -> soft limit -> USB ring buffer
+```
+
+Current implementation details:
+
+| Stage | Current behavior | Notes |
+|-------|------------------|-------|
+| DC removal | Per-channel 20 Hz high-pass via `dsps_biquad_f32` | Prevents DC offset from consuming limiter headroom |
+| Pre-gain | Float scratch-buffer gain, default Q8 value 576 | About +7 dB; intentionally lower than the earlier external ADC-only gain |
+| EQ | Per-channel ESP-DSP biquad stages: 110 Hz low shelf, 1.7 kHz peak, 8 kHz high shelf | Left and right channels keep independent filter state and use mono `dsps_biquad_f32` buffers |
+| RMS leveling | Per-frame wideband RMS gain smoothing | Attack and release derive from the active sample rate |
+| Soft limit | Curved limit above 28000, ceiling 30000 | Avoids hard int16 clipping before USB output |
+
+The enhancer is enabled by `CONFIG_AUDIO_ENHANCER_ENABLE`. When it is enabled,
+the legacy `CONFIG_AUDIO_EXTERNAL_USB_GAIN_Q8` path is bypassed during 32-bit
+external ADC to 16-bit USB conversion, so the enhancer owns the output gain
+staging for both `tef-digital-i2s` and `tef-analog-adc`.
+
+This enhancement is not a clock-domain synchronization mechanism. Long-run USB
+audio stability still depends on the UAC/I2S timing work described above.
+
 ## 4. Memory Layout
 
 ```
@@ -149,7 +178,7 @@ This must be called after `esp_wifi_start()`. Power consumption increases by ~30
 |-----------|----------|------|
 | I2S read (DMA → buffer) | 2-3% | Either |
 | USB UAC2 (TinyUSB) | 2-3% | CPU1 |
-| PCM volume processing | 1-2% | Either |
+| PCM volume + DSP enhancement | 2-5% | Either |
 | WiFi/LWIP stack | 5-8% | System |
 | HTTP/XDR | 2-5% | Either |
 | **Total** | **~13-21%** | **Both cores** |

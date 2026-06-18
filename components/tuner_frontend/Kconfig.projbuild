@@ -78,12 +78,54 @@ config AUDIO_TASK_CORE
 
 config AUDIO_EXTERNAL_USB_GAIN_Q8
     int "External I2S ADC USB output gain (Q8)"
-    default 724
+    default 1024
     range 256 4096
     help
         Fixed digital gain applied only when converting the external I2S ADC
         32-bit input stream to the 16-bit USB audio stream. 256 is unity,
-        512 is +6 dB, 724 is about +9 dB, and 1024 is +12 dB.
+        512 is +6 dB, 724 is about +9 dB, and 1024 is +12 dB. The
+        conversion path applies a soft limiter before writing 16-bit USB
+        samples, so short peaks do not hard-clip.
+
+config AUDIO_ENHANCER_ENABLE
+    bool "Enable local USB audio enhancement"
+    default y
+    help
+        Apply the local audio enhancement chain before USB UAC output. The
+        chain converts one USB PCM frame to per-channel float scratch buffers,
+        runs ESP-DSP mono biquad stages with independent left/right filter state for
+        DC removal and EQ, then applies frame RMS leveling and soft limiting before
+        writing 16-bit PCM. When
+        enabled, the legacy external ADC USB gain is bypassed so the
+        enhancement gain staging owns the output level.
+
+config AUDIO_ENHANCER_PRE_GAIN_Q8
+    int "Audio enhancer pre-gain (Q8)"
+    default 576
+    range 256 768
+    depends on AUDIO_ENHANCER_ENABLE
+    help
+        Fixed gain before EQ and RMS leveling. 256 is unity, 512 is +6 dB,
+        and 576 is about +7 dB. Keep this conservative because the compressor
+        and soft limiter handle the final output loudness.
+
+config AUDIO_ENHANCER_TARGET_RMS
+    int "Audio enhancer target RMS"
+    default 9000
+    range 4000 14000
+    depends on AUDIO_ENHANCER_ENABLE
+    help
+        Target frame RMS for wideband leveling after EQ. Higher values sound
+        louder but leave less transient headroom before soft limiting.
+
+config AUDIO_ENHANCER_MAX_GAIN_Q8
+    int "Audio enhancer maximum compressor gain (Q8)"
+    default 1280
+    range 256 1536
+    depends on AUDIO_ENHANCER_ENABLE
+    help
+        Upper gain limit for RMS leveling. 1280 is +14 dB and prevents quiet
+        noise floor or off-station hiss from being amplified without bound.
 
 endmenu
 

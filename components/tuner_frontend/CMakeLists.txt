@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "audio.c"
         "audio_buffer.c"
+        "audio_enhancer.c"
         "audio_profile.c"
         "quality_history.c"
         "rds_decode.c"
@@ -13,6 +14,7 @@ idf_component_register(
         esp_driver_i2s
         esp_ringbuf
         esp_tinyusb
+        espressif__esp-dsp
         freertos
         nvs_flash
 )

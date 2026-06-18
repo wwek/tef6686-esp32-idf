@@ -1,0 +1,276 @@
+#include "audio_enhancer.h"
+
+#include "esp_dsp.h"
+#include "esp_log.h"
+#include "sdkconfig.h"
+#include <limits.h>
+#include <math.h>
+
+#ifndef CONFIG_AUDIO_ENHANCER_ENABLE
+#define CONFIG_AUDIO_ENHANCER_ENABLE 0
+#endif
+
+#ifndef CONFIG_AUDIO_ENHANCER_PRE_GAIN_Q8
+#define CONFIG_AUDIO_ENHANCER_PRE_GAIN_Q8 576
+#endif
+
+#ifndef CONFIG_AUDIO_ENHANCER_TARGET_RMS
+#define CONFIG_AUDIO_ENHANCER_TARGET_RMS 9000
+#endif
+
+#ifndef CONFIG_AUDIO_ENHANCER_MAX_GAIN_Q8
+#define CONFIG_AUDIO_ENHANCER_MAX_GAIN_Q8 1280
+#endif
+
+#define AUDIO_ENHANCER_CHANNELS 2
+#define AUDIO_ENHANCER_BIQUADS 4
+#define AUDIO_ENHANCER_COEFFS 5
+#define AUDIO_ENHANCER_STATE_VALUES 2
+#define AUDIO_ENHANCER_MAX_SAMPLES 128
+#define AUDIO_ENHANCER_MAX_FRAMES (AUDIO_ENHANCER_MAX_SAMPLES / AUDIO_ENHANCER_CHANNELS)
+#define AUDIO_ENHANCER_RMS_FLOOR (256.0f / 32768.0f)
+#define AUDIO_ENHANCER_LIMIT_THRESHOLD (28000.0f / 32768.0f)
+#define AUDIO_ENHANCER_LIMIT_CEILING (30000.0f / 32768.0f)
+#define AUDIO_ENHANCER_MIN_COMPRESSOR_GAIN 0.25f
+#define AUDIO_ENHANCER_PEAK_GAIN_DB 4.0f
+
+typedef struct {
+    float coeffs[AUDIO_ENHANCER_BIQUADS][AUDIO_ENHANCER_COEFFS];
+    float biquad_state[AUDIO_ENHANCER_BIQUADS][AUDIO_ENHANCER_CHANNELS][AUDIO_ENHANCER_STATE_VALUES];
+    float channel_frame[AUDIO_ENHANCER_CHANNELS][AUDIO_ENHANCER_MAX_FRAMES];
+    float compressor_gain;
+    float attack_coeff;
+    float release_coeff;
+    uint32_t sample_rate_hz;
+    size_t coeff_block_samples;
+    bool ready;
+    bool error_logged;
+} audio_enhancer_state_t;
+
+static const char *TAG = "audio_enhancer";
+
+static audio_enhancer_state_t s_enhancer = {
+    .compressor_gain = 1.0f,
+    .attack_coeff = 0.99f,
+    .release_coeff = 0.999f,
+};
+
+bool audio_enhancer_enabled(void)
+{
+    return CONFIG_AUDIO_ENHANCER_ENABLE;
+}
+
+static float audio_enhancer_soft_limit(float sample)
+{
+    float magnitude = fabsf(sample);
+    if (magnitude <= AUDIO_ENHANCER_LIMIT_THRESHOLD) {
+        return sample;
+    }
+
+    const float headroom = AUDIO_ENHANCER_LIMIT_CEILING - AUDIO_ENHANCER_LIMIT_THRESHOLD;
+    float over = magnitude - AUDIO_ENHANCER_LIMIT_THRESHOLD;
+    float limited = AUDIO_ENHANCER_LIMIT_THRESHOLD + (headroom * over) / (over + headroom);
+    if (limited > AUDIO_ENHANCER_LIMIT_CEILING) {
+        limited = AUDIO_ENHANCER_LIMIT_CEILING;
+    }
+
+    return sample < 0.0f ? -limited : limited;
+}
+
+static int16_t audio_enhancer_float_to_i16(float sample)
+{
+    if (sample >= 1.0f) {
+        return INT16_MAX;
+    }
+    if (sample <= -1.0f) {
+        return INT16_MIN;
+    }
+    return (int16_t)(sample * 32767.0f);
+}
+
+static void audio_enhancer_update_time_coeffs(size_t sample_count)
+{
+    if (sample_count == 0 || s_enhancer.sample_rate_hz == 0 ||
+        s_enhancer.coeff_block_samples == sample_count) {
+        return;
+    }
+
+    float frames = (float)(sample_count / AUDIO_ENHANCER_CHANNELS);
+    float sample_rate = (float)s_enhancer.sample_rate_hz;
+    s_enhancer.attack_coeff = expf(-frames / (0.010f * sample_rate));
+    s_enhancer.release_coeff = expf(-frames / (0.200f * sample_rate));
+    s_enhancer.coeff_block_samples = sample_count;
+}
+
+static float audio_enhancer_frame_gain(float samples[AUDIO_ENHANCER_CHANNELS][AUDIO_ENHANCER_MAX_FRAMES],
+                                       size_t frames)
+{
+    if (frames == 0) {
+        return 1.0f;
+    }
+
+    float square_sum = 0.0f;
+    for (size_t ch = 0; ch < AUDIO_ENHANCER_CHANNELS; ch++) {
+        for (size_t i = 0; i < frames; i++) {
+            square_sum += samples[ch][i] * samples[ch][i];
+        }
+    }
+
+    float rms = sqrtf(square_sum / (float)(frames * AUDIO_ENHANCER_CHANNELS));
+    if (rms < AUDIO_ENHANCER_RMS_FLOOR) {
+        rms = AUDIO_ENHANCER_RMS_FLOOR;
+    }
+
+    float target_rms = (float)CONFIG_AUDIO_ENHANCER_TARGET_RMS / 32768.0f;
+    float target_gain = target_rms / rms;
+    float max_gain = (float)CONFIG_AUDIO_ENHANCER_MAX_GAIN_Q8 / 256.0f;
+
+    if (target_gain < AUDIO_ENHANCER_MIN_COMPRESSOR_GAIN) {
+        target_gain = AUDIO_ENHANCER_MIN_COMPRESSOR_GAIN;
+    }
+    if (target_gain > max_gain) {
+        target_gain = max_gain;
+    }
+
+    float coeff = target_gain < s_enhancer.compressor_gain
+        ? s_enhancer.attack_coeff
+        : s_enhancer.release_coeff;
+
+    s_enhancer.compressor_gain = (s_enhancer.compressor_gain * coeff) + (target_gain * (1.0f - coeff));
+    return s_enhancer.compressor_gain;
+}
+
+static void audio_enhancer_gen_peaking(float *coeffs, float freq, float q_factor, float gain_db)
+{
+    if (q_factor <= 0.0001f) {
+        q_factor = 0.0001f;
+    }
+
+    float a = powf(10.0f, gain_db / 40.0f);
+    float omega = 2.0f * (float)M_PI * freq;
+    float alpha = sinf(omega) / (2.0f * q_factor);
+    float cosine = cosf(omega);
+    float a0 = 1.0f + alpha / a;
+
+    coeffs[0] = (1.0f + alpha * a) / a0;
+    coeffs[1] = (-2.0f * cosine) / a0;
+    coeffs[2] = (1.0f - alpha * a) / a0;
+    coeffs[3] = (-2.0f * cosine) / a0;
+    coeffs[4] = (1.0f - alpha / a) / a0;
+}
+
+static bool audio_enhancer_process_block(int16_t *samples, size_t sample_count)
+{
+    if (sample_count == 0 || (sample_count % AUDIO_ENHANCER_CHANNELS) != 0) {
+        return true;
+    }
+
+    size_t frames = sample_count / AUDIO_ENHANCER_CHANNELS;
+    if (frames > AUDIO_ENHANCER_MAX_FRAMES) {
+        return false;
+    }
+
+    for (size_t i = 0; i < frames; i++) {
+        s_enhancer.channel_frame[0][i] = (float)samples[i * AUDIO_ENHANCER_CHANNELS] / 32768.0f;
+        s_enhancer.channel_frame[1][i] = (float)samples[i * AUDIO_ENHANCER_CHANNELS + 1] / 32768.0f;
+    }
+
+    for (size_t ch = 0; ch < AUDIO_ENHANCER_CHANNELS; ch++) {
+        esp_err_t err = dsps_mulc_f32(s_enhancer.channel_frame[ch], s_enhancer.channel_frame[ch],
+                                      (int)frames, (float)CONFIG_AUDIO_ENHANCER_PRE_GAIN_Q8 / 256.0f, 1, 1);
+        if (err != ESP_OK) {
+            return false;
+        }
+    }
+
+    for (size_t stage = 0; stage < AUDIO_ENHANCER_BIQUADS; stage++) {
+        for (size_t ch = 0; ch < AUDIO_ENHANCER_CHANNELS; ch++) {
+            esp_err_t err = dsps_biquad_f32(s_enhancer.channel_frame[ch], s_enhancer.channel_frame[ch],
+                                            (int)frames, s_enhancer.coeffs[stage],
+                                            s_enhancer.biquad_state[stage][ch]);
+            if (err != ESP_OK) {
+                return false;
+            }
+        }
+    }
+
+    audio_enhancer_update_time_coeffs(sample_count);
+    float frame_gain = audio_enhancer_frame_gain(s_enhancer.channel_frame, frames);
+    for (size_t ch = 0; ch < AUDIO_ENHANCER_CHANNELS; ch++) {
+        esp_err_t err = dsps_mulc_f32(s_enhancer.channel_frame[ch], s_enhancer.channel_frame[ch],
+                                      (int)frames, frame_gain, 1, 1);
+        if (err != ESP_OK) {
+            return false;
+        }
+    }
+
+    for (size_t i = 0; i < frames; i++) {
+        samples[i * AUDIO_ENHANCER_CHANNELS] =
+            audio_enhancer_float_to_i16(audio_enhancer_soft_limit(s_enhancer.channel_frame[0][i]));
+        samples[i * AUDIO_ENHANCER_CHANNELS + 1] =
+            audio_enhancer_float_to_i16(audio_enhancer_soft_limit(s_enhancer.channel_frame[1][i]));
+    }
+    return true;
+}
+
+void audio_enhancer_init(uint32_t sample_rate_hz)
+{
+    for (size_t stage = 0; stage < AUDIO_ENHANCER_BIQUADS; stage++) {
+        for (size_t ch = 0; ch < AUDIO_ENHANCER_CHANNELS; ch++) {
+            for (size_t i = 0; i < AUDIO_ENHANCER_STATE_VALUES; i++) {
+                s_enhancer.biquad_state[stage][ch][i] = 0.0f;
+            }
+        }
+    }
+
+    s_enhancer.compressor_gain = 1.0f;
+    s_enhancer.sample_rate_hz = sample_rate_hz;
+    s_enhancer.coeff_block_samples = 0;
+    s_enhancer.ready = false;
+    s_enhancer.error_logged = false;
+
+    if (sample_rate_hz > 0) {
+        float sample_rate = (float)sample_rate_hz;
+
+        esp_err_t err = dsps_biquad_gen_hpf_f32(s_enhancer.coeffs[0], 20.0f / sample_rate, 0.707f);
+        if (err == ESP_OK) {
+            err = dsps_biquad_gen_lowShelf_f32(s_enhancer.coeffs[1], 110.0f / sample_rate, 3.0f, 0.7f);
+        }
+        audio_enhancer_gen_peaking(s_enhancer.coeffs[2], 1700.0f / sample_rate, 1.2f, AUDIO_ENHANCER_PEAK_GAIN_DB);
+        if (err == ESP_OK) {
+            err = dsps_biquad_gen_highShelf_f32(s_enhancer.coeffs[3], 8000.0f / sample_rate, 1.5f, 0.9f);
+        }
+
+        if (err == ESP_OK) {
+            s_enhancer.ready = true;
+        } else {
+            ESP_LOGE(TAG, "failed to initialize ESP-DSP biquad coefficients: %s", esp_err_to_name(err));
+        }
+    }
+}
+
+void audio_enhancer_process_i16(uint8_t *data, size_t len)
+{
+    if (!audio_enhancer_enabled() || !s_enhancer.ready || data == NULL || len < sizeof(int16_t)) {
+        return;
+    }
+
+    int16_t *samples = (int16_t *)data;
+    size_t sample_count = len / sizeof(int16_t);
+    size_t offset = 0;
+    while (offset + AUDIO_ENHANCER_CHANNELS <= sample_count) {
+        size_t block_samples = sample_count - offset;
+        if (block_samples > AUDIO_ENHANCER_MAX_SAMPLES) {
+            block_samples = AUDIO_ENHANCER_MAX_SAMPLES;
+        }
+        block_samples -= block_samples % AUDIO_ENHANCER_CHANNELS;
+        if (!audio_enhancer_process_block(samples + offset, block_samples)) {
+            if (!s_enhancer.error_logged) {
+                ESP_LOGE(TAG, "ESP-DSP processing failed; bypassing audio enhancer");
+                s_enhancer.error_logged = true;
+            }
+            return;
+        }
+        offset += block_samples;
+    }
+}

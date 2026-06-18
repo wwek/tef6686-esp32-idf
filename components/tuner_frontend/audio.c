@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "audio_buffer.h"
+#include "audio_enhancer.h"
 #include "audio_profile.h"
 #include "usb_audio_desc.h"
 #include "driver/i2s_std.h"
@@ -26,6 +27,8 @@ static const char *TAG = "audio";
 #define AUDIO_VOLUME_RANGE_RES 256
 #define AUDIO_TASK_STACK_BYTES 4096
 #define AUDIO_TASK_PRIO 6
+#define AUDIO_SOFT_LIMIT_THRESHOLD_I16 28000
+#define AUDIO_SOFT_LIMIT_CEILING_I16 30000
 
 static i2s_chan_handle_t s_rx_chan;
 static TaskHandle_t s_audio_task;
@@ -142,6 +145,23 @@ static int16_t audio_clamp_i16(int32_t sample)
         return INT16_MIN;
     }
     return (int16_t)sample;
+}
+
+static int16_t audio_soft_limit_i16(int32_t sample)
+{
+    int64_t magnitude = sample < 0 ? -(int64_t)sample : sample;
+    if (magnitude <= AUDIO_SOFT_LIMIT_THRESHOLD_I16) {
+        return audio_clamp_i16(sample);
+    }
+
+    const int32_t headroom = AUDIO_SOFT_LIMIT_CEILING_I16 - AUDIO_SOFT_LIMIT_THRESHOLD_I16;
+    int64_t over = magnitude - AUDIO_SOFT_LIMIT_THRESHOLD_I16;
+    int64_t limited = AUDIO_SOFT_LIMIT_THRESHOLD_I16 + ((int64_t)headroom * over) / (over + headroom);
+
+    if (limited > AUDIO_SOFT_LIMIT_CEILING_I16) {
+        limited = AUDIO_SOFT_LIMIT_CEILING_I16;
+    }
+    return sample < 0 ? (int16_t)-limited : (int16_t)limited;
 }
 
 static int32_t audio_read_i32_le(const uint8_t *data)
@@ -282,8 +302,10 @@ static bool audio_convert_i2s_to_usb(const uint8_t *in, size_t in_len, uint8_t *
 
         for (size_t i = 0; i < sample_count; i++) {
             int32_t sample = (int32_t)((int64_t)audio_read_i32_le(in + (i * 4)) / 65536);
-            sample = (int32_t)(((int64_t)sample * s_usb_gain_q8) / 256);
-            audio_write_i16_le(out + (i * 2), audio_clamp_i16(sample));
+            if (!audio_enhancer_enabled()) {
+                sample = (int32_t)(((int64_t)sample * s_usb_gain_q8) / 256);
+            }
+            audio_write_i16_le(out + (i * 2), audio_soft_limit_i16(sample));
         }
         return true;
     }
@@ -402,6 +424,7 @@ esp_err_t audio_init(const audio_config_t *config)
     s_clock_valid = 1;
     memset(s_mute, 0, sizeof(s_mute));
     memset(s_volume, 0, sizeof(s_volume));
+    audio_enhancer_init(config->sample_rate);
 #if CFG_TUD_AUDIO
     audio_buffer_reset();
 #endif
@@ -497,6 +520,9 @@ static void audio_task_fn(void *arg)
 #if CFG_TUD_AUDIO
             size_t usb_len = 0;
             if (audio_convert_i2s_to_usb(buf, bytes_read, usb_buf, sizeof(usb_buf), &usb_len)) {
+                if (s_usb_bits_per_sample == 16) {
+                    audio_enhancer_process_i16(usb_buf, usb_len);
+                }
                 (void)audio_buffer_push_frame(usb_buf, usb_len);
             }
 #endif
