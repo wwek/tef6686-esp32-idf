@@ -111,7 +111,7 @@ Current implementation details:
 |-------|------------------|-------|
 | DC removal | Per-channel 20 Hz high-pass via `dsps_biquad_f32` | Prevents DC offset from consuming limiter headroom |
 | Pre-gain | Float scratch-buffer gain, default Q8 value 576 | About +7 dB; intentionally lower than the earlier external ADC-only gain |
-| EQ | Per-channel ESP-DSP biquad stages: 110 Hz low shelf at 0 dB, 2.2 kHz peak at +10 dB, 2.8 kHz high shelf at +9 dB, 8.5 kHz air shelf at +12 dB | Strong high-frequency test tuning from simultaneous digital/analog captures where the ESP UAC path already had stronger bass but weaker upper-band energy |
+| EQ | Per-channel ESP-DSP biquad stages: 110 Hz low shelf at -4 dB, 2.4 kHz peak at +13 dB, 3.2 kHz high shelf at +14 dB, 8.5 kHz air shelf at +15 dB | Aggressive spectrum-match test tuning from simultaneous digital/analog captures where the ESP UAC path had stronger bass but weaker upper-band energy |
 | RMS leveling | Per-frame wideband RMS gain smoothing | Attack and release derive from the active sample rate |
 | Soft limit | Curved limit above 28000, ceiling 30000 | Avoids hard int16 clipping before USB output |
 
@@ -122,6 +122,24 @@ staging for both `tef-digital-i2s` and `tef-analog-adc`.
 
 This enhancement is not a clock-domain synchronization mechanism. Long-run USB
 audio stability still depends on the UAC/I2S timing work described above.
+
+The USB audio ring is intentionally a fixed-watermark FIFO. It no longer drops
+quiet PCM frames or inserts synthetic silence as a normal water-level correction
+strategy, because those corrections are audible as short mutes or speed changes
+when the host and I2S clocks drift. Underflow and overflow are logged so runtime
+tests can distinguish USB pacing issues from DSP tone changes.
+
+For macOS A/B checks, use the helper script:
+
+```
+scripts/dual_audio_analysis.py --duration 20
+```
+
+It records `FM Tuner Audio` and `USB Sound Device` at the same time, then writes
+the WAV files, `summary.json`, `band_compare.csv`, and `spectrum_compare.svg`
+under `analysis_audio/live_dual_capture/<timestamp>/`. Use
+`scripts/dual_audio_analysis.py --list-devices` if macOS changes input device
+indexes, or pass `--digital-index` / `--analog-index` explicitly.
 
 ## 4. Memory Layout
 
