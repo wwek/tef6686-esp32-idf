@@ -8,7 +8,8 @@
 #include <inttypes.h>
 #include <string.h>
 
-#define SETTINGS_VERSION   1U
+#define SETTINGS_VERSION   2U
+#define SETTINGS_VERSION_VOLUME_0_30 1U
 #define SETTINGS_NVS_NAMESPACE "settings"
 #define SETTINGS_NVS_KEY_BLOB "app"
 
@@ -65,14 +66,26 @@ static void app_settings_set_defaults(app_settings_t *settings)
     settings->audio_mode = TUNER_XDR_AUDIO_MODE_STEREO_AUTO;
 }
 
+static void app_settings_migrate_v1(app_settings_t *settings)
+{
+    if (settings->volume <= 30) {
+        settings->volume = (uint8_t)(((uint16_t)settings->volume * 100U + 15U) / 30U);
+    } else {
+        settings->volume = CONFIG_TUNER_DEFAULT_VOLUME;
+    }
+    settings->version = SETTINGS_VERSION;
+}
+
 static void app_settings_normalize(app_settings_t *settings)
 {
-    if (settings->version != SETTINGS_VERSION) {
+    if (settings->version == SETTINGS_VERSION_VOLUME_0_30) {
+        app_settings_migrate_v1(settings);
+    } else if (settings->version != SETTINGS_VERSION) {
         app_settings_set_defaults(settings);
         return;
     }
 
-    if (settings->volume > 30) {
+    if (settings->volume > 100) {
         settings->volume = CONFIG_TUNER_DEFAULT_VOLUME;
     }
     if (settings->agc_index > 3) {

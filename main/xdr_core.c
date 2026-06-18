@@ -680,13 +680,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             }
             break;
         }
-        if (volume < 0) break;
-        int scaled = (volume - 40) / 10;
-        if (scaled < 0) scaled = 0;
-        if (scaled > 30) scaled = 30;
+        if (volume < 0 || volume > 100) break;
 
         if (app_settings_set_mute(false) == ESP_OK
-            && app_settings_set_volume((uint8_t)scaled) == ESP_OK) {
+            && app_settings_set_volume((uint8_t)volume) == ESP_OK) {
             char resp[16];
             int len = snprintf(resp, sizeof(resp), "Y%d\n", volume);
             (void)xdr_tx_frame(resp, (size_t)len);

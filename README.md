@@ -444,7 +444,7 @@ Subsequent command lines use a single-character prefix:
 - `G<eq><ims>` — EQ + iMS flags (two digits, 0/1 each; 1 = enabled)
 - `W<hz>`      — FM bandwidth in Hz (0 = auto)
 - `Q<db>`      — squelch in dB (`0` / `-1` = off, `>0` = threshold)
-- `Y<0-255>`   — volume (0 = mute)
+- `Y<0-100>`   — volume percent (0 = mute)
 - `A<0-3>`     — AGC index
 - `V<0-36>`    — antenna alignment/attenuation in dB, rounded to 6 dB steps
 - `Z<0-3>`     — antenna select

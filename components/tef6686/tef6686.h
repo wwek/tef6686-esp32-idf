@@ -103,7 +103,10 @@ esp_err_t tef6686_set_band(tef_band_t band);
 
 // --- Audio control ---
 
-esp_err_t tef6686_set_volume(uint8_t volume);
+#define TEF6686_VOLUME_MIN_DB10 (-600)
+#define TEF6686_VOLUME_MAX_DB10 240
+
+esp_err_t tef6686_set_volume_db10(int16_t volume_db10);
 esp_err_t tef6686_set_mute(bool mute);
 esp_err_t tef6686_set_specials(uint16_t audio);
 esp_err_t tef6686_set_wavegen(bool on, int16_t amplitude, uint16_t freq);

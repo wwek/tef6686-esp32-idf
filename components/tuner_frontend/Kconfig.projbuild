@@ -81,11 +81,21 @@ endmenu
 menu "Tuner Defaults"
 
 config TUNER_DEFAULT_VOLUME
-    int "Default volume (0-30)"
-    default 20
-    range 0 30
+    int "Default volume percent (0-100)"
+    default 100
+    range 0 100
     help
-        Default volume level on startup.
+        Default user volume on startup. Non-zero values map linearly to the
+        TEF6686 AUDIO_Set_Volume dB range, with TUNER_VOLUME_GAIN_DB10 applied.
+
+config TUNER_VOLUME_GAIN_DB10
+    int "TEF audio volume gain (0.1 dB)"
+    default 60
+    range -240 240
+    help
+        Gain added after mapping user volume percent to the TEF6686 audio
+        volume command. 60 means +6.0 dB, matching TEF6686_ESP32's XDR
+        Y100 mapping.
 
 config TUNER_DEFAULT_BAND_FM
     bool "Start in FM band"

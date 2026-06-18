@@ -97,7 +97,7 @@ void app_main(void)
         ESP_LOGE(TAG, "TEF6686 init failed: %s", esp_err_to_name(err));
     } else {
         tef_ready = true;
-        err = tef6686_set_volume(CONFIG_TUNER_DEFAULT_VOLUME);
+        err = tuner_controller_set_volume(CONFIG_TUNER_DEFAULT_VOLUME);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 volume setup failed: %s", esp_err_to_name(err));
         }

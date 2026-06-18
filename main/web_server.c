@@ -433,7 +433,7 @@ static esp_err_t apply_settings_from_json(cJSON *root)
     err = json_read_int(root, "volume", &int_value, &present);
     if (err != ESP_OK) return err;
     if (present) {
-        if (int_value < 0 || int_value > 30) return ESP_ERR_INVALID_ARG;
+        if (int_value < 0 || int_value > 100) return ESP_ERR_INVALID_ARG;
         candidate.volume = (uint8_t)int_value;
     }
     err = json_read_bool(root, "muted", &bool_value, &present);

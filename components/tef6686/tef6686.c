@@ -575,10 +575,14 @@ esp_err_t tef6686_set_band(tef_band_t band)
 
 // --- Public API: Audio control ---
 
-esp_err_t tef6686_set_volume(uint8_t volume)
+esp_err_t tef6686_set_volume_db10(int16_t volume_db10)
 {
-    if (volume > 30) volume = 30;
-    return tef_send_cmd(MOD_AUDIO, AUDIO_SET_VOLUME, 1, (int)(volume * 10));
+    if (volume_db10 < TEF6686_VOLUME_MIN_DB10) {
+        volume_db10 = TEF6686_VOLUME_MIN_DB10;
+    } else if (volume_db10 > TEF6686_VOLUME_MAX_DB10) {
+        volume_db10 = TEF6686_VOLUME_MAX_DB10;
+    }
+    return tef_send_cmd(MOD_AUDIO, AUDIO_SET_VOLUME, 1, volume_db10);
 }
 
 esp_err_t tef6686_set_mute(bool mute)

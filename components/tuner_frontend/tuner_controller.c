@@ -5,6 +5,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 #include <stddef.h>
 
 #define MAX_STATUS_CBS 4
@@ -34,6 +35,7 @@
 #define EVENT_REPORT_INTERVAL_MS 2000U
 #define SEEK_QUALITY_SAMPLE_COUNT   2U
 #define SEEK_QUALITY_SAMPLE_GAP_MS 10U
+#define VOLUME_PERCENT_MAX        100U
 
 typedef struct {
     status_cb_t cb;
@@ -825,7 +827,16 @@ esp_err_t tuner_controller_switch_band(tef_band_t band, uint32_t *applied_freq_k
 
 esp_err_t tuner_controller_set_volume(uint8_t volume)
 {
-    return tef6686_set_volume(volume);
+    if (volume > VOLUME_PERCENT_MAX) {
+        volume = VOLUME_PERCENT_MAX;
+    }
+
+    int16_t volume_db10 = TEF6686_VOLUME_MIN_DB10;
+    if (volume > 0) {
+        int32_t mapped = (((int32_t)volume * -TEF6686_VOLUME_MIN_DB10) + (VOLUME_PERCENT_MAX / 2)) / VOLUME_PERCENT_MAX;
+        volume_db10 = (int16_t)(mapped + TEF6686_VOLUME_MIN_DB10 + CONFIG_TUNER_VOLUME_GAIN_DB10);
+    }
+    return tef6686_set_volume_db10(volume_db10);
 }
 
 esp_err_t tuner_controller_set_mute(bool mute)
