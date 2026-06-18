@@ -10,6 +10,7 @@ import math
 import re
 import subprocess
 import sys
+import time
 import wave
 from dataclasses import dataclass
 from datetime import datetime
@@ -23,6 +24,9 @@ DEFAULT_ANALOG_NAME = "USB Sound Device"
 DEFAULT_OUT_ROOT = Path("analysis_audio/live_dual_capture")
 DEFAULT_SAMPLE_RATE = 48000
 DEFAULT_DURATION_SECONDS = 20
+DEFAULT_DEVICE_WAIT_SECONDS = 8.0
+DEFAULT_DEVICE_RETRY_INTERVAL_SECONDS = 1.0
+DEFAULT_PROBE_SECONDS = 0.8
 BANDS_HZ = [
     (20, 80),
     (80, 200),
@@ -73,23 +77,98 @@ def list_audio_devices() -> list[AudioDevice]:
     return devices
 
 
-def resolve_device(devices: list[AudioDevice], wanted_name: str, wanted_index: int | None) -> AudioDevice:
+def can_open_input(index: int, sample_rate: int, probe_seconds: float) -> bool:
+    command = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "avfoundation",
+        "-thread_queue_size",
+        "256",
+        "-i",
+        f":{index}",
+        "-t",
+        f"{probe_seconds:.2f}",
+        "-ac",
+        "2",
+        "-ar",
+        str(sample_rate),
+        "-f",
+        "null",
+        "-",
+    ]
+    proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return proc.returncode == 0
+
+
+def resolve_device(
+    devices: list[AudioDevice],
+    wanted_name: str,
+    wanted_index: int | None,
+    *,
+    sample_rate: int,
+    probe_seconds: float,
+) -> AudioDevice:
     if wanted_index is not None:
         for device in devices:
             if device.index == wanted_index:
+                if not can_open_input(device.index, sample_rate, probe_seconds):
+                    raise SystemExit(f"audio device index {wanted_index} exists but cannot be opened for recording")
                 return device
         raise SystemExit(f"audio device index {wanted_index} not found")
 
     matches = [device for device in devices if device.name == wanted_name]
     if len(matches) == 1:
-        return matches[0]
+        if can_open_input(matches[0].index, sample_rate, probe_seconds):
+            return matches[0]
+        raise SystemExit(f"audio device named {wanted_name!r} exists but cannot be opened for recording")
     if not matches:
         raise SystemExit(f"audio device named {wanted_name!r} not found")
 
-    available = "\n".join(f"  [{device.index}] {device.name}" for device in matches)
+    open_matches = [device for device in matches if can_open_input(device.index, sample_rate, probe_seconds)]
+    if len(open_matches) == 1:
+        return open_matches[0]
+
+    available = "\n".join(
+        f"  [{device.index}] {device.name}{' (recordable)' if device in open_matches else ' (not recordable)'}"
+        for device in matches
+    )
     raise SystemExit(
         f"multiple audio devices named {wanted_name!r}; pass --analog-index/--digital-index explicitly:\n{available}"
     )
+
+
+def resolve_devices_with_retry(args: argparse.Namespace) -> tuple[AudioDevice, AudioDevice, list[AudioDevice]]:
+    deadline = time.monotonic() + args.device_wait_seconds
+    devices: list[AudioDevice] = []
+
+    while True:
+        devices = list_audio_devices()
+        try:
+            digital = resolve_device(
+                devices,
+                args.digital_name,
+                args.digital_index,
+                sample_rate=args.sample_rate,
+                probe_seconds=args.probe_seconds,
+            )
+            analog = resolve_device(
+                devices,
+                args.analog_name,
+                args.analog_index,
+                sample_rate=args.sample_rate,
+                probe_seconds=args.probe_seconds,
+            )
+            if digital.index == analog.index:
+                raise SystemExit("digital and analog devices resolved to the same AVFoundation index")
+            return digital, analog, devices
+        except SystemExit:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(args.device_retry_interval)
 
 
 def record_input(index: int, output: Path, log_path: Path, duration: int, sample_rate: int) -> subprocess.Popen[bytes]:
@@ -332,6 +411,24 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--analog-name", default=DEFAULT_ANALOG_NAME, help="analog reference audio device name")
     parser.add_argument("--digital-index", type=int, help="explicit AVFoundation audio index for digital input")
     parser.add_argument("--analog-index", type=int, help="explicit AVFoundation audio index for analog input")
+    parser.add_argument(
+        "--device-wait-seconds",
+        type=float,
+        default=DEFAULT_DEVICE_WAIT_SECONDS,
+        help="how long to wait for USB/CoreAudio devices to become recordable",
+    )
+    parser.add_argument(
+        "--device-retry-interval",
+        type=float,
+        default=DEFAULT_DEVICE_RETRY_INTERVAL_SECONDS,
+        help="seconds between device list/probe retries",
+    )
+    parser.add_argument(
+        "--probe-seconds",
+        type=float,
+        default=DEFAULT_PROBE_SECONDS,
+        help="short preflight recording duration used to reject stale duplicate devices",
+    )
     parser.add_argument("--list-devices", action="store_true", help="list AVFoundation audio devices and exit")
     return parser.parse_args()
 
@@ -344,10 +441,7 @@ def main() -> int:
         print_devices(devices)
         return 0
 
-    digital = resolve_device(devices, args.digital_name, args.digital_index)
-    analog = resolve_device(devices, args.analog_name, args.analog_index)
-    if digital.index == analog.index:
-        raise SystemExit("digital and analog devices resolved to the same AVFoundation index")
+    digital, analog, devices = resolve_devices_with_retry(args)
 
     run_dir = create_run_dir(args.out_root, args.label)
     digital_wav = run_dir / "digital_fm_tuner_audio.wav"
