@@ -32,10 +32,10 @@ static const uint8_t desc_configuration_external_i2s[] = {
     TUD_AUDIO_MIC_TWO_CH_DESCRIPTOR(
         ITF_NUM_AUDIO_CTL,
         5,
-        4,
-        32,
+        2,
+        16,
         AUDIO_IN_EP,
-        TUD_AUDIO_EP_SIZE(AUDIO_PROFILE_FIXED_SAMPLE_RATE, 4, 2)
+        TUD_AUDIO_EP_SIZE(AUDIO_PROFILE_FIXED_SAMPLE_RATE, 2, 2)
     ),
 };
 #endif

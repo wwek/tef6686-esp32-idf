@@ -10,8 +10,10 @@
 #endif
 
 #define AUDIO_PROFILE_FIXED_SAMPLE_RATE 48000
-#define AUDIO_PROFILE_MAX_BITS_PER_SAMPLE 32
-#define AUDIO_PROFILE_MAX_BYTES_PER_SAMPLE (AUDIO_PROFILE_MAX_BITS_PER_SAMPLE / 8)
+#define AUDIO_PROFILE_MAX_I2S_BITS_PER_SAMPLE 32
+#define AUDIO_PROFILE_MAX_I2S_BYTES_PER_SAMPLE (AUDIO_PROFILE_MAX_I2S_BITS_PER_SAMPLE / 8)
+#define AUDIO_PROFILE_MAX_USB_BITS_PER_SAMPLE 16
+#define AUDIO_PROFILE_MAX_USB_BYTES_PER_SAMPLE (AUDIO_PROFILE_MAX_USB_BITS_PER_SAMPLE / 8)
 
 #define AUDIO_PROFILE_TEF_I2S_OUTPUT CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT
 #define AUDIO_PROFILE_TEF_I2S_OUTPUT_SAMPLE_RATE AUDIO_PROFILE_FIXED_SAMPLE_RATE
@@ -27,7 +29,9 @@ typedef struct {
     bool i2s_master;
     int mclk_pin;
     uint32_t sample_rate;
-    int bits_per_sample;
+    int i2s_bits_per_sample;
+    int usb_bits_per_sample;
+    int usb_gain_q8;
     uint16_t usb_ep_size;
 } audio_profile_config_t;
 

@@ -1,11 +1,14 @@
 let currentBand='FM';
 let pollTimer=null;
 let polling=false;
+let currentStatus=null;
+let currentQuality=null;
 
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
+function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
 function setConn(on){
 document.getElementById('conn').className='dot'+(on?' on':'');
-text('conntext',on?'Connected':'Disconnected');
+text('conntext',tr(on?'status_connected':'status_disconnected'));
 }
 function fmtFreq(freq,band){
 if(!freq)return'--';
@@ -23,17 +26,19 @@ return'var(--good)';
 }
 function updateStatus(d){
 if(!d)return;
+currentStatus=d;
 currentBand=d.band||currentBand;
 document.getElementById('freq').innerHTML=fmtFreq(d.freq,currentBand)+'<span class="unit">'+unitFor(currentBand)+'</span>';
 text('band',currentBand);
-text('tuned',d.tuned?'Yes':'No');
-text('stereo',d.stereo?'Yes':'No');
-text('seeking',d.seeking?'Yes':'No');
+text('tuned',tr(d.tuned?'yes':'no'));
+text('stereo',tr(d.stereo?'yes':'no'));
+text('seeking',tr(d.seeking?'yes':'no'));
 if(Number.isFinite(d.level))updateLevel(d.level);
 if(Number.isFinite(d.snr))updateSnr(d.snr);
 }
 function updateQuality(d){
 if(!d)return;
+currentQuality=d;
 if(Number.isFinite(d.level))updateLevel(d.level);
 if(Number.isFinite(d.snr))updateSnr(d.snr);
 text('bw',d.bw?d.bw+' kHz':'--');
@@ -104,4 +109,11 @@ document.addEventListener('visibilitychange',()=>{
 if(document.hidden)stopPoll();
 else startPoll();
 });
+if(window.I18N){
+I18N.init('status_title');
+document.addEventListener('i18nchange',()=>{
+if(currentStatus)updateStatus(currentStatus);
+if(currentQuality)updateQuality(currentQuality);
+});
+}
 startPoll();

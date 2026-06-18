@@ -87,11 +87,14 @@ static void audio_profile_mgmt_send_status(const char *prefix)
 {
     const audio_profile_config_t *active = audio_profile_get_active();
 
-    (void)usb_cdc_write_fmt("%s,profile=%s,sample_rate=%" PRIu32 ",bits=%d,role=%s,mclk=%d\n",
+    (void)usb_cdc_write_fmt("%s,profile=%s,sample_rate=%" PRIu32 ",i2s_bits=%d,usb_bits=%d,bits=%d,usb_gain_q8=%d,role=%s,mclk=%d\n",
                             prefix,
                             active->name,
                             active->sample_rate,
-                            active->bits_per_sample,
+                            active->i2s_bits_per_sample,
+                            active->usb_bits_per_sample,
+                            active->usb_bits_per_sample,
+                            active->usb_gain_q8,
                             active->i2s_master ? "master" : "slave",
                             active->mclk_pin);
 }

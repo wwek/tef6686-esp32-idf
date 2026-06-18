@@ -17,7 +17,9 @@ typedef struct {
     int ws_pin;
     int data_pin;
     uint32_t sample_rate;
-    int bits_per_sample;
+    int i2s_bits_per_sample;
+    int usb_bits_per_sample;
+    int usb_gain_q8;
 } audio_config_t;
 
 esp_err_t audio_init(const audio_config_t *config);

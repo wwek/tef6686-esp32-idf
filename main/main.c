@@ -130,12 +130,14 @@ void app_main(void)
     uint16_t config_desc_len = 0;
     const uint8_t *config_desc = usb_composite_get_config_desc(&config_desc_len);
     ESP_LOGI(TAG,
-             "USB config: len=%u audio=%d profile=%s sample_rate=%" PRIu32 " bits=%d ep_size=%u",
+             "USB config: len=%u audio=%d profile=%s sample_rate=%" PRIu32 " i2s_bits=%d usb_bits=%d usb_gain_q8=%d ep_size=%u",
              config_desc_len,
              USB_COMPOSITE_AUDIO_ENABLED,
              audio_profile->name,
              audio_profile->sample_rate,
-             audio_profile->bits_per_sample,
+             audio_profile->i2s_bits_per_sample,
+             audio_profile->usb_bits_per_sample,
+             audio_profile->usb_gain_q8,
              (unsigned)audio_profile->usb_ep_size);
 
     tinyusb_config_t tusb_cfg = {
@@ -165,7 +167,9 @@ void app_main(void)
         .ws_pin = CONFIG_AUDIO_WS_PIN,
         .data_pin = CONFIG_AUDIO_DATA_PIN,
         .sample_rate = audio_profile->sample_rate,
-        .bits_per_sample = audio_profile->bits_per_sample,
+        .i2s_bits_per_sample = audio_profile->i2s_bits_per_sample,
+        .usb_bits_per_sample = audio_profile->usb_bits_per_sample,
+        .usb_gain_q8 = audio_profile->usb_gain_q8,
     };
     err = audio_init(&audio_cfg);
     if (err != ESP_OK) {

@@ -38,5 +38,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .hidden{display:none}
 a{color:#8ab4f8;text-decoration:none}
 a:hover{text-decoration:underline}
+.lang-btn{background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:6px;padding:2px 8px;font:inherit;font-size:.82rem;cursor:pointer}
+.lang-btn:hover{color:var(--text);border-color:#8ab4f8}
 .footer{margin-top:12px;text-align:center}
 @media(max-width:760px){header{align-items:flex-start;flex-direction:column}.links{justify-content:flex-start}.settings,.row,.checks{grid-template-columns:1fr}.action-align{align-items:stretch}.action-align button{width:100%}.section-head{align-items:flex-start;flex-direction:column}}

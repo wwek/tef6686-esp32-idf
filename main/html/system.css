@@ -8,6 +8,18 @@ h1{text-align:center;font-size:1.3em;padding:8px 0;border-bottom:1px solid #333}
 .label{color:#aaa;font-size:.85em}
 .value{font-family:'Courier New',monospace;font-size:.9em;text-align:right;word-break:break-all}
 .note{font-size:.82em;color:#aaa;line-height:1.5}
+.file-label{display:grid;gap:6px;color:#aaa;font-size:.85em;margin:10px 0 6px}
+input[type=file]{width:100%;background:#0f172f;color:#eee;border:1px solid #334;padding:8px;border-radius:6px}
+button{width:100%;border:0;border-radius:6px;padding:9px 12px;margin-top:10px;color:#fff;background:#2b6cb0;font:inherit;cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}
+button.danger{background:#8e2f2f}
+.hidden{display:none}
+.progress{height:10px;background:#0f172f;border:1px solid #334;border-radius:999px;overflow:hidden;margin:4px 0 8px}
+.progress-fill{height:100%;width:0%;background:#2ecc71;transition:width .18s ease}
+.msg{min-height:20px;color:#aaa;font-size:.84em;line-height:1.4}
+.msg.ok{color:#2ecc71}
+.msg.warn{color:#f1c40f}
+.msg.err{color:#e74c3c}
 .back{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:16px}
-.lang-btn{background:none;border:1px solid #444;color:#aaa;border-radius:4px;padding:2px 8px;font-size:.75em;cursor:pointer;float:right;margin-top:-2px}
+.lang-btn{width:auto;background:none;border:1px solid #444;color:#aaa;border-radius:4px;padding:2px 8px;font-size:.75em;cursor:pointer;float:right;margin-top:-2px}
 .lang-btn:hover{border-color:#888;color:#eee}

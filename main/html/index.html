@@ -10,12 +10,13 @@
 <div class="wrap">
 <header>
 <div>
-<h1>TEF6686 Status</h1>
-<div class="top"><span class="dot" id="conn"></span><span id="conntext">Disconnected</span></div>
+<h1 data-i18n="status_title">TEF6686 Status</h1>
+<div class="top"><span class="dot" id="conn"></span><span id="conntext" data-i18n="status_disconnected">Disconnected</span></div>
 </div>
 <div class="links">
-<a href="/settings">Settings</a>
-<a href="/system">System</a>
+<button class="lang-btn" type="button" data-lang-toggle>中文</button>
+<a href="/settings" data-i18n="nav_settings">Settings</a>
+<a href="/system" data-i18n="nav_system">System</a>
 </div>
 </header>
 
@@ -24,26 +25,26 @@
 <div class="freq" id="freq">--<span class="unit">MHz</span></div>
 <div class="band" id="band">--</div>
 <div class="state-row">
-<div class="stat"><div class="label">Tuned</div><div class="value" id="tuned">--</div></div>
-<div class="stat"><div class="label">Stereo</div><div class="value" id="stereo">--</div></div>
-<div class="stat"><div class="label">Seeking</div><div class="value" id="seeking">--</div></div>
-<div class="stat"><div class="label">Bandwidth</div><div class="value" id="bw">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_tuned">Tuned</div><div class="value" id="tuned">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_stereo">Stereo</div><div class="value" id="stereo">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_seeking">Seeking</div><div class="value" id="seeking">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_bandwidth">Bandwidth</div><div class="value" id="bw">--</div></div>
 </div>
 </section>
 
 <section class="card meters">
 <div>
-<div class="meter-head"><span>Level</span><span id="levelv">--.- dBf</span></div>
+<div class="meter-head"><span data-i18n="status_level">Level</span><span id="levelv">--.- dBf</span></div>
 <div class="meter"><div class="fill" id="levelfill"></div></div>
 </div>
 <div>
-<div class="meter-head"><span>SNR</span><span id="snrv">-- dB</span></div>
+<div class="meter-head"><span data-i18n="status_snr">SNR</span><span id="snrv">-- dB</span></div>
 <div class="meter"><div class="fill" id="snrfill"></div></div>
 </div>
 <div class="details">
-<div class="stat"><div class="label">USN</div><div class="value" id="usn">--</div></div>
-<div class="stat"><div class="label">WAM</div><div class="value" id="wam">--</div></div>
-<div class="stat"><div class="label">Offset</div><div class="value" id="offset">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_usn">USN</div><div class="value" id="usn">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_wam">WAM</div><div class="value" id="wam">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_offset">Offset</div><div class="value" id="offset">--</div></div>
 </div>
 </section>
 
@@ -60,16 +61,17 @@
 
 <section class="card">
 <div class="details">
-<div class="stat"><div class="label">Firmware</div><div class="value" id="fw">--</div></div>
-<div class="stat"><div class="label">Branch</div><div class="value" id="branch">--</div></div>
-<div class="stat"><div class="label">Build</div><div class="value" id="builddate">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_firmware">Firmware</div><div class="value" id="fw">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_branch">Branch</div><div class="value" id="branch">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_build">Build</div><div class="value" id="builddate">--</div></div>
 </div>
 </section>
 	</main>
 
-	<div class="footer">Settings are available from the dedicated Web Admin page.</div>
+	<div class="footer" data-i18n="status_footer">Settings are available from the dedicated Web Admin page.</div>
 	</div>
 
+<script src="/i18n.js"></script>
 <script src="/index.js"></script>
 </body>
 </html>

@@ -33,6 +33,8 @@ extern const char html_index_css_start[] asm("_binary_index_css_start");
 extern const char html_index_css_end[]   asm("_binary_index_css_end");
 extern const char html_index_js_start[] asm("_binary_index_js_start");
 extern const char html_index_js_end[]   asm("_binary_index_js_end");
+extern const char html_i18n_js_start[] asm("_binary_i18n_js_start");
+extern const char html_i18n_js_end[]   asm("_binary_i18n_js_end");
 extern const char html_settings_start[] asm("_binary_settings_html_start");
 extern const char html_settings_end[]   asm("_binary_settings_html_end");
 extern const char html_settings_css_start[] asm("_binary_settings_css_start");
@@ -50,6 +52,9 @@ static httpd_handle_t s_server;
 static bool s_reboot_pending;
 
 static esp_err_t set_common_response_headers(httpd_req_t *req);
+
+#define OTA_RECV_BUFFER_SIZE 2048
+#define OTA_RECV_TIMEOUT_LIMIT 30
 
 static void reboot_task(void *arg)
 {
@@ -670,7 +675,10 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "uptime_seconds", esp_timer_get_time() / 1000000LL);
     cJSON_AddStringToObject(root, "audio_profile", audio_profile->name);
     cJSON_AddNumberToObject(root, "audio_sample_rate", audio_profile->sample_rate);
-    cJSON_AddNumberToObject(root, "audio_bits_per_sample", audio_profile->bits_per_sample);
+    cJSON_AddNumberToObject(root, "audio_bits_per_sample", audio_profile->usb_bits_per_sample);
+    cJSON_AddNumberToObject(root, "audio_i2s_bits_per_sample", audio_profile->i2s_bits_per_sample);
+    cJSON_AddNumberToObject(root, "audio_usb_bits_per_sample", audio_profile->usb_bits_per_sample);
+    cJSON_AddNumberToObject(root, "audio_usb_gain_q8", audio_profile->usb_gain_q8);
     cJSON_AddStringToObject(root, "audio_i2s_role", audio_profile->i2s_master ? "master" : "slave");
     cJSON_AddNumberToObject(root, "audio_mclk_pin", audio_profile->mclk_pin);
     cJSON_AddStringToObject(root, "wifi_mode", wifi_mode_name(wifi_mode));
@@ -720,6 +728,12 @@ static esp_err_t h_index_js(httpd_req_t *req)
 {
     return send_embedded_asset(req, "application/javascript; charset=utf-8",
                                html_index_js_start, html_index_js_end, "index js");
+}
+
+static esp_err_t h_i18n_js(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "application/javascript; charset=utf-8",
+                               html_i18n_js_start, html_i18n_js_end, "i18n js");
 }
 
 static esp_err_t h_settings_page(httpd_req_t *req)
@@ -1048,6 +1062,100 @@ static esp_err_t h_post_reboot(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_ota(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    const esp_partition_t *update = esp_ota_get_next_update_partition(NULL);
+    if (update == NULL) {
+        ESP_LOGE(TAG, "OTA upload rejected: no update partition");
+        return send_json_error(req, "500 Internal Server Error", "no_update_partition");
+    }
+    if (req->content_len == 0) {
+        ESP_LOGW(TAG, "OTA upload rejected: empty body");
+        return send_json_error(req, "400 Bad Request", "invalid_size");
+    }
+    if ((size_t)req->content_len > update->size) {
+        ESP_LOGW(TAG,
+                 "OTA upload rejected: size=%u partition=%s capacity=%u",
+                 (unsigned)req->content_len,
+                 update->label,
+                 (unsigned)update->size);
+        return send_json_error(req, "413 Payload Too Large", "invalid_size");
+    }
+
+    esp_ota_handle_t ota_handle = 0;
+    err = esp_ota_begin(update, req->content_len, &ota_handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_ota_begin failed for %s: %s", update->label, esp_err_to_name(err));
+        return send_json_error(req, "500 Internal Server Error", "ota_begin_failed");
+    }
+
+    char buffer[OTA_RECV_BUFFER_SIZE];
+    size_t received = 0;
+    int timeout_count = 0;
+    while (received < req->content_len) {
+        size_t remaining = req->content_len - received;
+        int ret = httpd_req_recv(req, buffer, remaining > sizeof(buffer) ? sizeof(buffer) : remaining);
+        if (ret == HTTPD_SOCK_ERR_TIMEOUT && timeout_count < OTA_RECV_TIMEOUT_LIMIT) {
+            timeout_count++;
+            continue;
+        }
+        if (ret <= 0) {
+            ESP_LOGE(TAG,
+                     "OTA recv failed for %s after %u/%u bytes: ret=%d",
+                     update->label,
+                     (unsigned)received,
+                     (unsigned)req->content_len,
+                     ret);
+            (void)esp_ota_abort(ota_handle);
+            return send_json_error(req, "500 Internal Server Error", "ota_recv_failed");
+        }
+        timeout_count = 0;
+
+        err = esp_ota_write(ota_handle, buffer, ret);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG,
+                     "esp_ota_write failed for %s after %u bytes: %s",
+                     update->label,
+                     (unsigned)received,
+                     esp_err_to_name(err));
+            (void)esp_ota_abort(ota_handle);
+            return send_json_error(req, "500 Internal Server Error", "ota_write_failed");
+        }
+        received += (size_t)ret;
+    }
+
+    err = esp_ota_end(ota_handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_ota_end failed for %s: %s", update->label, esp_err_to_name(err));
+        return send_json_error(req, "400 Bad Request", "ota_end_failed");
+    }
+
+    err = esp_ota_set_boot_partition(update);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_ota_set_boot_partition failed for %s: %s", update->label, esp_err_to_name(err));
+        return send_json_error(req, "500 Internal Server Error", "set_boot_partition_failed");
+    }
+
+    ESP_LOGW(TAG,
+             "OTA upload installed %u bytes to %s; reboot required",
+             (unsigned)received,
+             update->label);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "reboot_required", true);
+    cJSON_AddStringToObject(root, "partition", update->label);
+    cJSON_AddNumberToObject(root, "size", received);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 static esp_err_t h_options(httpd_req_t *req)
 {
     esp_err_t err = set_short_response_headers(req);
@@ -1100,6 +1208,7 @@ static const uri_entry_t s_uris[] = {
     { "/",              HTTP_GET,  h_index        },
     { "/index.css",     HTTP_GET,  h_index_css    },
     { "/index.js",      HTTP_GET,  h_index_js     },
+    { "/i18n.js",       HTTP_GET,  h_i18n_js      },
     { "/settings",      HTTP_GET,  h_settings_page },
     { "/settings.css",  HTTP_GET,  h_settings_css },
     { "/settings.js",   HTTP_GET,  h_settings_js  },
@@ -1116,6 +1225,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/auth/login", HTTP_POST, h_post_auth_login },
     { "/api/auth/password", HTTP_POST, h_post_auth_password },
     { "/api/audio-profile", HTTP_POST, h_post_audio_profile },
+    { "/api/ota",       HTTP_POST, h_post_ota      },
     { "/api/reboot",    HTTP_POST, h_post_reboot   },
     { "/api/version",   HTTP_GET,  h_get_version   },
     { "/*",             HTTP_OPTIONS, h_options     },
@@ -1128,7 +1238,7 @@ esp_err_t web_server_start(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size        = 8192;
     config.max_open_sockets = 7;
-    config.max_uri_handlers  = 24;
+    config.max_uri_handlers  = 26;
     config.max_resp_headers  = 8;
     config.recv_wait_timeout = 1;
     config.send_wait_timeout = 1;

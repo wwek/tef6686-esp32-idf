@@ -13,15 +13,15 @@ PCM1808 ADC (I2S slave, 48kHz/32bit/stereo)
 │  ESP32-S3 (N16R8: 16MB Flash, 8MB PSRAM)            │
 │                                                      │
 │  Task_I2S (prio 6)                                   │
-│    I2S RX (master clocks) ─► Ring Buffer (32KB, SRAM)│
-│       │                     │                        │
-│       │              feed_usb_audio()                 │
-│       │                     ▼                        │
-│       │              USB UAC2 ──► Host PC             │
+│    I2S RX (master clocks)                            │
 │       │                                              │
+│       ├─► 32-to-16 +6 dB USB frame ─► Ring Buffer    │
+│       │                         │                    │
+│       │                  feed_usb_audio()             │
+│       │                         ▼                    │
+│       │                  USB UAC2 ──► Host PC         │
 │       │                                              │
-│       │              consumer callback                │
-│       │              (reserved for local consumers)   │
+│       └─► consumer callback (raw I2S frame)           │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -31,9 +31,11 @@ PCM1808 ADC (I2S slave, 48kHz/32bit/stereo)
 |-----------|-------|-------|
 | I2S role | **Master** | ESP32-S3 drives PCM1808 BCLK/WS/MCLK by default |
 | Sample rate | **48000 Hz** | Configured for the PCM1808-based analog audio path and USB UAC |
-| Bit depth | 32-bit | PCM1808 24-bit samples are transported in a 32-bit I2S/UAC container |
+| I2S bit depth | 32-bit | PCM1808 24-bit samples are transported in a 32-bit I2S slot |
+| USB bit depth | 16-bit | UAC exposes S16_LE stereo for host compatibility |
+| USB gain | +6 dB | Fixed gain for the external ADC path, with int16 saturation |
 | Channels | Stereo (2) | Standard I2S Philips format |
-| Bitrate | 48000 x 2 x 32 = **3.07 Mbps** (384 KB/s) | Fits USB full-speed isochronous stereo 32-bit at 48 kHz |
+| USB bitrate | 48000 x 2 x 16 = **1.54 Mbps** (192 KB/s) | Fits USB full-speed isochronous stereo 16-bit at 48 kHz |
 | CPU | Dual-core Xtensa LX7, 240 MHz | Currently 160 MHz, can increase |
 | PSRAM | 8MB (Octal, 80 MHz) | Used for WS ring buffer |
 | Flash | 16MB | Dual OTA partitions (4MB each) |
@@ -62,7 +64,7 @@ The core design principle is that **no task blocks another task's critical path*
 
 A zero-copy reference counting approach was considered but rejected for this project:
 
-- In the default 48k/32-bit external ADC build, USB UAC is the only audio streaming consumer. The callback API remains available for future local processing.
+- In the external ADC profile, USB UAC is the only audio streaming consumer. The callback API remains available for future local processing and receives the raw I2S frame before USB down-conversion.
 - Per-frame malloc/free introduces heap fragmentation risk in a long-running embedded system.
 - The ring buffer approach has predictable memory usage and simple overflow behavior (drop oldest).
 - Reference counting adds atomic operation overhead and complex free-timing bugs that are hard to debug.

@@ -7,45 +7,59 @@
 <link rel="stylesheet" href="/system.css">
 </head>
 <body>
-<h1><span data-i18n="title">TEF6686 System</span><button class="lang-btn" id="langbtn" onclick="toggleLang()">中文</button></h1>
+<h1><span data-i18n="system_title">TEF6686 System</span><button class="lang-btn" id="langbtn" type="button" data-lang-toggle>中文</button></h1>
 
 <div class="card">
-<div class="section" data-i18n="firmware">Firmware</div>
-<div class="row"><span class="label" data-i18n="version">Version</span><span class="value" id="version">--</span></div>
-<div class="row"><span class="label" data-i18n="running">Running</span><span class="value" id="running">--</span></div>
-<div class="row"><span class="label" data-i18n="boot">Boot</span><span class="value" id="boot">--</span></div>
-<div class="row"><span class="label" data-i18n="next">Next OTA</span><span class="value" id="next">--</span></div>
+<div class="section" data-i18n="system_firmware">Firmware</div>
+<div class="row"><span class="label" data-i18n="system_version">Version</span><span class="value" id="version">--</span></div>
+<div class="row"><span class="label" data-i18n="system_running">Running</span><span class="value" id="running">--</span></div>
+<div class="row"><span class="label" data-i18n="system_boot">Boot</span><span class="value" id="boot">--</span></div>
+<div class="row"><span class="label" data-i18n="system_next">Next OTA</span><span class="value" id="next">--</span></div>
 </div>
 
 <div class="card">
-<div class="section" data-i18n="hardware">Hardware & Runtime</div>
-<div class="row"><span class="label" data-i18n="chip_model">Chip Model</span><span class="value" id="chip_model">--</span></div>
-<div class="row"><span class="label" data-i18n="chip_revision">Revision</span><span class="value" id="chip_revision">--</span></div>
-<div class="row"><span class="label" data-i18n="cpu_cores">CPU Cores</span><span class="value" id="cpu_cores">--</span></div>
-<div class="row"><span class="label" data-i18n="flash_size">Flash Size</span><span class="value" id="flash_size">--</span></div>
-<div class="row"><span class="label" data-i18n="psram">PSRAM</span><span class="value" id="psram">--</span></div>
-<div class="row"><span class="label" data-i18n="free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
-<div class="row"><span class="label" data-i18n="minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
-<div class="row"><span class="label" data-i18n="uptime">Uptime</span><span class="value" id="uptime">--</span></div>
+<div class="section" data-i18n="system_maintenance">OTA Upgrade</div>
+<div class="row"><span class="label" data-i18n="system_ota_current">Current firmware</span><span class="value" id="otaCurrent">--</span></div>
+<div class="row"><span class="label" data-i18n="system_ota_target">Target slot</span><span class="value" id="otaTarget">--</span></div>
+<label class="file-label"><span data-i18n="system_ota_file">Firmware .bin</span><input id="otaFile" type="file" accept=".bin,application/octet-stream"></label>
+<div class="note" data-i18n="system_ota_choose">Choose a firmware .bin built for this device.</div>
+<button class="primary" id="otaUploadBtn" type="button" data-i18n="system_ota_upload">Upload and install</button>
+<div class="row"><span class="label" data-i18n="system_ota_progress">Progress</span><span class="value" id="otaProgress">--</span></div>
+<div class="progress"><div class="progress-fill" id="otaProgressFill"></div></div>
+<div class="msg" id="otaMsg" aria-live="polite" data-i18n="system_ota_idle">No upgrade in progress.</div>
+<button class="danger hidden" id="otaRebootBtn" type="button" data-i18n="system_ota_reboot">Reboot to upgraded slot</button>
 </div>
 
 <div class="card">
-<div class="section" data-i18n="wifi">Wi-Fi</div>
-<div class="row"><span class="label" data-i18n="wifi_mode">Mode</span><span class="value" id="wifi_mode">--</span></div>
-<div class="row"><span class="label" data-i18n="wifi_connected">Connected</span><span class="value" id="wifi_connected">--</span></div>
-<div class="row"><span class="label" data-i18n="wifi_ip">IP</span><span class="value" id="wifi_ip">--</span></div>
-<div class="row"><span class="label" data-i18n="wifi_ap_ssid">AP SSID</span><span class="value" id="wifi_ap_ssid">--</span></div>
+<div class="section" data-i18n="system_hardware">Hardware & Runtime</div>
+<div class="row"><span class="label" data-i18n="system_chip_model">Chip Model</span><span class="value" id="chip_model">--</span></div>
+<div class="row"><span class="label" data-i18n="system_chip_revision">Revision</span><span class="value" id="chip_revision">--</span></div>
+<div class="row"><span class="label" data-i18n="system_cpu_cores">CPU Cores</span><span class="value" id="cpu_cores">--</span></div>
+<div class="row"><span class="label" data-i18n="system_flash_size">Flash Size</span><span class="value" id="flash_size">--</span></div>
+<div class="row"><span class="label" data-i18n="system_psram">PSRAM</span><span class="value" id="psram">--</span></div>
+<div class="row"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
+<div class="row"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
+<div class="row"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
 </div>
 
 <div class="card">
-<div class="note" data-i18n="note">This system page is read-only. Local settings are available from the Web Admin settings page.</div>
+<div class="section" data-i18n="system_wifi">Wi-Fi</div>
+<div class="row"><span class="label" data-i18n="system_wifi_mode">Mode</span><span class="value" id="wifi_mode">--</span></div>
+<div class="row"><span class="label" data-i18n="system_wifi_connected">Connected</span><span class="value" id="wifi_connected">--</span></div>
+<div class="row"><span class="label" data-i18n="system_wifi_ip">IP</span><span class="value" id="wifi_ip">--</span></div>
+<div class="row"><span class="label" data-i18n="system_wifi_ap_ssid">AP SSID</span><span class="value" id="wifi_ap_ssid">--</span></div>
+</div>
+
+<div class="card">
+<div class="note" data-i18n="system_note">This page shows system status and handles local firmware upgrades.</div>
 </div>
 
 <div class="back">
-<a href="/" data-i18n="back_home">Back to Tuner</a>
-<a href="/settings" data-i18n="settings">Settings</a>
+<a href="/" data-i18n="system_back_home">Back to Tuner</a>
+<a href="/settings" data-i18n="system_settings">Settings</a>
 </div>
 
+<script src="/i18n.js"></script>
 <script src="/system.js"></script>
 </body>
 </html>

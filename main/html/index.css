@@ -30,4 +30,6 @@ h1{font-size:1.25rem;margin:0;font-weight:650}
 .links{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 a{color:#8ab4f8;text-decoration:none}
 a:hover{text-decoration:underline}
+.lang-btn{background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:6px;padding:2px 8px;font:inherit;font-size:.82rem;cursor:pointer}
+.lang-btn:hover{color:var(--text);border-color:#8ab4f8}
 @media(max-width:760px){.grid,.state-row,.details{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}.links{justify-content:flex-start}.freq{font-size:3.1rem}}

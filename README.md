@@ -241,7 +241,7 @@ Minimum control wiring only needs `B+5V`, `GND`, `SDA`, `SCL`, and `ANT`: two po
 
 The default firmware profile uses TEF6686 digital I2S as the ESP32-S3 audio input. TEF6686 drives BCLK/WS, ESP32-S3 receives I2S as slave, and the effective USB/I2S format is `48000 Hz`, `16-bit stereo`.
 
-If the module does not expose TEF6686 digital I2S, use the `tef-analog-adc` audio profile instead: TEF6686 `LCH/RCH` analog output goes into an external I2S ADC such as `PCM1808`, then the ADC data output goes to ESP32-S3 I2S. That profile sets ESP32-S3 as I2S master, uses `48000 Hz`, `32-bit stereo`, and outputs MCLK to the external I2S source.
+If the module does not expose TEF6686 digital I2S, use the `tef-analog-adc` audio profile instead: TEF6686 `LCH/RCH` analog output goes into an external I2S ADC such as `PCM1808`, then the ADC data output goes to ESP32-S3 I2S. That profile sets ESP32-S3 as I2S master, reads `48000 Hz`, `32-bit stereo` from I2S, exposes `48000 Hz`, `16-bit stereo` over USB UAC, applies a fixed `+6 dB` USB gain, and outputs MCLK to the external I2S source.
 
 The common purple PCM1808 board needs both `5V` analog supply and `3.3V` digital supply. Supplying only `3.3V` can make the ADC unstable or degrade analog performance.
 
@@ -493,6 +493,8 @@ Wi-Fi STA credentials can be configured from the Web UI after Web admin login. T
 | `/api/settings` | GET | Current tuner settings |
 | `/api/settings` | POST | Update tuner settings; requires `Authorization: Bearer <token>` |
 | `/api/audio-profile` | POST | Save audio input profile; requires auth and reboot |
+| `/api/ota` | POST | Upload a firmware `.bin`, write it to the next OTA slot, and set it as the next boot partition; requires auth |
+| `/api/reboot` | POST | Reboot the device; requires auth |
 | `/api/auth/status` | GET | Web admin password state |
 | `/api/auth/login` | POST | Create a RAM-only Web admin session token |
 | `/api/auth/password` | POST | Change Web admin password; requires auth |

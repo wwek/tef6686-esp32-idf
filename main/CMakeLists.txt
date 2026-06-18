@@ -29,6 +29,7 @@ idf_component_register(
         html/index.html
         html/index.css
         html/index.js
+        html/i18n.js
         html/settings.html
         html/settings.css
         html/settings.js
@@ -40,7 +41,7 @@ idf_component_register(
 target_include_directories(${COMPONENT_LIB} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")
 
 # --- Build version from git ---
-set(FIRMWARE_VERSION "0.1.1")
+set(FIRMWARE_VERSION "0.1.2")
 
 execute_process(
     COMMAND git rev-parse --short HEAD

@@ -18,7 +18,9 @@ static const audio_profile_config_t s_profiles[] = {
         .i2s_master = false,
         .mclk_pin = -1,
         .sample_rate = AUDIO_PROFILE_FIXED_SAMPLE_RATE,
-        .bits_per_sample = 16,
+        .i2s_bits_per_sample = 16,
+        .usb_bits_per_sample = 16,
+        .usb_gain_q8 = 256,
         .usb_ep_size = TUD_AUDIO_EP_SIZE(AUDIO_PROFILE_FIXED_SAMPLE_RATE, 2, 2),
     },
     {
@@ -27,8 +29,10 @@ static const audio_profile_config_t s_profiles[] = {
         .i2s_master = true,
         .mclk_pin = CONFIG_AUDIO_EXTERNAL_I2S_MCLK_PIN,
         .sample_rate = AUDIO_PROFILE_FIXED_SAMPLE_RATE,
-        .bits_per_sample = 32,
-        .usb_ep_size = TUD_AUDIO_EP_SIZE(AUDIO_PROFILE_FIXED_SAMPLE_RATE, 4, 2),
+        .i2s_bits_per_sample = 32,
+        .usb_bits_per_sample = 16,
+        .usb_gain_q8 = 512,
+        .usb_ep_size = TUD_AUDIO_EP_SIZE(AUDIO_PROFILE_FIXED_SAMPLE_RATE, 2, 2),
     },
 };
 
