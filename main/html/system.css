@@ -10,7 +10,9 @@ h1{text-align:center;font-size:1.3em;padding:8px 0;border-bottom:1px solid #333}
 .note{font-size:.82em;color:#aaa;line-height:1.5}
 .file-label{display:grid;gap:6px;color:#aaa;font-size:.85em;margin:10px 0 6px}
 .text-label{display:grid;gap:6px;color:#aaa;font-size:.85em;margin:10px 0 6px}
+.toggle-label{display:flex;align-items:center;gap:8px;color:#ddd;font-size:.9em;margin:10px 0 6px}
 input[type=file],input[type=password]{width:100%;background:#0f172f;color:#eee;border:1px solid #334;padding:8px;border-radius:6px}
+input[type=checkbox]{width:18px;height:18px;accent-color:#2b6cb0}
 button{width:100%;border:0;border-radius:6px;padding:9px 12px;margin-top:10px;color:#fff;background:#2b6cb0;font:inherit;cursor:pointer}
 button:disabled{opacity:.55;cursor:not-allowed}
 button.danger{background:#8e2f2f}

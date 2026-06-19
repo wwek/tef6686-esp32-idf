@@ -2,6 +2,7 @@
 
 #include "esp_dsp.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 #include <limits.h>
 #include <math.h>
@@ -47,6 +48,8 @@
 #define AUDIO_ENHANCER_AIR_PEAK_FREQ_HZ 10500.0f
 #define AUDIO_ENHANCER_AIR_PEAK_Q 0.9f
 #define AUDIO_ENHANCER_AIR_PEAK_GAIN_DB 8.0f
+#define AUDIO_ENHANCER_NVS_NAMESPACE "audio"
+#define AUDIO_ENHANCER_NVS_ENABLED_KEY "enhancer"
 
 typedef struct {
     float coeffs[AUDIO_ENHANCER_BIQUADS][AUDIO_ENHANCER_COEFFS];
@@ -68,10 +71,84 @@ static audio_enhancer_state_t s_enhancer = {
     .attack_coeff = 0.99f,
     .release_coeff = 0.999f,
 };
+static volatile bool s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE;
+static volatile bool s_reset_pending;
+
+static void audio_enhancer_load_enabled(void)
+{
+    s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE;
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "open audio enhancer NVS failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    uint8_t stored = 0;
+    err = nvs_get_u8(handle, AUDIO_ENHANCER_NVS_ENABLED_KEY, &stored);
+    nvs_close(handle);
+
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "read audio enhancer state failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE && stored != 0;
+}
+
+static void audio_enhancer_reset_processing_state(void)
+{
+    for (size_t stage = 0; stage < AUDIO_ENHANCER_BIQUADS; stage++) {
+        for (size_t ch = 0; ch < AUDIO_ENHANCER_CHANNELS; ch++) {
+            for (size_t i = 0; i < AUDIO_ENHANCER_STATE_VALUES; i++) {
+                s_enhancer.biquad_state[stage][ch][i] = 0.0f;
+            }
+        }
+    }
+
+    s_enhancer.compressor_gain = 1.0f;
+}
 
 bool audio_enhancer_enabled(void)
 {
-    return CONFIG_AUDIO_ENHANCER_ENABLE;
+    return CONFIG_AUDIO_ENHANCER_ENABLE && s_runtime_enabled;
+}
+
+esp_err_t audio_enhancer_set_enabled(bool enabled)
+{
+    if (enabled && !CONFIG_AUDIO_ENHANCER_ENABLE) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open audio enhancer NVS for write failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_set_u8(handle, AUDIO_ENHANCER_NVS_ENABLED_KEY, enabled ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "save audio enhancer state failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    s_runtime_enabled = enabled;
+    s_reset_pending = true;
+    ESP_LOGI(TAG, "audio enhancer %s", enabled ? "enabled" : "disabled");
+    return ESP_OK;
 }
 
 static float audio_enhancer_soft_limit(float sample)
@@ -233,15 +310,9 @@ static bool audio_enhancer_process_block(int16_t *samples, size_t sample_count)
 
 void audio_enhancer_init(uint32_t sample_rate_hz)
 {
-    for (size_t stage = 0; stage < AUDIO_ENHANCER_BIQUADS; stage++) {
-        for (size_t ch = 0; ch < AUDIO_ENHANCER_CHANNELS; ch++) {
-            for (size_t i = 0; i < AUDIO_ENHANCER_STATE_VALUES; i++) {
-                s_enhancer.biquad_state[stage][ch][i] = 0.0f;
-            }
-        }
-    }
-
-    s_enhancer.compressor_gain = 1.0f;
+    audio_enhancer_load_enabled();
+    audio_enhancer_reset_processing_state();
+    s_reset_pending = false;
     s_enhancer.sample_rate_hz = sample_rate_hz;
     s_enhancer.coeff_block_samples = 0;
     s_enhancer.ready = false;
@@ -282,6 +353,11 @@ void audio_enhancer_process_i16(uint8_t *data, size_t len)
 {
     if (!audio_enhancer_enabled() || !s_enhancer.ready || data == NULL || len < sizeof(int16_t)) {
         return;
+    }
+
+    if (s_reset_pending) {
+        audio_enhancer_reset_processing_state();
+        s_reset_pending = false;
     }
 
     int16_t *samples = (int16_t *)data;

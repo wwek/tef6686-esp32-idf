@@ -38,6 +38,14 @@
 <button class="danger hidden" id="otaRebootBtn" type="button" data-i18n="system_ota_reboot">Reboot to upgraded slot</button>
 </div>
 
+<div class="card" id="audioBox">
+<div class="section" data-i18n="system_audio">Audio</div>
+<div class="row"><span class="label" data-i18n="system_audio_profile">Input profile</span><span class="value" id="audio_profile">--</span></div>
+<div class="row"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
+<label class="toggle-label"><input id="audioEnhancerToggle" type="checkbox"><span data-i18n="system_audio_enhancer_toggle">Enable DSP enhancement</span></label>
+<div class="msg" id="audioEnhancerMsg" aria-live="polite"></div>
+</div>
+
 <div class="card" id="maintenanceBox">
 <div class="section" data-i18n="system_maintenance">Maintenance</div>
 <div class="row"><span class="label" data-i18n="system_restart">Restart</span><span class="value" data-i18n="system_soft_reboot">Soft reboot</span></div>

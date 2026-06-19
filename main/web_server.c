@@ -1,6 +1,7 @@
 #include "web_server.h"
 #include "app_settings.h"
 #include "auth_manager.h"
+#include "audio_enhancer.h"
 #include "audio_profile.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
@@ -722,6 +723,7 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "audio_usb_gain_q8", audio_profile->usb_gain_q8);
     cJSON_AddStringToObject(root, "audio_i2s_role", audio_profile->i2s_master ? "master" : "slave");
     cJSON_AddNumberToObject(root, "audio_mclk_pin", audio_profile->mclk_pin);
+    cJSON_AddBoolToObject(root, "audio_enhancer_enabled", audio_enhancer_enabled());
     cJSON_AddStringToObject(root, "wifi_mode", wifi_mode_name(wifi_mode));
     cJSON_AddBoolToObject(root, "wifi_connected", wifi_manager_is_connected());
     cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode != WIFI_MGR_MODE_STA);
@@ -1065,6 +1067,43 @@ static esp_err_t h_post_audio_profile(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_audio_enhancer(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    bool enabled = false;
+    bool present = false;
+    err = json_read_bool(body, "enabled", &enabled, &present);
+    cJSON_Delete(body);
+    if (err != ESP_OK || !present) {
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+
+    err = audio_enhancer_set_enabled(enabled);
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_json_error(req, "409 Conflict", "disabled_by_firmware");
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "audio_enhancer_enabled", audio_enhancer_enabled());
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 static esp_err_t h_post_reboot(httpd_req_t *req)
 {
     esp_err_t err = require_auth(req);
@@ -1291,6 +1330,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/auth/login", HTTP_POST, h_post_auth_login },
     { "/api/auth/password", HTTP_POST, h_post_auth_password },
     { "/api/audio-profile", HTTP_POST, h_post_audio_profile },
+    { "/api/audio-enhancer", HTTP_POST, h_post_audio_enhancer },
     { "/api/ota",       HTTP_POST, h_post_ota      },
     { "/api/reboot",    HTTP_POST, h_post_reboot   },
     { "/api/version",   HTTP_GET,  h_get_version   },
