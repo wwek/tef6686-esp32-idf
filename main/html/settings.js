@@ -1,6 +1,8 @@
 let authToken=sessionStorage.getItem('adminToken')||'';
 let currentWifiState=null;
 let currentAuthStatus=null;
+let currentAudioEnhancerEnabled=null;
+let audioEnhancerBusy=false;
 let loginActive=false;
 const busyButtons={};
 
@@ -27,7 +29,7 @@ if(btn)btn.textContent=tr(busyButtons[id]);
 });
 }
 function clearMessages(){
-['loginMsg','profileMsg','wifiMsg','passwordMsg','tunerMsg'].forEach(id=>msg(id,''));
+['loginMsg','profileMsg','audioProcessingMsg','wifiMsg','passwordMsg','tunerMsg'].forEach(id=>msg(id,''));
 }
 function renderLoginState(){
 document.getElementById('loginBox').classList.toggle('hidden',loginActive);
@@ -105,6 +107,13 @@ document.getElementById('setIms').checked=!!d.ims_enabled;
 document.getElementById('setEq').checked=!!d.eq_enabled;
 document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
 }
+function renderAudioEnhancer(){
+const known=currentAudioEnhancerEnabled!==null;
+text('audioEnhancerState',known?tr(currentAudioEnhancerEnabled?'enabled':'disabled'):'--');
+const toggle=document.getElementById('audioEnhancerToggle');
+toggle.checked=!!currentAudioEnhancerEnabled;
+toggle.disabled=!known||audioEnhancerBusy;
+}
 async function loadSettings(){
 try{
 const r=await fetch('/api/settings');
@@ -113,6 +122,10 @@ const s=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken}})
 if(s.ok){
 const sys=await s.json();
 if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;
+if(sys.audio_enhancer_enabled!==undefined){
+currentAudioEnhancerEnabled=!!sys.audio_enhancer_enabled;
+renderAudioEnhancer();
+}
 }
 }catch(_e){}
 }
@@ -250,6 +263,24 @@ handleAuthError(e,'profileMsg');
 setBusy('saveProfileBtn',false);
 }
 }
+async function setAudioEnhancerEnabled(enabled){
+if(currentAudioEnhancerEnabled===null)return;
+audioEnhancerBusy=true;
+renderAudioEnhancer();
+msg('audioProcessingMsg',tr('settings_audio_enhancer_saving'),'warn');
+try{
+const d=await apiPost('/api/audio-enhancer',{enabled},true);
+currentAudioEnhancerEnabled=!!d.audio_enhancer_enabled;
+renderAudioEnhancer();
+msg('audioProcessingMsg',tr('settings_audio_enhancer_saved'),'ok');
+}catch(e){
+renderAudioEnhancer();
+handleAuthError(e,'audioProcessingMsg');
+}finally{
+audioEnhancerBusy=false;
+renderAudioEnhancer();
+}
+}
 document.getElementById('loginBtn').addEventListener('click',login);
 document.getElementById('loginPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
 document.getElementById('logoutBtn').addEventListener('click',logout);
@@ -257,6 +288,7 @@ document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
+document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
 document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
 if(window.I18N){
 I18N.init('settings_title');
@@ -264,6 +296,7 @@ document.addEventListener('i18nchange',()=>{
 renderLoginState();
 renderWifiState();
 renderAuthStatus();
+renderAudioEnhancer();
 renderBusyButtons();
 });
 }

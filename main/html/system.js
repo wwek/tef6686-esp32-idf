@@ -1,7 +1,6 @@
 let currentSystemState=null;
 let otaMessage={key:'system_ota_idle',vars:null,kind:''};
 let rebootMessage={key:'',vars:null,kind:''};
-let audioEnhancerMessage={key:'',vars:null,kind:''};
 let otaUploadBusy=false;
 let authToken=sessionStorage.getItem('adminToken')||'';
 const busyButtons={};
@@ -30,12 +29,6 @@ el.className='msg'+(kind?' '+kind:'');
 function setSystemRebootMessage(key,vars,kind){
 rebootMessage={key:key||'',vars:vars||null,kind:kind||''};
 const el=document.getElementById('systemRebootMsg');
-el.textContent=key?tr(key,vars):'';
-el.className='msg'+(kind?' '+kind:'');
-}
-function setAudioEnhancerMessage(key,vars,kind){
-audioEnhancerMessage={key:key||'',vars:vars||null,kind:kind||''};
-const el=document.getElementById('audioEnhancerMsg');
 el.textContent=key?tr(key,vars):'';
 el.className='msg'+(kind?' '+kind:'');
 }
@@ -187,45 +180,10 @@ setUptime(data.uptime_seconds);
 startUptime();
 setText('audio_profile',data.audio_profile||'--');
 setText('audio_enhancer_state',data.audio_enhancer_enabled!==undefined?formatYesNo(data.audio_enhancer_enabled):'--');
-document.getElementById('audioEnhancerToggle').checked=!!data.audio_enhancer_enabled;
 setText('wifi_mode',data.wifi_mode||'--');
 setText('wifi_connected',data.wifi_connected!==undefined?formatYesNo(data.wifi_connected):'--');
 setText('wifi_ip',data.wifi_ip||'--');
 setText('wifi_ap_ssid',data.wifi_ap_active&&data.wifi_ap_ssid?data.wifi_ap_ssid:'--');
-}
-
-async function setAudioEnhancerEnabled(enabled){
-if(!authToken){
-clearAuthSession(tr('system_audio_enhancer_login_hint'));
-return;
-}
-const toggle=document.getElementById('audioEnhancerToggle');
-toggle.disabled=true;
-setAudioEnhancerMessage('system_audio_enhancer_saving',null,'warn');
-try{
-const r=await fetch('/api/audio-enhancer',{
-method:'POST',
-headers:{'Content-Type':'application/json',Authorization:'Bearer '+authToken},
-body:JSON.stringify({enabled})
-});
-const body=await r.json().catch(()=>({}));
-if(!r.ok){
-if(body.error==='auth_required'){
-clearAuthSession(tr('system_login_again'));
-return;
-}
-throw new Error(body.error||r.statusText);
-}
-if(currentSystemState)currentSystemState.audio_enhancer_enabled=!!body.audio_enhancer_enabled;
-setText('audio_enhancer_state',formatYesNo(!!body.audio_enhancer_enabled));
-toggle.checked=!!body.audio_enhancer_enabled;
-setAudioEnhancerMessage('system_audio_enhancer_saved',null,'ok');
-}catch(e){
-toggle.checked=currentSystemState?!!currentSystemState.audio_enhancer_enabled:!enabled;
-setAudioEnhancerMessage('system_audio_enhancer_failed',{error:e.message||'network'},'err');
-}finally{
-toggle.disabled=false;
-}
 }
 
 async function loadSystem(){
@@ -356,7 +314,6 @@ document.addEventListener('i18nchange',()=>{
 if(currentSystemState)renderSystem(currentSystemState);
 setMessage(otaMessage.key,otaMessage.vars,otaMessage.kind);
 setSystemRebootMessage(rebootMessage.key,rebootMessage.vars,rebootMessage.kind);
-setAudioEnhancerMessage(audioEnhancerMessage.key,audioEnhancerMessage.vars,audioEnhancerMessage.kind);
 setOtaBusy(otaUploadBusy);
 renderBusyButtons();
 });
@@ -368,7 +325,6 @@ document.getElementById('systemLoginPassword').addEventListener('keydown',e=>{if
 document.getElementById('otaUploadBtn').addEventListener('click',uploadOta);
 document.getElementById('otaRebootBtn').addEventListener('click',rebootDevice);
 document.getElementById('systemRebootBtn').addEventListener('click',rebootSystem);
-document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
 document.addEventListener('visibilitychange',()=>{
 if(document.hidden)stopUptime();
 else startUptime();
