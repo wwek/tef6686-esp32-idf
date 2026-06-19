@@ -1,8 +1,12 @@
 let currentSystemState=null;
 let otaMessage={key:'system_ota_idle',vars:null,kind:''};
+let rebootMessage={key:'',vars:null,kind:''};
 let otaUploadBusy=false;
 let authToken=sessionStorage.getItem('adminToken')||'';
 const busyButtons={};
+let uptimeBaseSeconds=null;
+let uptimeBaseMillis=0;
+let uptimeTimer=null;
 
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
 
@@ -20,6 +24,12 @@ el.className='msg'+(kind?' '+kind:'');
 function setLoginMessage(value,kind){
 const el=document.getElementById('systemLoginMsg');
 el.textContent=value||'';
+el.className='msg'+(kind?' '+kind:'');
+}
+function setSystemRebootMessage(key,vars,kind){
+rebootMessage={key:key||'',vars:vars||null,kind:kind||''};
+const el=document.getElementById('systemRebootMsg');
+el.textContent=key?tr(key,vars):'';
 el.className='msg'+(kind?' '+kind:'');
 }
 
@@ -61,6 +71,7 @@ authToken='';
 sessionStorage.removeItem('adminToken');
 setAuthState(false);
 setOtaBusy(false);
+setBusy('systemRebootBtn',false);
 if(message)setLoginMessage(message,'warn');
 }
 
@@ -116,6 +127,29 @@ if(minutes||parts.length)parts.push(minutes+'m');
 parts.push(secs+'s');
 return parts.join(' ');
 }
+function setUptime(seconds){
+uptimeBaseSeconds=Math.floor(Number(seconds));
+uptimeBaseMillis=Date.now();
+renderUptime();
+}
+function renderUptime(){
+if(uptimeBaseSeconds===null||!Number.isFinite(uptimeBaseSeconds)){
+setText('uptime','--');
+return;
+}
+const elapsed=Math.floor((Date.now()-uptimeBaseMillis)/1000);
+setText('uptime',formatUptime(uptimeBaseSeconds+elapsed));
+}
+function startUptime(){
+if(uptimeTimer)return;
+renderUptime();
+uptimeTimer=setInterval(renderUptime,1000);
+}
+function stopUptime(){
+if(!uptimeTimer)return;
+clearInterval(uptimeTimer);
+uptimeTimer=null;
+}
 
 function formatYesNo(value){
 return value?tr('yes'):tr('no');
@@ -142,7 +176,8 @@ setText('flash_size',formatBytes(data.flash_size_bytes));
 setText('psram',formatPsram(data.psram_enabled,data.psram_size_bytes));
 setText('free_heap',formatBytes(data.free_heap_bytes));
 setText('minimum_free_heap',formatBytes(data.minimum_free_heap_bytes));
-setText('uptime',formatUptime(data.uptime_seconds));
+setUptime(data.uptime_seconds);
+startUptime();
 setText('wifi_mode',data.wifi_mode||'--');
 setText('wifi_connected',data.wifi_connected!==undefined?formatYesNo(data.wifi_connected):'--');
 setText('wifi_ip',data.wifi_ip||'--');
@@ -240,11 +275,43 @@ return;
 setMessage('system_ota_failed',{error:body.error||r.statusText},'err');
 }
 
+async function rebootSystem(){
+if(!confirm(tr('system_reboot_confirm')))return;
+if(!authToken){
+clearAuthSession(tr('system_reboot_login_hint'));
+return;
+}
+setBusy('systemRebootBtn',true,'system_rebooting');
+setSystemRebootMessage('system_rebooting',null,'warn');
+try{
+const r=await fetch('/api/reboot',{
+method:'POST',
+headers:{'Content-Type':'application/json',Authorization:'Bearer '+authToken},
+body:JSON.stringify({confirm:'reboot'})
+});
+if(r.ok){
+setSystemRebootMessage('system_rebooting_msg',null,'warn');
+return;
+}
+const body=await r.json().catch(()=>({}));
+if(body.error==='auth_required'){
+clearAuthSession(tr('system_login_again'));
+return;
+}
+setSystemRebootMessage('system_reboot_failed',{error:body.error||r.statusText},'err');
+setBusy('systemRebootBtn',false);
+}catch(_e){
+setSystemRebootMessage('system_reboot_failed',{error:'network'},'err');
+setBusy('systemRebootBtn',false);
+}
+}
+
 if(window.I18N){
 I18N.init('system_title');
 document.addEventListener('i18nchange',()=>{
 if(currentSystemState)renderSystem(currentSystemState);
 setMessage(otaMessage.key,otaMessage.vars,otaMessage.kind);
+setSystemRebootMessage(rebootMessage.key,rebootMessage.vars,rebootMessage.kind);
 setOtaBusy(otaUploadBusy);
 renderBusyButtons();
 });
@@ -255,4 +322,9 @@ document.getElementById('systemLoginBtn').addEventListener('click',login);
 document.getElementById('systemLoginPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
 document.getElementById('otaUploadBtn').addEventListener('click',uploadOta);
 document.getElementById('otaRebootBtn').addEventListener('click',rebootDevice);
+document.getElementById('systemRebootBtn').addEventListener('click',rebootSystem);
+document.addEventListener('visibilitychange',()=>{
+if(document.hidden)stopUptime();
+else startUptime();
+});
 loadSystem();

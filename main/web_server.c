@@ -822,6 +822,7 @@ static esp_err_t h_get_version(httpd_req_t *req)
     cJSON_AddStringToObject(root, "commit", FIRMWARE_COMMIT);
     cJSON_AddStringToObject(root, "branch", FIRMWARE_BRANCH);
     cJSON_AddStringToObject(root, "date", FIRMWARE_BUILD_DATE);
+    cJSON_AddNumberToObject(root, "uptime_seconds", esp_timer_get_time() / 1000000LL);
     err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;

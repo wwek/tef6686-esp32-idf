@@ -26,7 +26,7 @@
 </div>
 
 <div class="card" id="otaBox">
-<div class="section" data-i18n="system_maintenance">OTA Upgrade</div>
+<div class="section" data-i18n="system_ota_upgrade">OTA Upgrade</div>
 <div class="row"><span class="label" data-i18n="system_ota_current">Current firmware</span><span class="value" id="otaCurrent">--</span></div>
 <div class="row"><span class="label" data-i18n="system_ota_target">Target slot</span><span class="value" id="otaTarget">--</span></div>
 <label class="file-label"><span data-i18n="system_ota_file">OTA app image</span><input id="otaFile" type="file" accept=".bin,application/octet-stream"></label>
@@ -36,6 +36,13 @@
 <div class="progress"><div class="progress-fill" id="otaProgressFill"></div></div>
 <div class="msg" id="otaMsg" aria-live="polite" data-i18n="system_ota_idle">No upgrade in progress.</div>
 <button class="danger hidden" id="otaRebootBtn" type="button" data-i18n="system_ota_reboot">Reboot to upgraded slot</button>
+</div>
+
+<div class="card" id="maintenanceBox">
+<div class="section" data-i18n="system_maintenance">Maintenance</div>
+<div class="row"><span class="label" data-i18n="system_restart">Restart</span><span class="value" data-i18n="system_soft_reboot">Soft reboot</span></div>
+<button class="danger" id="systemRebootBtn" type="button" data-i18n="system_reboot_device">Reboot device</button>
+<div class="msg" id="systemRebootMsg" aria-live="polite"></div>
 </div>
 
 <div class="card">

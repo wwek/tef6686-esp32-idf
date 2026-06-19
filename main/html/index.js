@@ -3,6 +3,9 @@ let pollTimer=null;
 let polling=false;
 let currentStatus=null;
 let currentQuality=null;
+let uptimeBaseSeconds=null;
+let uptimeBaseMillis=0;
+let uptimeTimer=null;
 
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
@@ -15,6 +18,41 @@ if(!freq)return'--';
 return band==='FM'?(freq/1000).toFixed(1):String(freq);
 }
 function unitFor(band){return band==='FM'?'MHz':'kHz'}
+function formatUptime(seconds){
+const total=Math.floor(Number(seconds));
+if(!Number.isFinite(total)||total<0)return'--';
+const days=Math.floor(total/86400);
+const hours=Math.floor(total%86400/3600);
+const minutes=Math.floor(total%3600/60);
+const secs=total%60;
+if(days)return days+'d '+hours+'h';
+if(hours)return hours+'h '+minutes+'m';
+if(minutes)return minutes+'m '+secs+'s';
+return secs+'s';
+}
+function setUptime(seconds){
+uptimeBaseSeconds=Math.floor(Number(seconds));
+uptimeBaseMillis=Date.now();
+renderUptime();
+}
+function renderUptime(){
+if(uptimeBaseSeconds===null||!Number.isFinite(uptimeBaseSeconds)){
+text('uptime','--');
+return;
+}
+const elapsed=Math.floor((Date.now()-uptimeBaseMillis)/1000);
+text('uptime',formatUptime(uptimeBaseSeconds+elapsed));
+}
+function startUptime(){
+if(uptimeTimer)return;
+renderUptime();
+uptimeTimer=setInterval(renderUptime,1000);
+}
+function stopUptime(){
+if(!uptimeTimer)return;
+clearInterval(uptimeTimer);
+uptimeTimer=null;
+}
 function pct(value,min,max){
 if(!Number.isFinite(value))return 0;
 return Math.max(0,Math.min(100,((value-min)/(max-min))*100));
@@ -104,10 +142,17 @@ getJson('/api/version',d=>{
 text('fw',d.version||'--');
 text('branch',d.branch||'--');
 text('builddate',d.date||'--');
+setUptime(d.uptime_seconds);
+startUptime();
 });
 document.addEventListener('visibilitychange',()=>{
-if(document.hidden)stopPoll();
-else startPoll();
+if(document.hidden){
+stopPoll();
+stopUptime();
+}else{
+startPoll();
+startUptime();
+}
 });
 if(window.I18N){
 I18N.init('status_title');
