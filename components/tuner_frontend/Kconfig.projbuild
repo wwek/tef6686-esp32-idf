@@ -101,17 +101,17 @@ config AUDIO_ENHANCER_ENABLE
 
 config AUDIO_ENHANCER_PRE_GAIN_Q8
     int "Audio enhancer pre-gain (Q8)"
-    default 576
+    default 640
     range 256 768
     depends on AUDIO_ENHANCER_ENABLE
     help
         Fixed gain before EQ and RMS leveling. 256 is unity, 512 is +6 dB,
-        and 576 is about +7 dB. Keep this conservative because the compressor
+        and 640 is about +8 dB. Keep this conservative because the compressor
         and soft limiter handle the final output loudness.
 
 config AUDIO_ENHANCER_TARGET_RMS
     int "Audio enhancer target RMS"
-    default 9000
+    default 11000
     range 4000 14000
     depends on AUDIO_ENHANCER_ENABLE
     help
