@@ -62,7 +62,7 @@ typedef struct {
 typedef struct {
     tef_band_t band;
     uint32_t frequency;  // kHz
-    bool tuned;
+    bool tuned;          // Current app-level tune target is valid
     bool stereo;
     bool rds_sync;
     int16_t level;       // dBf * 10

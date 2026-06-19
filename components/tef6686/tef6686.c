@@ -962,6 +962,7 @@ esp_err_t tef6686_get_status(tef_status_t *status)
     memset(status, 0, sizeof(*status));
     status->band = s_current_band;
     status->frequency = s_current_freq;
+    status->tuned = s_current_freq > 0;
 
     if (s_current_band == TEF_BAND_FM) {
         tef_quality_t q;
@@ -969,7 +970,6 @@ esp_err_t tef6686_get_status(tef_status_t *status)
             status->level = q.level;
             status->snr = q.snr;
             status->bandwidth = q.bandwidth;
-            status->tuned = (q.status & 0x0001) != 0;
         }
 
         tef_stereo_status_t st;
@@ -987,7 +987,6 @@ esp_err_t tef6686_get_status(tef_status_t *status)
             status->level = q.level;
             status->snr = q.snr;
             status->bandwidth = q.bandwidth;
-            status->tuned = (q.status & 0x0001) != 0;
         }
     }
 
