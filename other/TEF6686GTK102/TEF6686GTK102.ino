@@ -1,6 +1,6 @@
 /*
   HIgh performance AM/FM RDS software-defined radio signal processing tuner with TEF668X marked F8602 and I2C Arduino Controller
-  for modified NXP/TEF-GTK user interface 
+  for modified NXP/TEF-GTK user interface
   by RTVDXRO - Xmas Edition
   ( for old "historical" versions visit rdi.boards.net ! )
 
@@ -365,26 +365,26 @@ static const uint8_t DSP_INIT[] PROGMEM = {
   0x03, 0x1C, 0x00, 0x00,  // Clear Required Initialization Control
   0x03, 0x14, 0x00, 0x01,  // ‘Start’ brings the device into ‘idle state’
   0x02, 0xFF, 50,          // Wait 50 mS
-  //0x09, 0x40, 0x04, 0x01, 0x00, 0x3D, 0x09, 0x00, 0x00, 0x00,             // 4000 kHz crystal reference
+  // 0x09, 0x40, 0x04, 0x01, 0x00, 0x3D, 0x09, 0x00, 0x00, 0x00,             // 4000 kHz crystal reference
   0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xA0, 0x00, 0x00, 0x00,  // 9216 kHz crystal reference
-  //0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xB7, 0x1B, 0x00, 0x00,  // 12000 kHz crystal reference
-  0x05, 0x40, 0x05, 0x01, 0x00, 0x01,                          // APPL_Activate brings the device into ‘active state’ = radio standby
-  0x02, 0xFF, 100,                                             // Wait 100 mS
+  // 0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xB7, 0x1B, 0x00, 0x00,  // 12000 kHz crystal reference
+  0x05, 0x40, 0x05, 0x01, 0x00, 0x01,  // APPL_Activate brings the device into ‘active state’ = radio standby
+  0x02, 0xFF, 100,                     // Wait 100 mS
   // 0x05, 0x20, 0x16, 0x01, 0x00, 0x01,                                      //FM_Set_ChannelEqualizer (1, 1)
-  0x07, 0x20, 0x17, 0x01, 0x00, 0x00, 0x03, 0xE8,                          //FM_Set_NoiseBlanker (1, 0, 1000)
-  0x09, 0x20, 0x18, 0x01, 0x00, 0xD2, 0x00, 0xD2, 0x00, 0xFA,              //FM_Set_NoiseBlanker_Options (1, 210, 210, 250)
-  0x05, 0x20, 0x20, 0x01, 0x00, 0x00,                                      //FM_Set_StereoImprovement (1, 0) - available for TEF6687 and TEF6689 only !
-  0x0B, 0x20, 0x28, 0x01, 0x00, 0x78, 0x01, 0xF4, 0x00, 0x0a, 0x00, 0x14,  //FM_Set_SoftMute_Time (1, 120, 500, 10, 20)
-  0x07, 0x20, 0x2D, 0x01, 0000, 0x00, 0x00, 0x00,                          //FM_Set_Softmute_Max (1, 0, 0)
-  0x0B, 0x20, 0x32, 0x01, 0x00, 0xC8, 0x07, 0xD0, 0x00, 0x0a, 0x00, 0x50,  //FM_Set_HighCut_Time (1, 200, 2000, 10, 80)
-  0x09, 0x20, 0x35, 0x01, 0x00, 0x03, 0x00, 0x96, 0x00, 0xC8,              //FM_Set_HighCut_Noise (1, 3, 150, 200)
-  0x09, 0x20, 0x36, 0x01, 0x00, 0x03, 0x00, 0x78, 0x00, 0xA0,              //FM_Set_HighCut_Mph (1, 3, 120, 160)
-  0x07, 0x20, 0x37, 0x01, 0x00, 0x01, 0x1B, 0x58,                          //FM_Set_HighCut_Max (1, 1, 7000)
-  0x07, 0x20, 0x39, 0x01, 0x00, 0x01, 0x00, 0x32,                          //FM_Set_Lowcut_Max (1, 1, 50)
-  0x0B, 0x20, 0x3C, 0x01, 0x00, 0xC8, 0x0F, 0xA0, 0x00, 0x14, 0x00, 0x50,  //FM_Set_Stereo_Time ( 1, 200, 4000, 20, 80)
-  0x09, 0x20, 0x3F, 0x01, 0x00, 0x03, 0x00, 0x78, 0x00, 0xA0,              //FM_Set_Stereo_Noise (1, 3, 120, 160)
-  0x09, 0x20, 0x40, 0x01, 0x00, 0x03, 0x00, 0x64, 0x00, 0x96,              //FM_Set_Stereo_Mph (1, 3, 100, 150)
-  0x09, 0x20, 0x4A, 0x01, 0x00, 0x03, 0x00, 0x50, 0x00, 0x8C,              //FM_Set_StHiBlend_Mph (1, 3, 80, 140)
+  0x07, 0x20, 0x17, 0x01, 0x00, 0x00, 0x03, 0xE8,                          // FM_Set_NoiseBlanker (1, 0, 1000)
+  0x09, 0x20, 0x18, 0x01, 0x00, 0xD2, 0x00, 0xD2, 0x00, 0xFA,              // FM_Set_NoiseBlanker_Options (1, 210, 210, 250)
+  0x05, 0x20, 0x20, 0x01, 0x00, 0x00,                                      // FM_Set_StereoImprovement (1, 0) - available for TEF6687 and TEF6689 only !
+  0x0B, 0x20, 0x28, 0x01, 0x00, 0x78, 0x01, 0xF4, 0x00, 0x0a, 0x00, 0x14,  // FM_Set_SoftMute_Time (1, 120, 500, 10, 20)
+  0x07, 0x20, 0x2D, 0x01, 0000, 0x00, 0x00, 0x00,                          // FM_Set_Softmute_Max (1, 0, 0)
+  0x0B, 0x20, 0x32, 0x01, 0x00, 0xC8, 0x07, 0xD0, 0x00, 0x0a, 0x00, 0x50,  // FM_Set_HighCut_Time (1, 200, 2000, 10, 80)
+  0x09, 0x20, 0x35, 0x01, 0x00, 0x03, 0x00, 0x96, 0x00, 0xC8,              // FM_Set_HighCut_Noise (1, 3, 150, 200)
+  0x09, 0x20, 0x36, 0x01, 0x00, 0x03, 0x00, 0x78, 0x00, 0xA0,              // FM_Set_HighCut_Mph (1, 3, 120, 160)
+  0x07, 0x20, 0x37, 0x01, 0x00, 0x01, 0x1B, 0x58,                          // FM_Set_HighCut_Max (1, 1, 7000)
+  0x07, 0x20, 0x39, 0x01, 0x00, 0x01, 0x00, 0x32,                          // FM_Set_Lowcut_Max (1, 1, 50)
+  0x0B, 0x20, 0x3C, 0x01, 0x00, 0xC8, 0x0F, 0xA0, 0x00, 0x14, 0x00, 0x50,  // FM_Set_Stereo_Time ( 1, 200, 4000, 20, 80)
+  0x09, 0x20, 0x3F, 0x01, 0x00, 0x03, 0x00, 0x78, 0x00, 0xA0,              // FM_Set_Stereo_Noise (1, 3, 120, 160)
+  0x09, 0x20, 0x40, 0x01, 0x00, 0x03, 0x00, 0x64, 0x00, 0x96,              // FM_Set_Stereo_Mph (1, 3, 100, 150)
+  0x09, 0x20, 0x4A, 0x01, 0x00, 0x03, 0x00, 0x50, 0x00, 0x8C,              // FM_Set_StHiBlend_Mph (1, 3, 80, 140)
   // 0x09, 0x20, 0x51, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04,              // FM_Set_RDS (1, 1, 0, 4)
   // 0x09, 0x40, 0x03, 0x01, 0x00, 0x00, 0x00, 0x20, 0x01, 0x01,              // RDS (257) on GPIO 0 // or Set_Cmd(64, 3, 1, 0, 32, 257)
   // 0x09, 0x40, 0x03, 0x01, 0x00, 0x00, 0x00, 0x20, 0x01, 0x04,              // APPL_Set_GPIO (1, 0, 32, 260) General purpose @ GPIO 0 for FM or 260,261 ( Hex 0104, 0105 ) for RDDA, RDCL
@@ -610,8 +610,8 @@ void Set_Deempasis(uint8_t val) {
   } else if (val == 2) {
     Set_Cmd(32, 31, 1, 0);  // 0 uS
     Set_Cmd(32, 85, 1, 1);  // MPX
-    //Set_Cmd(32, 23, 1, 0, 1000);  // FM_Set_NoiseBlanker (1, 0, 1000) Off
-    //Set_Cmd(32, 45, 1, 0, 0);     // FM_Set_Softmute_Max (1, 0, 0) Off
+    // Set_Cmd(32, 23, 1, 0, 1000);  // FM_Set_NoiseBlanker (1, 0, 1000) Off
+    // Set_Cmd(32, 45, 1, 0, 0);     // FM_Set_Softmute_Max (1, 0, 0) Off
   }
 }
 
@@ -619,7 +619,7 @@ void setup() {
   delay(2000);
   Wire.begin();
   Serial.begin(115200);
-   Set_Cmd(48, 13, 2, 0x91, 0x18);
+  Set_Cmd(48, 13, 2, 0x91, 0x18);
   delay(400);
   int16_t uState;
   Get_Cmd(64, 128, &uState, 1);
@@ -628,6 +628,12 @@ void setup() {
   else if (uState > 2) {
     Set_Cmd(64, 1, 1, 1);
   }
+
+  // 开启 I2S 数字音频输出 (IIS_SD_1)，TEF6686 作为主：片内输出 IIS_BCK / IIS_WS
+  // 参数 = Set_Dig_IO(signal, mode, format, operation, samplerate)
+  //   signal=33(IIS_SD_1 输出) mode=2(output) format=32(I2S 32bit, BCK=64*fs)
+  //   operation=256(master) samplerate=4800(48kHz，与 9216kHz 晶振整除取 clean clock)
+  Set_Cmd(48, 22, 5, 33, 2, 32, 256, 4800);
 
   while (true) {
     if (Serial.available() > 0) {
@@ -699,9 +705,10 @@ void loop() {
 
   if (Serial.available() > 0) {
     char c = Serial.read();
-    if (c == '\r') return;
+    if (c == '\r')
+      return;
     buff[buff_pos] = c;
-     if (buff[buff_pos] != '\n' && buff_pos != SERIAL_BUFFER_SIZE - 1)
+    if (buff[buff_pos] != '\n' && buff_pos != SERIAL_BUFFER_SIZE - 1)
       buff_pos++;
     else {
       buff[buff_pos] = 0x00;
@@ -854,10 +861,10 @@ void loop() {
         case 'F':  // Change FIR filters
           current_filter = atoi(buff + 1);
           if (radio_mode == 0) {
-            uint16_t filter_val=(current_filter >= 0 && current_filter <=15) ? pgm_read_word_near(FMFilterMap + current_filter):1150;
+            uint16_t filter_val = (current_filter >= 0 && current_filter <= 15) ? pgm_read_word_near(FMFilterMap + current_filter) : 1150;
             Set_Cmd(32, 10, 4, current_filter == -1 ? 1 : 0, filter_val, 1150, 1150);
           } else {
-            uint8_t filter_val=(current_filter >= 0 && current_filter <=15) ? pgm_read_byte_near(AMFilterMap + current_filter):30;
+            uint8_t filter_val = (current_filter >= 0 && current_filter <= 15) ? pgm_read_byte_near(AMFilterMap + current_filter) : 30;
             Set_Cmd(33, 10, 2, 0, filter_val);
           }
           Serial.print('F');
@@ -907,24 +914,24 @@ void loop() {
           Serial.println(AGC_tress);
           break;
           /*
-        case 'C':  // Xtra AGC
-          Serial.print('C');
-          if (buff[1] == '0') {
-            Set_Cmd(32, 11, 1, 890, 1);
-            Set_Cmd(64, 3, 1, 2, 32, 262) // Output ‘DAVN’ on GPIO 2 FM RF Ext. AGC > https://i.imgur.com/DM2MiCI.png
-            Serial.print("0");
-          } else if (buff[1] == '1') {
-            Set_Cmd(32, 11, 1, 840, 1);
-            Set_Cmd(64, 3, 1, 2, 32, 262)
-            Serial.print("1");
-          } else if (buff[1] == '2') {
-            Set_Cmd(32, 11, 1, 920, 1);
-            Set_Cmd(64, 3, 1, 2, 32, 262)
-            Serial.print("2");
-          }
-          Serial.print('\n');
-          break;
-         */
+      case 'C':  // Xtra AGC
+        Serial.print('C');
+        if (buff[1] == '0') {
+          Set_Cmd(32, 11, 1, 890, 1);
+          Set_Cmd(64, 3, 1, 2, 32, 262) // Output ‘DAVN’ on GPIO 2 FM RF Ext. AGC > https://i.imgur.com/DM2MiCI.png
+          Serial.print("0");
+        } else if (buff[1] == '1') {
+          Set_Cmd(32, 11, 1, 840, 1);
+          Set_Cmd(64, 3, 1, 2, 32, 262)
+          Serial.print("1");
+        } else if (buff[1] == '2') {
+          Set_Cmd(32, 11, 1, 920, 1);
+          Set_Cmd(64, 3, 1, 2, 32, 262)
+          Serial.print("2");
+        }
+        Serial.print('\n');
+        break;
+       */
         case 'Z':
           Serial.print('Z');
           if (buff[1] == '0') {
