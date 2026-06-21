@@ -347,6 +347,8 @@ idf.py build
 
 ### 烧录和验证
 
+没有 `ESP-IDF` 开发环境、希望直接用 GUI 工具刷机的终端用户（Windows），可参考 [Flash Download Tool 刷机指南](docs/刷机指南.md)。
+
 开发时可以直接烧录对应 profile 的 build 目录：
 
 ```bash
