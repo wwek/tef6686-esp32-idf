@@ -186,39 +186,74 @@ PCM1808 与 ESP32-S3 接线参考：
 
 #### 公共控制、电源和 USB
 
-| 功能 | ESP32-S3 GPIO | 目标 | 说明 |
-|------|--------------|------|------|
-| I2C SDA | 8 | TEF6686 SDI / 10 针 SDA | 4.7k 上拉至 3.3V |
-| I2C SCL | 9 | TEF6686 SCL / 10 针 SCL | 4.7k 上拉至 3.3V |
-| TEF6686 电源 | 5V/VBUS/VIN 或 3V3 | TEF6686 电源输入 | 按模块要求供电；高信昌 10 针模块使用 `B+5V` |
-| 地 | GND | TEF6686 GND | 与 ESP32-S3 共地 |
-| USB D- | 19 | USB-C | ESP32-S3 原生 USB |
-| USB D+ | 20 | USB-C | ESP32-S3 原生 USB |
+| 功能         | ESP32-S3 GPIO      | 目标                    | 说明                                        |
+| ------------ | ------------------ | ----------------------- | ------------------------------------------- |
+| I2C SDA      | 8                  | TEF6686 SDI / 10 针 SDA | 4.7k 上拉至 3.3V                            |
+| I2C SCL      | 9                  | TEF6686 SCL / 10 针 SCL | 4.7k 上拉至 3.3V                            |
+| TEF6686 电源 | 5V/VBUS/VIN 或 3V3 | TEF6686 电源输入        | 按模块要求供电；高信昌 10 针模块使用 `B+5V` |
+| 地           | GND                | TEF6686 GND             | 与 ESP32-S3 共地                            |
+| USB D-       | 19                 | USB-C                   | ESP32-S3 原生 USB                           |
+| USB D+       | 20                 | USB-C                   | ESP32-S3 原生 USB                           |
 
 #### 音频：`tef-digital-i2s` profile
 
 默认 profile。TEF6686 驱动 I2S 时钟，ESP32-S3 作为 I2S slave 接收音频。
 
-| 功能 | ESP32-S3 GPIO | 目标 | 说明 |
-|------|--------------|------|------|
-| I2S BCLK | 4 | TEF6686 I2S BCLK | TEF6686 作为 I2S master |
-| I2S WS | 5 | TEF6686 I2S WS/LRCK | TEF6686 作为 I2S master |
-| I2S Data | 6 | TEF6686 I2S data output | 音频数据输出到 ESP32-S3 |
-| I2S MCLK | 不接 | - | 该 profile 下 ESP32-S3 不输出 MCLK |
+| 功能     | ESP32-S3 GPIO | 目标                    | 说明                               |
+| -------- | ------------- | ----------------------- | ---------------------------------- |
+| I2S BCLK | 4             | TEF6686 I2S BCLK        | TEF6686 作为 I2S master            |
+| I2S WS   | 5             | TEF6686 I2S WS/LRCK     | TEF6686 作为 I2S master            |
+| I2S Data | 6             | TEF6686 I2S data output | 音频数据输出到 ESP32-S3            |
+| I2S MCLK | 不接          | -                       | 该 profile 下 ESP32-S3 不输出 MCLK |
 
 #### 音频：`tef-analog-adc` / 外部 I2S ADC profile
 
 TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这类外部 I2S ADC 时，使用这张表。
 
-| 功能 | ESP32-S3 GPIO | 目标 | 说明 |
-|------|--------------|------|------|
-| I2S MCLK | 7 | PCM1808 SCKI/MCLK | 除非 ADC 板自带时钟，否则必须接 |
-| I2S BCLK | 4 | PCM1808 BCK | ESP32-S3 作为 I2S master |
-| I2S WS | 5 | PCM1808 LRCK/WS | ESP32-S3 作为 I2S master |
-| I2S Data | 6 | PCM1808 DOUT | 音频数据输出到 ESP32-S3 |
-| ADC 模拟电源 | 5V/VBUS/VIN | PCM1808 5V | 常见紫色模块的模拟电源 |
-| ADC 数字电源 | 3V3 | PCM1808 3.3V | 数字电源和 I/O 电平 |
-| ADC 模拟输入 | - | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | 音频地必须共地 |
+| 功能         | ESP32-S3 GPIO | 目标                                       | 说明                            |
+| ------------ | ------------- | ------------------------------------------ | ------------------------------- |
+| I2S MCLK     | 7             | PCM1808 SCKI/MCLK                          | 除非 ADC 板自带时钟，否则必须接 |
+| I2S BCLK     | 4             | PCM1808 BCK                                | ESP32-S3 作为 I2S master        |
+| I2S WS       | 5             | PCM1808 LRCK/WS                            | ESP32-S3 作为 I2S master        |
+| I2S Data     | 6             | PCM1808 DOUT                               | 音频数据输出到 ESP32-S3         |
+| ADC 模拟电源 | 5V/VBUS/VIN   | PCM1808 5V                                 | 常见紫色模块的模拟电源          |
+| ADC 数字电源 | 3V3           | PCM1808 3.3V                               | 数字电源和 I/O 电平             |
+| ADC 模拟输入 | -             | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | 音频地必须共地                  |
+
+### 已知 TEF6686 模组
+
+| 模组标识                 | 脚位数 | 备注                                       |
+| ------------------------ | ------ | ------------------------------------------ |
+| 高信昌 TEF6686 铁壳模块  | 10     | 使用 `B+5V` 供电，常见晶振为 `4 MHz`       |
+| `XF` / `TDQ-230V-86(R)`  | 19     | 晶振为 `9.216 MHz`；本仓库尚未确认脚位定义 |
+| `XF` / `TDQ-230V-186(R)` | 10     | 晶振为 `9.216 MHz`；脚位见下表 |
+
+高信昌 TEF6686 10 针铁壳模块脚位参考：
+
+![高信昌 TEF6686 10 针铁壳模块脚位](docs/assets/gaoxinchang-tef6686-10pin-pinout.png)
+
+XF `TDQ-230V-86(R)` / `160728ND` 19 针 TEF6686 模组参考：
+
+![XF TDQ-230V-86(R) 160728ND 19 针 TEF6686 模组](docs/assets/xf-tdq-230v-86r-19pin-module.png)
+
+XF `TDQ-230V-186(R)` 10 针 TEF6686 模组参考：
+
+![XF TDQ-230V-186(R) 10 针 TEF6686 模组](docs/assets/xf-tdq-230v-186r-10pin-module.png)
+
+按 XF `TDQ-230V-186(R)` 10 针 TEF6686 模组背面丝印方向观察，排针在下方时从左到右：
+
+| 顺序 | 丝印 | 作用 | 默认连接建议 |
+| ---- | ---- | ---- | ------------ |
+| 1 | `L` | 左声道模拟音频输出 | PCM1808 `LIN`，或接后级左声道输入 |
+| 2 | `R` | 右声道模拟音频输出 | PCM1808 `RIN`，或接后级右声道输入 |
+| 3 | `GND` | 地 | ESP32-S3 / ADC 共地 |
+| 4 | `5V` | 模组电源 | `5V/VBUS/VIN` |
+| 5 | `NC` | 空脚 | 不接 |
+| 6 | `SDA` | I2C 数据 | ESP32-S3 `GPIO8`，上拉到 3.3V |
+| 7 | `SCL` | I2C 时钟 | ESP32-S3 `GPIO9`，上拉到 3.3V |
+| 8 | `EN` | 使能脚 | 通常保持模块默认；如硬件要求再接使能控制 |
+| 9 | `GND` | 地 | ESP32-S3 / ADC 共地 |
+| 10 | `ANT` | 天线输入 | FM/AM 天线 |
 
 ### 音频输出策略
 
@@ -253,14 +288,14 @@ scripts/build_profile.sh xtal4m
 
 这条命令会构建一份带以下出厂默认值的镜像：
 
-| 配置项 | 值 |
-|--------|----|
-| 默认音频 profile | NVS 没有覆盖值时使用 `tef-digital-i2s` |
-| 出厂默认晶振 | `xtal4m` / `4 MHz` |
-| `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
-| `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
-| `CONFIG_TEF_XTAL_TYPE` | `0`，即 `4 MHz` |
-| `CONFIG_TEF_CHIP_VERSION` | `0`，自动检测 |
+| 配置项                                     | 值                                     |
+| ------------------------------------------ | -------------------------------------- |
+| 默认音频 profile                           | NVS 没有覆盖值时使用 `tef-digital-i2s` |
+| 出厂默认晶振                               | `xtal4m` / `4 MHz`                     |
+| `CONFIG_AUDIO_SOURCE_*`                    | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y`    |
+| `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y`                                    |
+| `CONFIG_TEF_XTAL_TYPE`                     | `0`，即 `4 MHz`                        |
+| `CONFIG_TEF_CHIP_VERSION`                  | `0`，自动检测                          |
 
 构建产物会写入 `output/xtal4m_N16R8/`。其它 TEF 晶振通过 NVS 运行时配置选择，不需要单独发布镜像。
 
@@ -270,10 +305,10 @@ scripts/build_profile.sh xtal4m
 
 音频 profile 表达 ESP32-S3 的 I2S 输入时钟 profile。固件启动时会先从 NVS 读取当前音频 profile，再安装 USB；如果保存项不存在或无效，则回落到 `tef-digital-i2s`。切换 profile 后必须重启，不能在同一次 USB 枚举中热切换。TEF6686 数字 I2S 输出是独立启动设置，可以在两个音频 profile 下都保持启用。
 
-| 音频 profile | ESP32-S3 I2S 输入路径 |
-|--------------|------------------------|
-| `tef-analog-adc` | TEF6686 模拟输出 -> 外部 ADC -> ESP32-S3 I2S |
-| `tef-digital-i2s` | TEF6686 数字 I2S -> ESP32-S3 I2S |
+| 音频 profile      | ESP32-S3 I2S 输入路径                        |
+| ----------------- | -------------------------------------------- |
+| `tef-analog-adc`  | TEF6686 模拟输出 -> 外部 ADC -> ESP32-S3 I2S |
+| `tef-digital-i2s` | TEF6686 数字 I2S -> ESP32-S3 I2S             |
 
 TEF 晶振不再必须作为发布固件矩阵拆分。`CONFIG_TEF_XTAL_TYPE` 只是未保存 NVS 配置时的出厂默认值。实际晶振可以在 Web Admin 设置页修改，也可以在 XDR-GTK 握手前通过 USB CDC 修改：
 
@@ -291,10 +326,10 @@ TS,
 
 `--board` 选择 ESP32-S3 模块型号，决定 Flash 大小和分区表（两者均使用 8 MB octal PSRAM）。型号会写进构建产物文件名（例如 `..._N16R8_app.bin`），便于区分烧录目标。缺省值为 `N16R8`。
 
-| `--board` | Flash | PSRAM | 分区表 | 典型模块 |
-|-----------|-------|-------|--------|----------|
+| `--board`       | Flash | PSRAM      | 分区表       | 典型模块                  |
+| --------------- | ----- | ---------- | ------------ | ------------------------- |
 | `N16R8`（默认） | 16 MB | 8 MB octal | 16 MB 双 OTA | ESP32-S3-WROOM-1 N16R8 等 |
-| `N8R8` | 8 MB | 8 MB octal | 8 MB 双 OTA | N8R8 模组 |
+| `N8R8`          | 8 MB  | 8 MB octal | 8 MB 双 OTA  | N8R8 模组                 |
 
 ```bash
 # N16R8（默认，可省略 --board）
@@ -316,12 +351,12 @@ esp32s3-N16R8-tef6686-xtal4m_v0.1.0_flash.bin
 
 固件初始化 TEF6686 时会配置模块晶振。启动时优先读取 NVS 保存值；没有保存值时回落到 `CONFIG_TEF_XTAL_TYPE`。晶振值必须和模块硬件一致，否则 I2C 可能能通信，但调谐、信号质量和搜台结果会异常。
 
-| 模块晶振 | 值 | 适用说明 |
-|----------|----|----------|
-| `4 MHz` | `0` | 默认值；高信昌铁壳 TEF6686 10 针模块使用这个值 |
-| `9.216 MHz` | `1` | 部分 TEF6686 模块使用 |
-| `12 MHz` | `2` | 部分 TEF6686 模块使用 |
-| `55 MHz` | `3` | 外部高频参考时钟方案 |
+| 模块晶振    | 值  | 适用说明                                       |
+| ----------- | --- | ---------------------------------------------- |
+| `4 MHz`     | `0` | 默认值；高信昌铁壳 TEF6686 10 针模块使用这个值 |
+| `9.216 MHz` | `1` | 部分 TEF6686 模块使用                          |
+| `12 MHz`    | `2` | 部分 TEF6686 模块使用                          |
+| `55 MHz`    | `3` | 外部高频参考时钟方案                           |
 
 如果不使用 Web Admin 或 CDC 命令，也可以通过 `menuconfig` 或直接在 `sdkconfig` 中设置编译默认值：
 
@@ -406,22 +441,22 @@ USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `
 
 后续命令行使用单字符前缀：
 
-- `T<freq>`    — 调谐（kHz；FM 范围 64000–108000，AM 范围 144–27000）
-- `M0` / `M1`  — 切换波段（FM / 上次 AM）
-- `C1` / `C2`  — 向上 / 向下搜台（完成时自动推送 `C0`）
-- `B0/1/2`     — 自动立体声 / 强制单声道 / MPX
-- `D0/1/2`     — 去加重 50µs / 75µs / 关
-- `F<idx>`     — FM 滤波器索引
+- `T<freq>` — 调谐（kHz；FM 范围 64000–108000，AM 范围 144–27000）
+- `M0` / `M1` — 切换波段（FM / 上次 AM）
+- `C1` / `C2` — 向上 / 向下搜台（完成时自动推送 `C0`）
+- `B0/1/2` — 自动立体声 / 强制单声道 / MPX
+- `D0/1/2` — 去加重 50µs / 75µs / 关
+- `F<idx>` — FM 滤波器索引
 - `G<eq><ims>` — EQ + iMS 标志（两位数字，各 0/1；1 = 启用）
-- `W<hz>`      — FM 带宽（Hz，0 = 自动）
-- `Q<db>`      — 静噪 dB（`0` / `-1` = 关，`>0` = 门限）
-- `Y<0-255>`   — 音量（0 = 静音）
-- `A<0-3>`     — AGC 索引
-- `Z<0-3>`     — 天线选择
-- `H/J/K/I`    — 自动静噪 / DX 扫描 / 暂停扫描 / 扫描灵敏度
+- `W<hz>` — FM 带宽（Hz，0 = 自动）
+- `Q<db>` — 静噪 dB（`0` / `-1` = 关，`>0` = 门限）
+- `Y<0-255>` — 音量（0 = 静音）
+- `A<0-3>` — AGC 索引
+- `Z<0-3>` — 天线选择
+- `H/J/K/I` — 自动静噪 / DX 扫描 / 暂停扫描 / 扫描灵敏度
 - `Sa/Sb/Sc/Sf/Sw/S` — 扫描范围设置 + 启动（结果以 `U` 帧推送）
-- `x`          — 重新下发完整状态
-- `X`          — 断开
+- `x` — 重新下发完整状态
+- `X` — 断开
 
 固件约 15 Hz 推送状态：
 
@@ -439,36 +474,36 @@ USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `
 
 Wi-Fi STA 凭据可以在 Web 管理登录后配置。固件会先进入 APSTA 模式验证候选凭据，验证成功后才保存到 NVS；验证失败时仍保留 AP 恢复路径。同样的操作也可以通过 USB CDC 管理命令完成。这些命令是本固件扩展，不属于 XDR-GTK 命令。它们只在 `x` XDR-GTK 握手前生效。一旦客户端进入 XDR 会话，所有命令行都会交给 XDR core，因此正常 XDR `W<hz>` 带宽命令不会被 Wi-Fi 管理逻辑拦截。
 
-| 命令 | 说明 |
-|------|------|
-| `WI` | 查询 Wi-Fi 模式、连接状态、是否保存 STA 凭据、IP 和 AP SSID |
-| `WF,<ssid>,<password>` | 设置并验证 STA 凭据，验证成功后保存到 NVS |
-| `WC` | 清除已保存的 STA 凭据并回到 AP 模式 |
-| `AI` | 查询当前音频 profile、采样率、位深、I2S 主从角色和 MCLK GPIO |
-| `AS,<tef-digital-i2s\|tef-analog-adc>` | 将音频输入 profile 保存到 NVS；重启后生效 |
-| `AS,` | 清除已保存的音频输入 profile；重启后使用默认 `tef-digital-i2s` |
-| `PI` | 查询 Web 管理密码状态，不返回密码 |
-| `PR` | 只删除 auth key，将 Web 管理密码重置为固件默认值 |
+| 命令                                   | 说明                                                           |
+| -------------------------------------- | -------------------------------------------------------------- |
+| `WI`                                   | 查询 Wi-Fi 模式、连接状态、是否保存 STA 凭据、IP 和 AP SSID    |
+| `WF,<ssid>,<password>`                 | 设置并验证 STA 凭据，验证成功后保存到 NVS                      |
+| `WC`                                   | 清除已保存的 STA 凭据并回到 AP 模式                            |
+| `AI`                                   | 查询当前音频 profile、采样率、位深、I2S 主从角色和 MCLK GPIO   |
+| `AS,<tef-digital-i2s\|tef-analog-adc>` | 将音频输入 profile 保存到 NVS；重启后生效                      |
+| `AS,`                                  | 清除已保存的音频输入 profile；重启后使用默认 `tef-digital-i2s` |
+| `PI`                                   | 查询 Web 管理密码状态，不返回密码                              |
+| `PR`                                   | 只删除 auth key，将 Web 管理密码重置为固件默认值               |
 
 ### REST API
 
-| 端点 | 方法 | 说明 |
-|------|------|------|
-| `/` | GET | 调谐器状态与本地设置页面 |
-| `/system` | GET | 只读系统状态页面 |
-| `/api/wifi` | GET | Wi-Fi 状态 |
-| `/api/wifi` | POST | 设置或清除 Wi-Fi STA 凭据；需要 `Authorization: Bearer <token>` |
-| `/api/system` | GET | 系统与运行状态 |
-| `/api/state` | GET | 内嵌页面使用的聚合状态：调谐器状态、信号质量、RDS |
-| `/api/settings` | GET | 当前调谐器设置 |
-| `/api/settings` | POST | 更新调谐器设置；需要 `Authorization: Bearer <token>` |
-| `/api/audio-profile` | POST | 保存音频输入 profile；需要登录并重启后生效 |
-| `/api/ota` | POST | 上传 OTA app 镜像（`*_app.bin` 或原始 app 镜像），写入下一个 OTA 槽并设为下次启动分区；需要登录；不要上传整包烧录用的 `*_flash.bin` |
-| `/api/reboot` | POST | 重启设备；需要登录 |
-| `/api/auth/status` | GET | Web 管理密码状态 |
-| `/api/auth/login` | POST | 创建仅保存在 RAM 中的 Web 管理 session token |
-| `/api/auth/password` | POST | 修改 Web 管理密码；需要登录 |
-| `/api/version` | GET | 固件版本信息 |
+| 端点                 | 方法 | 说明                                                                                                                                |
+| -------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                  | GET  | 调谐器状态与本地设置页面                                                                                                            |
+| `/system`            | GET  | 只读系统状态页面                                                                                                                    |
+| `/api/wifi`          | GET  | Wi-Fi 状态                                                                                                                          |
+| `/api/wifi`          | POST | 设置或清除 Wi-Fi STA 凭据；需要 `Authorization: Bearer <token>`                                                                     |
+| `/api/system`        | GET  | 系统与运行状态                                                                                                                      |
+| `/api/state`         | GET  | 内嵌页面使用的聚合状态：调谐器状态、信号质量、RDS                                                                                   |
+| `/api/settings`      | GET  | 当前调谐器设置                                                                                                                      |
+| `/api/settings`      | POST | 更新调谐器设置；需要 `Authorization: Bearer <token>`                                                                                |
+| `/api/audio-profile` | POST | 保存音频输入 profile；需要登录并重启后生效                                                                                          |
+| `/api/ota`           | POST | 上传 OTA app 镜像（`*_app.bin` 或原始 app 镜像），写入下一个 OTA 槽并设为下次启动分区；需要登录；不要上传整包烧录用的 `*_flash.bin` |
+| `/api/reboot`        | POST | 重启设备；需要登录                                                                                                                  |
+| `/api/auth/status`   | GET  | Web 管理密码状态                                                                                                                    |
+| `/api/auth/login`    | POST | 创建仅保存在 RAM 中的 Web 管理 session token                                                                                        |
+| `/api/auth/password` | POST | 修改 Web 管理密码；需要登录                                                                                                         |
+| `/api/version`       | GET  | 固件版本信息                                                                                                                        |
 
 ## 主机侧 CLI
 

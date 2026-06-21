@@ -186,58 +186,91 @@ Wire colors, board silkscreens, and module revisions vary. Always verify against
 
 #### Common Control, Power, and USB
 
-| Function | ESP32-S3 GPIO | Target | Notes |
-|----------|--------------|--------|-------|
-| I2C SDA | 8 | TEF6686 SDI / 10-pin SDA | 4.7k pull-up to 3.3V |
-| I2C SCL | 9 | TEF6686 SCL / 10-pin SCL | 4.7k pull-up to 3.3V |
-| TEF6686 power | 5V/VBUS/VIN or 3V3 | TEF6686 power input | Use the voltage required by the module; 10-pin 高信昌 modules use `B+5V` |
-| Ground | GND | TEF6686 GND | Common ground with ESP32-S3 |
-| USB D- | 19 | USB-C | Native USB |
-| USB D+ | 20 | USB-C | Native USB |
+| Function      | ESP32-S3 GPIO      | Target                   | Notes                                                                    |
+| ------------- | ------------------ | ------------------------ | ------------------------------------------------------------------------ |
+| I2C SDA       | 8                  | TEF6686 SDI / 10-pin SDA | 4.7k pull-up to 3.3V                                                     |
+| I2C SCL       | 9                  | TEF6686 SCL / 10-pin SCL | 4.7k pull-up to 3.3V                                                     |
+| TEF6686 power | 5V/VBUS/VIN or 3V3 | TEF6686 power input      | Use the voltage required by the module; 10-pin 高信昌 modules use `B+5V` |
+| Ground        | GND                | TEF6686 GND              | Common ground with ESP32-S3                                              |
+| USB D-        | 19                 | USB-C                    | Native USB                                                               |
+| USB D+        | 20                 | USB-C                    | Native USB                                                               |
 
 #### Audio: `tef-digital-i2s` Profile
 
 Default profile. TEF6686 drives I2S clocks and ESP32-S3 receives audio as I2S slave.
 
-| Function | ESP32-S3 GPIO | Target | Notes |
-|----------|--------------|--------|-------|
-| I2S BCLK | 4 | TEF6686 I2S BCLK | TEF6686 is I2S master |
-| I2S WS | 5 | TEF6686 I2S WS/LRCK | TEF6686 is I2S master |
-| I2S Data | 6 | TEF6686 I2S data output | Audio data to ESP32-S3 |
-| I2S MCLK | Not connected | - | ESP32-S3 does not output MCLK in this profile |
+| Function | ESP32-S3 GPIO | Target                  | Notes                                         |
+| -------- | ------------- | ----------------------- | --------------------------------------------- |
+| I2S BCLK | 4             | TEF6686 I2S BCLK        | TEF6686 is I2S master                         |
+| I2S WS   | 5             | TEF6686 I2S WS/LRCK     | TEF6686 is I2S master                         |
+| I2S Data | 6             | TEF6686 I2S data output | Audio data to ESP32-S3                        |
+| I2S MCLK | Not connected | -                       | ESP32-S3 does not output MCLK in this profile |
 
 #### Audio: `tef-analog-adc` / External I2S ADC Profile
 
 Use this profile when the TEF6686 module only exposes analog `LCH/RCH`, or when USB audio should come from an external I2S ADC such as PCM1808.
 
-| Function | ESP32-S3 GPIO | Target | Notes |
-|----------|--------------|--------|-------|
-| I2S MCLK | 7 | PCM1808 SCKI/MCLK | Required unless the ADC board has its own clock |
-| I2S BCLK | 4 | PCM1808 BCK | ESP32-S3 is I2S master |
-| I2S WS | 5 | PCM1808 LRCK/WS | ESP32-S3 is I2S master |
-| I2S Data | 6 | PCM1808 DOUT | Audio data to ESP32-S3 |
-| ADC analog supply | 5V/VBUS/VIN | PCM1808 5V | Analog supply on the common purple module |
-| ADC digital supply | 3V3 | PCM1808 3.3V | Digital supply and I/O level |
-| ADC analog input | - | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | Keep audio ground common |
+| Function           | ESP32-S3 GPIO | Target                                     | Notes                                           |
+| ------------------ | ------------- | ------------------------------------------ | ----------------------------------------------- |
+| I2S MCLK           | 7             | PCM1808 SCKI/MCLK                          | Required unless the ADC board has its own clock |
+| I2S BCLK           | 4             | PCM1808 BCK                                | ESP32-S3 is I2S master                          |
+| I2S WS             | 5             | PCM1808 LRCK/WS                            | ESP32-S3 is I2S master                          |
+| I2S Data           | 6             | PCM1808 DOUT                               | Audio data to ESP32-S3                          |
+| ADC analog supply  | 5V/VBUS/VIN   | PCM1808 5V                                 | Analog supply on the common purple module       |
+| ADC digital supply | 3V3           | PCM1808 3.3V                               | Digital supply and I/O level                    |
+| ADC analog input   | -             | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | Keep audio ground common                        |
 
 ### 高信昌 TEF6686 10-pin Metal-can Module
 
 On this module, pin 1 is on the front side near the metal can. Pin numbers then increase from left to right.
 
-| Pin | Label | Function | Default ESP32-S3 connection | Notes |
-|-----|-------|----------|-----------------------------|-------|
-| 1 | ANT | Antenna input | Antenna | Connect FM/AM antenna |
-| 2 | GND | Power ground | GND | Common ground with ESP32-S3 |
-| 3 | Empty | NC | Not connected | Leave floating |
-| 4 | SDA | I2C data | GPIO8 | I2C pull-up must go to 3.3V |
-| 5 | SCL | I2C clock | GPIO9 | I2C pull-up must go to 3.3V |
-| 6 | GND | Power ground | GND | Common ground with ESP32-S3 |
-| 7 | LCH | Left analog audio output | PCM1808 LIN | MPX mode may use this as MPX/baseband input |
-| 8 | RCH | Right analog audio output | PCM1808 RIN | Stereo audio or a duplicate/unused channel in MPX mode |
-| 9 | GND | Audio/power ground | PCM1808 GND / ESP32-S3 GND | All audio grounds must be common |
-| 10 | B+5V | Module power | 5V/VBUS/VIN | Do not connect to ESP32-S3 3V3 |
+![高信昌 TEF6686 10-pin metal-can module pinout](docs/assets/gaoxinchang-tef6686-10pin-pinout.png)
+
+| Pin | Label | Function                  | Default ESP32-S3 connection | Notes                                                  |
+| --- | ----- | ------------------------- | --------------------------- | ------------------------------------------------------ |
+| 1   | ANT   | Antenna input             | Antenna                     | Connect FM/AM antenna                                  |
+| 2   | GND   | Power ground              | GND                         | Common ground with ESP32-S3                            |
+| 3   | Empty | NC                        | Not connected               | Leave floating                                         |
+| 4   | SDA   | I2C data                  | GPIO8                       | I2C pull-up must go to 3.3V                            |
+| 5   | SCL   | I2C clock                 | GPIO9                       | I2C pull-up must go to 3.3V                            |
+| 6   | GND   | Power ground              | GND                         | Common ground with ESP32-S3                            |
+| 7   | LCH   | Left analog audio output  | PCM1808 LIN                 | MPX mode may use this as MPX/baseband input            |
+| 8   | RCH   | Right analog audio output | PCM1808 RIN                 | Stereo audio or a duplicate/unused channel in MPX mode |
+| 9   | GND   | Audio/power ground        | PCM1808 GND / ESP32-S3 GND  | All audio grounds must be common                       |
+| 10  | B+5V  | Module power              | 5V/VBUS/VIN                 | Do not connect to ESP32-S3 3V3                         |
 
 Minimum control wiring only needs `B+5V`, `GND`, `SDA`, `SCL`, and `ANT`: two power wires, two I2C wires, and the antenna.
+
+### Known TEF6686 Modules
+
+| Module marking                  | Pins | Notes                                                                      |
+| ------------------------------- | ---- | -------------------------------------------------------------------------- |
+| 高信昌 TEF6686 metal-can module | 10   | Uses `B+5V`; typical crystal is `4 MHz`                                    |
+| `XF` / `TDQ-230V-86(R)`         | 19   | Uses a `9.216 MHz` crystal; pinout is not confirmed in this repository yet |
+| `XF` / `TDQ-230V-186(R)`        | 10   | Uses a `9.216 MHz` crystal; see the pinout table below                     |
+
+XF `TDQ-230V-86(R)` / `160728ND` 19-pin TEF6686 module reference:
+
+![XF TDQ-230V-86(R) 160728ND 19-pin TEF6686 module](docs/assets/xf-tdq-230v-86r-19pin-module.png)
+
+XF `TDQ-230V-186(R)` 10-pin TEF6686 module reference:
+
+![XF TDQ-230V-186(R) 10-pin TEF6686 module](docs/assets/xf-tdq-230v-186r-10pin-module.png)
+
+Viewed from the PCB back-side silkscreen of the XF `TDQ-230V-186(R)` 10-pin TEF6686 module, with the pin row at the bottom, the order from left to right is:
+
+| Order | Marking | Function | Default connection |
+| ----- | ------- | -------- | ------------------ |
+| 1 | `L` | Left analog audio output | PCM1808 `LIN`, or downstream left audio input |
+| 2 | `R` | Right analog audio output | PCM1808 `RIN`, or downstream right audio input |
+| 3 | `GND` | Ground | Common ground with ESP32-S3 / ADC |
+| 4 | `5V` | Module power | `5V/VBUS/VIN` |
+| 5 | `NC` | No connect | Leave floating |
+| 6 | `SDA` | I2C data | ESP32-S3 `GPIO8`, pulled up to 3.3V |
+| 7 | `SCL` | I2C clock | ESP32-S3 `GPIO9`, pulled up to 3.3V |
+| 8 | `EN` | Enable pin | Keep the module default unless the hardware requires explicit enable control |
+| 9 | `GND` | Ground | Common ground with ESP32-S3 / ADC |
+| 10 | `ANT` | Antenna input | FM/AM antenna |
 
 The default firmware profile uses TEF6686 digital I2S as the ESP32-S3 audio input. TEF6686 drives BCLK/WS, ESP32-S3 receives I2S as slave, and the effective USB/I2S format is `48000 Hz`, `16-bit stereo`.
 
@@ -270,14 +303,14 @@ scripts/build_profile.sh xtal4m
 
 That command builds one image with these factory-default parameters:
 
-| Setting | Value |
-|---------|-------|
-| Default audio profile | `tef-digital-i2s` when no NVS override exists |
-| Factory-default crystal | `xtal4m` / `4 MHz` |
-| `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
-| `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
-| `CONFIG_TEF_XTAL_TYPE` | `0` (`4 MHz`) |
-| `CONFIG_TEF_CHIP_VERSION` | `0` (auto-detect) |
+| Setting                                    | Value                                         |
+| ------------------------------------------ | --------------------------------------------- |
+| Default audio profile                      | `tef-digital-i2s` when no NVS override exists |
+| Factory-default crystal                    | `xtal4m` / `4 MHz`                            |
+| `CONFIG_AUDIO_SOURCE_*`                    | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y`           |
+| `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y`                                           |
+| `CONFIG_TEF_XTAL_TYPE`                     | `0` (`4 MHz`)                                 |
+| `CONFIG_TEF_CHIP_VERSION`                  | `0` (auto-detect)                             |
 
 The output directory is `output/xtal4m_N16R8/`. Other TEF crystal values are selected at runtime from NVS, so they do not require separate release images.
 
@@ -285,10 +318,10 @@ The output directory is `output/xtal4m_N16R8/`. Other TEF crystal values are sel
 
 Use build profiles for release and hardware-specific binaries. Audio is no longer a firmware artifact variant: at runtime, the active audio profile is loaded from NVS before USB is installed; when the saved key is absent or invalid, the firmware falls back to `tef-digital-i2s`. Changing the saved audio profile requires a reboot because the USB UAC descriptor and I2S role are fixed for each boot. TEF6686 digital I2S output is a separate startup setting and can stay enabled for both audio profiles.
 
-| Audio profile | ESP32-S3 I2S input path |
-|---------------|--------------------------|
-| `tef-analog-adc` | TEF6686 analog output -> external ADC -> ESP32-S3 I2S |
-| `tef-digital-i2s` | TEF6686 digital I2S -> ESP32-S3 I2S |
+| Audio profile     | ESP32-S3 I2S input path                               |
+| ----------------- | ----------------------------------------------------- |
+| `tef-analog-adc`  | TEF6686 analog output -> external ADC -> ESP32-S3 I2S |
+| `tef-digital-i2s` | TEF6686 digital I2S -> ESP32-S3 I2S                   |
 
 The TEF crystal value is no longer a required release artifact variant. `CONFIG_TEF_XTAL_TYPE` is the factory default used when no NVS value is saved. The active crystal can be changed from the Web Admin settings page or through USB CDC before the XDR-GTK handshake:
 
@@ -304,10 +337,10 @@ TS,
 
 The `--board` flag selects the ESP32-S3 module model, which sets the flash size and partition table (both supported modules use 8 MB octal PSRAM). The model is always appended to artifact names (e.g. `..._N16R8_app.bin`) so each build target is easy to tell apart. The default is `N16R8`.
 
-| `--board` | Flash | PSRAM | Partition table | Typical module |
-|-----------|-------|-------|-----------------|----------------|
-| `N16R8` (default) | 16 MB | 8 MB octal | 16 MB dual OTA | ESP32-S3-WROOM-1 N16R8 etc. |
-| `N8R8` | 8 MB | 8 MB octal | 8 MB dual OTA | N8R8 module |
+| `--board`         | Flash | PSRAM      | Partition table | Typical module              |
+| ----------------- | ----- | ---------- | --------------- | --------------------------- |
+| `N16R8` (default) | 16 MB | 8 MB octal | 16 MB dual OTA  | ESP32-S3-WROOM-1 N16R8 etc. |
+| `N8R8`            | 8 MB  | 8 MB octal | 8 MB dual OTA   | N8R8 module                 |
 
 ```bash
 # N16R8 (default; --board can be omitted)
@@ -327,12 +360,12 @@ esp32s3-N16R8-tef6686-xtal4m_v0.1.0_flash.bin
 
 ### Crystal Parameter
 
-| Module crystal | Value | Notes |
-|----------------|-------|-------|
-| `4 MHz` | `0` | Default; used by the 高信昌 TEF6686 10-pin metal-can module |
-| `9.216 MHz` | `1` | Used by some TEF6686 modules |
-| `12 MHz` | `2` | Used by some TEF6686 modules |
-| `55 MHz` | `3` | External high-frequency reference clock setup |
+| Module crystal | Value | Notes                                                       |
+| -------------- | ----- | ----------------------------------------------------------- |
+| `4 MHz`        | `0`   | Default; used by the 高信昌 TEF6686 10-pin metal-can module |
+| `9.216 MHz`    | `1`   | Used by some TEF6686 modules                                |
+| `12 MHz`       | `2`   | Used by some TEF6686 modules                                |
+| `55 MHz`       | `3`   | External high-frequency reference clock setup               |
 
 The firmware configures the TEF6686 reference clock during TEF initialization. It first reads the saved NVS value, then falls back to `CONFIG_TEF_XTAL_TYPE` when no saved value exists. This value must match the tuner module hardware. If it is wrong, I2C may still respond, but tuning, signal quality, and scan results can be invalid.
 
@@ -428,23 +461,23 @@ current tune state (`T<freq>,<step>`), and the output mode (`B..`).
 
 Subsequent command lines use a single-character prefix:
 
-- `T<freq>`    — tune (kHz; FM if 64000–108000, AM if 144–27000)
-- `M0` / `M1`  — band switch (FM / last AM)
-- `C1` / `C2`  — seek up / seek down (`C0` is auto-pushed on completion)
-- `B0/1/2`     — auto-stereo / forced-mono / MPX
-- `D0/1/2`     — de-emphasis 50µs / 75µs / off
-- `F<idx>`     — FM filter index
+- `T<freq>` — tune (kHz; FM if 64000–108000, AM if 144–27000)
+- `M0` / `M1` — band switch (FM / last AM)
+- `C1` / `C2` — seek up / seek down (`C0` is auto-pushed on completion)
+- `B0/1/2` — auto-stereo / forced-mono / MPX
+- `D0/1/2` — de-emphasis 50µs / 75µs / off
+- `F<idx>` — FM filter index
 - `G<eq><ims>` — EQ + iMS flags (two digits, 0/1 each; 1 = enabled)
-- `W<hz>`      — FM bandwidth in Hz (0 = auto)
-- `Q<db>`      — squelch in dB (`0` / `-1` = off, `>0` = threshold)
-- `Y<0-100>`   — volume percent (0 = mute)
-- `A<0-3>`     — AGC index
-- `V<0-36>`    — antenna alignment/attenuation in dB, rounded to 6 dB steps
-- `Z<0-3>`     — antenna select
-- `H/J/K/I`    — auto-squelch / DX-scan / scan-hold / scan-sensitivity
+- `W<hz>` — FM bandwidth in Hz (0 = auto)
+- `Q<db>` — squelch in dB (`0` / `-1` = off, `>0` = threshold)
+- `Y<0-100>` — volume percent (0 = mute)
+- `A<0-3>` — AGC index
+- `V<0-36>` — antenna alignment/attenuation in dB, rounded to 6 dB steps
+- `Z<0-3>` — antenna select
+- `H/J/K/I` — auto-squelch / DX-scan / scan-hold / scan-sensitivity
 - `Sa/Sb/Sc/Sf/Sw/S` — scanner range setup + start (results pushed as `U` frames)
-- `x`          — re-send `OK`, tune state (`T`), and output mode (`B`)
-- `X`          — disconnect
+- `x` — re-send `OK`, tune state (`T`), and output mode (`B`)
+- `X` — disconnect
 
 The firmware pushes status at ~15 Hz:
 
@@ -462,36 +495,36 @@ Tuner status APIs remain available without login. System/runtime details, OTA up
 
 Wi-Fi STA credentials can be configured from the Web UI after Web admin login. The firmware validates candidate credentials in APSTA mode before saving them to NVS; if validation fails, the AP recovery path remains available. The same operations are also available through USB CDC management commands. These commands are firmware extensions, not XDR-GTK commands. They are accepted only before the `x` XDR-GTK handshake. After a client enters an XDR session, all command lines go to the XDR core, so normal XDR `W<hz>` bandwidth commands are never intercepted by Wi-Fi management.
 
-| Command | Description |
-|---------|-------------|
-| `WI` | Query Wi-Fi mode, connection state, saved-state flag, IP, and AP SSID |
-| `WF,<ssid>,<password>` | Set and validate STA credentials, then save them to NVS |
-| `WC` | Clear saved STA credentials and return to AP mode |
-| `AI` | Query active audio profile, sample rate, bit depth, I2S role, and MCLK GPIO |
-| `AS,<tef-digital-i2s\|tef-analog-adc>` | Save the audio input profile to NVS; reboot is required before it becomes active |
-| `AS,` | Clear the saved audio input profile; reboot to use the default `tef-digital-i2s` profile |
-| `PI` | Query Web admin password state without returning the password |
-| `PR` | Reset the Web admin password to the firmware default by deleting only auth keys |
+| Command                                | Description                                                                              |
+| -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `WI`                                   | Query Wi-Fi mode, connection state, saved-state flag, IP, and AP SSID                    |
+| `WF,<ssid>,<password>`                 | Set and validate STA credentials, then save them to NVS                                  |
+| `WC`                                   | Clear saved STA credentials and return to AP mode                                        |
+| `AI`                                   | Query active audio profile, sample rate, bit depth, I2S role, and MCLK GPIO              |
+| `AS,<tef-digital-i2s\|tef-analog-adc>` | Save the audio input profile to NVS; reboot is required before it becomes active         |
+| `AS,`                                  | Clear the saved audio input profile; reboot to use the default `tef-digital-i2s` profile |
+| `PI`                                   | Query Web admin password state without returning the password                            |
+| `PR`                                   | Reset the Web admin password to the firmware default by deleting only auth keys          |
 
 ### REST API
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/` | GET | Tuner status and local settings page |
-| `/system` | GET | System status and OTA page; Web Admin login required in the page before details are shown |
-| `/api/wifi` | GET | Wi-Fi status |
-| `/api/wifi` | POST | Set or clear Wi-Fi STA credentials; requires `Authorization: Bearer <token>` |
-| `/api/system` | GET | System and runtime status; requires `Authorization: Bearer <token>` |
-| `/api/state` | GET | Aggregated tuner status, signal quality, and RDS for the embedded page |
-| `/api/settings` | GET | Current tuner settings |
-| `/api/settings` | POST | Update tuner settings; requires `Authorization: Bearer <token>` |
-| `/api/audio-profile` | POST | Save audio input profile; requires auth and reboot |
-| `/api/ota` | POST | Upload an OTA app image (`*_app.bin` or a raw app image), write it to the next OTA slot, and set it as the next boot partition; requires auth; do not upload the merged full-flash `*_flash.bin` |
-| `/api/reboot` | POST | Reboot the device; requires auth |
-| `/api/auth/status` | GET | Web admin password state |
-| `/api/auth/login` | POST | Create a RAM-only Web admin session token |
-| `/api/auth/password` | POST | Change Web admin password; requires auth |
-| `/api/version` | GET | Firmware version metadata |
+| Endpoint             | Method | Description                                                                                                                                                                                      |
+| -------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/`                  | GET    | Tuner status and local settings page                                                                                                                                                             |
+| `/system`            | GET    | System status and OTA page; Web Admin login required in the page before details are shown                                                                                                        |
+| `/api/wifi`          | GET    | Wi-Fi status                                                                                                                                                                                     |
+| `/api/wifi`          | POST   | Set or clear Wi-Fi STA credentials; requires `Authorization: Bearer <token>`                                                                                                                     |
+| `/api/system`        | GET    | System and runtime status; requires `Authorization: Bearer <token>`                                                                                                                              |
+| `/api/state`         | GET    | Aggregated tuner status, signal quality, and RDS for the embedded page                                                                                                                           |
+| `/api/settings`      | GET    | Current tuner settings                                                                                                                                                                           |
+| `/api/settings`      | POST   | Update tuner settings; requires `Authorization: Bearer <token>`                                                                                                                                  |
+| `/api/audio-profile` | POST   | Save audio input profile; requires auth and reboot                                                                                                                                               |
+| `/api/ota`           | POST   | Upload an OTA app image (`*_app.bin` or a raw app image), write it to the next OTA slot, and set it as the next boot partition; requires auth; do not upload the merged full-flash `*_flash.bin` |
+| `/api/reboot`        | POST   | Reboot the device; requires auth                                                                                                                                                                 |
+| `/api/auth/status`   | GET    | Web admin password state                                                                                                                                                                         |
+| `/api/auth/login`    | POST   | Create a RAM-only Web admin session token                                                                                                                                                        |
+| `/api/auth/password` | POST   | Change Web admin password; requires auth                                                                                                                                                         |
+| `/api/version`       | GET    | Firmware version metadata                                                                                                                                                                        |
 
 ## Host CLI
 
