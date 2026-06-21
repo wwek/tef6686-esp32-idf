@@ -3,6 +3,7 @@
 #include "auth_manager.h"
 #include "audio_enhancer.h"
 #include "audio_profile.h"
+#include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
 #include "version.h"
@@ -693,6 +694,11 @@ static void add_system_state(cJSON *root)
     wifi_mgr_mode_t wifi_mode = wifi_manager_get_mode();
     const audio_profile_config_t *audio_profile = audio_profile_get_active();
     bool psram_enabled = esp_psram_is_initialized();
+    uint8_t saved_xtal = 0;
+    bool has_saved_xtal = tef6686_xtal_config_get_saved(&saved_xtal);
+    uint8_t active_xtal = tef6686_xtal_config_get_active();
+    uint8_t default_xtal = tef6686_xtal_config_get_default();
+    uint8_t next_xtal = has_saved_xtal ? saved_xtal : default_xtal;
     char wifi_ip[16] = {0};
     char ap_ssid[32] = {0};
 
@@ -724,6 +730,13 @@ static void add_system_state(cJSON *root)
     cJSON_AddStringToObject(root, "audio_i2s_role", audio_profile->i2s_master ? "master" : "slave");
     cJSON_AddNumberToObject(root, "audio_mclk_pin", audio_profile->mclk_pin);
     cJSON_AddBoolToObject(root, "audio_enhancer_enabled", audio_enhancer_enabled());
+    cJSON_AddNumberToObject(root, "tef_xtal_type", active_xtal);
+    cJSON_AddStringToObject(root, "tef_xtal_name", tef6686_xtal_type_name(active_xtal));
+    cJSON_AddNumberToObject(root, "tef_xtal_hz", tef6686_xtal_type_hz(active_xtal));
+    cJSON_AddNumberToObject(root, "tef_xtal_default_type", default_xtal);
+    cJSON_AddBoolToObject(root, "tef_xtal_saved", has_saved_xtal);
+    cJSON_AddNumberToObject(root, "tef_xtal_saved_type", next_xtal);
+    cJSON_AddStringToObject(root, "tef_xtal_saved_name", tef6686_xtal_type_name(next_xtal));
     cJSON_AddStringToObject(root, "wifi_mode", wifi_mode_name(wifi_mode));
     cJSON_AddBoolToObject(root, "wifi_connected", wifi_manager_is_connected());
     cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode != WIFI_MGR_MODE_STA);
@@ -1067,6 +1080,59 @@ static esp_err_t h_post_audio_profile(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_tef_config(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    bool clear_saved = false;
+    (void)json_get_bool(body, "clear", &clear_saved);
+
+    if (clear_saved) {
+        err = tef6686_xtal_config_clear_saved();
+    } else {
+        int xtal_type = 0;
+        bool present = false;
+        err = json_read_int(body, "xtal_type", &xtal_type, &present);
+        if (err != ESP_OK || !present || xtal_type < 0 || xtal_type > UINT8_MAX ||
+            !tef6686_xtal_type_is_valid((uint8_t)xtal_type)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_xtal");
+        }
+        err = tef6686_xtal_config_save((uint8_t)xtal_type);
+    }
+    cJSON_Delete(body);
+
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    uint8_t saved_xtal = 0;
+    bool has_saved_xtal = tef6686_xtal_config_get_saved(&saved_xtal);
+    uint8_t active_xtal = tef6686_xtal_config_get_active();
+    uint8_t next_xtal = has_saved_xtal ? saved_xtal : tef6686_xtal_config_get_default();
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddNumberToObject(root, "tef_xtal_type", active_xtal);
+    cJSON_AddStringToObject(root, "tef_xtal_name", tef6686_xtal_type_name(active_xtal));
+    cJSON_AddBoolToObject(root, "tef_xtal_saved", has_saved_xtal);
+    cJSON_AddNumberToObject(root, "tef_xtal_saved_type", next_xtal);
+    cJSON_AddStringToObject(root, "tef_xtal_saved_name", tef6686_xtal_type_name(next_xtal));
+    cJSON_AddBoolToObject(root, "reboot_required", next_xtal != active_xtal);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 static esp_err_t h_post_audio_enhancer(httpd_req_t *req)
 {
     esp_err_t err = require_auth(req);
@@ -1330,6 +1396,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/auth/login", HTTP_POST, h_post_auth_login },
     { "/api/auth/password", HTTP_POST, h_post_auth_password },
     { "/api/audio-profile", HTTP_POST, h_post_audio_profile },
+    { "/api/tef-config", HTTP_POST, h_post_tef_config },
     { "/api/audio-enhancer", HTTP_POST, h_post_audio_enhancer },
     { "/api/ota",       HTTP_POST, h_post_ota      },
     { "/api/reboot",    HTTP_POST, h_post_reboot   },

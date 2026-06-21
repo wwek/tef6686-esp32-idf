@@ -160,6 +160,10 @@ if(!enabled)return tr('disabled');
 const size=formatBytes(sizeBytes);
 return size==='--'?tr('enabled'):tr('enabled')+' ('+size+')';
 }
+function formatTefXtal(type,hz){
+const labels={0:'4 MHz',1:'9.216 MHz',2:'12 MHz',3:'55 MHz'};
+return type===undefined||type===null?'--':(labels[type]||(hz?String(Number(hz)/1000000).replace(/\.?0+$/,'')+' MHz':'--'))+' ('+String(type)+')';
+}
 
 function renderSystem(data){
 currentSystemState=data;
@@ -174,6 +178,7 @@ setText('chip_revision',data.chip_revision!==undefined?String(data.chip_revision
 setText('cpu_cores',data.cpu_cores!==undefined?String(data.cpu_cores):'--');
 setText('flash_size',formatBytes(data.flash_size_bytes));
 setText('psram',formatPsram(data.psram_enabled,data.psram_size_bytes));
+setText('tef_xtal',formatTefXtal(data.tef_xtal_type,data.tef_xtal_hz));
 setText('free_heap',formatBytes(data.free_heap_bytes));
 setText('minimum_free_heap',formatBytes(data.minimum_free_heap_bytes));
 setUptime(data.uptime_seconds);

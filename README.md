@@ -109,7 +109,7 @@ Key settings include:
 
 - I2C pins and bus frequency
 - TEF chip patch version: `0` auto-detect, or manual `102`/`205`; the 高信昌 metal-can module identifies as `hw=0100/sw=0200` and should resolve to `102`. Auto-detect fails explicitly if the tuner identification cannot be read.
-- Crystal type through `CONFIG_TEF_XTAL_TYPE`: `4 MHz`, `9.216 MHz`, `12 MHz`, or `55 MHz`
+- Default crystal type through `CONFIG_TEF_XTAL_TYPE`: `4 MHz`, `9.216 MHz`, `12 MHz`, or `55 MHz`; this can be overridden from NVS at runtime and takes effect after reboot
 - I2S pins and sample format
 - Default startup band and volume
 - Wi-Fi AP SSID prefix, channel, and STA connect timeout
@@ -268,18 +268,18 @@ idf.py set-target esp32s3
 scripts/build_profile.sh xtal4m
 ```
 
-That command builds with these parameters:
+That command builds one image with these factory-default parameters:
 
 | Setting | Value |
 |---------|-------|
 | Default audio profile | `tef-digital-i2s` when no NVS override exists |
-| Crystal profile | `xtal4m` |
+| Factory-default crystal | `xtal4m` / `4 MHz` |
 | `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
 | `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
 | `CONFIG_TEF_XTAL_TYPE` | `0` (`4 MHz`) |
 | `CONFIG_TEF_CHIP_VERSION` | `0` (auto-detect) |
 
-The output directory is `output/xtal4m_N16R8/`.
+The output directory is `output/xtal4m_N16R8/`. Other TEF crystal values are selected at runtime from NVS, so they do not require separate release images.
 
 ### Profile Selection
 
@@ -290,12 +290,15 @@ Use build profiles for release and hardware-specific binaries. Audio is no longe
 | `tef-analog-adc` | TEF6686 analog output -> external ADC -> ESP32-S3 I2S |
 | `tef-digital-i2s` | TEF6686 digital I2S -> ESP32-S3 I2S |
 
-| Crystal profile | `CONFIG_TEF_XTAL_TYPE` |
-|-----------------|------------------------|
-| `xtal4m` | `0` |
-| `xtal9216k` | `1` |
-| `xtal12m` | `2` |
-| `xtal55m` | `3` |
+The TEF crystal value is no longer a required release artifact variant. `CONFIG_TEF_XTAL_TYPE` is the factory default used when no NVS value is saved. The active crystal can be changed from the Web Admin settings page or through USB CDC before the XDR-GTK handshake:
+
+```text
+TI
+TS,<0|1|2|3>
+TS,
+```
+
+`TS,` clears the saved value and returns the next boot to the compiled default.
 
 #### Board profile (`--board`)
 
@@ -313,17 +316,7 @@ scripts/build_profile.sh xtal4m
 scripts/build_profile.sh xtal4m --board N8R8
 ```
 
-Examples:
-
-```bash
-# Modules that use a 4 MHz crystal.
-scripts/build_profile.sh xtal4m
-
-# Modules that use a 9.216 MHz crystal.
-scripts/build_profile.sh xtal9216k
-```
-
-The script writes artifacts under `output/<xtal>_<board>/`, using names such as:
+The script writes artifacts under `output/xtal4m_<board>/`, using names such as:
 
 ```text
 esp32s3-N16R8-tef6686-xtal4m_v0.1.0_app.bin
@@ -334,16 +327,16 @@ esp32s3-N16R8-tef6686-xtal4m_v0.1.0_flash.bin
 
 ### Crystal Parameter
 
-| Module crystal | `CONFIG_TEF_XTAL_TYPE` | Notes |
-|----------------|------------------------|-------|
+| Module crystal | Value | Notes |
+|----------------|-------|-------|
 | `4 MHz` | `0` | Default; used by the 高信昌 TEF6686 10-pin metal-can module |
 | `9.216 MHz` | `1` | Used by some TEF6686 modules |
 | `12 MHz` | `2` | Used by some TEF6686 modules |
 | `55 MHz` | `3` | External high-frequency reference clock setup |
 
-The firmware configures the TEF6686 reference clock from `CONFIG_TEF_XTAL_TYPE` during initialization. This value must match the tuner module hardware. If it is wrong, I2C may still respond, but tuning, signal quality, and scan results can be invalid.
+The firmware configures the TEF6686 reference clock during TEF initialization. It first reads the saved NVS value, then falls back to `CONFIG_TEF_XTAL_TYPE` when no saved value exists. This value must match the tuner module hardware. If it is wrong, I2C may still respond, but tuning, signal quality, and scan results can be invalid.
 
-If you do not use the profile script, the same value can be set through `menuconfig` or directly in `sdkconfig`:
+If you do not use the Web Admin or CDC command, the compiled default can still be set through `menuconfig` or directly in `sdkconfig`:
 
 ```ini
 CONFIG_TEF_XTAL_TYPE=0
@@ -381,7 +374,7 @@ After flashing, verify the built firmware parameters through the host tool:
 python3 host/tef_control.py --version-info
 ```
 
-`xtal=0` in the output means the firmware was built for `4 MHz`. `chip=102` or `chip=205` shows the patch version actually selected at runtime.
+`xtal=0` in the output means the current boot is using `4 MHz`. `chip=102` or `chip=205` shows the patch version actually selected at runtime.
 
 ## GitHub Automation
 
@@ -394,9 +387,9 @@ This repository includes GitHub Actions workflows under `.github/workflows/`:
 
 Build artifacts produced by CI include:
 
-- `esp32s3-<board>-tef6686-<xtal>_<version>_app.bin`
-- `esp32s3-<board>-tef6686-<xtal>_<version>_flash.bin`
-- `<xtal>_<board>_MANIFEST.txt`
+- `esp32s3-<board>-tef6686-xtal4m_<version>_app.bin`
+- `esp32s3-<board>-tef6686-xtal4m_<version>_flash.bin`
+- `xtal4m_<board>_MANIFEST.txt`
 - `SHA256SUMS.txt`
 
 Recommended release flow:

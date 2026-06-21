@@ -109,7 +109,7 @@ Wi-Fi 支持 AP 模式（直连）和 STA 模式（连接现有网络），自�
 
 - I2C 引脚和总线频率
 - TEF 芯片补丁版本：`0` 自动检测，或手工指定 `102`/`205`；高信昌铁壳模块识别为 `hw=0100/sw=0200` 时应解析为 `102`。自动检测读不到 tuner identification 时会显式失败。
-- 晶振类型：通过 `CONFIG_TEF_XTAL_TYPE` 选择 `4 MHz`、`9.216 MHz`、`12 MHz`、`55 MHz`
+- 默认晶振类型：通过 `CONFIG_TEF_XTAL_TYPE` 选择 `4 MHz`、`9.216 MHz`、`12 MHz`、`55 MHz`；运行时可用 NVS 配置覆盖，重启后生效
 - I2S 引脚和采样格式
 - 默认启动波段和音量
 - Wi-Fi AP SSID 前缀、信道、STA 连接超时
@@ -251,30 +251,22 @@ idf.py set-target esp32s3
 scripts/build_profile.sh xtal4m
 ```
 
-这条命令对应的构建参数是：
+这条命令会构建一份带以下出厂默认值的镜像：
 
 | 配置项 | 值 |
 |--------|----|
 | 默认音频 profile | NVS 没有覆盖值时使用 `tef-digital-i2s` |
-| 晶振 profile | `xtal4m` |
+| 出厂默认晶振 | `xtal4m` / `4 MHz` |
 | `CONFIG_AUDIO_SOURCE_*` | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y` |
 | `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y` |
 | `CONFIG_TEF_XTAL_TYPE` | `0`，即 `4 MHz` |
 | `CONFIG_TEF_CHIP_VERSION` | `0`，自动检测 |
 
-构建产物会写入 `output/xtal4m_N16R8/`。
+构建产物会写入 `output/xtal4m_N16R8/`。其它 TEF 晶振通过 NVS 运行时配置选择，不需要单独发布镜像。
 
 ### Profile 选择
 
-构建 profile 仍用于 release 和硬件特定产物，不需要手工记 `sdkconfig`。音频输入不再是固件产物变体，而是 NVS 运行期配置：
-
-```bash
-# 使用 4 MHz 晶振的模块。
-scripts/build_profile.sh xtal4m
-
-# 使用 9.216 MHz 晶振的模块。
-scripts/build_profile.sh xtal9216k
-```
+构建 profile 仍用于 release 和硬件特定产物，不需要手工记 `sdkconfig`。音频输入和 TEF 晶振不再是固件产物变体，而是 NVS 运行期配置。
 
 音频 profile 表达 ESP32-S3 的 I2S 输入时钟 profile。固件启动时会先从 NVS 读取当前音频 profile，再安装 USB；如果保存项不存在或无效，则回落到 `tef-digital-i2s`。切换 profile 后必须重启，不能在同一次 USB 枚举中热切换。TEF6686 数字 I2S 输出是独立启动设置，可以在两个音频 profile 下都保持启用。
 
@@ -283,14 +275,17 @@ scripts/build_profile.sh xtal9216k
 | `tef-analog-adc` | TEF6686 模拟输出 -> 外部 ADC -> ESP32-S3 I2S |
 | `tef-digital-i2s` | TEF6686 数字 I2S -> ESP32-S3 I2S |
 
-| 晶振 profile | `CONFIG_TEF_XTAL_TYPE` |
-|--------------|------------------------|
-| `xtal4m` | `0` |
-| `xtal9216k` | `1` |
-| `xtal12m` | `2` |
-| `xtal55m` | `3` |
+TEF 晶振不再必须作为发布固件矩阵拆分。`CONFIG_TEF_XTAL_TYPE` 只是未保存 NVS 配置时的出厂默认值。实际晶振可以在 Web Admin 设置页修改，也可以在 XDR-GTK 握手前通过 USB CDC 修改：
 
-如果是高信昌 TEF6686 10 针铁壳模块，晶振 profile 通常选择 `xtal4m`；当前参考外部 ADC 板是 PCM1808。音频输入 profile 通过 USB CDC 的 `AS,<profile>` 保存到 NVS，晶振 profile 仍然必须按实际模块晶振选择。
+```text
+TI
+TS,<0|1|2|3>
+TS,
+```
+
+`TS,` 会清除保存值，下次启动回到编译默认值。
+
+如果是高信昌 TEF6686 10 针铁壳模块，晶振通常选择 `4 MHz`；当前参考外部 ADC 板是 PCM1808。音频输入 profile 通过 USB CDC 的 `AS,<profile>` 保存到 NVS，晶振值通过 Web Admin 或 `TS` 命令保存到 NVS。
 
 #### 板子/模块 profile（`--board`）
 
@@ -308,7 +303,7 @@ scripts/build_profile.sh xtal4m
 scripts/build_profile.sh xtal4m --board N8R8
 ```
 
-脚本会把产物放到 `output/<xtal>_<board>/`，文件名示例：
+脚本会把产物放到 `output/xtal4m_<board>/`，文件名示例：
 
 ```text
 esp32s3-N16R8-tef6686-xtal4m_v0.1.0_app.bin
@@ -317,18 +312,18 @@ esp32s3-N16R8-tef6686-xtal4m_v0.1.0_flash.bin
 
 `*_app.bin` 是应用分区镜像，`*_flash.bin` 是按 ESP-IDF flash 参数合成的整包烧录镜像。
 
-### TEF 晶振构建参数
+### TEF 晶振参数
 
-固件初始化 TEF6686 时会按 `CONFIG_TEF_XTAL_TYPE` 配置模块晶振。晶振值必须和模块硬件一致，否则 I2C 可能能通信，但调谐、信号质量和搜台结果会异常。
+固件初始化 TEF6686 时会配置模块晶振。启动时优先读取 NVS 保存值；没有保存值时回落到 `CONFIG_TEF_XTAL_TYPE`。晶振值必须和模块硬件一致，否则 I2C 可能能通信，但调谐、信号质量和搜台结果会异常。
 
-| 模块晶振 | `CONFIG_TEF_XTAL_TYPE` | 适用说明 |
-|----------|------------------------|----------|
+| 模块晶振 | 值 | 适用说明 |
+|----------|----|----------|
 | `4 MHz` | `0` | 默认值；高信昌铁壳 TEF6686 10 针模块使用这个值 |
 | `9.216 MHz` | `1` | 部分 TEF6686 模块使用 |
 | `12 MHz` | `2` | 部分 TEF6686 模块使用 |
 | `55 MHz` | `3` | 外部高频参考时钟方案 |
 
-如果不使用 profile 脚本，也可以通过 `menuconfig` 或直接在 `sdkconfig` 中设置同一个值：
+如果不使用 Web Admin 或 CDC 命令，也可以通过 `menuconfig` 或直接在 `sdkconfig` 中设置编译默认值：
 
 ```ini
 CONFIG_TEF_XTAL_TYPE=0
@@ -368,7 +363,7 @@ esptool.py --chip esp32s3 write_flash 0x0 output/xtal4m_N16R8/*_flash.bin
 python3 host/tef_control.py --version-info
 ```
 
-输出里的 `xtal=0` 表示当前固件按 `4 MHz` 构建。`chip=102` 或 `chip=205` 表示固件运行时实际选择的 TEF patch 版本。
+输出里的 `xtal=0` 表示当前启动正在使用 `4 MHz`。`chip=102` 或 `chip=205` 表示固件运行时实际选择的 TEF patch 版本。
 
 ## GitHub 自动化
 
@@ -381,9 +376,9 @@ python3 host/tef_control.py --version-info
 
 CI / Release 产物包括：
 
-- `esp32s3-<board>-tef6686-<xtal>_<version>_app.bin`
-- `esp32s3-<board>-tef6686-<xtal>_<version>_flash.bin`
-- `<xtal>_<board>_MANIFEST.txt`
+- `esp32s3-<board>-tef6686-xtal4m_<version>_app.bin`
+- `esp32s3-<board>-tef6686-xtal4m_<version>_flash.bin`
+- `xtal4m_<board>_MANIFEST.txt`
 - `SHA256SUMS.txt`
 
 推荐发布流程：

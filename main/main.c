@@ -1,4 +1,5 @@
 #include "tef6686.h"
+#include "tef6686_xtal_config.h"
 #include "app_settings.h"
 #include "auth_manager.h"
 #include "usb_cdc.h"
@@ -76,6 +77,13 @@ void app_main(void)
     }
     const audio_profile_config_t *audio_profile = audio_profile_get_active();
 
+    esp_err_t xtal_err = tef6686_xtal_config_init();
+    if (xtal_err != ESP_OK) {
+        ESP_LOGW(TAG, "TEF crystal storage unavailable, using default crystal: %s",
+                 tef6686_xtal_type_name(tef6686_xtal_config_get_active()));
+    }
+    uint8_t tef_xtal_type = tef6686_xtal_config_get_active();
+
     esp_err_t auth_err = auth_manager_init();
     if (auth_err != ESP_OK) {
         ESP_LOGW(TAG, "Web admin auth storage unavailable, using default password");
@@ -90,8 +98,12 @@ void app_main(void)
         .scl_pin = CONFIG_TEF_I2C_SCL_PIN,
         .i2c_freq_hz = CONFIG_TEF_I2C_FREQ_HZ,
         .chip_version = CONFIG_TEF_CHIP_VERSION,
-        .xtal_type = CONFIG_TEF_XTAL_TYPE,
+        .xtal_type = tef_xtal_type,
     };
+    ESP_LOGI(TAG, "TEF crystal config: type=%u name=%s hz=%" PRIu32,
+             tef_xtal_type,
+             tef6686_xtal_type_name(tef_xtal_type),
+             tef6686_xtal_type_hz(tef_xtal_type));
     err = tef6686_init(&tef_cfg);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "TEF6686 init failed: %s", esp_err_to_name(err));

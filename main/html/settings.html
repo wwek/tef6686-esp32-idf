@@ -47,6 +47,19 @@
 </div>
 
 <div class="card form wide">
+<div class="section-head">
+<h2 data-i18n="settings_tef_module">TEF Module</h2>
+<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
+</div>
+<div class="row">
+<label><span data-i18n="settings_tef_xtal">Crystal</span><select id="setTefXtal"><option value="0">4 MHz</option><option value="1">9.216 MHz</option><option value="2">12 MHz</option><option value="3">55 MHz</option></select></label>
+<div class="action-align"><button class="secondary" id="saveTefConfigBtn" data-i18n="settings_save_tef_config">Save TEF config</button></div>
+</div>
+<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="tefXtalState">--</div></div>
+<div class="msg" id="tefConfigMsg" aria-live="polite"></div>
+</div>
+
+<div class="card form wide">
 <h2 data-i18n="settings_audio_processing">Audio Processing</h2>
 <div class="stat"><div class="label" data-i18n="settings_audio_enhancer">DSP enhancement</div><div class="value" id="audioEnhancerState">--</div></div>
 <label class="toggle-label"><input id="audioEnhancerToggle" type="checkbox" disabled> <span data-i18n="settings_audio_enhancer_toggle">Enable DSP enhancement</span></label>

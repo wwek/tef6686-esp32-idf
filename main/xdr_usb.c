@@ -10,6 +10,7 @@
 #include "xdr_core.h"
 #include "audio_profile.h"
 #include "auth_manager.h"
+#include "tef6686_xtal_config.h"
 #include "usb_cdc.h"
 #include "wifi_manager.h"
 #include "esp_err.h"
@@ -149,6 +150,67 @@ static bool audio_profile_mgmt_handle_line(const char *line)
     return false;
 }
 
+static void tef_config_mgmt_send_status(const char *prefix)
+{
+    uint8_t saved_xtal = 0;
+    bool has_saved_xtal = tef6686_xtal_config_get_saved(&saved_xtal);
+    uint8_t active_xtal = tef6686_xtal_config_get_active();
+    uint8_t next_xtal = has_saved_xtal ? saved_xtal : tef6686_xtal_config_get_default();
+
+    (void)usb_cdc_write_fmt("%s,xtal=%u,name=%s,hz=%" PRIu32 ",saved=%u,next=%u,next_name=%s,reboot_required=%u\n",
+                            prefix,
+                            active_xtal,
+                            tef6686_xtal_type_name(active_xtal),
+                            tef6686_xtal_type_hz(active_xtal),
+                            has_saved_xtal ? 1 : 0,
+                            next_xtal,
+                            tef6686_xtal_type_name(next_xtal),
+                            next_xtal != active_xtal ? 1 : 0);
+}
+
+static void tef_config_mgmt_send_error(const char *prefix, esp_err_t err)
+{
+    if (err == ESP_ERR_INVALID_ARG) {
+        (void)usb_cdc_write_fmt("%s,ERR,invalid_arg,allowed=0|1|2|3|empty\n", prefix);
+    } else {
+        (void)usb_cdc_write_fmt("%s,ERR,%s\n", prefix, esp_err_to_name(err));
+    }
+}
+
+static bool tef_config_mgmt_handle_line(const char *line)
+{
+    if (strcmp(line, "TI") == 0) {
+        tef_config_mgmt_send_status("TI");
+        return true;
+    }
+
+    if (strncmp(line, "TS", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("TS,ERR,usage=TS,<0|1|2|3|empty>\n");
+            return true;
+        }
+
+        esp_err_t err;
+        if (line[3] == '\0') {
+            err = tef6686_xtal_config_clear_saved();
+        } else if (line[4] == '\0' && line[3] >= '0' && line[3] <= '3') {
+            err = tef6686_xtal_config_save((uint8_t)(line[3] - '0'));
+        } else {
+            tef_config_mgmt_send_error("TS", ESP_ERR_INVALID_ARG);
+            return true;
+        }
+
+        if (err == ESP_OK) {
+            tef_config_mgmt_send_status("TS,OK");
+        } else {
+            tef_config_mgmt_send_error("TS", err);
+        }
+        return true;
+    }
+
+    return false;
+}
+
 static void auth_mgmt_send_status(const char *prefix)
 {
     auth_manager_status_t status = {0};
@@ -270,6 +332,8 @@ static void xdr_usb_task(void *arg)
                 xdr_core_on_attach(&s_client);
             } else if (n > 0) {
                 if (auth_mgmt_handle_line(line)) {
+                    // handled
+                } else if (tef_config_mgmt_handle_line(line)) {
                     // handled
                 } else if (!audio_profile_mgmt_handle_line(line)) {
                     (void)wifi_mgmt_handle_line(line);

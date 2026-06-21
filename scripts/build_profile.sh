@@ -12,11 +12,15 @@ Legacy compatibility:
   input is selected at runtime through NVS and defaults to tef-digital-i2s when
   no saved value exists.
 
-Crystal profiles:
+Factory-default crystal profiles:
   xtal4m
   xtal9216k
   xtal12m
   xtal55m
+
+Release builds use xtal4m by default. Other values are only for changing the
+compiled fallback; normal devices should select the actual TEF crystal through
+Web Admin or USB CDC NVS configuration.
 
 Board profile (default: N16R8):
   N16R8   16 MB flash + 8 MB octal PSRAM (16 MB partition table)
@@ -27,7 +31,7 @@ The selected board is always appended to artifact names (e.g. ..._N16R8_app.bin)
 
 Examples:
   scripts/build_profile.sh xtal4m
-  scripts/build_profile.sh xtal9216k --board N8R8
+  scripts/build_profile.sh xtal4m --board N8R8
 EOF
 }
 

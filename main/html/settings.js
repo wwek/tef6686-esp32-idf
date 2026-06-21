@@ -3,6 +3,7 @@ let currentWifiState=null;
 let currentAuthStatus=null;
 let currentAudioEnhancerEnabled=null;
 let audioEnhancerBusy=false;
+let currentSystemState=null;
 let loginActive=false;
 const busyButtons={};
 
@@ -29,7 +30,7 @@ if(btn)btn.textContent=tr(busyButtons[id]);
 });
 }
 function clearMessages(){
-['loginMsg','profileMsg','audioProcessingMsg','wifiMsg','passwordMsg','tunerMsg'].forEach(id=>msg(id,''));
+['loginMsg','profileMsg','tefConfigMsg','audioProcessingMsg','wifiMsg','passwordMsg','tunerMsg'].forEach(id=>msg(id,''));
 }
 function renderLoginState(){
 document.getElementById('loginBox').classList.toggle('hidden',loginActive);
@@ -114,6 +115,23 @@ const toggle=document.getElementById('audioEnhancerToggle');
 toggle.checked=!!currentAudioEnhancerEnabled;
 toggle.disabled=!known||audioEnhancerBusy;
 }
+function formatTefXtal(type,name,hz){
+const labels={0:'4 MHz',1:'9.216 MHz',2:'12 MHz',3:'55 MHz'};
+const label=labels[type]||(hz?String(Number(hz)/1000000).replace(/\.?0+$/,'')+' MHz':(name||'--'));
+return type===undefined||type===null?'--':label+' ('+String(type)+')';
+}
+function renderTefConfig(){
+if(!currentSystemState){
+text('tefXtalState','--');
+return;
+}
+const active=currentSystemState.tef_xtal_type;
+const next=currentSystemState.tef_xtal_saved_type;
+document.getElementById('setTefXtal').value=String(next??active??0);
+const activeText=formatTefXtal(active,currentSystemState.tef_xtal_name,currentSystemState.tef_xtal_hz);
+const nextText=formatTefXtal(next,currentSystemState.tef_xtal_saved_name,0);
+text('tefXtalState',next!==undefined&&next!==active?activeText+' -> '+nextText:activeText);
+}
 async function loadSettings(){
 try{
 const r=await fetch('/api/settings');
@@ -121,11 +139,13 @@ if(r.ok)fillSettings(await r.json());
 const s=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken}});
 if(s.ok){
 const sys=await s.json();
+currentSystemState=sys;
 if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;
 if(sys.audio_enhancer_enabled!==undefined){
 currentAudioEnhancerEnabled=!!sys.audio_enhancer_enabled;
 renderAudioEnhancer();
 }
+renderTefConfig();
 }
 }catch(_e){}
 }
@@ -263,6 +283,20 @@ handleAuthError(e,'profileMsg');
 setBusy('saveProfileBtn',false);
 }
 }
+async function saveTefConfig(){
+const xtalType=Number(document.getElementById('setTefXtal').value);
+setBusy('saveTefConfigBtn',true,'settings_saving');
+try{
+const d=await apiPost('/api/tef-config',{xtal_type:xtalType},true);
+currentSystemState=Object.assign({},currentSystemState||{},d);
+renderTefConfig();
+msg('tefConfigMsg',tr(d.reboot_required?'settings_tef_config_saved':'settings_tef_config_saved_active'),'ok');
+}catch(e){
+handleAuthError(e,'tefConfigMsg');
+}finally{
+setBusy('saveTefConfigBtn',false);
+}
+}
 async function setAudioEnhancerEnabled(enabled){
 if(currentAudioEnhancerEnabled===null)return;
 audioEnhancerBusy=true;
@@ -288,6 +322,7 @@ document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
+document.getElementById('saveTefConfigBtn').addEventListener('click',saveTefConfig);
 document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
 document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
 if(window.I18N){
@@ -296,6 +331,7 @@ document.addEventListener('i18nchange',()=>{
 renderLoginState();
 renderWifiState();
 renderAuthStatus();
+renderTefConfig();
 renderAudioEnhancer();
 renderBusyButtons();
 });
