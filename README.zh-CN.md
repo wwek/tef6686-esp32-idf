@@ -484,13 +484,15 @@ USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `
 - `x` — 重新下发完整状态
 - `X` — 断开
 
-固件约 15 Hz 推送状态：
+固件默认约 15 Hz 推送状态；如果客户端发送 `I31..1000`，则改用对应毫秒间隔推送：
 
 - `S<stereo><level>,<wam>,<usn>,<bw>` — 实时信号帧
 - `P<PI>` — RDS PI（十六进制，变化时推送）
 - `R<BBBB><CCCC><DDDD><EE>` — RDS B/C/D 块 + 打包的错误位
 
 参考实现：[main/xdr_core.c](main/xdr_core.c)。
+
+完整命令矩阵与兼容/扩展标注见：[docs/xdr-protocol-compatibility.md](docs/xdr-protocol-compatibility.md)。
 
 ## Wi-Fi 与 Web 状态
 

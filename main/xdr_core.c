@@ -47,6 +47,7 @@ static const char *TAG = "xdr_core";
 typedef struct {
     bool autosquelch_enabled;
     uint8_t fm_scan_sensitivity;
+    uint32_t status_interval_ms;
     bool dx_scan_enabled;
     uint8_t scan_hold;
     int16_t squelch;
@@ -61,6 +62,7 @@ typedef struct {
 typedef struct {
     TaskHandle_t task;
     bool active;
+    bool repeat;
     uint32_t owner_session_id;
     uint32_t start_khz;
     uint32_t end_khz;
@@ -73,6 +75,7 @@ static SemaphoreHandle_t s_state_mutex;
 static xdr_runtime_t s_xdr_runtime = {
     .autosquelch_enabled = false,
     .fm_scan_sensitivity = 15,
+    .status_interval_ms = 67,
     .dx_scan_enabled = false,
     .scan_hold = 5,
     .squelch = -1,
@@ -432,6 +435,15 @@ static bool abort_scan_for_command(void)
     return true;
 }
 
+static void cancel_async_operations_silent(xdr_client_t *c)
+{
+    (void)abort_active_scan_and_wait(NULL);
+    (void)tuner_controller_abort_seek();
+    if (c) {
+        c->last_seeking = false;
+    }
+}
+
 static void xdr_scan_task(void *arg)
 {
     xdr_client_t *owner = (xdr_client_t *)arg;
@@ -476,49 +488,66 @@ static void xdr_scan_task(void *arg)
             }
         }
 
-        for (uint32_t freq_khz = s_scan_state.start_khz;
-             freq_khz <= s_scan_state.end_khz;
-             freq_khz += step_khz) {
-            if (!scan_started || !scan_owner_is(owner)) {
-                break;
-            }
-
-            err = scan_is_fm
-                ? tuner_controller_tune_fm(freq_khz)
-                : tuner_controller_tune_am(freq_khz);
-            if (err != ESP_OK) {
-                continue;
-            }
-
-            tef_quality_t quality = {0};
-            if (!read_scan_quality(scan_is_fm, &quality)) {
-                continue;
-            }
-
-            char chunk[48];
-            int len = snprintf(chunk,
-                               sizeof(chunk),
-                               "%s%" PRIu32 "=%d",
-                               scan_result_count > 0 ? "," : "",
-                               freq_khz,
-                               xdr_scan_level_from_quality(&quality));
-            // Hold session_id stable across this write so a re-attach mid-scan
-            // doesn't corrupt a new client's stream.
-            if (owner->session_id != owner_session_id) {
-                break;
-            }
-            if (len > 0 && len < (int)sizeof(chunk) && scan_owner_is(owner)) {
-                if (xdr_tx_frame(chunk, (size_t)len)) {
-                    scan_result_count++;
-                } else {
+        bool repeat_scan = s_scan_state.repeat;
+        bool first_cycle = true;
+        while (scan_started && scan_owner_is(owner)) {
+            if (!first_cycle) {
+                if (!xdr_tx_str("\nU")) {
                     scan_result_error = true;
+                    break;
+                }
+                scan_result_count = 0;
+            }
+
+            for (uint32_t freq_khz = s_scan_state.start_khz;
+                 freq_khz <= s_scan_state.end_khz;
+                 freq_khz += step_khz) {
+                if (!scan_started || !scan_owner_is(owner)) {
+                    break;
+                }
+
+                err = scan_is_fm
+                    ? tuner_controller_tune_fm(freq_khz)
+                    : tuner_controller_tune_am(freq_khz);
+                if (err != ESP_OK) {
+                    continue;
+                }
+
+                tef_quality_t quality = {0};
+                if (!read_scan_quality(scan_is_fm, &quality)) {
+                    continue;
+                }
+
+                char chunk[48];
+                int len = snprintf(chunk,
+                                   sizeof(chunk),
+                                   "%s%" PRIu32 "=%d",
+                                   scan_result_count > 0 ? "," : "",
+                                   freq_khz,
+                                   xdr_scan_level_from_quality(&quality));
+                // Hold session_id stable across this write so a re-attach mid-scan
+                // doesn't corrupt a new client's stream.
+                if (owner->session_id != owner_session_id) {
+                    break;
+                }
+                if (len > 0 && len < (int)sizeof(chunk) && scan_owner_is(owner)) {
+                    if (xdr_tx_frame(chunk, (size_t)len)) {
+                        scan_result_count++;
+                    } else {
+                        scan_result_error = true;
+                        break;
+                    }
+                }
+
+                if (freq_khz > UINT32_MAX - step_khz) {
                     break;
                 }
             }
 
-            if (freq_khz > UINT32_MAX - step_khz) {
+            if (!repeat_scan || !scan_owner_is(owner)) {
                 break;
             }
+            first_cycle = false;
         }
     } else {
         scan_result_error = true;
@@ -834,11 +863,17 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
             s_xdr_runtime.fm_scan_sensitivity = (uint8_t)value;
             xSemaphoreGive(s_state_mutex);
+        } else if (value >= 31 && value <= 1000) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            s_xdr_runtime.status_interval_ms = (uint32_t)value;
+            xSemaphoreGive(s_state_mutex);
         }
-        char resp[8];
+        char resp[16];
         unsigned current;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        current = (unsigned)s_xdr_runtime.fm_scan_sensitivity;
+        current = (unsigned)((value > 0 && value < 31)
+            ? s_xdr_runtime.fm_scan_sensitivity
+            : s_xdr_runtime.status_interval_ms);
         xSemaphoreGive(s_state_mutex);
         int len = snprintf(resp, sizeof(resp), "I%u\n", current);
         (void)xdr_tx_frame(resp, (size_t)len);
@@ -962,6 +997,14 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             }
             break;
         }
+        case 'z': {
+            int antenna = atoi(arg + 1);
+            if (antenna >= 0 && antenna <= 3) {
+                (void)app_settings_set_antenna((uint8_t)antenna);
+            }
+            break;
+        }
+        case 'm':
         case '\0':
             if (app_settings_begin_busy(APP_SETTINGS_BUSY_OWNER_XDR_SCAN) != ESP_OK) {
                 (void)xdr_tx_str("E_BUSY\n");
@@ -976,6 +1019,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
                 s_scan_state.step_khz = s_xdr_runtime.scanner_step_khz;
                 s_scan_state.bandwidth_khz = s_xdr_runtime.scanner_bandwidth_khz;
                 s_scan_state.filter = s_xdr_runtime.scanner_filter;
+                s_scan_state.repeat = (arg[0] == 'm');
                 xSemaphoreGive(s_state_mutex);
                 if (xTaskCreate(xdr_scan_task, "xdr_scan", 4096, c,
                                 CONFIG_XDR_USB_TASK_PRIO,
@@ -1136,6 +1180,11 @@ esp_err_t xdr_core_init(void)
 
 void xdr_core_handle_line(xdr_client_t *c, const char *line)
 {
+    if (!line) return;
+    if (!line[0]) {
+        cancel_async_operations_silent(c);
+        return;
+    }
     handle_xdr_command(c, line);
 }
 
@@ -1181,6 +1230,15 @@ bool xdr_core_scan_active_for(const xdr_client_t *c)
     active = s_scan_state.active && s_scan_state.owner_session_id == c->session_id;
     xSemaphoreGive(s_state_mutex);
     return active;
+}
+
+uint32_t xdr_core_get_status_interval_ms(void)
+{
+    uint32_t interval_ms;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    interval_ms = s_xdr_runtime.status_interval_ms;
+    xSemaphoreGive(s_state_mutex);
+    return interval_ms;
 }
 
 uint32_t xdr_core_next_session_id(void)

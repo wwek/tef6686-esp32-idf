@@ -27,7 +27,6 @@
 #define CONFIG_XDR_USB_TASK_PRIO 4
 #endif
 
-#define STATUS_INTERVAL_MS  67
 #define LOOP_DELAY_MS       10
 #define WIFI_MGMT_MAX_SSID_LEN 32
 #define WIFI_MGMT_MAX_PASS_LEN 64
@@ -357,7 +356,7 @@ static void xdr_usb_task(void *arg)
         // (4) ~15Hz status push (signal/RDS frame).
         if (s_client.active) {
             TickType_t now = xTaskGetTickCount();
-            if ((now - last_push) >= pdMS_TO_TICKS(STATUS_INTERVAL_MS)) {
+            if ((now - last_push) >= pdMS_TO_TICKS(xdr_core_get_status_interval_ms())) {
                 last_push = now;
                 xdr_core_push_status(&s_client);
             }
