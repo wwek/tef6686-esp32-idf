@@ -324,7 +324,7 @@ Build the default TEF6686 digital I2S image for hardware that exposes TEF6686 I2
 
 ```bash
 idf.py set-target esp32s3
-scripts/build_profile.sh xtal4m
+scripts/build_firmware.sh
 ```
 
 That command builds one image with these factory-default parameters:
@@ -332,13 +332,13 @@ That command builds one image with these factory-default parameters:
 | Setting                                    | Value                                         |
 | ------------------------------------------ | --------------------------------------------- |
 | Default audio profile                      | `tef-digital-i2s` when no NVS override exists |
-| Factory-default crystal                    | `xtal4m` / `4 MHz`                            |
+| Factory-default crystal                    | `4 MHz`                                       |
 | `CONFIG_AUDIO_SOURCE_*`                    | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y`           |
 | `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y`                                           |
 | `CONFIG_TEF_XTAL_TYPE`                     | `0` (`4 MHz`)                                 |
 | `CONFIG_TEF_CHIP_VERSION`                  | `0` (auto-detect)                             |
 
-The output directory is `output/xtal4m_N16R8/`. Other TEF crystal values are selected at runtime from NVS, so they do not require separate release images.
+The output directory is `output/N16R8/`. TEF crystal values are selected at runtime from NVS, so they do not require separate release images.
 
 ### Profile Selection
 
@@ -370,16 +370,16 @@ The `--board` flag selects the ESP32-S3 module model, which sets the flash size 
 
 ```bash
 # N16R8 (default; --board can be omitted)
-scripts/build_profile.sh xtal4m
+scripts/build_firmware.sh
 # 8 MB flash N8R8
-scripts/build_profile.sh xtal4m --board N8R8
+scripts/build_firmware.sh --board N8R8
 ```
 
-The script writes artifacts under `output/xtal4m_<board>/`, using names such as:
+The script writes artifacts under `output/<board>/`, using names such as:
 
 ```text
-esp32s3-N16R8-tef6686-xtal4m_v0.1.0_app.bin
-esp32s3-N16R8-tef6686-xtal4m_v0.1.0_flash.bin
+esp32s3-N16R8-tef6686_v0.1.0_app.bin
+esp32s3-N16R8-tef6686_v0.1.0_flash.bin
 ```
 
 `*_app.bin` is the application image. `*_flash.bin` is a merged full-flash image generated from ESP-IDF flash arguments.
@@ -417,14 +417,14 @@ idf.py build
 For development, flash the profile build directory:
 
 ```bash
-idf.py -B build/xtal4m_N16R8 flash
-idf.py -B build/xtal4m_N16R8 monitor
+idf.py -B build/N16R8 flash
+idf.py -B build/N16R8 monitor
 ```
 
 For a generated full-flash image, write it at offset `0x0`:
 
 ```bash
-esptool.py --chip esp32s3 write_flash 0x0 output/xtal4m_N16R8/*_flash.bin
+esptool.py --chip esp32s3 write_flash 0x0 output/N16R8/*_flash.bin
 ```
 
 After flashing, verify the built firmware parameters through the host tool:
@@ -446,9 +446,9 @@ This repository includes GitHub Actions workflows under `.github/workflows/`:
 
 Build artifacts produced by CI include:
 
-- `esp32s3-<board>-tef6686-xtal4m_<version>_app.bin`
-- `esp32s3-<board>-tef6686-xtal4m_<version>_flash.bin`
-- `xtal4m_<board>_MANIFEST.txt`
+- `esp32s3-<board>-tef6686_<version>_app.bin`
+- `esp32s3-<board>-tef6686_<version>_flash.bin`
+- `<board>_MANIFEST.txt`
 - `SHA256SUMS.txt`
 
 Recommended release flow:

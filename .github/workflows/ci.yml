@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   build-esp32s3:
-    name: Build ESP32-S3 Firmware (${{ matrix.xtal }})
+    name: Build ESP32-S3 Firmware (${{ matrix.board }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - xtal: xtal4m
+          - board: N16R8
 
     steps:
       - name: Checkout
@@ -30,12 +30,12 @@ jobs:
           esp_idf_version: v5.3.1
           target: esp32s3
           path: .
-          command: scripts/build_profile.sh ${{ matrix.xtal }}
+          command: scripts/build_firmware.sh --board ${{ matrix.board }}
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: esp32s3-N16R8-tef6686-${{ matrix.xtal }}-${{ github.sha }}
-          path: output/${{ matrix.xtal }}_N16R8/
+          name: esp32s3-${{ matrix.board }}-tef6686-${{ github.sha }}
+          path: output/${{ matrix.board }}/
           if-no-files-found: error
           retention-days: 14

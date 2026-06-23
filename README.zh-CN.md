@@ -309,7 +309,7 @@ I2C 总线只需要一组上拉电阻，不是每个设备各加一组。TEF6686
 
 ```bash
 idf.py set-target esp32s3
-scripts/build_profile.sh xtal4m
+scripts/build_firmware.sh
 ```
 
 这条命令会构建一份带以下出厂默认值的镜像：
@@ -317,13 +317,13 @@ scripts/build_profile.sh xtal4m
 | 配置项                                     | 值                                     |
 | ------------------------------------------ | -------------------------------------- |
 | 默认音频 profile                           | NVS 没有覆盖值时使用 `tef-digital-i2s` |
-| 出厂默认晶振                               | `xtal4m` / `4 MHz`                     |
+| 出厂默认晶振                               | `4 MHz`                                |
 | `CONFIG_AUDIO_SOURCE_*`                    | `CONFIG_AUDIO_SOURCE_TEF6686_I2S=y`    |
 | `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` | `y`                                    |
 | `CONFIG_TEF_XTAL_TYPE`                     | `0`，即 `4 MHz`                        |
 | `CONFIG_TEF_CHIP_VERSION`                  | `0`，自动检测                          |
 
-构建产物会写入 `output/xtal4m_N16R8/`。其它 TEF 晶振通过 NVS 运行时配置选择，不需要单独发布镜像。
+构建产物会写入 `output/N16R8/`。TEF 晶振通过 NVS 运行时配置选择，不需要单独发布镜像。
 
 ### Profile 选择
 
@@ -359,16 +359,16 @@ TS,
 
 ```bash
 # N16R8（默认，可省略 --board）
-scripts/build_profile.sh xtal4m
+scripts/build_firmware.sh
 # 8 MB Flash 的 N8R8
-scripts/build_profile.sh xtal4m --board N8R8
+scripts/build_firmware.sh --board N8R8
 ```
 
-脚本会把产物放到 `output/xtal4m_<board>/`，文件名示例：
+脚本会把产物放到 `output/<board>/`，文件名示例：
 
 ```text
-esp32s3-N16R8-tef6686-xtal4m_v0.1.0_app.bin
-esp32s3-N16R8-tef6686-xtal4m_v0.1.0_flash.bin
+esp32s3-N16R8-tef6686_v0.1.0_app.bin
+esp32s3-N16R8-tef6686_v0.1.0_flash.bin
 ```
 
 `*_app.bin` 是应用分区镜像，`*_flash.bin` 是按 ESP-IDF flash 参数合成的整包烧录镜像。
@@ -408,14 +408,14 @@ idf.py build
 开发时可以直接烧录对应 profile 的 build 目录：
 
 ```bash
-idf.py -B build/xtal4m_N16R8 flash
-idf.py -B build/xtal4m_N16R8 monitor
+idf.py -B build/N16R8 flash
+idf.py -B build/N16R8 monitor
 ```
 
 如果使用脚本生成的整包镜像，从 `0x0` 写入 `*_flash.bin`：
 
 ```bash
-esptool.py --chip esp32s3 write_flash 0x0 output/xtal4m_N16R8/*_flash.bin
+esptool.py --chip esp32s3 write_flash 0x0 output/N16R8/*_flash.bin
 ```
 
 刷机后可以用 host 工具确认固件实际使用的参数：
@@ -437,9 +437,9 @@ python3 host/tef_control.py --version-info
 
 CI / Release 产物包括：
 
-- `esp32s3-<board>-tef6686-xtal4m_<version>_app.bin`
-- `esp32s3-<board>-tef6686-xtal4m_<version>_flash.bin`
-- `xtal4m_<board>_MANIFEST.txt`
+- `esp32s3-<board>-tef6686_<version>_app.bin`
+- `esp32s3-<board>-tef6686_<version>_flash.bin`
+- `<board>_MANIFEST.txt`
 - `SHA256SUMS.txt`
 
 推荐发布流程：

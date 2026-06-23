@@ -91,8 +91,11 @@ static tuner_xdr_settings_t s_xdr_settings = {
     .antenna_index = 0,
 };
 
-static const uint8_t s_xdr_fm_agc_values[] = {92, 90, 87, 84};
-static const uint8_t s_xdr_am_agc_values[] = {102, 99, 96, 94};
+#define XDR_AGC_INDEX_MAX 3U
+#define XDR_FM_AGC_MIN    84U
+#define XDR_FM_AGC_MAX    92U
+#define XDR_AM_AGC_MIN    94U
+#define XDR_AM_AGC_MAX    102U
 
 static bool band_is_am(tef_band_t band);
 static bool band_is_fm(tef_band_t band);
@@ -100,10 +103,20 @@ static esp_err_t read_live_status(tef_status_t *status);
 static esp_err_t read_quality_for_band(tef_band_t band, tef_quality_t *quality);
 static esp_err_t read_and_record_quality_for_band(tef_band_t band, tef_quality_t *quality);
 static esp_err_t read_snapshot_quality_for_band(tef_band_t band, tef_quality_t *quality);
+static uint8_t map_xdr_agc_index(uint8_t index, uint8_t min_value, uint8_t max_value);
 
 static bool squelch_enabled_state(bool auto_squelch_enabled, int16_t manual_squelch_threshold_db)
 {
     return auto_squelch_enabled || manual_squelch_threshold_db >= 0;
+}
+
+static uint8_t map_xdr_agc_index(uint8_t index, uint8_t min_value, uint8_t max_value)
+{
+    uint32_t span = (uint32_t)max_value - (uint32_t)min_value;
+    uint32_t scaled = (uint32_t)max_value * XDR_AGC_INDEX_MAX;
+    scaled -= (uint32_t)index * span;
+
+    return (uint8_t)((scaled + (XDR_AGC_INDEX_MAX / 2U)) / XDR_AGC_INDEX_MAX);
 }
 
 static int16_t squelch_close_threshold_for_band_state(tef_band_t band, bool auto_squelch_enabled, int16_t manual_squelch_threshold_db)
@@ -945,15 +958,15 @@ esp_err_t tuner_controller_set_agc_index(uint8_t index)
 {
     tef_band_t band = s_active_band;
 
-    if (index >= (sizeof(s_xdr_fm_agc_values) / sizeof(s_xdr_fm_agc_values[0]))) {
+    if (index > XDR_AGC_INDEX_MAX) {
         return ESP_ERR_INVALID_ARG;
     }
 
     esp_err_t err;
     if (band_is_fm(band)) {
-        err = tef6686_set_agc(s_xdr_fm_agc_values[index]);
+        err = tef6686_set_agc(map_xdr_agc_index(index, XDR_FM_AGC_MIN, XDR_FM_AGC_MAX));
     } else {
-        err = tef6686_set_am_agc(s_xdr_am_agc_values[index]);
+        err = tef6686_set_am_agc(map_xdr_agc_index(index, XDR_AM_AGC_MIN, XDR_AM_AGC_MAX));
     }
 
     if (err == ESP_OK) {

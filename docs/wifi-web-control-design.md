@@ -70,7 +70,7 @@ XDR-GTK TCP 协议服务，兼容 XDR-GTK 桌面软件。
 | M | `M<mode>` | 模式切换（0=FM, 1=AM） |
 | Y | `Y<vol>` | 音量 0-100 |
 | D | `D<val>` | 去加重（0=50us, 1=75us, 2=off） |
-| A | `A<val>` | AGC（0=off, 1=on, 2=auto） |
+| A | `A<0-3>` | AGC 索引（4 档，按 `FM-DX-Tuner` 同款线性 RFAGC 映射） |
 | W | `W<hz>` | IF 带宽 |
 | C | `C<dir>` | 寻台（0=down, 1=up） |
 | x | `x` | 初始化握手 |
