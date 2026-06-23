@@ -246,12 +246,38 @@ Minimum control wiring only needs `B+5V`, `GND`, `SDA`, `SCL`, and `ANT`: two po
 | Module marking                  | Pins | Notes                                                                      |
 | ------------------------------- | ---- | -------------------------------------------------------------------------- |
 | 高信昌 TEF6686 metal-can module | 10   | Uses `B+5V`; typical crystal is `4 MHz`                                    |
-| `XF` / `TDQ-230V-86(R)`         | 19   | Uses a `9.216 MHz` crystal; pinout is not confirmed in this repository yet |
+| `XF` / `TDQ-230V-86(R)`         | 19   | Uses a `9.216 MHz` crystal; Pin 6/7/8 are the standard TEF6686 I2S breakout positions |
 | `XF` / `TDQ-230V-186(R)`        | 10   | Uses a `9.216 MHz` crystal; see the pinout table below                     |
 
 XF `TDQ-230V-86(R)` / `160728ND` 19-pin TEF6686 module reference:
 
 ![XF TDQ-230V-86(R) 160728ND 19-pin TEF6686 module](docs/assets/xf-tdq-230v-86r-19pin-module.png)
+
+XF `TDQ-230V-86(R)` 19-pin TEF6686 module pinout:
+
+Project convention: when modifying the `TDQ-230V-86(R)` 19-pin module to expose TEF6686 digital I2S, use the original `N.C` Pin 6/7/8 as the standard breakout positions for `I2S_BCLK`, `I2S_WS/LRCK`, and `I2S_DATA`.
+
+| Pin | Name | Function | Default connection |
+| --- | ---- | -------- | ------------------ |
+| 1 | `ANT` | FM/AM antenna input | FM/AM antenna |
+| 2 | `RF_GND` | Antenna RF ground | RF ground / GND |
+| 3 | `RF_GND` | Antenna RF ground | RF ground / GND |
+| 4 | `N.C` | No connect | Leave floating |
+| 5 | `N.C` | No connect | Leave floating |
+| 6 | `N.C` / `I2S_BCLK` | Standard modified TEF6686 I2S BCLK breakout | ESP32-S3 `GPIO4` |
+| 7 | `N.C` / `I2S_WS` | Standard modified TEF6686 I2S WS/LRCK breakout | ESP32-S3 `GPIO5` |
+| 8 | `N.C` / `I2S_DATA` | Standard modified TEF6686 I2S DATA breakout | ESP32-S3 `GPIO6` |
+| 9 | `SDA` | I2C data | ESP32-S3 `GPIO8`, pulled up to 3.3V |
+| 10 | `SCL` | I2C clock | ESP32-S3 `GPIO9`, pulled up to 3.3V |
+| 11 | `N.C` | No connect | Leave floating |
+| 12 | `N.C` | No connect | Leave floating |
+| 13 | `GPIO0` | Module GPIO0 | Leave floating when unused |
+| 14 | `GPIO1` | Module GPIO1 | Leave floating when unused |
+| 15 | `GND` | Ground | Common ground with ESP32-S3 / ADC |
+| 16 | `R_OUT` | AM/FM right analog audio output | PCM1808 `RIN`, or downstream right audio input |
+| 17 | `L_OUT` | AM/FM left analog audio output | PCM1808 `LIN`, or downstream left audio input |
+| 18 | `GND` | Ground | Common ground with ESP32-S3 / ADC |
+| 19 | `VCC_5V` | Module 5V power | `5V/VBUS/VIN` |
 
 XF `TDQ-230V-186(R)` 10-pin TEF6686 module reference:
 
