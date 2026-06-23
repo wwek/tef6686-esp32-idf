@@ -41,7 +41,7 @@ idf_component_register(
 target_include_directories(${COMPONENT_LIB} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")
 
 # --- Build version from git ---
-set(FIRMWARE_VERSION "0.1.3")
+set(FIRMWARE_VERSION "${PROJECT_VERSION}")
 
 execute_process(
     COMMAND git rev-parse --short HEAD

@@ -12,3 +12,4 @@ managed_components/
 
 fm-dx-webserver/
 analysis_audio/
+.playwright-mcp/

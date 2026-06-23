@@ -44,6 +44,16 @@
 <div class="row"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
 </div>
 
+<div class="card" id="securityBox">
+<div class="section" data-i18n="system_security">Security</div>
+<div class="row"><span class="label" data-i18n="system_password_state">Password</span><span class="value" id="adminPasswordState">--</span></div>
+<label class="text-label"><span data-i18n="system_new_password">New password</span><input id="newPassword" type="password" autocomplete="new-password"></label>
+<label class="text-label"><span data-i18n="system_confirm_password">Confirm password</span><input id="confirmPassword" type="password" autocomplete="new-password"></label>
+<button class="primary" id="changePasswordBtn" type="button" data-i18n="system_change_password">Change password</button>
+<div class="note" data-i18n="system_usb_reset">USB CDC can reset the Web Admin password.</div>
+<div class="msg" id="passwordMsg" aria-live="polite"></div>
+</div>
+
 <div class="card" id="maintenanceBox">
 <div class="section" data-i18n="system_maintenance">Maintenance</div>
 <div class="row"><span class="label" data-i18n="system_restart">Restart</span><span class="value" data-i18n="system_soft_reboot">Soft reboot</span></div>

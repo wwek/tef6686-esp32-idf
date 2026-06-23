@@ -488,7 +488,7 @@ static esp_err_t parse_band_name(const char *band, tef_band_t *target_band)
     return ESP_OK;
 }
 
-static void set_candidate_frequency(app_settings_t *settings, tef_band_t band, uint32_t freq_khz)
+static void set_candidate_frequency(app_tuner_settings_t *settings, tef_band_t band, uint32_t freq_khz)
 {
     settings->active_band = band;
     switch (band) {
@@ -509,19 +509,19 @@ static void set_candidate_frequency(app_settings_t *settings, tef_band_t band, u
     }
 }
 
-static esp_err_t apply_settings_from_json(cJSON *root)
+static esp_err_t apply_tuner_settings_from_json(cJSON *root)
 {
     int int_value = 0;
     bool bool_value = false;
     esp_err_t err = ESP_OK;
     bool present = false;
-    app_settings_t candidate = {0};
+    app_tuner_settings_t candidate = {0};
 
     if (root == NULL || !cJSON_IsObject(root)) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    app_settings_get(&candidate);
+    app_settings_get_tuner(&candidate);
 
     err = json_read_int(root, "volume", &int_value, &present);
     if (err != ESP_OK) return err;
@@ -567,12 +567,6 @@ static esp_err_t apply_settings_from_json(cJSON *root)
     if (present) {
         if (int_value < 0 || int_value > UINT8_MAX) return ESP_ERR_INVALID_ARG;
         candidate.agc_index = (uint8_t)int_value;
-    }
-    err = json_read_int(root, "antenna_index", &int_value, &present);
-    if (err != ESP_OK) return err;
-    if (present) {
-        if (int_value < 0 || int_value > UINT8_MAX) return ESP_ERR_INVALID_ARG;
-        candidate.antenna_index = (uint8_t)int_value;
     }
     err = json_read_int(root, "audio_mode", &int_value, &present);
     if (err != ESP_OK) return err;
@@ -620,7 +614,30 @@ static esp_err_t apply_settings_from_json(cJSON *root)
         set_candidate_frequency(&candidate, target_band, (uint32_t)int_value);
     }
 
-    return app_settings_update(&candidate, "web_settings");
+    return app_settings_update_tuner(&candidate, "web_tuner_settings");
+}
+
+static esp_err_t apply_device_settings_from_json(cJSON *root)
+{
+    int int_value = 0;
+    esp_err_t err = ESP_OK;
+    bool present = false;
+    app_device_settings_t candidate = {0};
+
+    if (root == NULL || !cJSON_IsObject(root)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    app_settings_get_device(&candidate);
+
+    err = json_read_int(root, "antenna_index", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value < 0 || int_value > UINT8_MAX) return ESP_ERR_INVALID_ARG;
+        candidate.antenna_index = (uint8_t)int_value;
+    }
+
+    return app_settings_update_device(&candidate, "web_device_settings");
 }
 
 static const char *audio_mode_name(tuner_xdr_audio_mode_t mode)
@@ -637,7 +654,7 @@ static const char *audio_mode_name(tuner_xdr_audio_mode_t mode)
     }
 }
 
-static void add_settings_state(cJSON *root, const app_settings_t *settings)
+static void add_tuner_settings_state(cJSON *root, const app_tuner_settings_t *settings)
 {
     if (root == NULL || settings == NULL) {
         return;
@@ -654,7 +671,6 @@ static void add_settings_state(cJSON *root, const app_settings_t *settings)
     cJSON_AddNumberToObject(root, "fm_bandwidth_khz", settings->fm_bandwidth_khz);
     cJSON_AddNumberToObject(root, "am_bandwidth_khz", settings->am_bandwidth_khz);
     cJSON_AddNumberToObject(root, "agc_index", settings->agc_index);
-    cJSON_AddNumberToObject(root, "antenna_index", settings->antenna_index);
     cJSON_AddNumberToObject(root, "audio_mode", settings->audio_mode);
     cJSON_AddStringToObject(root, "audio_mode_name", audio_mode_name(settings->audio_mode));
     cJSON_AddBoolToObject(root, "softmute_fm", settings->softmute_fm);
@@ -663,6 +679,15 @@ static void add_settings_state(cJSON *root, const app_settings_t *settings)
     cJSON_AddBoolToObject(root, "eq_enabled", settings->eq_enabled);
     cJSON_AddBoolToObject(root, "auto_squelch_enabled", settings->auto_squelch_enabled);
     cJSON_AddNumberToObject(root, "squelch_threshold_db", settings->squelch_threshold_db);
+}
+
+static void add_device_settings_state(cJSON *root, const app_device_settings_t *settings)
+{
+    if (root == NULL || settings == NULL) {
+        return;
+    }
+
+    cJSON_AddNumberToObject(root, "antenna_index", settings->antenna_index);
 }
 
 static void add_wifi_state(cJSON *root)
@@ -1011,19 +1036,19 @@ static esp_err_t h_get_system(httpd_req_t *req)
     return err;
 }
 
-static esp_err_t h_get_settings(httpd_req_t *req)
+static esp_err_t h_get_tuner_settings(httpd_req_t *req)
 {
-    app_settings_t settings = {0};
-    app_settings_get(&settings);
+    app_tuner_settings_t settings = {0};
+    app_settings_get_tuner(&settings);
 
     cJSON *root = cJSON_CreateObject();
-    add_settings_state(root, &settings);
+    add_tuner_settings_state(root, &settings);
     esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;
 }
 
-static esp_err_t h_post_settings(httpd_req_t *req)
+static esp_err_t h_post_tuner_settings(httpd_req_t *req)
 {
     esp_err_t err = require_auth(req);
     if (err != ESP_OK) {
@@ -1036,7 +1061,7 @@ static esp_err_t h_post_settings(httpd_req_t *req)
         return send_json_error(req, "400 Bad Request", "invalid_json");
     }
 
-    err = apply_settings_from_json(body);
+    err = apply_tuner_settings_from_json(body);
     cJSON_Delete(body);
     if (err == ESP_ERR_INVALID_ARG) {
         return send_json_error(req, "400 Bad Request", "invalid_arg");
@@ -1048,11 +1073,58 @@ static esp_err_t h_post_settings(httpd_req_t *req)
         return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
     }
 
-    app_settings_t settings = {0};
-    app_settings_get(&settings);
+    app_tuner_settings_t settings = {0};
+    app_settings_get_tuner(&settings);
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
-    add_settings_state(root, &settings);
+    add_tuner_settings_state(root, &settings);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_get_device_settings(httpd_req_t *req)
+{
+    app_device_settings_t settings = {0};
+    app_settings_get_device(&settings);
+
+    cJSON *root = cJSON_CreateObject();
+    add_device_settings_state(root, &settings);
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_device_settings(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    err = apply_device_settings_from_json(body);
+    cJSON_Delete(body);
+    if (err == ESP_ERR_INVALID_ARG) {
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_json_error(req, "409 Conflict", "busy");
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    app_device_settings_t settings = {0};
+    app_settings_get_device(&settings);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    add_device_settings_state(root, &settings);
     err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;
@@ -1480,8 +1552,10 @@ static const uri_entry_t s_uris[] = {
     { "/api/wifi",      HTTP_POST, h_post_wifi     },
     { "/api/system",    HTTP_GET,  h_get_system    },
     { "/api/state",     HTTP_GET,  h_get_state     },
-    { "/api/settings",  HTTP_GET,  h_get_settings  },
-    { "/api/settings",  HTTP_POST, h_post_settings },
+    { "/api/tuner-settings",  HTTP_GET,  h_get_tuner_settings  },
+    { "/api/tuner-settings",  HTTP_POST, h_post_tuner_settings },
+    { "/api/device-settings", HTTP_GET,  h_get_device_settings  },
+    { "/api/device-settings", HTTP_POST, h_post_device_settings },
     { "/api/auth/status", HTTP_GET, h_get_auth_status },
     { "/api/auth/login", HTTP_POST, h_post_auth_login },
     { "/api/auth/password", HTTP_POST, h_post_auth_password },

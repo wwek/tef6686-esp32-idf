@@ -6,7 +6,6 @@
 #include <stdint.h>
 
 typedef struct {
-    uint16_t version;
     uint16_t deemphasis_us;
     uint16_t fm_bandwidth_khz;
     uint16_t am_bandwidth_khz;
@@ -17,7 +16,6 @@ typedef struct {
     int16_t squelch_threshold_db;
     uint8_t volume;
     uint8_t agc_index;
-    uint8_t antenna_index;
     tef_band_t active_band;
     tuner_xdr_audio_mode_t audio_mode;
     bool muted;
@@ -26,6 +24,15 @@ typedef struct {
     bool ims_enabled;
     bool eq_enabled;
     bool auto_squelch_enabled;
+} app_tuner_settings_t;
+
+typedef struct {
+    uint8_t antenna_index;
+} app_device_settings_t;
+
+typedef struct {
+    app_tuner_settings_t tuner;
+    app_device_settings_t device;
 } app_settings_t;
 
 typedef enum {
@@ -35,8 +42,11 @@ typedef enum {
 
 esp_err_t app_settings_init(void);
 esp_err_t app_settings_apply(void);
-void app_settings_get(app_settings_t *settings);
-esp_err_t app_settings_update(const app_settings_t *settings, const char *reason);
+void app_settings_get_all(app_settings_t *settings);
+void app_settings_get_tuner(app_tuner_settings_t *settings);
+void app_settings_get_device(app_device_settings_t *settings);
+esp_err_t app_settings_update_tuner(const app_tuner_settings_t *settings, const char *reason);
+esp_err_t app_settings_update_device(const app_device_settings_t *settings, const char *reason);
 esp_err_t app_settings_begin_busy(app_settings_busy_owner_t owner);
 void app_settings_end_busy(app_settings_busy_owner_t owner);
 

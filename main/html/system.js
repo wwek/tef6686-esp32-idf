@@ -1,4 +1,5 @@
 let currentSystemState=null;
+let currentAuthStatus=null;
 let otaMessage={key:'system_ota_idle',vars:null,kind:''};
 let rebootMessage={key:'',vars:null,kind:''};
 let otaUploadBusy=false;
@@ -23,6 +24,11 @@ el.className='msg'+(kind?' '+kind:'');
 
 function setLoginMessage(value,kind){
 const el=document.getElementById('systemLoginMsg');
+el.textContent=value||'';
+el.className='msg'+(kind?' '+kind:'');
+}
+function setPasswordMessage(value,kind){
+const el=document.getElementById('passwordMsg');
 el.textContent=value||'';
 el.className='msg'+(kind?' '+kind:'');
 }
@@ -72,7 +78,22 @@ sessionStorage.removeItem('adminToken');
 setAuthState(false);
 setOtaBusy(false);
 setBusy('systemRebootBtn',false);
+setBusy('changePasswordBtn',false);
 if(message)setLoginMessage(message,'warn');
+}
+
+async function apiPost(path,data,auth){
+const headers={'Content-Type':'application/json'};
+if(auth)headers.Authorization='Bearer '+authToken;
+const r=await fetch(path,{method:'POST',headers,body:JSON.stringify(data)});
+const body=await r.json().catch(()=>({}));
+if(!r.ok)throw new Error(body.error||r.statusText);
+return body;
+}
+
+function handleAuthError(e,setter){
+setter(e.message,'err');
+if(e.message==='auth_required')clearAuthSession(tr('system_login_again'));
 }
 
 async function login(){
@@ -92,6 +113,7 @@ document.getElementById('systemLoginPassword').value='';
 setLoginMessage('');
 setAuthState(true);
 loadSystem();
+loadAuthStatus();
 }catch(e){
 setLoginMessage(e.message,'err');
 }finally{
@@ -189,6 +211,11 @@ setText('wifi_mode',data.wifi_mode||'--');
 setText('wifi_connected',data.wifi_connected!==undefined?formatYesNo(data.wifi_connected):'--');
 setText('wifi_ip',data.wifi_ip||'--');
 setText('wifi_ap_ssid',data.wifi_ap_active&&data.wifi_ap_ssid?data.wifi_ap_ssid:'--');
+}
+
+function renderAuthStatus(){
+if(!currentAuthStatus)return;
+setText('adminPasswordState',tr(currentAuthStatus.default_password_active?'system_default_password_active':'system_user_password_active'));
 }
 
 async function loadSystem(){
@@ -313,10 +340,46 @@ setBusy('systemRebootBtn',false);
 }
 }
 
+async function loadAuthStatus(){
+try{
+const r=await fetch('/api/auth/status');
+if(!r.ok)return;
+currentAuthStatus=await r.json();
+renderAuthStatus();
+}catch(_e){}
+}
+
+async function changePassword(){
+const newPassword=document.getElementById('newPassword').value;
+const confirmPassword=document.getElementById('confirmPassword').value;
+if(newPassword.length<4||newPassword.length>63){
+setPasswordMessage(tr('system_password_length'),'err');
+return;
+}
+if(newPassword!==confirmPassword){
+setPasswordMessage(tr('system_password_mismatch'),'err');
+return;
+}
+setBusy('changePasswordBtn',true,'system_changing');
+try{
+await apiPost('/api/auth/password',{new_password:newPassword},true);
+document.getElementById('newPassword').value='';
+document.getElementById('confirmPassword').value='';
+currentAuthStatus={default_password_active:false};
+renderAuthStatus();
+clearAuthSession(tr('system_password_changed'));
+}catch(e){
+handleAuthError(e,setPasswordMessage);
+}finally{
+setBusy('changePasswordBtn',false);
+}
+}
+
 if(window.I18N){
 I18N.init('system_title');
 document.addEventListener('i18nchange',()=>{
 if(currentSystemState)renderSystem(currentSystemState);
+renderAuthStatus();
 setMessage(otaMessage.key,otaMessage.vars,otaMessage.kind);
 setSystemRebootMessage(rebootMessage.key,rebootMessage.vars,rebootMessage.kind);
 setOtaBusy(otaUploadBusy);
@@ -330,8 +393,10 @@ document.getElementById('systemLoginPassword').addEventListener('keydown',e=>{if
 document.getElementById('otaUploadBtn').addEventListener('click',uploadOta);
 document.getElementById('otaRebootBtn').addEventListener('click',rebootDevice);
 document.getElementById('systemRebootBtn').addEventListener('click',rebootSystem);
+document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
 document.addEventListener('visibilitychange',()=>{
 if(document.hidden)stopUptime();
 else startUptime();
 });
 loadSystem();
+loadAuthStatus();

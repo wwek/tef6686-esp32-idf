@@ -80,19 +80,6 @@
 <div class="msg" id="wifiMsg" aria-live="polite"></div>
 </div>
 
-<div class="card form">
-<h2 data-i18n="settings_web_admin_password">Web Admin Password</h2>
-<div class="stat"><div class="label" data-i18n="settings_password_state">Password</div><div class="value" id="adminPasswordState">--</div></div>
-<div class="row">
-<label><span data-i18n="settings_new_password">New password</span><input id="newPassword" type="password" autocomplete="new-password"></label>
-<label><span data-i18n="settings_confirm_password">Confirm password</span><input id="confirmPassword" type="password" autocomplete="new-password"></label>
-</div>
-<div class="actions">
-<button class="secondary" id="changePasswordBtn" data-i18n="settings_change_password">Change password</button>
-</div>
-<div class="msg" id="passwordMsg" aria-live="polite"></div>
-</div>
-
 <div class="card form wide">
 <h2 data-i18n="settings_tuner">Tuner</h2>
 <div class="row">
@@ -105,10 +92,9 @@
 </div>
 <div class="row">
 <label><span data-i18n="settings_agc">AGC</span><select id="setAgc"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
-<label><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
+<label><span data-i18n="settings_audio_mode">Audio mode</span><select id="setAudioMode"><option value="0" data-i18n="settings_auto_stereo">Auto stereo</option><option value="1" data-i18n="settings_mono">Mono</option><option value="2" data-i18n="settings_mpx">MPX</option></select></label>
 </div>
 <div class="row">
-<label><span data-i18n="settings_audio_mode">Audio mode</span><select id="setAudioMode"><option value="0" data-i18n="settings_auto_stereo">Auto stereo</option><option value="1" data-i18n="settings_mono">Mono</option><option value="2" data-i18n="settings_mpx">MPX</option></select></label>
 <label><span data-i18n="settings_squelch">Squelch dB</span><input id="setSquelch" type="number" inputmode="numeric" min="-120" max="120"></label>
 </div>
 <div class="checks">
@@ -124,10 +110,19 @@
 </div>
 <div class="msg" id="tunerMsg" aria-live="polite"></div>
 </div>
+
+<div class="card form">
+<h2 data-i18n="settings_device">Device</h2>
+<div class="row">
+<label><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
+</div>
+<div class="actions">
+<button id="saveDeviceSettingsBtn" data-i18n="settings_save_device">Save device settings</button>
+</div>
+<div class="msg" id="deviceMsg" aria-live="polite"></div>
+</div>
 </section>
 </main>
-
-<div class="footer" data-i18n="settings_usb_reset">USB CDC can reset the Web Admin password.</div>
 </div>
 
 <script src="/i18n.js"></script>

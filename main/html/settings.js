@@ -30,7 +30,7 @@ if(btn)btn.textContent=tr(busyButtons[id]);
 });
 }
 function clearMessages(){
-['loginMsg','profileMsg','tefConfigMsg','audioProcessingMsg','wifiMsg','passwordMsg','tunerMsg'].forEach(id=>msg(id,''));
+['loginMsg','profileMsg','tefConfigMsg','audioProcessingMsg','wifiMsg','tunerMsg','deviceMsg'].forEach(id=>msg(id,''));
 }
 function renderLoginState(){
 document.getElementById('loginBox').classList.toggle('hidden',loginActive);
@@ -92,14 +92,13 @@ msg('loginMsg',e.message,'err');
 setBusy('loginBtn',false);
 }
 }
-function fillSettings(d){
+function fillTunerSettings(d){
 document.getElementById('setVolume').value=d.volume??'';
 document.getElementById('setMuted').checked=!!d.muted;
 document.getElementById('setDeemphasis').value=String(d.deemphasis_us??50);
 document.getElementById('setFmBw').value=d.fm_bandwidth_khz??0;
 document.getElementById('setAmBw').value=d.am_bandwidth_khz??4;
 document.getElementById('setAgc').value=String(d.agc_index??0);
-document.getElementById('setAntenna').value=String(d.antenna_index??0);
 document.getElementById('setAudioMode').value=String(d.audio_mode??0);
 document.getElementById('setSquelch').value=d.squelch_threshold_db??-1;
 document.getElementById('setSoftFm').checked=!!d.softmute_fm;
@@ -107,6 +106,9 @@ document.getElementById('setSoftAm').checked=!!d.softmute_am;
 document.getElementById('setIms').checked=!!d.ims_enabled;
 document.getElementById('setEq').checked=!!d.eq_enabled;
 document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
+}
+function fillDeviceSettings(d){
+document.getElementById('setAntenna').value=String(d.antenna_index??0);
 }
 function renderAudioEnhancer(){
 const known=currentAudioEnhancerEnabled!==null;
@@ -134,8 +136,10 @@ text('tefXtalState',next!==undefined&&next!==active?activeText+' -> '+nextText:a
 }
 async function loadSettings(){
 try{
-const r=await fetch('/api/settings');
-if(r.ok)fillSettings(await r.json());
+const tunerResp=await fetch('/api/tuner-settings');
+if(tunerResp.ok)fillTunerSettings(await tunerResp.json());
+const deviceResp=await fetch('/api/device-settings');
+if(deviceResp.ok)fillDeviceSettings(await deviceResp.json());
 const s=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken}});
 if(s.ok){
 const sys=await s.json();
@@ -176,7 +180,6 @@ text('wifiState',state.trim());
 function renderAuthStatus(){
 if(!currentAuthStatus)return;
 const d=currentAuthStatus;
-text('adminPasswordState',tr(d.default_password_active?'settings_default_password_active':'settings_user_password_active'));
 text('sessionState',tr(d.default_password_active?'settings_logged_in_default':'settings_logged_in'));
 }
 async function saveWifi(){
@@ -221,7 +224,6 @@ deemphasis_us:readNumber('setDeemphasis',tr('settings_deemphasis')),
 fm_bandwidth_khz:readNumber('setFmBw',tr('settings_fm_bandwidth')),
 am_bandwidth_khz:readNumber('setAmBw',tr('settings_am_bandwidth')),
 agc_index:readNumber('setAgc',tr('settings_agc')),
-antenna_index:readNumber('setAntenna',tr('settings_antenna')),
 audio_mode:readNumber('setAudioMode',tr('settings_audio_mode')),
 squelch_threshold_db:readNumber('setSquelch',tr('settings_squelch')),
 softmute_fm:document.getElementById('setSoftFm').checked,
@@ -236,8 +238,8 @@ return;
 }
 setBusy('saveSettingsBtn',true,'settings_saving');
 try{
-const d=await apiPost('/api/settings',data,true);
-fillSettings(d);
+const d=await apiPost('/api/tuner-settings',data,true);
+fillTunerSettings(d);
 msg('tunerMsg',tr('settings_tuner_saved'),'ok');
 }catch(e){
 handleAuthError(e,'tunerMsg');
@@ -245,29 +247,23 @@ handleAuthError(e,'tunerMsg');
 setBusy('saveSettingsBtn',false);
 }
 }
-async function changePassword(){
-const newPassword=document.getElementById('newPassword').value;
-const confirmPassword=document.getElementById('confirmPassword').value;
-if(newPassword.length<4||newPassword.length>63){
-msg('passwordMsg',tr('settings_password_length'),'err');
-return;
-}
-if(newPassword!==confirmPassword){
-msg('passwordMsg',tr('settings_password_mismatch'),'err');
-return;
-}
-setBusy('changePasswordBtn',true,'settings_changing');
+async function saveDeviceSettings(){
+let data;
 try{
-await apiPost('/api/auth/password',{new_password:newPassword},true);
-document.getElementById('newPassword').value='';
-document.getElementById('confirmPassword').value='';
-currentAuthStatus={default_password_active:false};
-renderAuthStatus();
-clearAuthSession(tr('settings_password_changed'));
+data={antenna_index:readNumber('setAntenna',tr('settings_antenna'))};
 }catch(e){
-handleAuthError(e,'passwordMsg');
+msg('deviceMsg',e.message,'err');
+return;
+}
+setBusy('saveDeviceSettingsBtn',true,'settings_saving');
+try{
+const d=await apiPost('/api/device-settings',data,true);
+fillDeviceSettings(d);
+msg('deviceMsg',tr('settings_device_saved'),'ok');
+}catch(e){
+handleAuthError(e,'deviceMsg');
 }finally{
-setBusy('changePasswordBtn',false);
+setBusy('saveDeviceSettingsBtn',false);
 }
 }
 async function saveProfile(){
@@ -321,10 +317,10 @@ document.getElementById('logoutBtn').addEventListener('click',logout);
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
+document.getElementById('saveDeviceSettingsBtn').addEventListener('click',saveDeviceSettings);
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
 document.getElementById('saveTefConfigBtn').addEventListener('click',saveTefConfig);
 document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
-document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
 if(window.I18N){
 I18N.init('settings_title');
 document.addEventListener('i18nchange',()=>{
