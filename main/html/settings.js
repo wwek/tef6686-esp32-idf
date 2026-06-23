@@ -1,10 +1,8 @@
-let authToken=sessionStorage.getItem('adminToken')||'';
 let currentWifiState=null;
 let currentAuthStatus=null;
 let currentAudioEnhancerEnabled=null;
 let audioEnhancerBusy=false;
 let currentSystemState=null;
-let loginActive=false;
 const busyButtons={};
 
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
@@ -33,40 +31,13 @@ function clearMessages(){
 ['loginMsg','profileMsg','tefConfigMsg','audioProcessingMsg','wifiMsg','tunerMsg','deviceMsg'].forEach(id=>msg(id,''));
 }
 function renderLoginState(){
-document.getElementById('loginBox').classList.toggle('hidden',loginActive);
-document.getElementById('settingsBox').classList.toggle('hidden',!loginActive);
-text('adminSummary',tr(loginActive?'settings_admin_active':'settings_admin'));
+text('adminSummary',tr(AuthBar.isLoggedIn()?'settings_admin_active':'settings_admin'));
 }
-function setLoginState(on,load){
-loginActive=on;
-renderLoginState();
-if(on&&load){
-clearMessages();
-loadSettings();
-loadWifi();
-loadAuthStatus();
-}
-}
-function clearAuthSession(message){
-authToken='';
-sessionStorage.removeItem('adminToken');
-setLoginState(false);
-if(message)msg('loginMsg',message,'warn');
-}
-function logout(){
-clearAuthSession(tr('settings_logged_out'));
-}
-async function apiPost(path,data,auth){
-const headers={'Content-Type':'application/json'};
-if(auth)headers.Authorization='Bearer '+authToken;
-const r=await fetch(path,{method:'POST',headers,body:JSON.stringify(data)});
-const json=await r.json().catch(()=>({}));
-if(!r.ok)throw new Error(json.error||r.statusText);
-return json;
-}
+function authToken(){return AuthBar.getToken()}
+function apiPost(path,data,auth){return AuthBar.apiPost(path,data,auth)}
 function handleAuthError(e,id){
 msg(id,e.message,'err');
-if(e.message==='auth_required')clearAuthSession(tr('settings_login_again'));
+AuthBar.handleAuthError(e);
 }
 function readNumber(id,label){
 const el=document.getElementById(id);
@@ -76,21 +47,16 @@ const value=Number(raw);
 if(!Number.isFinite(value))throw new Error(tr('settings_must_number',{label}));
 return value;
 }
-async function login(){
-const password=document.getElementById('loginPassword').value;
-setBusy('loginBtn',true,'settings_logging_in');
-try{
-const d=await apiPost('/api/auth/login',{password},false);
-authToken=d.token||'';
-sessionStorage.setItem('adminToken',authToken);
-document.getElementById('loginPassword').value='';
-msg('loginMsg','');
-setLoginState(true,true);
-}catch(e){
-msg('loginMsg',e.message,'err');
-}finally{
-setBusy('loginBtn',false);
+function onLogin(){
+clearMessages();
+loadSettings();
+loadWifi();
+loadAuthStatus();
+renderLoginState();
 }
+function onLogout(message){
+if(message)msg('loginMsg',message,'warn');
+renderLoginState();
 }
 function fillTunerSettings(d){
 document.getElementById('setVolume').value=d.volume??'';
@@ -140,7 +106,7 @@ const tunerResp=await fetch('/api/tuner-settings');
 if(tunerResp.ok)fillTunerSettings(await tunerResp.json());
 const deviceResp=await fetch('/api/device-settings');
 if(deviceResp.ok)fillDeviceSettings(await deviceResp.json());
-const s=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken}});
+const s=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken()}});
 if(s.ok){
 const sys=await s.json();
 currentSystemState=sys;
@@ -311,9 +277,7 @@ audioEnhancerBusy=false;
 renderAudioEnhancer();
 }
 }
-document.getElementById('loginBtn').addEventListener('click',login);
-document.getElementById('loginPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
-document.getElementById('logoutBtn').addEventListener('click',logout);
+document.getElementById('logoutBtn').addEventListener('click',()=>AuthBar.logout(tr('settings_logged_out')));
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
@@ -332,4 +296,10 @@ renderAudioEnhancer();
 renderBusyButtons();
 });
 }
-if(authToken)setLoginState(true,true);
+if(window.AuthBar)AuthBar.init({
+requiresAuth:true,
+onLogin,
+onLogout,
+onLoginFail:(m)=>msg('loginMsg',m,'err')
+});
+if(AuthBar.isLoggedIn())onLogin();

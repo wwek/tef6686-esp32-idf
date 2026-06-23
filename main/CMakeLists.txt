@@ -32,6 +32,7 @@ idf_component_register(
         html/index.js
         html/i18n.js
         html/common.css
+        html/auth_bar.js
         html/settings.html
         html/settings.css
         html/settings.js
@@ -43,7 +44,7 @@ idf_component_register(
 target_include_directories(${COMPONENT_LIB} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")
 
 # --- Build version from git ---
-set(FIRMWARE_VERSION "${PROJECT_VERSION}")
+set(FIRMWARE_VERSION "${PROJECT_VER}")
 
 execute_process(
     COMMAND git rev-parse --short HEAD

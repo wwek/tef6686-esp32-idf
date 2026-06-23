@@ -3,13 +3,13 @@ let currentAuthStatus=null;
 let otaMessage={key:'system_ota_idle',vars:null,kind:''};
 let rebootMessage={key:'',vars:null,kind:''};
 let otaUploadBusy=false;
-let authToken=sessionStorage.getItem('adminToken')||'';
 const busyButtons={};
 let uptimeBaseSeconds=null;
 let uptimeBaseMillis=0;
 let uptimeTimer=null;
 
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
+function authToken(){return AuthBar.getToken()}
 
 function setText(id,value){
 document.getElementById(id).textContent=value===undefined||value===null||value===''?'--':String(value);
@@ -67,58 +67,23 @@ btn.disabled=on;
 btn.textContent=on?tr('system_ota_uploading'):tr('system_ota_upload');
 }
 
-function setAuthState(on){
-document.getElementById('systemLoginBox').classList.toggle('hidden',on);
-document.getElementById('systemInfo').classList.toggle('hidden',!on);
+function onLogin(){
+loadSystem();
+loadAuthStatus();
 }
-
-function clearAuthSession(message){
-authToken='';
-sessionStorage.removeItem('adminToken');
-setAuthState(false);
+function onLogout(message){
 setOtaBusy(false);
 setBusy('systemRebootBtn',false);
 setBusy('changePasswordBtn',false);
 if(message)setLoginMessage(message,'warn');
 }
-
-async function apiPost(path,data,auth){
-const headers={'Content-Type':'application/json'};
-if(auth)headers.Authorization='Bearer '+authToken;
-const r=await fetch(path,{method:'POST',headers,body:JSON.stringify(data)});
-const body=await r.json().catch(()=>({}));
-if(!r.ok)throw new Error(body.error||r.statusText);
-return body;
-}
-
+function apiPost(path,data,auth){return AuthBar.apiPost(path,data,auth)}
 function handleAuthError(e,setter){
 setter(e.message,'err');
-if(e.message==='auth_required')clearAuthSession(tr('system_login_again'));
+AuthBar.handleAuthError(e);
 }
-
-async function login(){
-const password=document.getElementById('systemLoginPassword').value;
-setBusy('systemLoginBtn',true,'system_logging_in');
-try{
-const r=await fetch('/api/auth/login',{
-method:'POST',
-headers:{'Content-Type':'application/json'},
-body:JSON.stringify({password})
-});
-const body=await r.json().catch(()=>({}));
-if(!r.ok)throw new Error(body.error||r.statusText);
-authToken=body.token||'';
-sessionStorage.setItem('adminToken',authToken);
-document.getElementById('systemLoginPassword').value='';
-setLoginMessage('');
-setAuthState(true);
-loadSystem();
-loadAuthStatus();
-}catch(e){
-setLoginMessage(e.message,'err');
-}finally{
-setBusy('systemLoginBtn',false);
-}
+function clearAuthSession(message){
+AuthBar.clearSession(message);
 }
 
 function formatBytes(bytes){
@@ -219,9 +184,9 @@ setText('adminPasswordState',tr(currentAuthStatus.default_password_active?'syste
 }
 
 async function loadSystem(){
-if(!authToken)return;
+if(!authToken())return;
 try{
-const r=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken}});
+const r=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken()}});
 if(r.status===401){
 clearAuthSession(tr('system_login_again'));
 return;
@@ -234,7 +199,7 @@ renderSystem(d);
 
 function uploadOta(){
 if(otaUploadBusy)return;
-if(!authToken){
+if(!authToken()){
 clearAuthSession(tr('system_ota_login_hint'));
 return;
 }
@@ -256,7 +221,7 @@ setMessage('system_ota_uploading',null,'warn');
 
 const xhr=new XMLHttpRequest();
 xhr.open('POST','/api/ota');
-xhr.setRequestHeader('Authorization','Bearer '+authToken);
+xhr.setRequestHeader('Authorization','Bearer '+authToken());
 xhr.setRequestHeader('Content-Type','application/octet-stream');
 xhr.upload.onprogress=e=>{
 if(e.lengthComputable)setProgress(e.loaded/e.total*100);
@@ -287,13 +252,13 @@ xhr.send(file);
 
 async function rebootDevice(){
 if(!confirm(tr('system_ota_reboot_confirm')))return;
-if(!authToken){
+if(!authToken()){
 clearAuthSession(tr('system_ota_login_hint'));
 return;
 }
 const r=await fetch('/api/reboot',{
 method:'POST',
-headers:{'Content-Type':'application/json',Authorization:'Bearer '+authToken},
+headers:{'Content-Type':'application/json',Authorization:'Bearer '+authToken()},
 body:JSON.stringify({confirm:'reboot'})
 });
 if(r.ok){
@@ -311,7 +276,7 @@ setMessage('system_ota_failed',{error:body.error||r.statusText},'err');
 
 async function rebootSystem(){
 if(!confirm(tr('system_reboot_confirm')))return;
-if(!authToken){
+if(!authToken()){
 clearAuthSession(tr('system_reboot_login_hint'));
 return;
 }
@@ -320,7 +285,7 @@ setSystemRebootMessage('system_rebooting',null,'warn');
 try{
 const r=await fetch('/api/reboot',{
 method:'POST',
-headers:{'Content-Type':'application/json',Authorization:'Bearer '+authToken},
+headers:{'Content-Type':'application/json',Authorization:'Bearer '+authToken()},
 body:JSON.stringify({confirm:'reboot'})
 });
 if(r.ok){
@@ -387,9 +352,6 @@ renderBusyButtons();
 });
 }
 
-setAuthState(!!authToken);
-document.getElementById('systemLoginBtn').addEventListener('click',login);
-document.getElementById('systemLoginPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
 document.getElementById('otaUploadBtn').addEventListener('click',uploadOta);
 document.getElementById('otaRebootBtn').addEventListener('click',rebootDevice);
 document.getElementById('systemRebootBtn').addEventListener('click',rebootSystem);
@@ -398,5 +360,13 @@ document.addEventListener('visibilitychange',()=>{
 if(document.hidden)stopUptime();
 else startUptime();
 });
+if(window.AuthBar)AuthBar.init({
+requiresAuth:true,
+onLogin,
+onLogout,
+onLoginFail:(m)=>setLoginMessage(m,'err')
+});
+if(AuthBar.isLoggedIn()){
 loadSystem();
 loadAuthStatus();
+}

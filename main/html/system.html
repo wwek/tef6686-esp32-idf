@@ -15,22 +15,29 @@
 <div class="top" data-i18n="system_admin_section">System, Security and OTA</div>
 </div>
 <div class="links">
+<div class="auth-bar">
+<input id="authPassword" type="password" autocomplete="current-password" data-i18n-placeholder="auth_password_short">
+<button id="authLoginBtn" data-i18n="auth_login">Log in</button>
+<span id="authDivider" class="divider"></span>
+<span id="authState" class="auth-state"></span>
+<button id="authLogoutBtn" class="secondary compact hidden" data-i18n="settings_logout">Log out</button>
+</div>
+<span class="divider"></span>
 <button class="lang-btn" type="button" data-lang-toggle>中文</button>
 <a class="nav-link" href="/" data-i18n="nav_status">Status</a>
-<a class="nav-link" href="/settings" data-i18n="nav_settings">Settings</a>
-<a class="nav-link current" href="/system" data-i18n="nav_system">System</a>
+<a class="nav-link" href="/settings" data-auth="required" data-i18n="nav_settings">Settings</a>
+<a class="nav-link current" href="/system" data-auth="required" data-i18n="nav_system">System</a>
 </div>
 </header>
 
 <main>
-<section class="card login-card" id="systemLoginBox">
+<section class="card login-card" id="systemLoginBox" data-auth-login-gate>
 <div class="section-title" data-i18n="system_admin_password">Web Admin password</div>
-<label class="field"><span data-i18n="system_admin_password">Web Admin password</span><input id="systemLoginPassword" type="password" autocomplete="current-password"></label>
-<button id="systemLoginBtn" data-i18n="system_login">Log in</button>
+<p class="note" data-i18n="auth_requires_login">Login required</p>
 <div class="msg" id="systemLoginMsg" aria-live="polite"></div>
 </section>
 
-<div id="systemInfo" class="hidden">
+<div id="systemInfo" class="hidden" data-auth-gate="required">
 <div class="grid-2">
 <section class="card">
 <div class="section-title" data-i18n="system_firmware">Firmware</div>
@@ -110,6 +117,7 @@
 </div>
 
 <script src="/i18n.js"></script>
+<script src="/auth_bar.js"></script>
 <script src="/system.js"></script>
 </body>
 </html>

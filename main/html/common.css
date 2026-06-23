@@ -197,7 +197,27 @@ button:disabled{opacity:.55;cursor:not-allowed;transform:none;filter:none;box-sh
   padding:10px 14px;color:var(--muted);font-size:.86rem;box-shadow:var(--shadow-card);
 }
 
-/* Lang button */
+/* Auth bar in header */
+.auth-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.auth-bar input[type=password]{
+  width:140px;padding:5px 9px;font-size:.85rem;border-radius:var(--radius-sm);
+  background:#0d0f11;
+}
+.auth-bar .auth-state{color:var(--muted);font-size:.82rem;padding:4px 4px}
+.auth-bar .auth-state.logged-in{color:var(--good)}
+.auth-bar .divider{width:1px;height:20px;background:var(--line);margin:0 2px}
+
+/* Nav link disabled (greyed out, requires login) */
+.nav-link.disabled,.nav-link[aria-disabled="true"]{
+  color:var(--muted-2);pointer-events:none;cursor:not-allowed;opacity:.6;
+}
+.nav-link.disabled:hover{background:transparent;border-color:transparent;color:var(--muted-2)}
+
+@media(max-width:760px){
+  .auth-bar{width:100%;justify-content:flex-start}
+  .auth-bar .divider{display:none}
+  header.site .links{width:100%}
+}
 .lang-btn{
   background:var(--panel-2);border:1px solid var(--line);color:var(--muted);
   border-radius:var(--radius-sm);padding:5px 10px;font:inherit;font-size:.8rem;

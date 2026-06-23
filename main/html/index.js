@@ -158,6 +158,7 @@ startPoll();
 startUptime();
 }
 });
+if(window.AuthBar)AuthBar.init({});
 if(window.I18N){
 I18N.init('status_title');
 document.addEventListener('i18nchange',()=>{

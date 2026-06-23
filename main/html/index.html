@@ -15,10 +15,18 @@
 <div class="top"><span class="dot" id="conn"></span><span id="conntext" data-i18n="status_disconnected">Disconnected</span></div>
 </div>
 <div class="links">
+<div class="auth-bar">
+<input id="authPassword" type="password" autocomplete="current-password" data-i18n-placeholder="auth_password_short">
+<button id="authLoginBtn" data-i18n="auth_login">Log in</button>
+<span id="authDivider" class="divider"></span>
+<span id="authState" class="auth-state"></span>
+<button id="authLogoutBtn" class="secondary compact hidden" data-i18n="settings_logout">Log out</button>
+</div>
+<span class="divider"></span>
 <button class="lang-btn" type="button" data-lang-toggle>中文</button>
 <a class="nav-link current" href="/" data-i18n="nav_status">Status</a>
-<a class="nav-link" href="/settings" data-i18n="nav_settings">Settings</a>
-<a class="nav-link" href="/system" data-i18n="nav_system">System</a>
+<a class="nav-link" href="/settings" data-auth="required" data-i18n="nav_settings">Settings</a>
+<a class="nav-link" href="/system" data-auth="required" data-i18n="nav_system">System</a>
 </div>
 </header>
 
@@ -76,6 +84,7 @@
 </div>
 
 <script src="/i18n.js"></script>
+<script src="/auth_bar.js"></script>
 <script src="/index.js"></script>
 </body>
 </html>
