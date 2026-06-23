@@ -277,7 +277,6 @@ audioEnhancerBusy=false;
 renderAudioEnhancer();
 }
 }
-document.getElementById('logoutBtn').addEventListener('click',()=>AuthBar.logout(tr('settings_logged_out')));
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);

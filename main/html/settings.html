@@ -16,9 +16,6 @@
 </div>
 <div class="links">
 <div class="auth-bar">
-<input id="authPassword" type="password" autocomplete="current-password" data-i18n-placeholder="auth_password_short">
-<button id="authLoginBtn" data-i18n="auth_login">Log in</button>
-<span id="authDivider" class="divider"></span>
 <span id="authState" class="auth-state"></span>
 <button id="authLogoutBtn" class="secondary compact hidden" data-i18n="settings_logout">Log out</button>
 </div>
@@ -35,12 +32,12 @@
 <h2 data-i18n="settings_admin">Web Admin</h2>
 <p class="note" data-i18n="auth_requires_login">Login required</p>
 <div class="msg" id="loginMsg" aria-live="polite"></div>
+<div class="actions"><button type="button" data-auth-open data-i18n="auth_login">Log in</button></div>
 </section>
 
 <section class="settings hidden" id="settingsBox" data-auth-gate="required">
 <div class="session-bar wide">
 <span id="sessionState" data-i18n="settings_logged_in">Logged in</span>
-<button class="secondary compact" id="logoutBtn" data-i18n="settings_logout">Log out</button>
 </div>
 
 <div class="card form wide">

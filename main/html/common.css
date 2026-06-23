@@ -199,23 +199,30 @@ button:disabled{opacity:.55;cursor:not-allowed;transform:none;filter:none;box-sh
 
 /* Auth bar in header */
 .auth-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.auth-bar input[type=password]{
-  width:140px;padding:5px 9px;font-size:.85rem;border-radius:var(--radius-sm);
-  background:#0d0f11;
-}
 .auth-bar .auth-state{color:var(--muted);font-size:.82rem;padding:4px 4px}
 .auth-bar .auth-state.logged-in{color:var(--good)}
-.auth-bar .divider{width:1px;height:20px;background:var(--line);margin:0 2px}
 
-/* Nav link disabled (greyed out, requires login) */
-.nav-link.disabled,.nav-link[aria-disabled="true"]{
-  color:var(--muted-2);pointer-events:none;cursor:not-allowed;opacity:.6;
+.auth-modal{
+  position:fixed;inset:0;z-index:50;display:grid;place-items:center;
+  padding:18px;background:rgba(4,7,10,.72);backdrop-filter:blur(10px);
 }
-.nav-link.disabled:hover{background:transparent;border-color:transparent;color:var(--muted-2)}
+.auth-modal.hidden{display:none}
+.auth-dialog{
+  width:min(380px,100%);
+  background:linear-gradient(180deg,#1f252b 0%,#171b20 100%);
+  border:1px solid #3a424a;border-radius:14px;padding:18px;
+  box-shadow:0 20px 70px rgba(0,0,0,.48),0 1px 2px rgba(0,0,0,.35);
+  animation:auth-pop var(--ease);
+}
+.auth-dialog h2{margin:0 0 6px;font-size:1.08rem}
+.auth-dialog .note{margin:0}
+.auth-dialog .field{margin-top:16px}
+.auth-dialog-actions{justify-content:flex-end;margin-top:4px}
+
+@keyframes auth-pop{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
 
 @media(max-width:760px){
   .auth-bar{width:100%;justify-content:flex-start}
-  .auth-bar .divider{display:none}
   header.site .links{width:100%}
 }
 .lang-btn{
