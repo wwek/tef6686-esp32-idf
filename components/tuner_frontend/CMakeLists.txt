@@ -15,6 +15,7 @@ idf_component_register(
         esp_ringbuf
         esp_tinyusb
         espressif__esp-dsp
+        esp_timer
         freertos
         nvs_flash
 )

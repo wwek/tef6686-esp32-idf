@@ -5,6 +5,7 @@
 #include "usb_audio_desc.h"
 #include "driver/i2s_std.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "tusb.h"
@@ -47,6 +48,10 @@ static size_t s_usb_stage_len;
 static size_t s_usb_stage_offset;
 static volatile bool s_usb_streaming;
 static volatile bool s_usb_tx_ready;
+static portMUX_TYPE s_diag_lock = portMUX_INITIALIZER_UNLOCKED;
+static audio_diagnostics_t s_diag = {
+    .configured_core = CONFIG_AUDIO_TASK_CORE,
+};
 
 #define MAX_AUDIO_CONSUMERS 4
 
@@ -56,6 +61,51 @@ typedef struct {
 } audio_consumer_t;
 
 static audio_consumer_t s_consumers[MAX_AUDIO_CONSUMERS];
+
+static void audio_diag_record_loop(uint32_t duration_us)
+{
+    taskENTER_CRITICAL(&s_diag_lock);
+    s_diag.loop_count++;
+    s_diag.loop_total_us += duration_us;
+    if (duration_us > s_diag.loop_max_us) {
+        s_diag.loop_max_us = duration_us;
+    }
+    taskEXIT_CRITICAL(&s_diag_lock);
+}
+
+static void audio_diag_record_dsp(uint32_t duration_us)
+{
+    taskENTER_CRITICAL(&s_diag_lock);
+    s_diag.dsp_count++;
+    s_diag.dsp_total_us += duration_us;
+    if (duration_us > s_diag.dsp_max_us) {
+        s_diag.dsp_max_us = duration_us;
+    }
+    taskEXIT_CRITICAL(&s_diag_lock);
+}
+
+static void audio_diag_record_usb_feed(uint32_t duration_us)
+{
+    taskENTER_CRITICAL(&s_diag_lock);
+    s_diag.usb_feed_count++;
+    s_diag.usb_feed_total_us += duration_us;
+    if (duration_us > s_diag.usb_feed_max_us) {
+        s_diag.usb_feed_max_us = duration_us;
+    }
+    taskEXIT_CRITICAL(&s_diag_lock);
+}
+
+void audio_get_diagnostics(audio_diagnostics_t *diag)
+{
+    if (diag == NULL) {
+        return;
+    }
+
+    taskENTER_CRITICAL(&s_diag_lock);
+    s_diag.running = s_running || s_audio_task != NULL;
+    *diag = s_diag;
+    taskEXIT_CRITICAL(&s_diag_lock);
+}
 
 void audio_register_data_cb(audio_data_cb_t cb, void *ctx)
 {
@@ -508,6 +558,7 @@ static void audio_task_fn(void *arg)
     }
 
     while (s_running) {
+        int64_t loop_start_us = esp_timer_get_time();
         size_t bytes_read = 0;
         err = i2s_channel_read(s_rx_chan, buf, s_i2s_frame_bytes, &bytes_read, pdMS_TO_TICKS(100));
         if (err == ESP_OK && bytes_read > 0) {
@@ -521,7 +572,9 @@ static void audio_task_fn(void *arg)
             size_t usb_len = 0;
             if (audio_convert_i2s_to_usb(buf, bytes_read, usb_buf, sizeof(usb_buf), &usb_len)) {
                 if (s_usb_bits_per_sample == 16) {
+                    int64_t dsp_start_us = esp_timer_get_time();
                     audio_enhancer_process_i16(usb_buf, usb_len);
+                    audio_diag_record_dsp((uint32_t)(esp_timer_get_time() - dsp_start_us));
                 }
                 (void)audio_buffer_push_frame(usb_buf, usb_len);
             }
@@ -531,9 +584,13 @@ static void audio_task_fn(void *arg)
         // Try to feed USB only while the host has selected the streaming alt setting.
 #if CFG_TUD_AUDIO
         if (s_usb_streaming && (s_usb_tx_ready || audio_buffer_fill_bytes() > 0)) {
+            int64_t usb_feed_start_us = esp_timer_get_time();
             feed_usb_audio();
+            audio_diag_record_usb_feed((uint32_t)(esp_timer_get_time() - usb_feed_start_us));
         }
 #endif
+
+        audio_diag_record_loop((uint32_t)(esp_timer_get_time() - loop_start_us));
     }
 
     (void)i2s_channel_disable(s_rx_chan);

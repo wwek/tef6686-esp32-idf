@@ -22,9 +22,24 @@ typedef struct {
     int usb_gain_q8;
 } audio_config_t;
 
+typedef struct {
+    int configured_core;
+    bool running;
+    uint32_t loop_count;
+    uint64_t loop_total_us;
+    uint32_t loop_max_us;
+    uint32_t dsp_count;
+    uint64_t dsp_total_us;
+    uint32_t dsp_max_us;
+    uint32_t usb_feed_count;
+    uint64_t usb_feed_total_us;
+    uint32_t usb_feed_max_us;
+} audio_diagnostics_t;
+
 esp_err_t audio_init(const audio_config_t *config);
 esp_err_t audio_start(void);
 esp_err_t audio_stop(void);
+void audio_get_diagnostics(audio_diagnostics_t *diag);
 
 typedef void (*audio_data_cb_t)(const uint8_t *data, size_t len, void *ctx);
 

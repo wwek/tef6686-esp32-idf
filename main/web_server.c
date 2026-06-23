@@ -3,6 +3,7 @@
 #include "auth_manager.h"
 #include "audio_enhancer.h"
 #include "audio_profile.h"
+#include "audio.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
@@ -54,6 +55,26 @@ extern const char html_system_js_end[]   asm("_binary_system_js_end");
 
 static httpd_handle_t s_server;
 static bool s_reboot_pending;
+static portMUX_TYPE s_http_diag_lock = portMUX_INITIALIZER_UNLOCKED;
+
+typedef struct {
+    uint32_t asset_response_count;
+    uint64_t asset_response_total_us;
+    uint32_t asset_response_max_us;
+    uint32_t json_body_read_count;
+    uint64_t json_body_read_total_us;
+    uint32_t json_body_read_max_us;
+    uint32_t json_response_count;
+    uint64_t json_response_total_us;
+    uint32_t json_response_max_us;
+    uint32_t ota_recv_call_count;
+    uint64_t ota_recv_total_us;
+    uint32_t ota_recv_max_us;
+    uint32_t ota_recv_timeout_retries;
+    uint32_t ota_recv_failures;
+} http_diagnostics_t;
+
+static http_diagnostics_t s_http_diag;
 
 static esp_err_t set_common_response_headers(httpd_req_t *req);
 
@@ -61,6 +82,54 @@ static esp_err_t set_common_response_headers(httpd_req_t *req);
 #define OTA_RECV_TIMEOUT_LIMIT 30
 #define OTA_APP_DESC_OFFSET (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t))
 #define OTA_APP_HEADER_MIN_SIZE (OTA_APP_DESC_OFFSET + sizeof(uint32_t))
+
+static void http_diag_record_asset_response(uint32_t duration_us)
+{
+    taskENTER_CRITICAL(&s_http_diag_lock);
+    s_http_diag.asset_response_count++;
+    s_http_diag.asset_response_total_us += duration_us;
+    if (duration_us > s_http_diag.asset_response_max_us) {
+        s_http_diag.asset_response_max_us = duration_us;
+    }
+    taskEXIT_CRITICAL(&s_http_diag_lock);
+}
+
+static void http_diag_record_json_body_read(uint32_t duration_us)
+{
+    taskENTER_CRITICAL(&s_http_diag_lock);
+    s_http_diag.json_body_read_count++;
+    s_http_diag.json_body_read_total_us += duration_us;
+    if (duration_us > s_http_diag.json_body_read_max_us) {
+        s_http_diag.json_body_read_max_us = duration_us;
+    }
+    taskEXIT_CRITICAL(&s_http_diag_lock);
+}
+
+static void http_diag_record_json_response(uint32_t duration_us)
+{
+    taskENTER_CRITICAL(&s_http_diag_lock);
+    s_http_diag.json_response_count++;
+    s_http_diag.json_response_total_us += duration_us;
+    if (duration_us > s_http_diag.json_response_max_us) {
+        s_http_diag.json_response_max_us = duration_us;
+    }
+    taskEXIT_CRITICAL(&s_http_diag_lock);
+}
+
+static void http_diag_record_ota_recv(uint32_t duration_us, uint32_t timeout_retries, bool failed)
+{
+    taskENTER_CRITICAL(&s_http_diag_lock);
+    s_http_diag.ota_recv_call_count++;
+    s_http_diag.ota_recv_total_us += duration_us;
+    s_http_diag.ota_recv_timeout_retries += timeout_retries;
+    if (duration_us > s_http_diag.ota_recv_max_us) {
+        s_http_diag.ota_recv_max_us = duration_us;
+    }
+    if (failed) {
+        s_http_diag.ota_recv_failures++;
+    }
+    taskEXIT_CRITICAL(&s_http_diag_lock);
+}
 
 static void reboot_task(void *arg)
 {
@@ -88,6 +157,7 @@ static bool ota_upload_has_app_header(const char *data, size_t len)
 static int ota_recv_chunk(httpd_req_t *req, char *buffer, size_t max_len,
                           const esp_partition_t *update, size_t received, size_t total)
 {
+    int64_t start_us = esp_timer_get_time();
     int timeout_count = 0;
     while (true) {
         int ret = httpd_req_recv(req, buffer, max_len);
@@ -103,19 +173,10 @@ static int ota_recv_chunk(httpd_req_t *req, char *buffer, size_t max_len,
                      (unsigned)total,
                      ret);
         }
+        http_diag_record_ota_recv((uint32_t)(esp_timer_get_time() - start_us),
+                                  (uint32_t)timeout_count,
+                                  ret <= 0);
         return ret;
-    }
-}
-
-static void close_http_session_after_response(httpd_req_t *req)
-{
-    if (req == NULL || req->handle == NULL) {
-        return;
-    }
-
-    int sockfd = httpd_req_to_sockfd(req);
-    if (sockfd >= 0) {
-        (void)httpd_sess_trigger_close(req->handle, sockfd);
     }
 }
 
@@ -245,18 +306,16 @@ static esp_err_t set_short_response_headers(httpd_req_t *req)
 {
     esp_err_t err = set_common_response_headers(req);
     if (err != ESP_OK) return err;
-    err = httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    if (err != ESP_OK) return err;
-    return httpd_resp_set_hdr(req, "Connection", "close");
+    return httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 }
 
 static esp_err_t send_json_response(httpd_req_t *req, cJSON *root)
 {
+    int64_t start_us = esp_timer_get_time();
     if (root == NULL) {
         httpd_resp_set_status(req, "500 Internal Server Error");
         httpd_resp_set_type(req, "application/json");
         httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"json allocation failed\"}");
-        close_http_session_after_response(req);
         return ESP_FAIL;
     }
 
@@ -269,14 +328,11 @@ static esp_err_t send_json_response(httpd_req_t *req, cJSON *root)
         ESP_LOGE(TAG, "JSON print failed for %s", req->uri);
         httpd_resp_set_status(req, "500 Internal Server Error");
         httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"json print failed\"}");
-        close_http_session_after_response(req);
         return ESP_FAIL;
     }
     err = httpd_resp_sendstr(req, json);
     free(json);
-    if (err == ESP_OK) {
-        close_http_session_after_response(req);
-    }
+    http_diag_record_json_response((uint32_t)(esp_timer_get_time() - start_us));
     return err;
 }
 
@@ -289,11 +345,7 @@ static esp_err_t send_json_error(httpd_req_t *req, const char *status, const cha
     httpd_resp_set_status(req, status);
     char body[96];
     snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}", error);
-    err = httpd_resp_sendstr(req, body);
-    if (err == ESP_OK) {
-        close_http_session_after_response(req);
-    }
-    return err;
+    return httpd_resp_sendstr(req, body);
 }
 
 static esp_err_t send_rate_limited_error(httpd_req_t *req)
@@ -305,15 +357,12 @@ static esp_err_t send_rate_limited_error(httpd_req_t *req)
     err = httpd_resp_set_type(req, "application/json");
     if (err != ESP_OK) return err;
     httpd_resp_set_status(req, "429 Too Many Requests");
-    err = httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"rate_limited\"}");
-    if (err == ESP_OK) {
-        close_http_session_after_response(req);
-    }
-    return err;
+    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"rate_limited\"}");
 }
 
 static esp_err_t read_json_body(httpd_req_t *req, cJSON **root)
 {
+    int64_t start_us = esp_timer_get_time();
     if (root == NULL || req->content_len == 0 || req->content_len > 1024) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -330,6 +379,7 @@ static esp_err_t read_json_body(httpd_req_t *req, cJSON **root)
     body[received] = '\0';
 
     *root = cJSON_ParseWithLength(body, received);
+    http_diag_record_json_body_read((uint32_t)(esp_timer_get_time() - start_us));
     return *root != NULL ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
@@ -701,9 +751,15 @@ static void add_system_state(cJSON *root)
     uint8_t next_xtal = has_saved_xtal ? saved_xtal : default_xtal;
     char wifi_ip[16] = {0};
     char ap_ssid[32] = {0};
+    http_diagnostics_t http_diag = {0};
+    audio_diagnostics_t audio_diag = {0};
 
     esp_chip_info(&chip_info);
     wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
+    taskENTER_CRITICAL(&s_http_diag_lock);
+    http_diag = s_http_diag;
+    taskEXIT_CRITICAL(&s_http_diag_lock);
+    audio_get_diagnostics(&audio_diag);
 
     cJSON_AddStringToObject(root, "version", FIRMWARE_VERSION);
     cJSON_AddStringToObject(root, "commit", FIRMWARE_COMMIT);
@@ -742,12 +798,52 @@ static void add_system_state(cJSON *root)
     cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode != WIFI_MGR_MODE_STA);
     cJSON_AddStringToObject(root, "wifi_ip", get_preferred_wifi_ip(wifi_ip, sizeof(wifi_ip), wifi_mode) ?: "");
     cJSON_AddStringToObject(root, "wifi_ap_ssid", wifi_mode == WIFI_MGR_MODE_STA ? "" : ap_ssid);
+    cJSON_AddNumberToObject(root, "diag_audio_task_core", audio_diag.configured_core);
+    cJSON_AddBoolToObject(root, "diag_audio_running", audio_diag.running);
+    cJSON_AddNumberToObject(root, "diag_audio_loop_count", audio_diag.loop_count);
+    cJSON_AddNumberToObject(root, "diag_audio_loop_avg_us",
+                            audio_diag.loop_count == 0 ? 0 :
+                            (double)audio_diag.loop_total_us / (double)audio_diag.loop_count);
+    cJSON_AddNumberToObject(root, "diag_audio_loop_max_us", audio_diag.loop_max_us);
+    cJSON_AddNumberToObject(root, "diag_audio_dsp_count", audio_diag.dsp_count);
+    cJSON_AddNumberToObject(root, "diag_audio_dsp_avg_us",
+                            audio_diag.dsp_count == 0 ? 0 :
+                            (double)audio_diag.dsp_total_us / (double)audio_diag.dsp_count);
+    cJSON_AddNumberToObject(root, "diag_audio_dsp_max_us", audio_diag.dsp_max_us);
+    cJSON_AddNumberToObject(root, "diag_audio_usb_feed_count", audio_diag.usb_feed_count);
+    cJSON_AddNumberToObject(root, "diag_audio_usb_feed_avg_us",
+                            audio_diag.usb_feed_count == 0 ? 0 :
+                            (double)audio_diag.usb_feed_total_us / (double)audio_diag.usb_feed_count);
+    cJSON_AddNumberToObject(root, "diag_audio_usb_feed_max_us", audio_diag.usb_feed_max_us);
+    cJSON_AddNumberToObject(root, "diag_http_asset_count", http_diag.asset_response_count);
+    cJSON_AddNumberToObject(root, "diag_http_asset_avg_us",
+                            http_diag.asset_response_count == 0 ? 0 :
+                            (double)http_diag.asset_response_total_us / (double)http_diag.asset_response_count);
+    cJSON_AddNumberToObject(root, "diag_http_asset_max_us", http_diag.asset_response_max_us);
+    cJSON_AddNumberToObject(root, "diag_http_json_body_count", http_diag.json_body_read_count);
+    cJSON_AddNumberToObject(root, "diag_http_json_body_avg_us",
+                            http_diag.json_body_read_count == 0 ? 0 :
+                            (double)http_diag.json_body_read_total_us / (double)http_diag.json_body_read_count);
+    cJSON_AddNumberToObject(root, "diag_http_json_body_max_us", http_diag.json_body_read_max_us);
+    cJSON_AddNumberToObject(root, "diag_http_json_response_count", http_diag.json_response_count);
+    cJSON_AddNumberToObject(root, "diag_http_json_response_avg_us",
+                            http_diag.json_response_count == 0 ? 0 :
+                            (double)http_diag.json_response_total_us / (double)http_diag.json_response_count);
+    cJSON_AddNumberToObject(root, "diag_http_json_response_max_us", http_diag.json_response_max_us);
+    cJSON_AddNumberToObject(root, "diag_http_ota_recv_count", http_diag.ota_recv_call_count);
+    cJSON_AddNumberToObject(root, "diag_http_ota_recv_avg_us",
+                            http_diag.ota_recv_call_count == 0 ? 0 :
+                            (double)http_diag.ota_recv_total_us / (double)http_diag.ota_recv_call_count);
+    cJSON_AddNumberToObject(root, "diag_http_ota_recv_max_us", http_diag.ota_recv_max_us);
+    cJSON_AddNumberToObject(root, "diag_http_ota_timeout_retries", http_diag.ota_recv_timeout_retries);
+    cJSON_AddNumberToObject(root, "diag_http_ota_recv_failures", http_diag.ota_recv_failures);
 }
 
 // --- URI handlers ---
 
 static esp_err_t send_embedded_asset(httpd_req_t *req, const char *type, const char *start, const char *end, const char *label)
 {
+    int64_t start_us = esp_timer_get_time();
     esp_err_t err = set_short_response_headers(req);
     if (err != ESP_OK) return err;
     err = httpd_resp_set_type(req, type);
@@ -762,9 +858,7 @@ static esp_err_t send_embedded_asset(httpd_req_t *req, const char *type, const c
     }
     ESP_LOGI(TAG, "HTTP GET %s -> %s (%u bytes)", req->uri, label, (unsigned)len);
     err = httpd_resp_send(req, start, len);
-    if (err == ESP_OK) {
-        close_http_session_after_response(req);
-    }
+    http_diag_record_asset_response((uint32_t)(esp_timer_get_time() - start_us));
     return err;
 }
 
@@ -1331,11 +1425,7 @@ static esp_err_t h_options(httpd_req_t *req)
 {
     esp_err_t err = set_short_response_headers(req);
     if (err != ESP_OK) return err;
-    err = httpd_resp_send(req, NULL, 0);
-    if (err == ESP_OK) {
-        close_http_session_after_response(req);
-    }
-    return err;
+    return httpd_resp_send(req, NULL, 0);
 }
 
 static esp_err_t h_get_state(httpd_req_t *req)
