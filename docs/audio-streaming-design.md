@@ -135,7 +135,7 @@ For macOS A/B checks, use the helper script:
 scripts/dual_audio_analysis.py --duration 20
 ```
 
-It records `FM Tuner Audio` and `USB Sound Device` at the same time, then writes
+It records `TEF668X Audio` and `USB Sound Device` at the same time, then writes
 the WAV files, `summary.json`, `band_compare.csv`, and `spectrum_compare.svg`
 under `analysis_audio/live_dual_capture/<timestamp>/`. Use
 `scripts/dual_audio_analysis.py --list-devices` if macOS changes input device

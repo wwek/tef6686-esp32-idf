@@ -52,12 +52,12 @@ static tusb_desc_device_t const s_device_desc = {
 };
 
 static char const *s_string_desc[] = {
-    (const char[]){ 0x09, 0x04 },  // 0: English
-    "ESP32 TEF6686",                 // 1: Manufacturer
-    "ESP32 TEF6686 Tuner",           // 2: Product
-    "12345678",                      // 3: Serial
-    "XDR-GTK Control",              // 4: CDC interface
-    "FM Tuner Audio",               // 5: Audio interface
+    (const char[]){0x09, 0x04},   // 0: English
+    "FM ESP32 TEF6686",           // 1: Manufacturer
+    "TEF668X Headless USB Tuner", // 2: Product
+    "12345678",                   // 3: Serial
+    "TEF668X Serial",             // 4: CDC interface
+    "TEF668X Audio",              // 5: Audio interface
 };
 
 void app_main(void)

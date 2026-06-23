@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 
 
-DEFAULT_DIGITAL_NAME = "FM Tuner Audio"
+DEFAULT_DIGITAL_NAME = "TEF668X Audio"
 DEFAULT_ANALOG_NAME = "USB Sound Device"
 DEFAULT_OUT_ROOT = Path("analysis_audio/live_dual_capture")
 DEFAULT_SAMPLE_RATE = 48000
@@ -376,7 +376,7 @@ def write_spectrum_svg(path: Path, freqs: np.ndarray, spectra: dict[str, np.ndar
             f'<path class="ana" d="{path_for(analog_db)}"/>',
             '<text x="75" y="22">Spectrum compare</text>',
             '<rect x="770" y="18" width="14" height="4" fill="#4cc9f0"/>'
-            '<text x="790" y="25">FM Tuner Audio / ESP UAC</text>',
+            '<text x="790" y="25">TEF668X Audio / ESP UAC</text>',
             '<rect x="770" y="40" width="14" height="4" fill="#ffb703"/>'
             '<text x="790" y="47">USB Sound Device / analog ref</text>',
             "</svg>",
@@ -401,7 +401,7 @@ def print_devices(devices: list[AudioDevice]) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Record FM Tuner Audio and USB Sound Device simultaneously, then generate spectrum analysis.",
+        description="Record TEF668X Audio and USB Sound Device simultaneously, then generate spectrum analysis.",
     )
     parser.add_argument("--duration", type=int, default=DEFAULT_DURATION_SECONDS, help="recording duration in seconds")
     parser.add_argument("--sample-rate", type=int, default=DEFAULT_SAMPLE_RATE, help="output WAV sample rate")

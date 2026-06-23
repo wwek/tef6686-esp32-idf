@@ -462,11 +462,11 @@ Recommended release flow:
 The firmware is intended to enumerate as a composite USB device with:
 
 - `CDC ACM`
-  Control, status, and command channel
+  Control, status, and command channel, shown as `TEF668X Serial`
 - `UAC`
-  Audio input device on the host
+  Audio input device on the host, shown as `TEF668X Audio`
 
-The default USB identifiers are defined in [main/usb_descriptors.h](main/usb_descriptors.h).
+The default USB product string is `TEF668X Headless USB Tuner`, and the default USB ID is `1209:6687`. These identifiers are defined in [main/usb_descriptors.h](main/usb_descriptors.h).
 
 ## USB XDR-GTK Protocol
 

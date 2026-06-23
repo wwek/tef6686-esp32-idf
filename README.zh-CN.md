@@ -453,11 +453,11 @@ CI / Release 产物包括：
 固件目标是枚举为一个复合 USB 设备，包含：
 
 - `CDC ACM`
-  控制、状态和命令通道
+  控制、状态和命令通道，主机侧显示为 `TEF668X Serial`
 - `UAC`
-  主机侧音频输入设备
+  主机侧音频输入设备，主机侧显示为 `TEF668X Audio`
 
-默认 USB 标识符定义在 [main/usb_descriptors.h](main/usb_descriptors.h)。
+默认 USB 产品名是 `TEF668X Headless USB Tuner`，默认 USB ID 是 `1209:6687`。这些标识符定义在 [main/usb_descriptors.h](main/usb_descriptors.h)。
 
 ## USB XDR-GTK 协议
 

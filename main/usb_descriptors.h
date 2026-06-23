@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 // USB VID/PID for the USB device
-#define USBD_VID 0x303A  // Espressif
-#define USBD_PID 0x80AF  // Custom PID for TEF headless tuner
+#define USBD_VID 0x1209  // pid.codes
+#define USBD_PID 0x6687  // TEF668X Headless USB Tuner
 #define USBD_VER 0x0101  // Device version 1.1
 
 #define USB_COMPOSITE_AUDIO_ENABLED 1

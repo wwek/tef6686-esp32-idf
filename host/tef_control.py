@@ -49,9 +49,9 @@ except ImportError:
     print("pyserial required: pip install pyserial")
     sys.exit(1)
 
-TEF_USB_VID = 0x303A
-TEF_USB_PID = 0x80AF
-TEF_USB_PRODUCT = "TEF6686 Headless Tuner"
+TEF_USB_VID = 0x1209
+TEF_USB_PID = 0x6687
+TEF_USB_PRODUCT = "TEF668X Headless USB Tuner"
 
 FM_MIN_FREQ_KHZ = 76000
 FM_MAX_FREQ_KHZ = 108000
