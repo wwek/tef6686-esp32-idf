@@ -4,26 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TEF6686 Settings</title>
+<link rel="stylesheet" href="/common.css">
 <link rel="stylesheet" href="/settings.css">
 </head>
 <body>
 <div class="wrap">
-<header>
-<div>
+<header class="site">
+<div class="brand">
 <h1 data-i18n="settings_title">TEF6686 Settings</h1>
 <div class="top" id="adminSummary" data-i18n="settings_admin">Web Admin</div>
 </div>
 <div class="links">
 <button class="lang-btn" type="button" data-lang-toggle>中文</button>
-<a href="/" data-i18n="nav_status">Status</a>
-<a href="/system" data-i18n="nav_system">System</a>
+<a class="nav-link" href="/" data-i18n="nav_status">Status</a>
+<a class="nav-link current" href="/settings" data-i18n="nav_settings">Settings</a>
+<a class="nav-link" href="/system" data-i18n="nav_system">System</a>
 </div>
 </header>
 
 <main>
 <section class="card form login-card" id="loginBox">
 <h2 data-i18n="settings_admin">Web Admin</h2>
-<label><span data-i18n="settings_password">Password</span><input id="loginPassword" type="password" autocomplete="current-password"></label>
+<label class="field"><span data-i18n="settings_password">Password</span><input id="loginPassword" type="password" autocomplete="current-password"></label>
 <button id="loginBtn" data-i18n="settings_login">Log in</button>
 <div class="msg" id="loginMsg" aria-live="polite"></div>
 </section>
@@ -36,42 +38,62 @@
 
 <div class="card form wide">
 <div class="section-head">
-<h2 data-i18n="settings_audio_input">Audio Input</h2>
-<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
+<h2 data-i18n="settings_tuner">Tuner</h2>
+<span class="pill info" data-i18n="settings_runtime_runtime">Runtime</span>
 </div>
 <div class="row">
-<label><span data-i18n="settings_input_profile">Input profile</span><select id="setInputProfile"><option value="default" data-i18n="settings_default">Default</option><option value="tef-digital-i2s" data-i18n="settings_tef_digital_i2s">TEF digital I2S</option><option value="tef-analog-adc" data-i18n="settings_external_adc">External ADC</option></select></label>
-<div class="action-align"><button class="secondary" id="saveProfileBtn" data-i18n="settings_save_profile">Save profile</button></div>
+<label class="field"><span data-i18n="settings_volume">Volume %</span><input id="setVolume" type="number" inputmode="numeric" min="0" max="100"></label>
+<label class="field"><span data-i18n="settings_deemphasis">Deemphasis</span><select id="setDeemphasis"><option value="50">50 us</option><option value="75">75 us</option><option value="0" data-i18n="settings_off">Off</option></select></label>
 </div>
-<div class="msg" id="profileMsg" aria-live="polite"></div>
+<div class="row">
+<label class="field"><span data-i18n="settings_fm_bandwidth">FM bandwidth kHz</span><input id="setFmBw" type="number" inputmode="numeric" min="0" max="999"></label>
+<label class="field"><span data-i18n="settings_am_bandwidth">AM bandwidth kHz</span><input id="setAmBw" type="number" inputmode="numeric" min="1" max="999"></label>
+</div>
+<div class="row">
+<label class="field"><span data-i18n="settings_agc">AGC</span><select id="setAgc"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+<label class="field"><span data-i18n="settings_audio_mode">Audio mode</span><select id="setAudioMode"><option value="0" data-i18n="settings_auto_stereo">Auto stereo</option><option value="1" data-i18n="settings_mono">Mono</option><option value="2" data-i18n="settings_mpx">MPX</option></select></label>
+</div>
+<div class="row">
+<label class="field"><span data-i18n="settings_squelch">Squelch dB</span><input id="setSquelch" type="number" inputmode="numeric" min="-120" max="120"></label>
+<span></span>
+</div>
+<div class="checks">
+<label><input id="setMuted" type="checkbox"> <span data-i18n="settings_muted">Muted</span></label>
+<label><input id="setSoftFm" type="checkbox"> <span data-i18n="settings_fm_softmute">FM softmute</span></label>
+<label><input id="setSoftAm" type="checkbox"> <span data-i18n="settings_am_softmute">AM softmute</span></label>
+<label><input id="setIms" type="checkbox"> <span data-i18n="settings_ims">IMS</span></label>
+<label><input id="setEq" type="checkbox"> <span data-i18n="settings_eq">EQ</span></label>
+<label><input id="setAutoSq" type="checkbox"> <span data-i18n="settings_auto_squelch">Auto squelch</span></label>
+</div>
+<div class="actions">
+<button id="saveSettingsBtn" data-i18n="settings_save_tuner">Save tuner settings</button>
+</div>
+<div class="msg" id="tunerMsg" aria-live="polite"></div>
 </div>
 
 <div class="card form wide">
 <div class="section-head">
-<h2 data-i18n="settings_tef_module">TEF Module</h2>
-<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
+<h2 data-i18n="settings_device">Device</h2>
+<span class="pill info" data-i18n="settings_runtime_runtime">Runtime</span>
 </div>
 <div class="row">
-<label><span data-i18n="settings_tef_xtal">Crystal</span><select id="setTefXtal"><option value="0">4 MHz</option><option value="1">9.216 MHz</option><option value="2">12 MHz</option><option value="3">55 MHz</option></select></label>
-<div class="action-align"><button class="secondary" id="saveTefConfigBtn" data-i18n="settings_save_tef_config">Save TEF config</button></div>
+<label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
+<span></span>
 </div>
-<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="tefXtalState">--</div></div>
-<div class="msg" id="tefConfigMsg" aria-live="polite"></div>
+<div class="actions">
+<button id="saveDeviceSettingsBtn" data-i18n="settings_save_device">Save device settings</button>
+</div>
+<div class="msg" id="deviceMsg" aria-live="polite"></div>
 </div>
 
 <div class="card form wide">
-<h2 data-i18n="settings_audio_processing">Audio Processing</h2>
-<div class="stat"><div class="label" data-i18n="settings_audio_enhancer">DSP enhancement</div><div class="value" id="audioEnhancerState">--</div></div>
-<label class="toggle-label"><input id="audioEnhancerToggle" type="checkbox" disabled> <span data-i18n="settings_audio_enhancer_toggle">Enable DSP enhancement</span></label>
-<div class="msg" id="audioProcessingMsg" aria-live="polite"></div>
-</div>
-
-<div class="card form">
+<div class="section-head">
 <h2 data-i18n="settings_wifi">Wi-Fi</h2>
+</div>
 <div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="wifiState">--</div></div>
 <div class="row">
-<label><span data-i18n="settings_ssid">SSID</span><input id="wifiSsid" maxlength="32" autocomplete="off"></label>
-<label><span data-i18n="settings_wifi_password">Password</span><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
+<label class="field"><span data-i18n="settings_ssid">SSID</span><input id="wifiSsid" maxlength="32" autocomplete="off"></label>
+<label class="field"><span data-i18n="settings_wifi_password">Password</span><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
 </div>
 <div class="actions">
 <button class="secondary" id="saveWifiBtn" data-i18n="settings_save_wifi">Save Wi-Fi</button>
@@ -81,45 +103,36 @@
 </div>
 
 <div class="card form wide">
-<h2 data-i18n="settings_tuner">Tuner</h2>
-<div class="row">
-<label><span data-i18n="settings_volume">Volume %</span><input id="setVolume" type="number" inputmode="numeric" min="0" max="100"></label>
-<label><span data-i18n="settings_deemphasis">Deemphasis</span><select id="setDeemphasis"><option value="50">50 us</option><option value="75">75 us</option><option value="0" data-i18n="settings_off">Off</option></select></label>
-</div>
-<div class="row">
-<label><span data-i18n="settings_fm_bandwidth">FM bandwidth kHz</span><input id="setFmBw" type="number" inputmode="numeric" min="0" max="999"></label>
-<label><span data-i18n="settings_am_bandwidth">AM bandwidth kHz</span><input id="setAmBw" type="number" inputmode="numeric" min="1" max="999"></label>
-</div>
-<div class="row">
-<label><span data-i18n="settings_agc">AGC</span><select id="setAgc"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
-<label><span data-i18n="settings_audio_mode">Audio mode</span><select id="setAudioMode"><option value="0" data-i18n="settings_auto_stereo">Auto stereo</option><option value="1" data-i18n="settings_mono">Mono</option><option value="2" data-i18n="settings_mpx">MPX</option></select></label>
-</div>
-<div class="row">
-<label><span data-i18n="settings_squelch">Squelch dB</span><input id="setSquelch" type="number" inputmode="numeric" min="-120" max="120"></label>
-</div>
-<div class="checks">
-<label><span><input id="setMuted" type="checkbox"> <span data-i18n="settings_muted">Muted</span></span></label>
-<label><span><input id="setSoftFm" type="checkbox"> <span data-i18n="settings_fm_softmute">FM softmute</span></span></label>
-<label><span><input id="setSoftAm" type="checkbox"> <span data-i18n="settings_am_softmute">AM softmute</span></span></label>
-<label><span><input id="setIms" type="checkbox"> <span data-i18n="settings_ims">IMS</span></span></label>
-<label><span><input id="setEq" type="checkbox"> <span data-i18n="settings_eq">EQ</span></span></label>
-<label><span><input id="setAutoSq" type="checkbox"> <span data-i18n="settings_auto_squelch">Auto squelch</span></span></label>
-</div>
-<div class="actions">
-<button id="saveSettingsBtn" data-i18n="settings_save_tuner">Save tuner settings</button>
-</div>
-<div class="msg" id="tunerMsg" aria-live="polite"></div>
+<div class="section-head">
+<h2 data-i18n="settings_hardware_profile">Hardware Profile</h2>
+<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
 </div>
 
-<div class="card form">
-<h2 data-i18n="settings_device">Device</h2>
+<div class="sub-block">
+<div class="sub-title" data-i18n="settings_audio_input">Audio Input</div>
 <div class="row">
-<label><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
+<label class="field"><span data-i18n="settings_input_profile">Input profile</span><select id="setInputProfile"><option value="default" data-i18n="settings_default">Default</option><option value="tef-digital-i2s" data-i18n="settings_tef_digital_i2s">TEF digital I2S</option><option value="tef-analog-adc" data-i18n="settings_external_adc">External ADC</option></select></label>
+<div class="action-align"><button class="secondary" id="saveProfileBtn" data-i18n="settings_save_profile">Save profile</button></div>
 </div>
-<div class="actions">
-<button id="saveDeviceSettingsBtn" data-i18n="settings_save_device">Save device settings</button>
+<div class="msg" id="profileMsg" aria-live="polite"></div>
 </div>
-<div class="msg" id="deviceMsg" aria-live="polite"></div>
+
+<div class="sub-block">
+<div class="sub-title" data-i18n="settings_tef_module">TEF Module</div>
+<div class="row">
+<label class="field"><span data-i18n="settings_tef_xtal">Crystal</span><select id="setTefXtal"><option value="0">4 MHz</option><option value="1">9.216 MHz</option><option value="2">12 MHz</option><option value="3">55 MHz</option></select></label>
+<div class="action-align"><button class="secondary" id="saveTefConfigBtn" data-i18n="settings_save_tef_config">Save TEF config</button></div>
+</div>
+<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="tefXtalState">--</div></div>
+<div class="msg" id="tefConfigMsg" aria-live="polite"></div>
+</div>
+
+<div class="sub-block">
+<div class="sub-title" data-i18n="settings_audio_processing">Audio Processing</div>
+<div class="stat"><div class="label" data-i18n="settings_audio_enhancer">DSP enhancement</div><div class="value" id="audioEnhancerState">--</div></div>
+<label class="toggle-label"><input id="audioEnhancerToggle" type="checkbox" disabled> <span data-i18n="settings_audio_enhancer_toggle">Enable DSP enhancement</span></label>
+<div class="msg" id="audioProcessingMsg" aria-live="polite"></div>
+</div>
 </div>
 </section>
 </main>

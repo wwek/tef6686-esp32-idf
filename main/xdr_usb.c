@@ -8,8 +8,11 @@
 #include "xdr_usb.h"
 
 #include "xdr_core.h"
+#include "app_settings.h"
 #include "audio_profile.h"
 #include "auth_manager.h"
+#include "firmware_info.h"
+#include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "usb_cdc.h"
 #include "wifi_manager.h"
@@ -49,6 +52,18 @@ static const char *wifi_mgmt_mode_name(wifi_mgr_mode_t mode)
     default:
         return "UNKNOWN";
     }
+}
+
+static bool version_mgmt_handle_line(const char *line)
+{
+    if (strcmp(line, "VI") != 0) {
+        return false;
+    }
+
+    char resp[256];
+    firmware_info_format_line(resp, sizeof(resp), "VI");
+    (void)usb_cdc_write_fmt("%s\n", resp);
+    return true;
 }
 
 static void wifi_mgmt_send_status(const char *prefix)
@@ -242,6 +257,43 @@ static bool auth_mgmt_handle_line(const char *line)
     return false;
 }
 
+static void app_settings_mgmt_send_status(const char *prefix)
+{
+    app_tuner_settings_t tuner = {0};
+    app_device_settings_t device = {0};
+    app_settings_get_tuner(&tuner);
+    app_settings_get_device(&device);
+
+    (void)usb_cdc_write_fmt("%s,band=%s,fm=%" PRIu32 ",mw=%" PRIu32 ",volume=%u,agc=%u,antenna=%u\n",
+                            prefix,
+                            tef_band_name(tuner.active_band),
+                            tuner.fm_freq_khz,
+                            tuner.mw_freq_khz,
+                            (unsigned)tuner.volume,
+                            (unsigned)tuner.agc_index,
+                            (unsigned)device.antenna_index);
+}
+
+static bool app_settings_mgmt_handle_line(const char *line)
+{
+    if (strcmp(line, "SI") == 0) {
+        app_settings_mgmt_send_status("SI");
+        return true;
+    }
+
+    if (strcmp(line, "SR") == 0) {
+        esp_err_t err = app_settings_reset_all();
+        if (err == ESP_OK) {
+            app_settings_mgmt_send_status("SR,OK");
+        } else {
+            (void)usb_cdc_write_fmt("SR,ERR,%s\n", esp_err_to_name(err));
+        }
+        return true;
+    }
+
+    return false;
+}
+
 static bool wifi_mgmt_handle_line(const char *line)
 {
     if (strcmp(line, "WI") == 0) {
@@ -332,7 +384,11 @@ static void xdr_usb_task(void *arg)
             } else if (n > 0) {
                 if (auth_mgmt_handle_line(line)) {
                     // handled
+                } else if (version_mgmt_handle_line(line)) {
+                    // handled
                 } else if (tef_config_mgmt_handle_line(line)) {
+                    // handled
+                } else if (app_settings_mgmt_handle_line(line)) {
                     // handled
                 } else if (!audio_profile_mgmt_handle_line(line)) {
                     (void)wifi_mgmt_handle_line(line);

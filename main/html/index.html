@@ -4,26 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TEF6686 Status</title>
+<link rel="stylesheet" href="/common.css">
 <link rel="stylesheet" href="/index.css">
 </head>
 <body>
 <div class="wrap">
-<header>
-<div>
+<header class="site">
+<div class="brand">
 <h1 data-i18n="status_title">TEF6686 Status</h1>
 <div class="top"><span class="dot" id="conn"></span><span id="conntext" data-i18n="status_disconnected">Disconnected</span></div>
 </div>
 <div class="links">
 <button class="lang-btn" type="button" data-lang-toggle>中文</button>
-<a href="/settings" data-i18n="nav_settings">Settings</a>
-<a href="/system" data-i18n="nav_system">System</a>
+<a class="nav-link current" href="/" data-i18n="nav_status">Status</a>
+<a class="nav-link" href="/settings" data-i18n="nav_settings">Settings</a>
+<a class="nav-link" href="/system" data-i18n="nav_system">System</a>
 </div>
 </header>
 
 <main class="grid">
 <section class="card hero">
-<div class="freq" id="freq">--<span class="unit">MHz</span></div>
-<div class="band" id="band">--</div>
+<div class="freq empty" id="freq">--<span class="unit">MHz</span></div>
+<div class="band-row"><span class="band-pill" id="band">--</span></div>
 <div class="state-row">
 <div class="stat"><div class="label" data-i18n="status_tuned">Tuned</div><div class="value" id="tuned">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_stereo">Stereo</div><div class="value" id="stereo">--</div></div>
@@ -33,15 +35,15 @@
 </section>
 
 <section class="card meters">
-<div>
-<div class="meter-head"><span data-i18n="status_level">Level</span><span id="levelv">--.- dBf</span></div>
+<div class="meter-block">
+<div class="meter-head"><span data-i18n="status_level">Level</span><span class="v" id="levelv">--.- dBf</span></div>
 <div class="meter"><div class="fill" id="levelfill"></div></div>
 </div>
-<div>
-<div class="meter-head"><span data-i18n="status_snr">SNR</span><span id="snrv">-- dB</span></div>
+<div class="meter-block">
+<div class="meter-head"><span data-i18n="status_snr">SNR</span><span class="v" id="snrv">-- dB</span></div>
 <div class="meter"><div class="fill" id="snrfill"></div></div>
 </div>
-<div class="details">
+<div class="quality">
 <div class="stat"><div class="label" data-i18n="status_usn">USN</div><div class="value" id="usn">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_wam">WAM</div><div class="value" id="wam">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_offset">Offset</div><div class="value" id="offset">--</div></div>
@@ -50,7 +52,7 @@
 
 <section class="card">
 <div class="rds-ps empty" id="rdsps">--------</div>
-<div class="rds-rt" id="rdsrt"></div>
+<div class="rds-rt" id="rdsrt" data-placeholder="—"></div>
 <div class="rds-info">
 <span id="rdspi">PI:----</span>
 <span id="rdspty">PTY:-</span>
@@ -60,6 +62,7 @@
 </section>
 
 <section class="card">
+<div class="section-title" data-i18n="status_device_info">Device</div>
 <div class="details summary">
 <div class="stat"><div class="label" data-i18n="status_firmware">Firmware</div><div class="value" id="fw">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_branch">Branch</div><div class="value" id="branch">--</div></div>
@@ -67,10 +70,10 @@
 <div class="stat"><div class="label" data-i18n="status_uptime">Uptime</div><div class="value" id="uptime">--</div></div>
 </div>
 </section>
-	</main>
+</main>
 
-	<div class="footer" data-i18n="status_footer">Settings are available from the dedicated Web Admin page.</div>
-	</div>
+<div class="footer" data-i18n="status_footer">Settings are available from the dedicated Web Admin page.</div>
+</div>
 
 <script src="/i18n.js"></script>
 <script src="/index.js"></script>

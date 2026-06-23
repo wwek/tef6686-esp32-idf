@@ -3,6 +3,7 @@ idf_component_register(
         "main.c"
         "app_settings.c"
         "auth_manager.c"
+        "firmware_info.c"
         "usb_cdc.c"
         "usb_descriptors.c"
         "wifi_manager.c"
@@ -30,6 +31,7 @@ idf_component_register(
         html/index.css
         html/index.js
         html/i18n.js
+        html/common.css
         html/settings.html
         html/settings.css
         html/settings.js

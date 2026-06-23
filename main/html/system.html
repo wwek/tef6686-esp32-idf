@@ -1,95 +1,112 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TEF6686 System</title>
+<link rel="stylesheet" href="/common.css">
 <link rel="stylesheet" href="/system.css">
 </head>
 <body>
-<h1><span data-i18n="system_title">TEF6686 System</span><button class="lang-btn" id="langbtn" type="button" data-lang-toggle>中文</button></h1>
-
-<div class="card" id="systemLoginBox">
-<div class="section" data-i18n="system_title">TEF6686 System</div>
-<label class="text-label"><span data-i18n="system_admin_password">Web Admin password</span><input id="systemLoginPassword" type="password" autocomplete="current-password"></label>
-<button class="primary" id="systemLoginBtn" type="button" data-i18n="system_login">Log in</button>
-<div class="msg" id="systemLoginMsg" aria-live="polite"></div>
+<div class="wrap">
+<header class="site">
+<div class="brand">
+<h1 data-i18n="system_title">TEF6686 System</h1>
+<div class="top" data-i18n="system_admin_section">System, Security and OTA</div>
 </div>
+<div class="links">
+<button class="lang-btn" type="button" data-lang-toggle>中文</button>
+<a class="nav-link" href="/" data-i18n="nav_status">Status</a>
+<a class="nav-link" href="/settings" data-i18n="nav_settings">Settings</a>
+<a class="nav-link current" href="/system" data-i18n="nav_system">System</a>
+</div>
+</header>
+
+<main>
+<section class="card login-card" id="systemLoginBox">
+<div class="section-title" data-i18n="system_admin_password">Web Admin password</div>
+<label class="field"><span data-i18n="system_admin_password">Web Admin password</span><input id="systemLoginPassword" type="password" autocomplete="current-password"></label>
+<button id="systemLoginBtn" data-i18n="system_login">Log in</button>
+<div class="msg" id="systemLoginMsg" aria-live="polite"></div>
+</section>
 
 <div id="systemInfo" class="hidden">
-<div class="card">
-<div class="section" data-i18n="system_firmware">Firmware</div>
-<div class="row"><span class="label" data-i18n="system_version">Version</span><span class="value" id="version">--</span></div>
-<div class="row"><span class="label" data-i18n="system_running">Running</span><span class="value" id="running">--</span></div>
-<div class="row"><span class="label" data-i18n="system_boot">Boot</span><span class="value" id="boot">--</span></div>
-<div class="row"><span class="label" data-i18n="system_next">Next OTA</span><span class="value" id="next">--</span></div>
-</div>
+<div class="grid-2">
+<section class="card">
+<div class="section-title" data-i18n="system_firmware">Firmware</div>
+<div class="kv"><span class="label" data-i18n="system_version">Version</span><span class="value" id="version">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_running">Running</span><span class="value" id="running">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_boot">Boot</span><span class="value" id="boot">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_next">Next OTA</span><span class="value" id="next">--</span></div>
+</section>
 
-<div class="card" id="otaBox">
-<div class="section" data-i18n="system_ota_upgrade">OTA Upgrade</div>
-<div class="row"><span class="label" data-i18n="system_ota_current">Current firmware</span><span class="value" id="otaCurrent">--</span></div>
-<div class="row"><span class="label" data-i18n="system_ota_target">Target slot</span><span class="value" id="otaTarget">--</span></div>
-<label class="file-label"><span data-i18n="system_ota_file">OTA app image</span><input id="otaFile" type="file" accept=".bin,application/octet-stream"></label>
+<section class="card">
+<div class="section-title" data-i18n="system_audio">Audio</div>
+<div class="kv"><span class="label" data-i18n="system_audio_profile">Input profile</span><span class="value" id="audio_profile">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
+</section>
+
+<section class="card" id="otaBox">
+<div class="section-title" data-i18n="system_ota_upgrade">OTA Upgrade</div>
+<div class="kv"><span class="label" data-i18n="system_ota_current">Current firmware</span><span class="value" id="otaCurrent">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_ota_target">Target slot</span><span class="value" id="otaTarget">--</span></div>
+<label class="field"><span data-i18n="system_ota_file">OTA app image</span><input id="otaFile" type="file" accept=".bin,application/octet-stream"></label>
 <div class="note" data-i18n="system_ota_choose">Choose *_app.bin or a raw app image built for this device. Do not upload *_flash.bin.</div>
-<button class="primary" id="otaUploadBtn" type="button" data-i18n="system_ota_upload">Upload and install</button>
-<div class="row"><span class="label" data-i18n="system_ota_progress">Progress</span><span class="value" id="otaProgress">--</span></div>
+<button id="otaUploadBtn" data-i18n="system_ota_upload">Upload and install</button>
+<div class="kv"><span class="label" data-i18n="system_ota_progress">Progress</span><span class="value" id="otaProgress">--</span></div>
 <div class="progress"><div class="progress-fill" id="otaProgressFill"></div></div>
 <div class="msg" id="otaMsg" aria-live="polite" data-i18n="system_ota_idle">No upgrade in progress.</div>
-<button class="danger hidden" id="otaRebootBtn" type="button" data-i18n="system_ota_reboot">Reboot to upgraded slot</button>
-</div>
+<button class="danger hidden" id="otaRebootBtn" data-i18n="system_ota_reboot">Reboot to upgraded slot</button>
+</section>
 
-<div class="card" id="audioBox">
-<div class="section" data-i18n="system_audio">Audio</div>
-<div class="row"><span class="label" data-i18n="system_audio_profile">Input profile</span><span class="value" id="audio_profile">--</span></div>
-<div class="row"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
-</div>
-
-<div class="card" id="securityBox">
-<div class="section" data-i18n="system_security">Security</div>
-<div class="row"><span class="label" data-i18n="system_password_state">Password</span><span class="value" id="adminPasswordState">--</span></div>
-<label class="text-label"><span data-i18n="system_new_password">New password</span><input id="newPassword" type="password" autocomplete="new-password"></label>
-<label class="text-label"><span data-i18n="system_confirm_password">Confirm password</span><input id="confirmPassword" type="password" autocomplete="new-password"></label>
-<button class="primary" id="changePasswordBtn" type="button" data-i18n="system_change_password">Change password</button>
+<section class="card" id="securityBox">
+<div class="section-title" data-i18n="system_security">Security</div>
+<div class="kv"><span class="label" data-i18n="system_password_state">Password</span><span class="value" id="adminPasswordState">--</span></div>
+<label class="field"><span data-i18n="system_new_password">New password</span><input id="newPassword" type="password" autocomplete="new-password"></label>
+<label class="field"><span data-i18n="system_confirm_password">Confirm password</span><input id="confirmPassword" type="password" autocomplete="new-password"></label>
+<button id="changePasswordBtn" data-i18n="system_change_password">Change password</button>
 <div class="note" data-i18n="system_usb_reset">USB CDC can reset the Web Admin password.</div>
 <div class="msg" id="passwordMsg" aria-live="polite"></div>
-</div>
+</section>
 
-<div class="card" id="maintenanceBox">
-<div class="section" data-i18n="system_maintenance">Maintenance</div>
-<div class="row"><span class="label" data-i18n="system_restart">Restart</span><span class="value" data-i18n="system_soft_reboot">Soft reboot</span></div>
-<button class="danger" id="systemRebootBtn" type="button" data-i18n="system_reboot_device">Reboot device</button>
+<section class="card" id="maintenanceBox">
+<div class="section-title" data-i18n="system_maintenance">Maintenance</div>
+<div class="kv"><span class="label" data-i18n="system_restart">Restart</span><span class="value" data-i18n="system_soft_reboot">Soft reboot</span></div>
+<button class="danger" id="systemRebootBtn" data-i18n="system_reboot_device">Reboot device</button>
 <div class="msg" id="systemRebootMsg" aria-live="polite"></div>
+</section>
+
+<section class="card">
+<div class="section-title" data-i18n="system_hardware">Hardware</div>
+<div class="kv"><span class="label" data-i18n="system_chip_model">Chip Model</span><span class="value" id="chip_model">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_chip_revision">Revision</span><span class="value" id="chip_revision">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_cpu_cores">CPU Cores</span><span class="value" id="cpu_cores">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_flash_size">Flash Size</span><span class="value" id="flash_size">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_psram">PSRAM</span><span class="value" id="psram">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_tef_xtal">TEF crystal</span><span class="value" id="tef_xtal">--</span></div>
+</section>
+
+<section class="card">
+<div class="section-title" data-i18n="system_runtime">Runtime</div>
+<div class="kv"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
+</section>
+
+<section class="card">
+<div class="section-title" data-i18n="system_wifi">Wi-Fi</div>
+<div class="kv"><span class="label" data-i18n="system_wifi_mode">Mode</span><span class="value" id="wifi_mode">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_connected">Connected</span><span class="value" id="wifi_connected">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_ip">IP</span><span class="value" id="wifi_ip">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_ap_ssid">AP SSID</span><span class="value" id="wifi_ap_ssid">--</span></div>
+</section>
 </div>
 
-<div class="card">
-<div class="section" data-i18n="system_hardware">Hardware & Runtime</div>
-<div class="row"><span class="label" data-i18n="system_chip_model">Chip Model</span><span class="value" id="chip_model">--</span></div>
-<div class="row"><span class="label" data-i18n="system_chip_revision">Revision</span><span class="value" id="chip_revision">--</span></div>
-<div class="row"><span class="label" data-i18n="system_cpu_cores">CPU Cores</span><span class="value" id="cpu_cores">--</span></div>
-<div class="row"><span class="label" data-i18n="system_flash_size">Flash Size</span><span class="value" id="flash_size">--</span></div>
-<div class="row"><span class="label" data-i18n="system_psram">PSRAM</span><span class="value" id="psram">--</span></div>
-<div class="row"><span class="label" data-i18n="system_tef_xtal">TEF crystal</span><span class="value" id="tef_xtal">--</span></div>
-<div class="row"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
-<div class="row"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
-<div class="row"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
-</div>
-
-<div class="card">
-<div class="section" data-i18n="system_wifi">Wi-Fi</div>
-<div class="row"><span class="label" data-i18n="system_wifi_mode">Mode</span><span class="value" id="wifi_mode">--</span></div>
-<div class="row"><span class="label" data-i18n="system_wifi_connected">Connected</span><span class="value" id="wifi_connected">--</span></div>
-<div class="row"><span class="label" data-i18n="system_wifi_ip">IP</span><span class="value" id="wifi_ip">--</span></div>
-<div class="row"><span class="label" data-i18n="system_wifi_ap_ssid">AP SSID</span><span class="value" id="wifi_ap_ssid">--</span></div>
-</div>
-
-<div class="card">
+<div class="card note-card">
 <div class="note" data-i18n="system_note">This page shows system status and handles local firmware upgrades.</div>
 </div>
 </div>
-
-<div class="back">
-<a href="/" data-i18n="system_back_home">Back to Tuner</a>
-<a href="/settings" data-i18n="system_settings">Settings</a>
+</main>
 </div>
 
 <script src="/i18n.js"></script>

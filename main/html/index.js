@@ -57,16 +57,18 @@ function pct(value,min,max){
 if(!Number.isFinite(value))return 0;
 return Math.max(0,Math.min(100,((value-min)/(max-min))*100));
 }
-function levelColor(value){
-if(value<20)return'var(--bad)';
-if(value<45)return'var(--warn)';
-return'var(--good)';
+function meterClass(pctValue){
+if(pctValue<20)return'bad';
+if(pctValue<45)return'warn';
+return'';
 }
 function updateStatus(d){
 if(!d)return;
 currentStatus=d;
 currentBand=d.band||currentBand;
-document.getElementById('freq').innerHTML=fmtFreq(d.freq,currentBand)+'<span class="unit">'+unitFor(currentBand)+'</span>';
+const freqEl=document.getElementById('freq');
+freqEl.innerHTML=fmtFreq(d.freq,currentBand)+'<span class="unit">'+unitFor(currentBand)+'</span>';
+freqEl.classList.toggle('empty',!d.freq);
 text('band',currentBand);
 text('tuned',tr(d.tuned?'yes':'no'));
 text('stereo',tr(d.stereo?'yes':'no'));
@@ -88,12 +90,14 @@ function updateLevel(value){
 const p=pct(value,0,80);
 const fill=document.getElementById('levelfill');
 fill.style.width=p+'%';
-fill.style.background=levelColor(p);
+fill.className='fill '+meterClass(p);
 text('levelv',value.toFixed(1)+' dBf');
 }
 function updateSnr(value){
 const p=pct(value,0,50);
-document.getElementById('snrfill').style.width=p+'%';
+const fill=document.getElementById('snrfill');
+fill.style.width=p+'%';
+fill.className='fill '+meterClass(p*0.8);
 text('snrv',value+' dB');
 }
 function updateRds(d){

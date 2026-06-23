@@ -40,6 +40,8 @@ extern const char html_index_js_start[] asm("_binary_index_js_start");
 extern const char html_index_js_end[]   asm("_binary_index_js_end");
 extern const char html_i18n_js_start[] asm("_binary_i18n_js_start");
 extern const char html_i18n_js_end[]   asm("_binary_i18n_js_end");
+extern const char html_common_css_start[] asm("_binary_common_css_start");
+extern const char html_common_css_end[]   asm("_binary_common_css_end");
 extern const char html_settings_start[] asm("_binary_settings_html_start");
 extern const char html_settings_end[]   asm("_binary_settings_html_end");
 extern const char html_settings_css_start[] asm("_binary_settings_css_start");
@@ -911,6 +913,12 @@ static esp_err_t h_i18n_js(httpd_req_t *req)
                                html_i18n_js_start, html_i18n_js_end, "i18n js");
 }
 
+static esp_err_t h_common_css(httpd_req_t *req)
+{
+    return send_embedded_asset(req, "text/css; charset=utf-8",
+                               html_common_css_start, html_common_css_end, "common css");
+}
+
 static esp_err_t h_settings_page(httpd_req_t *req)
 {
     return send_embedded_asset(req, "text/html; charset=utf-8",
@@ -1542,6 +1550,7 @@ static const uri_entry_t s_uris[] = {
     { "/index.css",     HTTP_GET,  h_index_css    },
     { "/index.js",      HTTP_GET,  h_index_js     },
     { "/i18n.js",       HTTP_GET,  h_i18n_js      },
+    { "/common.css",    HTTP_GET,  h_common_css   },
     { "/settings",      HTTP_GET,  h_settings_page },
     { "/settings.css",  HTTP_GET,  h_settings_css },
     { "/settings.js",   HTTP_GET,  h_settings_js  },

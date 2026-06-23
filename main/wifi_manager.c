@@ -784,20 +784,33 @@ esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password)
     }
 
     const char *normalized_password = password ? password : "";
-    if (active_sta_credentials_match(ssid, normalized_password)) {
-        return ESP_OK;
+    bool credentials_unchanged = active_sta_credentials_match(ssid, normalized_password);
+
+    if (credentials_unchanged && s_connected) {
+        set_restore_sta_state(ssid, normalized_password);
+        if (s_mode == WIFI_MGR_MODE_STA) {
+            return ESP_OK;
+        }
+
+        esp_err_t err = schedule_transition(WIFI_TRANSITION_STA_ONLY);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "STA-only transition scheduling failed: %s", esp_err_to_name(err));
+        }
+        return err;
     }
 
-    esp_err_t err = check_sta_config_write_cooldown("set");
-    if (err != ESP_OK) {
-        return err;
+    if (!credentials_unchanged) {
+        esp_err_t err = check_sta_config_write_cooldown("set");
+        if (err != ESP_OK) {
+            return err;
+        }
     }
 
     bool can_restore = s_has_restore_sta_config;
 
     cancel_transition_task();
 
-    err = start_apsta_validation_mode(ssid, normalized_password);
+    esp_err_t err = start_apsta_validation_mode(ssid, normalized_password);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "candidate Wi-Fi validation failed for %s", ssid);
         if (can_restore) {
@@ -811,22 +824,24 @@ esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password)
         return ESP_ERR_TIMEOUT;
     }
 
-    err = write_active_sta_credentials(ssid, normalized_password);
-    if (err != ESP_OK) {
-        if (can_restore) {
-            esp_err_t restore_err = schedule_transition(WIFI_TRANSITION_RESTORE_ACTIVE);
-            if (restore_err != ESP_OK) {
-                ESP_LOGE(TAG, "failed to queue restore after NVS write failure: %s", esp_err_to_name(restore_err));
+    if (!credentials_unchanged) {
+        err = write_active_sta_credentials(ssid, normalized_password);
+        if (err != ESP_OK) {
+            if (can_restore) {
+                esp_err_t restore_err = schedule_transition(WIFI_TRANSITION_RESTORE_ACTIVE);
+                if (restore_err != ESP_OK) {
+                    ESP_LOGE(TAG, "failed to queue restore after NVS write failure: %s", esp_err_to_name(restore_err));
+                }
+            } else {
+                esp_err_t ap_err = schedule_transition(WIFI_TRANSITION_AP_ONLY);
+                if (ap_err != ESP_OK) {
+                    ESP_LOGE(TAG, "failed to queue AP fallback after NVS write failure: %s", esp_err_to_name(ap_err));
+                }
             }
-        } else {
-            esp_err_t ap_err = schedule_transition(WIFI_TRANSITION_AP_ONLY);
-            if (ap_err != ESP_OK) {
-                ESP_LOGE(TAG, "failed to queue AP fallback after NVS write failure: %s", esp_err_to_name(ap_err));
-            }
+            return err;
         }
-        return err;
+        mark_sta_config_write();
     }
-    mark_sta_config_write();
 
     set_restore_sta_state(ssid, normalized_password);
 

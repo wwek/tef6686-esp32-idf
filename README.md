@@ -523,12 +523,15 @@ Wi-Fi STA credentials can be configured from the Web UI after Web admin login. T
 
 | Command                                | Description                                                                              |
 | -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `VI`                                   | Query firmware version, git build, board profile, chip, flash, PSRAM, crystal, TEF patch |
 | `WI`                                   | Query Wi-Fi mode, connection state, saved-state flag, IP, and AP SSID                    |
 | `WF,<ssid>,<password>`                 | Set and validate STA credentials, then save them to NVS                                  |
 | `WC`                                   | Clear saved STA credentials and return to AP mode                                        |
 | `AI`                                   | Query active audio profile, sample rate, bit depth, I2S role, and MCLK GPIO              |
 | `AS,<tef-digital-i2s\|tef-analog-adc>` | Save the audio input profile to NVS; reboot is required before it becomes active         |
 | `AS,`                                  | Clear the saved audio input profile; reboot to use the default `tef-digital-i2s` profile |
+| `SI`                                   | Query persisted app-level tuner/device settings summary                                  |
+| `SR`                                   | Reset app-level tuner/device settings to firmware defaults                               |
 | `PI`                                   | Query Web admin password state without returning the password                            |
 | `PR`                                   | Reset the Web admin password to the firmware default by deleting only auth keys          |
 
@@ -556,7 +559,7 @@ Wi-Fi STA credentials can be configured from the Web UI after Web admin login. T
 
 ## Host CLI
 
-A Python CLI is available at [host/tef_control.py](host/tef_control.py). It speaks the XDR-GTK serial protocol over USB CDC and is interoperable with the firmware's USB interface.
+A Python CLI is available at [host/tef_control.py](host/tef_control.py). It separates this firmware's pre-handshake CDC management commands from XDR-GTK tuner control.
 
 Install dependency:
 
@@ -564,25 +567,27 @@ Install dependency:
 pip install pyserial
 ```
 
-Run it:
+List serial ports:
+
+```bash
+python host/tef_control.py --list-ports
+```
+
+CDC management mode is the default and does not send the XDR `x` handshake:
 
 ```bash
 python host/tef_control.py
+python host/tef_control.py /dev/ttyACM0 --cdc
+python host/tef_control.py /dev/ttyACM0 --mgmt-command 'WF,ssid,password'
+python host/tef_control.py /dev/ttyACM0 --reset-config
 ```
 
-The CLI auto-detects the TEF6686 control CDC device. You can still pass a port explicitly:
+XDR-GTK tuner mode sends the `x` handshake and is intended for tuner control:
 
 ```bash
-python host/tef_control.py /dev/ttyACM0
-python host/tef_control.py COM3
-```
-
-Scan FM signal candidates:
-
-```bash
+python host/tef_control.py --xdr
+python host/tef_control.py /dev/ttyACM0 --xdr
 python host/tef_control.py --scan-fm
-python host/tef_control.py --scan-fm --scan-start 76000 --scan-end 108000 --scan-step 100 --scan-min-level 30
-python host/tef_control.py --scan-fm --scan-raw
 ```
 
 ## Design Notes

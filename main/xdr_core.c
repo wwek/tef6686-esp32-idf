@@ -11,12 +11,12 @@
 #include "xdr_core.h"
 
 #include "app_settings.h"
+#include "firmware_info.h"
 #include "quality_history.h"
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
 #include "usb_cdc.h"
-#include "version.h"
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
 #include "esp_log.h"
@@ -781,15 +781,14 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
     }
     case 'V': {
         if (arg[0] == '?') {
-            char resp[96];
-            int len = snprintf(resp, sizeof(resp), "VER %s,%s,%s,%s,xtal=%d,chip=%d\n",
-                               FIRMWARE_VERSION,
-                               FIRMWARE_COMMIT,
-                               FIRMWARE_BRANCH,
-                               FIRMWARE_BUILD_DATE,
-                               tef6686_xtal_config_get_active(),
-                               tef6686_get_patch_version());
-            (void)xdr_tx_frame(resp, (size_t)len);
+            char resp[256];
+            firmware_info_format_line(resp, sizeof(resp), "VER");
+            size_t len = strlen(resp);
+            if (len < sizeof(resp) - 1) {
+                resp[len++] = '\n';
+                resp[len] = '\0';
+            }
+            (void)xdr_tx_frame(resp, len);
             break;
         }
         if (arg[0] == 'Q') {

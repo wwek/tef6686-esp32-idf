@@ -1,17 +1,38 @@
 #!/usr/bin/env python3
 """
-TEF6686 Headless Tuner - XDR-GTK Host Control CLI
+TEF6686 Headless Tuner - USB CDC Host Control CLI
 
-Talks to the firmware over USB CDC using the XDR-GTK serial protocol
-(compatible with kkonradpl/TEF6686_ESP32, kkonradpl/FM-DX-Tuner, and fm-dx-webserver).
+Talks to the firmware over USB CDC in two explicit modes:
+
+1. CDC management mode before the XDR handshake. Use this for project-specific
+   commands such as Wi-Fi, Web Admin password, audio profile, and config reset.
+2. XDR-GTK mode after the "x" handshake. Use this for tuner control compatible
+   with kkonradpl/TEF6686_ESP32, kkonradpl/FM-DX-Tuner, and fm-dx-webserver.
 
 Usage:
-    python tef_control.py               Auto-detect and connect
-    python tef_control.py /dev/ttyACM0  Connect to a specific port
-    python tef_control.py COM3          Connect to a specific port on Windows
-    python tef_control.py --scan-fm     Scan FM and list signal candidates
+    python tef_control.py --list-ports
+    python tef_control.py --cdc
+    python tef_control.py --xdr
+    python tef_control.py /dev/ttyACM0 --cdc
+    python tef_control.py COM3 --xdr
+    python tef_control.py --mgmt-command 'WF,ssid,password'
+    python tef_control.py --scan-fm
 
-Interactive commands:
+CDC management commands:
+    WI                    Show Wi-Fi state
+    VI                    Show firmware, board, chip, flash, PSRAM, TEF info
+    WF,<ssid>,<password>  Validate and save Wi-Fi STA credentials
+    WC                    Clear Wi-Fi STA credentials
+    PI / PR               Show / reset Web Admin password state
+    AI / AS,<profile>     Show / set audio input profile
+    TI / TS,<0|1|2|3>     Show / set TEF crystal config
+    SI / SR               Show / reset app tuner/device settings (new firmware)
+    xdr                   Switch this CLI session into XDR mode
+    ports                 List serial ports
+    ?                     Help
+    q                     Quit
+
+XDR interactive commands:
     f/F       Tune down/up 100 kHz (FM)
     ,/.       Tune down/up 1 kHz (current band)
     g/G       Seek down/up (current band)
@@ -30,7 +51,8 @@ Interactive commands:
     q         Quit (sends X)
     Ctrl+C    Quit
 
-Any other input is sent verbatim as a raw XDR-GTK line.
+Any other input in CDC mode is sent as a pre-handshake management line. Any
+other input in XDR mode is sent verbatim as a raw XDR-GTK line.
 """
 
 import sys
@@ -39,7 +61,7 @@ import threading
 import argparse
 import queue
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 try:
     import serial
@@ -492,16 +514,59 @@ class XDRSerialClient:
         self._reader.join(timeout=0.5)
 
 
+def send_prehandshake_commands(port: str, baud: int, commands: list[str],
+                               timeout: float = 1.0,
+                               close_existing_xdr: bool = True) -> list[tuple[str, list[str]]]:
+    results: list[tuple[str, list[str]]] = []
+    try:
+        with serial.Serial(port, baud, timeout=0.2) as ser:
+            time.sleep(0.2)
+            ser.reset_input_buffer()
+            command_list = ["X", *commands] if close_existing_xdr else commands
+            for command in command_list:
+                ser.write((command + "\n").encode())
+                ser.flush()
+                deadline = time.time() + timeout
+                lines: list[str] = []
+                while time.time() < deadline:
+                    raw = ser.readline()
+                    if not raw:
+                        continue
+                    line = raw.decode(errors="replace").strip()
+                    if not line:
+                        continue
+                    lines.append(line)
+                    if line.startswith(command) or command == "X":
+                        break
+                if command != "X" or not close_existing_xdr:
+                    results.append((command, lines))
+    except SerialException as exc:
+        raise SerialException(f"{port}: {exc}") from exc
+    return results
+
+
+def reset_persistent_config(port: str, baud: int) -> None:
+    commands = ["PR", "AS,", "TS,", "SR", "WC"]
+    results = send_prehandshake_commands(port, baud, commands)
+    for command, lines in results:
+        if lines:
+            print(f"{command}: {lines[-1]}")
+        elif command == "SR":
+            print("SR: no response (current firmware may not support app-settings reset yet)")
+        else:
+            print(f"{command}: no response")
+
+
 # ---- port discovery ----
 
-def is_tef_port(port: list_ports.ListPortInfo) -> bool:
+def is_tef_port(port) -> bool:
     if port.vid == TEF_USB_VID and port.pid == TEF_USB_PID:
         return True
     fields = [port.description, port.product, port.manufacturer, port.hwid]
     return any(TEF_USB_PRODUCT in value for value in fields if value)
 
 
-def format_port(port: list_ports.ListPortInfo) -> str:
+def format_port(port) -> str:
     label = port.description or port.product or "serial device"
     details = []
     if port.vid is not None and port.pid is not None:
@@ -512,6 +577,47 @@ def format_port(port: list_ports.ListPortInfo) -> str:
         details.append(port.manufacturer)
     suffix = f" ({', '.join(details)})" if details else ""
     return f"{port.device} - {label}{suffix}"
+
+
+def print_port_guidance(ports, stream=sys.stderr) -> None:
+    if ports:
+        print("\nAvailable serial ports:", file=stream)
+        for p in ports:
+            marker = "  *" if is_tef_port(p) else "   "
+            print(f"{marker} {format_port(p)}", file=stream)
+    else:
+        print("\nNo serial ports found.", file=stream)
+
+    print("\nExamples:", file=stream)
+    print("  python host/tef_control.py /dev/cu.usbmodem123456781", file=stream)
+    print("  python host/tef_control.py --list-ports", file=stream)
+    print("  python host/tef_control.py /dev/cu.usbmodem123456781 --reset-config", file=stream)
+
+
+def list_serial_ports() -> None:
+    ports = sorted(list_ports.comports(), key=lambda p: p.device)
+    print_port_guidance(ports, stream=sys.stdout)
+
+
+def print_cdc_help() -> None:
+    print("""CDC management mode, before XDR handshake.
+
+Commands:
+  WI                    Show Wi-Fi state
+  VI                    Show firmware, board, chip, flash, PSRAM, TEF info
+  WF,<ssid>,<password>  Validate and save Wi-Fi STA credentials
+  WC                    Clear Wi-Fi STA credentials
+  PI / PR               Show / reset Web Admin password state
+  AI / AS,<profile>     Show / set audio input profile
+  AS,                   Clear saved audio profile
+  TI / TS,<0|1|2|3>     Show / set TEF crystal config
+  TS,                   Clear saved TEF crystal config
+  SI / SR               Show / reset app tuner/device settings
+  reset                 Run PR, AS,, TS,, SR, WC
+  ports                 List serial ports
+  xdr                   Switch to XDR mode
+  q                     Quit
+""")
 
 
 def discover_tef_port() -> str:
@@ -526,10 +632,7 @@ def discover_tef_port() -> str:
     if not matches:
         print("No TEF6686 control serial port found.", file=sys.stderr)
         print("Connect the ESP32-S3 native USB port, not the USB-UART log/flash port.", file=sys.stderr)
-        if ports:
-            print("\nAvailable serial ports:", file=sys.stderr)
-            for p in ports:
-                print(f"  {format_port(p)}", file=sys.stderr)
+        print_port_guidance(ports)
         sys.exit(1)
 
     print("Multiple TEF6686 control ports found:")
@@ -556,9 +659,58 @@ def _prompt(msg: str) -> str:
         return ""
 
 
-def interactive(cli: XDRSerialClient) -> None:
+def interactive_cdc(port: str, baud: int) -> None:
+    print("CDC management mode. It does not send the XDR 'x' handshake.")
+    print("Use --xdr or type 'xdr' here for XDR tuner control. ?=help, q=quit\n")
+
+    while True:
+        try:
+            sys.stdout.write("cdc> ")
+            sys.stdout.flush()
+            line = sys.stdin.readline().strip()
+            if not line:
+                continue
+            if line in ("q", "quit", "exit"):
+                break
+            if line == "?":
+                print_cdc_help()
+                continue
+            if line == "ports":
+                list_serial_ports()
+                continue
+            if line == "reset":
+                reset_persistent_config(port, baud)
+                continue
+            if line == "xdr":
+                cli = XDRSerialClient(port, baud)
+                try:
+                    interactive_xdr(cli)
+                finally:
+                    cli.close()
+                print("Back to CDC management mode.\n")
+                continue
+
+            try:
+                results = send_prehandshake_commands(port, baud, [line])
+            except SerialException as exc:
+                print(f"CDC command failed: {exc}", file=sys.stderr)
+                print("Close other serial clients or retry after the device re-enumerates.", file=sys.stderr)
+                continue
+            for command, lines in results:
+                if lines:
+                    print("\n".join(lines))
+                else:
+                    print(f"{command}: no response")
+        except KeyboardInterrupt:
+            print()
+            break
+        except EOFError:
+            break
+
+
+def interactive_xdr(cli: XDRSerialClient) -> None:
     cli.show_status()
-    print("\nInteractive mode. ?=help, q=quit\n")
+    print("\nXDR mode. The CLI has sent the 'x' handshake. ?=help, q=quit\n")
 
     while True:
         try:
@@ -631,10 +783,12 @@ def interactive(cli: XDRSerialClient) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="TEF6686 XDR-GTK Control")
+    parser = argparse.ArgumentParser(description="TEF6686 USB CDC / XDR-GTK Control")
     parser.add_argument("port", nargs="?", help="Serial port (auto-detected when omitted)")
     parser.add_argument("-b", "--baud", type=int, default=115200, help="Baud rate")
     parser.add_argument("-c", "--command", help="Send single XDR-GTK command and exit")
+    parser.add_argument("--xdr", action="store_true", help="Start interactive XDR-GTK mode")
+    parser.add_argument("--cdc", action="store_true", help="Start interactive CDC management mode")
     parser.add_argument("--scan-fm", action="store_true", help="Scan FM band and exit")
     parser.add_argument("--scan-min-peak", type=float, default=FM_SCAN_MIN_PEAK_LEVEL_DB,
                         help="Minimum local peak level in dB for --scan-fm")
@@ -644,9 +798,34 @@ def main():
                         help="Minimum spacing in kHz between --scan-fm candidates")
     parser.add_argument("--version-info", action="store_true", help="Read firmware version/build info and exit")
     parser.add_argument("--tef-debug", action="store_true", help="Read raw TEF status/debug words and exit")
+    parser.add_argument("--mgmt-command", help="Send one pre-handshake CDC management command and exit")
+    parser.add_argument("--reset-config", action="store_true",
+                        help="Reset persisted Web/Admin, audio, TEF, app, and Wi-Fi config")
+    parser.add_argument("--list-ports", action="store_true", help="List serial ports and exit")
     args = parser.parse_args()
 
+    if args.list_ports:
+        list_serial_ports()
+        return
+
     port = args.port or discover_tef_port()
+
+    if args.reset_config:
+        reset_persistent_config(port, args.baud)
+        return
+
+    if args.mgmt_command:
+        for command, lines in send_prehandshake_commands(port, args.baud, [args.mgmt_command]):
+            if lines:
+                print("\n".join(lines))
+            else:
+                print(f"{command}: no response")
+        return
+
+    if args.cdc or not (args.xdr or args.scan_fm or args.version_info or args.tef_debug or args.command):
+        interactive_cdc(port, args.baud)
+        return
+
     cli = XDRSerialClient(port, args.baud)
 
     try:
@@ -696,7 +875,7 @@ def main():
                 sys.exit(1)
             time.sleep(0.3)
         else:
-            interactive(cli)
+            interactive_xdr(cli)
     finally:
         cli.close()
 

@@ -213,6 +213,33 @@ static esp_err_t persist_device_settings_locked(const char *reason)
     return ESP_OK;
 }
 
+static esp_err_t erase_settings_key(const char *namespace_name, const char *key_name)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(namespace_name, NVS_READWRITE, &handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open %s NVS for reset failed: %s", namespace_name, esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_erase_key(handle, key_name);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        err = ESP_OK;
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "erase %s/%s failed: %s", namespace_name, key_name, esp_err_to_name(err));
+    }
+    return err;
+}
+
 static esp_err_t app_settings_check_busy(app_settings_busy_owner_t owner)
 {
     esp_err_t err = ESP_OK;
@@ -527,6 +554,40 @@ esp_err_t app_settings_update_device(const app_device_settings_t *settings, cons
     s_settings.device = normalized;
     err = persist_device_settings_locked(reason != NULL ? reason : "update_device");
     xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_reset_all(void)
+{
+    if (!app_settings_ready()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    app_settings_t defaults = {0};
+    app_settings_set_defaults(&defaults);
+    app_settings_normalize(&defaults);
+
+    err = apply_tuner_settings(&defaults.tuner);
+    if (err == ESP_OK) {
+        err = apply_device_settings(&defaults.device);
+    }
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_settings = defaults;
+    xSemaphoreGive(s_settings_mutex);
+
+    err = erase_settings_key(TUNER_SETTINGS_NVS_NAMESPACE, TUNER_SETTINGS_NVS_KEY_BLOB);
+    if (err == ESP_OK) {
+        err = erase_settings_key(DEVICE_SETTINGS_NVS_NAMESPACE, DEVICE_SETTINGS_NVS_KEY_BLOB);
+    }
     return err;
 }
 

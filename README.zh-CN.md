@@ -504,12 +504,15 @@ Wi-Fi STA 凭据可以在 Web 管理登录后配置。固件会先进入 APSTA �
 
 | 命令                                   | 说明                                                           |
 | -------------------------------------- | -------------------------------------------------------------- |
+| `VI`                                   | 查询固件版本、git 构建、板卡 profile、chip、Flash、PSRAM、晶振和 TEF patch |
 | `WI`                                   | 查询 Wi-Fi 模式、连接状态、是否保存 STA 凭据、IP 和 AP SSID    |
 | `WF,<ssid>,<password>`                 | 设置并验证 STA 凭据，验证成功后保存到 NVS                      |
 | `WC`                                   | 清除已保存的 STA 凭据并回到 AP 模式                            |
 | `AI`                                   | 查询当前音频 profile、采样率、位深、I2S 主从角色和 MCLK GPIO   |
 | `AS,<tef-digital-i2s\|tef-analog-adc>` | 将音频输入 profile 保存到 NVS；重启后生效                      |
 | `AS,`                                  | 清除已保存的音频输入 profile；重启后使用默认 `tef-digital-i2s` |
+| `SI`                                   | 查询应用级调谐器设置和设备设置摘要                             |
+| `SR`                                   | 将应用级调谐器设置和设备设置重置为固件默认值                   |
 | `PI`                                   | 查询 Web 管理密码状态，不返回密码                              |
 | `PR`                                   | 只删除 auth key，将 Web 管理密码重置为固件默认值               |
 
@@ -537,7 +540,7 @@ Wi-Fi STA 凭据可以在 Web 管理登录后配置。固件会先进入 APSTA �
 
 ## 主机侧 CLI
 
-仓库提供了一个 Python CLI：[host/tef_control.py](host/tef_control.py)。它通过 USB CDC 与固件交互，实现了 XDR-GTK 串口协议。
+仓库提供了一个 Python CLI：[host/tef_control.py](host/tef_control.py)。它明确区分本固件握手前的 CDC 管理命令和 XDR-GTK 调谐器控制。
 
 安装依赖：
 
@@ -545,25 +548,27 @@ Wi-Fi STA 凭据可以在 Web 管理登录后配置。固件会先进入 APSTA �
 pip install pyserial
 ```
 
-运行：
+列出串口：
+
+```bash
+python host/tef_control.py --list-ports
+```
+
+CDC 管理模式是默认模式，不会发送 XDR `x` 握手：
 
 ```bash
 python host/tef_control.py
+python host/tef_control.py /dev/ttyACM0 --cdc
+python host/tef_control.py /dev/ttyACM0 --mgmt-command 'WF,ssid,password'
+python host/tef_control.py /dev/ttyACM0 --reset-config
 ```
 
-CLI 会自动识别 TEF6686 控制 CDC 设备。也可以显式指定端口：
+XDR-GTK 调谐器模式会发送 `x` 握手，用于调谐器控制：
 
 ```bash
-python host/tef_control.py /dev/ttyACM0
-python host/tef_control.py COM3
-```
-
-扫描 FM 信号候选：
-
-```bash
+python host/tef_control.py --xdr
+python host/tef_control.py /dev/ttyACM0 --xdr
 python host/tef_control.py --scan-fm
-python host/tef_control.py --scan-fm --scan-start 76000 --scan-end 108000 --scan-step 100 --scan-min-level 30
-python host/tef_control.py --scan-fm --scan-raw
 ```
 
 ## 设计文档
