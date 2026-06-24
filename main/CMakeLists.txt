@@ -28,17 +28,10 @@ idf_component_register(
         lwip
     EMBED_TXTFILES
         html/index.html
-        html/index.css
-        html/index.js
-        html/i18n.js
         html/common.css
-        html/auth_bar.js
+        html/common.js
         html/settings.html
-        html/settings.css
-        html/settings.js
         html/system.html
-        html/system.css
-        html/system.js
 )
 
 target_include_directories(${COMPONENT_LIB} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")

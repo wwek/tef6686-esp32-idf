@@ -5,7 +5,66 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TEF6686 Status</title>
 <link rel="stylesheet" href="/common.css">
-<link rel="stylesheet" href="/index.css">
+<style>
+/* Status page overrides on top of common.css. */
+main.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:start}
+
+/* Hero frequency card */
+.card.hero{display:grid;gap:14px;align-content:center;min-height:200px;text-align:center}
+.freq{
+  font-family:var(--font-mono);font-size:clamp(2.6rem,9vw,5.4rem);
+  line-height:1;letter-spacing:.01em;font-weight:600;
+  background:linear-gradient(180deg,#fff 0%,#cfd6de 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.freq.empty{
+  background-image:none;-webkit-background-clip:border-box;background-clip:border-box;
+  -webkit-text-fill-color:var(--muted-2);color:var(--muted-2);
+}
+.freq .unit{font-size:.3em;color:var(--muted);margin-left:.18em;font-weight:400;-webkit-text-fill-color:var(--muted)}
+.band-row{display:flex;justify-content:center;align-items:center;gap:8px}
+.band-pill{
+  color:var(--accent);border:1px solid rgba(74,144,226,.4);background:rgba(74,144,226,.1);
+  border-radius:var(--radius-pill);padding:3px 12px;font-size:.85rem;font-weight:500;letter-spacing:.02em;
+}
+.state-row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+
+/* Meters */
+.meters{display:grid;gap:14px}
+.meter-block{display:grid;gap:6px}
+.meter-head{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:.82rem}
+.meter-head .v{color:var(--text);font-family:var(--font-mono)}
+.meter{height:10px;border-radius:var(--radius-pill);background:#0d0f11;overflow:hidden;border:1px solid var(--line-soft);position:relative}
+.meter .fill{height:100%;width:0%;background:var(--good);border-radius:inherit;transition:width .3s var(--ease),background .3s var(--ease)}
+.meter .fill.warn{background:var(--warn)}
+.meter .fill.bad{background:var(--bad)}
+
+/* Quality sub-grid */
+.quality{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+
+/* RDS card */
+.rds-ps{font-family:var(--font-mono);font-size:1.8rem;text-align:center;letter-spacing:.1em;margin-bottom:8px;font-weight:500}
+.rds-ps.empty{color:var(--muted-2)}
+.rds-rt{min-height:42px;color:#d7dde3;text-align:center;line-height:1.4;font-size:.92rem}
+.rds-rt:empty::before{content:attr(data-placeholder);color:var(--muted-2)}
+.rds-info{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;color:var(--muted);font-size:.82rem;margin-top:6px}
+.rds-info span{
+  border:1px solid var(--line-soft);background:var(--panel-2);border-radius:var(--radius-pill);
+  padding:2px 9px;font-family:var(--font-mono);
+}
+
+/* Summary */
+.details{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.summary{grid-template-columns:repeat(4,1fr)}
+
+@media(max-width:760px){
+  main.grid,.state-row,.details,.summary,.quality{grid-template-columns:1fr 1fr}
+  .freq{font-size:3.1rem}
+}
+@media(max-width:480px){
+  main.grid,.state-row,.details,.summary,.quality{grid-template-columns:1fr}
+}
+</style>
 </head>
 <body>
 <div class="wrap">
@@ -80,8 +139,177 @@
 <div class="footer" data-i18n="status_footer">Settings are available from the dedicated Web Admin page.</div>
 </div>
 
-<script src="/i18n.js"></script>
-<script src="/auth_bar.js"></script>
-<script src="/index.js"></script>
+<script src="/common.js"></script>
+<script>
+let currentBand='FM';
+let pollTimer=null;
+let polling=false;
+let currentStatus=null;
+let currentQuality=null;
+let uptimeBaseSeconds=null;
+let uptimeBaseMillis=0;
+let uptimeTimer=null;
+
+function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
+function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
+function setConn(on){
+document.getElementById('conn').className='dot'+(on?' on':'');
+text('conntext',tr(on?'status_connected':'status_disconnected'));
+}
+function fmtFreq(freq,band){
+if(!freq)return'--';
+return band==='FM'?(freq/1000).toFixed(1):String(freq);
+}
+function unitFor(band){return band==='FM'?'MHz':'kHz'}
+function formatUptime(seconds){
+const total=Math.floor(Number(seconds));
+if(!Number.isFinite(total)||total<0)return'--';
+const days=Math.floor(total/86400);
+const hours=Math.floor(total%86400/3600);
+const minutes=Math.floor(total%3600/60);
+const secs=total%60;
+if(days)return days+'d '+hours+'h';
+if(hours)return hours+'h '+minutes+'m';
+if(minutes)return minutes+'m '+secs+'s';
+return secs+'s';
+}
+function setUptime(seconds){
+uptimeBaseSeconds=Math.floor(Number(seconds));
+uptimeBaseMillis=Date.now();
+renderUptime();
+}
+function renderUptime(){
+if(uptimeBaseSeconds===null||!Number.isFinite(uptimeBaseSeconds)){
+text('uptime','--');
+return;
+}
+const elapsed=Math.floor((Date.now()-uptimeBaseMillis)/1000);
+text('uptime',formatUptime(uptimeBaseSeconds+elapsed));
+}
+function startUptime(){
+if(uptimeTimer)return;
+renderUptime();
+uptimeTimer=setInterval(renderUptime,1000);
+}
+function stopUptime(){
+if(!uptimeTimer)return;
+clearInterval(uptimeTimer);
+uptimeTimer=null;
+}
+function pct(value,min,max){
+if(!Number.isFinite(value))return 0;
+return Math.max(0,Math.min(100,((value-min)/(max-min))*100));
+}
+function meterClass(pctValue){
+if(pctValue<20)return'bad';
+if(pctValue<45)return'warn';
+return'';
+}
+function updateStatus(d){
+if(!d)return;
+currentStatus=d;
+currentBand=d.band||currentBand;
+const freqEl=document.getElementById('freq');
+freqEl.innerHTML=fmtFreq(d.freq,currentBand)+'<span class="unit">'+unitFor(currentBand)+'</span>';
+freqEl.classList.toggle('empty',!d.freq);
+text('band',currentBand);
+text('tuned',tr(d.tuned?'yes':'no'));
+text('stereo',tr(d.stereo?'yes':'no'));
+text('seeking',tr(d.seeking?'yes':'no'));
+if(Number.isFinite(d.level))updateLevel(d.level);
+if(Number.isFinite(d.snr))updateSnr(d.snr);
+}
+function updateQuality(d){
+if(!d)return;
+currentQuality=d;
+if(Number.isFinite(d.level))updateLevel(d.level);
+if(Number.isFinite(d.snr))updateSnr(d.snr);
+text('bw',d.bw?d.bw+' kHz':'--');
+text('usn',Number.isFinite(d.usn)?String(d.usn):'--');
+text('wam',Number.isFinite(d.wam)?String(d.wam):'--');
+text('offset',Number.isFinite(d.offset)?String(d.offset):'--');
+}
+function updateLevel(value){
+const p=pct(value,0,80);
+const fill=document.getElementById('levelfill');
+fill.style.width=p+'%';
+fill.className='fill '+meterClass(p);
+text('levelv',value.toFixed(1)+' dBf');
+}
+function updateSnr(value){
+const p=pct(value,0,50);
+const fill=document.getElementById('snrfill');
+fill.style.width=p+'%';
+fill.className='fill '+meterClass(p*0.8);
+text('snrv',value+' dB');
+}
+function updateRds(d){
+if(!d)return;
+const ps=document.getElementById('rdsps');
+ps.textContent=d.ps||'--------';
+ps.className='rds-ps'+(d.ps&&d.ps!=='--------'?'':' empty');
+text('rdsrt',d.rt||'');
+text('rdspi','PI:'+(d.pi||'----'));
+text('rdspty','PTY:'+(Number.isFinite(d.pty)?d.pty:'-'));
+document.getElementById('rdstp').style.opacity=d.tp?1:.35;
+document.getElementById('rdsta').style.opacity=d.ta?1:.35;
+}
+async function getJson(path,handler){
+try{
+const r=await fetch(path);
+if(r.ok)handler(await r.json());
+}catch(_e){}
+}
+function poll(){
+if(polling)return;
+polling=true;
+fetch('/api/state')
+.then(r=>{if(!r.ok)throw new Error('state');return r.json()})
+.then(d=>{
+setConn(true);
+updateStatus(d.status);
+updateQuality(d.quality);
+updateRds(d.rds);
+})
+.catch(()=>setConn(false))
+.finally(()=>{polling=false});
+}
+function startPoll(){
+if(pollTimer)return;
+poll();
+pollTimer=setInterval(poll,3000);
+}
+function stopPoll(){
+if(!pollTimer)return;
+clearInterval(pollTimer);
+pollTimer=null;
+}
+
+getJson('/api/version',d=>{
+text('fw',d.version||'--');
+text('branch',d.branch||'--');
+text('builddate',d.date||'--');
+setUptime(d.uptime_seconds);
+startUptime();
+});
+document.addEventListener('visibilitychange',()=>{
+if(document.hidden){
+stopPoll();
+stopUptime();
+}else{
+startPoll();
+startUptime();
+}
+});
+if(window.AuthBar)AuthBar.init({});
+if(window.I18N){
+I18N.init('status_title');
+document.addEventListener('i18nchange',()=>{
+if(currentStatus)updateStatus(currentStatus);
+if(currentQuality)updateQuality(currentQuality);
+});
+}
+startPoll();
+</script>
 </body>
 </html>

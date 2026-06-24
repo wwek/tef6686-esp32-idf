@@ -34,28 +34,14 @@ static const char *TAG = "web_server";
 // Embedded web assets
 extern const char html_index_start[] asm("_binary_index_html_start");
 extern const char html_index_end[]   asm("_binary_index_html_end");
-extern const char html_index_css_start[] asm("_binary_index_css_start");
-extern const char html_index_css_end[]   asm("_binary_index_css_end");
-extern const char html_index_js_start[] asm("_binary_index_js_start");
-extern const char html_index_js_end[]   asm("_binary_index_js_end");
-extern const char html_i18n_js_start[] asm("_binary_i18n_js_start");
-extern const char html_i18n_js_end[]   asm("_binary_i18n_js_end");
 extern const char html_common_css_start[] asm("_binary_common_css_start");
 extern const char html_common_css_end[]   asm("_binary_common_css_end");
-extern const char html_auth_bar_js_start[] asm("_binary_auth_bar_js_start");
-extern const char html_auth_bar_js_end[]   asm("_binary_auth_bar_js_end");
+extern const char html_common_js_start[] asm("_binary_common_js_start");
+extern const char html_common_js_end[]   asm("_binary_common_js_end");
 extern const char html_settings_start[] asm("_binary_settings_html_start");
 extern const char html_settings_end[]   asm("_binary_settings_html_end");
-extern const char html_settings_css_start[] asm("_binary_settings_css_start");
-extern const char html_settings_css_end[]   asm("_binary_settings_css_end");
-extern const char html_settings_js_start[] asm("_binary_settings_js_start");
-extern const char html_settings_js_end[]   asm("_binary_settings_js_end");
 extern const char html_system_start[] asm("_binary_system_html_start");
 extern const char html_system_end[]   asm("_binary_system_html_end");
-extern const char html_system_css_start[] asm("_binary_system_css_start");
-extern const char html_system_css_end[]   asm("_binary_system_css_end");
-extern const char html_system_js_start[] asm("_binary_system_js_start");
-extern const char html_system_js_end[]   asm("_binary_system_js_end");
 
 static httpd_handle_t s_server;
 static bool s_reboot_pending;
@@ -302,8 +288,7 @@ static void http_session_close_cb(httpd_handle_t hd, int sockfd)
 
 static esp_err_t set_common_response_headers(httpd_req_t *req)
 {
-    (void)req;
-    return ESP_OK;
+    return httpd_resp_set_hdr(req, "Connection", "close");
 }
 
 static esp_err_t set_short_response_headers(httpd_req_t *req)
@@ -317,10 +302,11 @@ static esp_err_t send_json_response(httpd_req_t *req, cJSON *root)
 {
     int64_t start_us = esp_timer_get_time();
     if (root == NULL) {
+        esp_err_t err = set_short_response_headers(req);
+        if (err != ESP_OK) return err;
         httpd_resp_set_status(req, "500 Internal Server Error");
         httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"json allocation failed\"}");
-        return ESP_FAIL;
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"json allocation failed\"}");
     }
 
     esp_err_t err = set_short_response_headers(req);
@@ -331,8 +317,7 @@ static esp_err_t send_json_response(httpd_req_t *req, cJSON *root)
     if (json == NULL) {
         ESP_LOGE(TAG, "JSON print failed for %s", req->uri);
         httpd_resp_set_status(req, "500 Internal Server Error");
-        httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"json print failed\"}");
-        return ESP_FAIL;
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"json print failed\"}");
     }
     err = httpd_resp_sendstr(req, json);
     free(json);
@@ -782,6 +767,14 @@ static void add_system_state(cJSON *root)
     char ap_ssid[32] = {0};
     http_diagnostics_t http_diag = {0};
     audio_diagnostics_t audio_diag = {0};
+    int http_client_fds[8] = {0};
+    size_t http_client_count = sizeof(http_client_fds) / sizeof(http_client_fds[0]);
+    esp_err_t client_list_err = s_server == NULL
+                              ? ESP_ERR_INVALID_STATE
+                              : httpd_get_client_list(s_server, &http_client_count, http_client_fds);
+    if (client_list_err != ESP_OK) {
+        http_client_count = 0;
+    }
 
     esp_chip_info(&chip_info);
     wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
@@ -827,6 +820,7 @@ static void add_system_state(cJSON *root)
     cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode != WIFI_MGR_MODE_STA);
     cJSON_AddStringToObject(root, "wifi_ip", get_preferred_wifi_ip(wifi_ip, sizeof(wifi_ip), wifi_mode) ?: "");
     cJSON_AddStringToObject(root, "wifi_ap_ssid", wifi_mode == WIFI_MGR_MODE_STA ? "" : ap_ssid);
+    cJSON_AddNumberToObject(root, "diag_http_client_count", http_client_count);
     cJSON_AddNumberToObject(root, "diag_audio_task_core", audio_diag.configured_core);
     cJSON_AddBoolToObject(root, "diag_audio_running", audio_diag.running);
     cJSON_AddNumberToObject(root, "diag_audio_loop_count", audio_diag.loop_count);
@@ -897,34 +891,16 @@ static esp_err_t h_index(httpd_req_t *req)
                                html_index_start, html_index_end, "index");
 }
 
-static esp_err_t h_index_css(httpd_req_t *req)
-{
-    return send_embedded_asset(req, "text/css; charset=utf-8",
-                               html_index_css_start, html_index_css_end, "index css");
-}
-
-static esp_err_t h_index_js(httpd_req_t *req)
-{
-    return send_embedded_asset(req, "application/javascript; charset=utf-8",
-                               html_index_js_start, html_index_js_end, "index js");
-}
-
-static esp_err_t h_i18n_js(httpd_req_t *req)
-{
-    return send_embedded_asset(req, "application/javascript; charset=utf-8",
-                               html_i18n_js_start, html_i18n_js_end, "i18n js");
-}
-
 static esp_err_t h_common_css(httpd_req_t *req)
 {
     return send_embedded_asset(req, "text/css; charset=utf-8",
                                html_common_css_start, html_common_css_end, "common css");
 }
 
-static esp_err_t h_auth_bar_js(httpd_req_t *req)
+static esp_err_t h_common_js(httpd_req_t *req)
 {
     return send_embedded_asset(req, "application/javascript; charset=utf-8",
-                               html_auth_bar_js_start, html_auth_bar_js_end, "auth_bar js");
+                               html_common_js_start, html_common_js_end, "common js");
 }
 
 static esp_err_t h_settings_page(httpd_req_t *req)
@@ -933,47 +909,21 @@ static esp_err_t h_settings_page(httpd_req_t *req)
                                html_settings_start, html_settings_end, "settings page");
 }
 
-static esp_err_t h_settings_css(httpd_req_t *req)
-{
-    return send_embedded_asset(req, "text/css; charset=utf-8",
-                               html_settings_css_start, html_settings_css_end, "settings css");
-}
-
-static esp_err_t h_settings_js(httpd_req_t *req)
-{
-    return send_embedded_asset(req, "application/javascript; charset=utf-8",
-                               html_settings_js_start, html_settings_js_end, "settings js");
-}
-
 static esp_err_t h_system_page(httpd_req_t *req)
 {
     return send_embedded_asset(req, "text/html; charset=utf-8",
                                html_system_start, html_system_end, "system page");
 }
 
-static esp_err_t h_system_css(httpd_req_t *req)
-{
-    return send_embedded_asset(req, "text/css; charset=utf-8",
-                               html_system_css_start, html_system_css_end, "system css");
-}
-
-static esp_err_t h_system_js(httpd_req_t *req)
-{
-    return send_embedded_asset(req, "application/javascript; charset=utf-8",
-                               html_system_js_start, html_system_js_end, "system js");
-}
-
 static esp_err_t h_get_version(httpd_req_t *req)
 {
-    esp_err_t err = set_common_response_headers(req);
-    if (err != ESP_OK) return err;
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "version", FIRMWARE_VERSION);
     cJSON_AddStringToObject(root, "commit", FIRMWARE_COMMIT);
     cJSON_AddStringToObject(root, "branch", FIRMWARE_BRANCH);
     cJSON_AddStringToObject(root, "date", FIRMWARE_BUILD_DATE);
     cJSON_AddNumberToObject(root, "uptime_seconds", esp_timer_get_time() / 1000000LL);
-    err = send_json_response(req, root);
+    esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;
 }
@@ -1555,17 +1505,10 @@ typedef struct {
 
 static const uri_entry_t s_uris[] = {
     { "/",              HTTP_GET,  h_index        },
-    { "/index.css",     HTTP_GET,  h_index_css    },
-    { "/index.js",      HTTP_GET,  h_index_js     },
-    { "/i18n.js",       HTTP_GET,  h_i18n_js      },
     { "/common.css",    HTTP_GET,  h_common_css   },
-    { "/auth_bar.js",   HTTP_GET,  h_auth_bar_js  },
+    { "/common.js",     HTTP_GET,  h_common_js    },
     { "/settings",      HTTP_GET,  h_settings_page },
-    { "/settings.css",  HTTP_GET,  h_settings_css },
-    { "/settings.js",   HTTP_GET,  h_settings_js  },
     { "/system",        HTTP_GET,  h_system_page   },
-    { "/system.css",    HTTP_GET,  h_system_css   },
-    { "/system.js",     HTTP_GET,  h_system_js    },
     { "/api/wifi",      HTTP_GET,  h_get_wifi      },
     { "/api/wifi",      HTTP_POST, h_post_wifi     },
     { "/api/system",    HTTP_GET,  h_get_system    },
