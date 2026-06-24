@@ -15,6 +15,17 @@ typedef enum {
 
 typedef void (*wifi_mgr_event_cb_t)(wifi_mgr_mode_t mode, bool connected, void *ctx);
 
+typedef struct {
+    bool available;
+    int rssi;
+    uint8_t primary_channel;
+    uint8_t second_channel;
+    uint8_t authmode;
+    uint8_t protocol_bitmap;
+    uint8_t bandwidth;
+    uint32_t disconnect_count;
+} wifi_mgr_link_info_t;
+
 esp_err_t wifi_manager_init(void);
 const char *wifi_manager_get_ip(void);
 wifi_mgr_mode_t wifi_manager_get_mode(void);
@@ -25,3 +36,4 @@ void wifi_manager_get_ap_ssid(char *buf, size_t buf_len);
 bool wifi_manager_is_connected(void);
 bool wifi_manager_has_sta_config(void);
 bool wifi_manager_can_restore_sta_config(void);
+esp_err_t wifi_manager_get_link_info(wifi_mgr_link_info_t *info);

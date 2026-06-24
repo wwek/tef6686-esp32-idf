@@ -6,6 +6,7 @@
 #include "audio.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
+#include "web_assets.h"
 #include "wifi_manager.h"
 #include "version.h"
 #include "esp_chip_info.h"
@@ -30,18 +31,6 @@
 #include <stdlib.h>
 
 static const char *TAG = "web_server";
-
-// Embedded web assets
-extern const char html_index_start[] asm("_binary_index_html_start");
-extern const char html_index_end[]   asm("_binary_index_html_end");
-extern const char html_common_css_start[] asm("_binary_common_css_start");
-extern const char html_common_css_end[]   asm("_binary_common_css_end");
-extern const char html_common_js_start[] asm("_binary_common_js_start");
-extern const char html_common_js_end[]   asm("_binary_common_js_end");
-extern const char html_settings_start[] asm("_binary_settings_html_start");
-extern const char html_settings_end[]   asm("_binary_settings_html_end");
-extern const char html_system_start[] asm("_binary_system_html_start");
-extern const char html_system_end[]   asm("_binary_system_html_end");
 
 static httpd_handle_t s_server;
 static bool s_reboot_pending;
@@ -296,6 +285,13 @@ static esp_err_t set_short_response_headers(httpd_req_t *req)
     esp_err_t err = set_common_response_headers(req);
     if (err != ESP_OK) return err;
     return httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+}
+
+static esp_err_t set_cached_asset_response_headers(httpd_req_t *req)
+{
+    esp_err_t err = set_common_response_headers(req);
+    if (err != ESP_OK) return err;
+    return httpd_resp_set_hdr(req, "Cache-Control", "public, max-age=31536000, immutable");
 }
 
 static esp_err_t send_json_response(httpd_req_t *req, cJSON *root)
@@ -765,6 +761,7 @@ static void add_system_state(cJSON *root)
     uint8_t next_xtal = has_saved_xtal ? saved_xtal : default_xtal;
     char wifi_ip[16] = {0};
     char ap_ssid[32] = {0};
+    wifi_mgr_link_info_t wifi_link = {0};
     http_diagnostics_t http_diag = {0};
     audio_diagnostics_t audio_diag = {0};
     int http_client_fds[8] = {0};
@@ -778,6 +775,7 @@ static void add_system_state(cJSON *root)
 
     esp_chip_info(&chip_info);
     wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
+    (void)wifi_manager_get_link_info(&wifi_link);
     taskENTER_CRITICAL(&s_http_diag_lock);
     http_diag = s_http_diag;
     taskEXIT_CRITICAL(&s_http_diag_lock);
@@ -820,6 +818,14 @@ static void add_system_state(cJSON *root)
     cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode != WIFI_MGR_MODE_STA);
     cJSON_AddStringToObject(root, "wifi_ip", get_preferred_wifi_ip(wifi_ip, sizeof(wifi_ip), wifi_mode) ?: "");
     cJSON_AddStringToObject(root, "wifi_ap_ssid", wifi_mode == WIFI_MGR_MODE_STA ? "" : ap_ssid);
+    cJSON_AddBoolToObject(root, "wifi_link_available", wifi_link.available);
+    cJSON_AddNumberToObject(root, "wifi_rssi_dbm", wifi_link.rssi);
+    cJSON_AddNumberToObject(root, "wifi_primary_channel", wifi_link.primary_channel);
+    cJSON_AddNumberToObject(root, "wifi_second_channel", wifi_link.second_channel);
+    cJSON_AddNumberToObject(root, "wifi_authmode", wifi_link.authmode);
+    cJSON_AddNumberToObject(root, "wifi_protocol_bitmap", wifi_link.protocol_bitmap);
+    cJSON_AddNumberToObject(root, "wifi_bandwidth", wifi_link.bandwidth);
+    cJSON_AddNumberToObject(root, "wifi_disconnect_count", wifi_link.disconnect_count);
     cJSON_AddNumberToObject(root, "diag_http_client_count", http_client_count);
     cJSON_AddNumberToObject(root, "diag_audio_task_core", audio_diag.configured_core);
     cJSON_AddBoolToObject(root, "diag_audio_running", audio_diag.running);
@@ -864,55 +870,44 @@ static void add_system_state(cJSON *root)
 
 // --- URI handlers ---
 
-static esp_err_t send_embedded_asset(httpd_req_t *req, const char *type, const char *start, const char *end, const char *label)
+static esp_err_t send_web_asset(httpd_req_t *req, const web_asset_t *asset, bool cacheable)
 {
     int64_t start_us = esp_timer_get_time();
-    esp_err_t err = set_short_response_headers(req);
+    esp_err_t err = cacheable ? set_cached_asset_response_headers(req) : set_short_response_headers(req);
     if (err != ESP_OK) return err;
-    err = httpd_resp_set_type(req, type);
+    err = httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     if (err != ESP_OK) return err;
-    size_t len = end - start;
-    // EMBED_TXTFILES appends a NUL terminator after the file content, so the
-    // _end symbol points one byte past it. Drop that trailing NUL before
-    // sending, otherwise text assets (JS/CSS/HTML) end up with a stray byte
-    // that browsers refuse to decode as UTF-8.
-    while (len > 0 && start[len - 1] == '\0') {
-        len--;
-    }
-    ESP_LOGI(TAG, "HTTP GET %s -> %s (%u bytes)", req->uri, label, (unsigned)len);
-    err = httpd_resp_send(req, start, len);
+    err = httpd_resp_set_type(req, asset->content_type);
+    if (err != ESP_OK) return err;
+    ESP_LOGI(TAG, "HTTP GET %s -> %s (%u bytes gzip)", req->uri, asset->label, (unsigned)asset->len);
+    err = httpd_resp_send(req, (const char *)asset->data, asset->len);
     http_diag_record_asset_response((uint32_t)(esp_timer_get_time() - start_us));
     return err;
 }
 
 static esp_err_t h_index(httpd_req_t *req)
 {
-    return send_embedded_asset(req, "text/html; charset=utf-8",
-                               html_index_start, html_index_end, "index");
+    return send_web_asset(req, &web_asset_index_html_gz, false);
 }
 
 static esp_err_t h_common_css(httpd_req_t *req)
 {
-    return send_embedded_asset(req, "text/css; charset=utf-8",
-                               html_common_css_start, html_common_css_end, "common css");
+    return send_web_asset(req, &web_asset_common_css_gz, true);
 }
 
 static esp_err_t h_common_js(httpd_req_t *req)
 {
-    return send_embedded_asset(req, "application/javascript; charset=utf-8",
-                               html_common_js_start, html_common_js_end, "common js");
+    return send_web_asset(req, &web_asset_common_js_gz, true);
 }
 
 static esp_err_t h_settings_page(httpd_req_t *req)
 {
-    return send_embedded_asset(req, "text/html; charset=utf-8",
-                               html_settings_start, html_settings_end, "settings page");
+    return send_web_asset(req, &web_asset_settings_html_gz, false);
 }
 
 static esp_err_t h_system_page(httpd_req_t *req)
 {
-    return send_embedded_asset(req, "text/html; charset=utf-8",
-                               html_system_start, html_system_end, "system page");
+    return send_web_asset(req, &web_asset_system_html_gz, false);
 }
 
 static esp_err_t h_get_version(httpd_req_t *req)
@@ -1505,8 +1500,8 @@ typedef struct {
 
 static const uri_entry_t s_uris[] = {
     { "/",              HTTP_GET,  h_index        },
-    { "/common.css",    HTTP_GET,  h_common_css   },
-    { "/common.js",     HTTP_GET,  h_common_js    },
+    { "/common.css*",   HTTP_GET,  h_common_css   },
+    { "/common.js*",    HTTP_GET,  h_common_js    },
     { "/settings",      HTTP_GET,  h_settings_page },
     { "/system",        HTTP_GET,  h_system_page   },
     { "/api/wifi",      HTTP_GET,  h_get_wifi      },
@@ -1535,11 +1530,12 @@ esp_err_t web_server_start(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size        = 8192;
+    config.core_id           = 0;
     config.max_open_sockets = 7;
     config.max_uri_handlers  = NUM_URIS;
     config.max_resp_headers  = 8;
-    config.recv_wait_timeout = 1;
-    config.send_wait_timeout = 1;
+    config.recv_wait_timeout = 5;
+    config.send_wait_timeout = 10;
     config.lru_purge_enable  = true;
     config.uri_match_fn      = httpd_uri_match_wildcard;
     config.close_fn          = http_session_close_cb;

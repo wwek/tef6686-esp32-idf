@@ -59,6 +59,7 @@ static bool s_wifi_inited;
 static bool s_event_loop_owned;
 static bool s_has_last_sta_config_write_tick;
 static TickType_t s_last_sta_config_write_tick;
+static uint32_t s_disconnect_count;
 
 static wifi_mgr_event_cb_t s_event_cb;
 static void *s_event_cb_ctx;
@@ -611,6 +612,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                 xEventGroupSetBits(s_wifi_event_group, STA_FAIL_BIT);
             }
         } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
+            s_disconnect_count++;
             if (s_sta_retry_count < STA_MAX_RETRY) {
                 s_sta_retry_count++;
                 ESP_LOGI(TAG, "STA disconnected, retrying (%d/%d)", s_sta_retry_count, STA_MAX_RETRY);
@@ -913,4 +915,45 @@ bool wifi_manager_has_sta_config(void)
 bool wifi_manager_can_restore_sta_config(void)
 {
     return s_has_restore_sta_config;
+}
+
+esp_err_t wifi_manager_get_link_info(wifi_mgr_link_info_t *info)
+{
+    if (info == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    memset(info, 0, sizeof(*info));
+    info->disconnect_count = s_disconnect_count;
+
+    if (!s_connected) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    wifi_ap_record_t ap = {0};
+    esp_err_t err = esp_wifi_sta_get_ap_info(&ap);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    uint8_t protocol_bitmap = 0;
+    err = esp_wifi_get_protocol(WIFI_IF_STA, &protocol_bitmap);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    wifi_bandwidth_t bandwidth = WIFI_BW_HT20;
+    err = esp_wifi_get_bandwidth(WIFI_IF_STA, &bandwidth);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    info->available = true;
+    info->rssi = ap.rssi;
+    info->primary_channel = ap.primary;
+    info->second_channel = (uint8_t)ap.second;
+    info->authmode = (uint8_t)ap.authmode;
+    info->protocol_bitmap = protocol_bitmap;
+    info->bandwidth = (uint8_t)bandwidth;
+    return ESP_OK;
 }
