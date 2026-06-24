@@ -20,7 +20,7 @@ Usage:
 
 CDC management commands:
     WI                    Show Wi-Fi state
-    WE,<0|1>              Disable / enable Wi-Fi radio at runtime
+    WE,<0|1>              Persist and apply Wi-Fi radio enabled state
     WM,<AP|APSTA>         Persist and switch Wi-Fi operating mode
     VI                    Show firmware, board, chip, flash, PSRAM, TEF info
     WF,<ssid>,<password>  Validate and save Wi-Fi STA credentials
@@ -63,7 +63,11 @@ import threading
 import argparse
 import queue
 import re
+import functools
+import http.server
+import webbrowser
 from dataclasses import dataclass
+from pathlib import Path
 
 try:
     import serial
@@ -86,6 +90,12 @@ FM_SCAN_MIN_SEPARATION_KHZ = 300
 
 # Volume mapping mirrors firmware: Y0=mute, Y1-255 -> internal 1-30.
 VOLUME_MAX = 255
+
+# The web-tuner UI is pure static files. The browser talks to the tuner over
+# WebSerial directly; this process only serves the files, never the serial port.
+WEB_TUNER_DIR = Path(__file__).resolve().parent / "web-tuner"
+WEB_TUNER_PORT = 8080
+WEB_TUNER_RETRY_PORTS = (8080, 8081, 8090, 8000, 0)  # 0 = let the OS pick
 
 
 @dataclass
@@ -606,7 +616,7 @@ def print_cdc_help() -> None:
 
 Commands:
   WI                    Show Wi-Fi state
-  WE,<0|1>              Disable / enable Wi-Fi radio at runtime
+  WE,<0|1>              Persist and apply Wi-Fi radio enabled state
   WM,<AP|APSTA>         Persist and switch Wi-Fi operating mode
   VI                    Show firmware, board, chip, flash, PSRAM, TEF info
   WF,<ssid>,<password>  Validate and save Wi-Fi STA credentials
@@ -786,6 +796,71 @@ def interactive_xdr(cli: XDRSerialClient) -> None:
             break
 
 
+def serve_web_tuner(preferred_port: int) -> None:
+    """Serve the web-tuner static UI and open it in the default browser.
+
+    WebSerial requires a secure context (https or localhost), so the page
+    cannot be opened via file://. This serves host/web-tuner/ over localhost.
+    The browser then connects to the tuner directly over WebSerial; this
+    process never touches the serial port.
+    """
+    if not WEB_TUNER_DIR.is_dir():
+        print(f"web-tuner UI not found at {WEB_TUNER_DIR}", file=sys.stderr)
+        sys.exit(1)
+
+    handler = functools.partial(WebTunerHandler, directory=str(WEB_TUNER_DIR))
+
+    # If the caller pinned a port, only try that one. Otherwise walk the
+    # retry list, with 0 meaning "let the OS pick a free port".
+    if preferred_port:
+        candidates = [preferred_port]
+    else:
+        candidates = list(WEB_TUNER_RETRY_PORTS)
+
+    httpd = None
+    bound_port = None
+    for port in candidates:
+        try:
+            httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+            bound_port = httpd.server_address[1]  # 0 -> actual port chosen by OS
+            break
+        except OSError:
+            # Port in use (or permission denied on a privileged port) — try next.
+            continue
+    if httpd is None:
+        tried = preferred_port if preferred_port else WEB_TUNER_RETRY_PORTS
+        print(f"Could not bind port {tried}. Pass --web-port or free a port.",
+              file=sys.stderr)
+        sys.exit(1)
+
+    server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    server_thread.start()
+
+    url = f"http://localhost:{bound_port}/"
+    print(f"Serving web-tuner at {url}")
+    print("The browser connects to the tuner over WebSerial; this process "
+          "only serves files.")
+    print("Ctrl-C to quit.\n")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass  # Opening the browser is best-effort; the URL is printed above.
+
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        print("\nStopping web-tuner server.")
+        httpd.shutdown()
+
+
+class WebTunerHandler(http.server.SimpleHTTPRequestHandler):
+    """Static file handler for web-tuner. Quiet logs; localhost only."""
+
+    def log_message(self, fmt, *args):
+        pass  # Silence default request logging to keep the console clean.
+
+
 def main():
     parser = argparse.ArgumentParser(description="TEF6686 USB CDC / XDR-GTK Control")
     parser.add_argument("port", nargs="?", help="Serial port (auto-detected when omitted)")
@@ -806,10 +881,19 @@ def main():
     parser.add_argument("--reset-config", action="store_true",
                         help="Reset persisted Web/Admin, audio, TEF, app, and Wi-Fi config")
     parser.add_argument("--list-ports", action="store_true", help="List serial ports and exit")
+    parser.add_argument("--web", action="store_true",
+                        help="Serve the web-tuner UI over localhost and open it in the browser. "
+                             "No serial port is opened; the browser uses WebSerial directly.")
+    parser.add_argument("--web-port", type=int, default=WEB_TUNER_PORT,
+                        help=f"Port for --web (default {WEB_TUNER_PORT}; 0 = auto)")
     args = parser.parse_args()
 
     if args.list_ports:
         list_serial_ports()
+        return
+
+    if args.web:
+        serve_web_tuner(args.web_port)
         return
 
     port = args.port or discover_tef_port()

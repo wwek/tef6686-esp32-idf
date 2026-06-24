@@ -129,8 +129,8 @@ GPIO 分配可通过 `menuconfig` 修改。音频接线取决于当前 profile�
     |  GPIO  9 (SCL)  ------- SCL      (23)  |
     |              4.7k 上拉至 3V3 (两根)      |
     |                                         |
-    |  GPIO  4 (BCLK) <------ I2S BCLK        |
-    |  GPIO  5 (WS)   <------ I2S WS / LRCK   |
+    |  GPIO  4 (WS)   <------ I2S WS / LRCK   |
+    |  GPIO  5 (BCLK) <------ I2S BCLK        |
     |  GPIO  6 (DATA) <------ I2S DATA        |
     |  MCLK           --- 不接                |
     |  5V/VBUS/VIN --------- B+5V             |
@@ -157,8 +157,8 @@ GPIO 分配可通过 `menuconfig` 修改。音频接线取决于当前 profile�
     |              4.7k 上拉至 3V3 (两根)      |
     |                                         |
     |  GPIO  7 (MCLK) ------ SCKI   PCM1808  |
-    |  GPIO  4 (BCLK) ------ BCK             |
-    |  GPIO  5 (WS)   ------ LRCK            |
+    |  GPIO  4 (WS)   ------ LRCK            |
+    |  GPIO  5 (BCLK) ------ BCK             |
     |  GPIO  6 (DATA) <----- DOUT            |
     |  5V/VBUS/VIN --------- 5V              |
     |  3V3 ----------------- 3.3V            |
@@ -201,8 +201,8 @@ PCM1808 与 ESP32-S3 接线参考：
 
 | 功能     | ESP32-S3 GPIO | 目标                    | 说明                               |
 | -------- | ------------- | ----------------------- | ---------------------------------- |
-| I2S BCLK | 4             | TEF6686 I2S BCLK        | TEF6686 作为 I2S master            |
-| I2S WS   | 5             | TEF6686 I2S WS/LRCK     | TEF6686 作为 I2S master            |
+| I2S BCLK | 5             | TEF6686 I2S BCLK        | TEF6686 作为 I2S master            |
+| I2S WS   | 4             | TEF6686 I2S WS/LRCK     | TEF6686 作为 I2S master            |
 | I2S Data | 6             | TEF6686 I2S data output | 音频数据输出到 ESP32-S3            |
 | I2S MCLK | 不接          | -                       | 该 profile 下 ESP32-S3 不输出 MCLK |
 
@@ -213,8 +213,8 @@ TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这
 | 功能         | ESP32-S3 GPIO | 目标                                       | 说明                            |
 | ------------ | ------------- | ------------------------------------------ | ------------------------------- |
 | I2S MCLK     | 7             | PCM1808 SCKI/MCLK                          | 除非 ADC 板自带时钟，否则必须接 |
-| I2S BCLK     | 4             | PCM1808 BCK                                | ESP32-S3 作为 I2S master        |
-| I2S WS       | 5             | PCM1808 LRCK/WS                            | ESP32-S3 作为 I2S master        |
+| I2S BCLK     | 5             | PCM1808 BCK                                | ESP32-S3 作为 I2S master        |
+| I2S WS       | 4             | PCM1808 LRCK/WS                            | ESP32-S3 作为 I2S master        |
 | I2S Data     | 6             | PCM1808 DOUT                               | 音频数据输出到 ESP32-S3         |
 | ADC 模拟电源 | 5V/VBUS/VIN   | PCM1808 5V                                 | 常见紫色模块的模拟电源          |
 | ADC 数字电源 | 3V3           | PCM1808 3.3V                               | 数字电源和 I/O 电平             |
@@ -222,11 +222,11 @@ TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这
 
 ### 已知 TEF6686 模组
 
-| 模组标识                 | 脚位数 | 备注                                       |
-| ------------------------ | ------ | ------------------------------------------ |
-| 高信昌 TEF6686 铁壳模块  | 10     | 使用 `B+5V` 供电，常见晶振为 `4 MHz`       |
+| 模组标识                 | 脚位数 | 备注                                                      |
+| ------------------------ | ------ | --------------------------------------------------------- |
+| 高信昌 TEF6686 铁壳模块  | 10     | 使用 `B+5V` 供电，常见晶振为 `4 MHz`                      |
 | `XF` / `TDQ-230V-86(R)`  | 19     | 晶振为 `9.216 MHz`；Pin 6/7/8 作为 TEF6686 I2S 标准引出位 |
-| `XF` / `TDQ-230V-186(R)` | 10     | 晶振为 `9.216 MHz`；脚位见下表 |
+| `XF` / `TDQ-230V-186(R)` | 10     | 晶振为 `9.216 MHz`；脚位见下表                            |
 
 高信昌 TEF6686 10 针铁壳模块脚位参考：
 
@@ -238,29 +238,29 @@ XF `TDQ-230V-86(R)` / `160728ND` 19 针 TEF6686 模组参考：
 
 XF `TDQ-230V-86(R)` 19 针 TEF6686 模组针脚定义：
 
-本项目约定：如果对 `TDQ-230V-86(R)` 19 针模块改版并引出 TEF6686 数字 I2S，默认使用原 `N.C` 的 Pin 6/7/8，分别对应 `I2S_BCLK`、`I2S_WS/LRCK`、`I2S_DATA`。
+本项目约定：如果对 `TDQ-230V-86(R)` 19 针模块改版并引出 TEF6686 数字 I2S，默认使用原 `N.C` 的 Pin 6/7/8，并按实物焊接顺序对应 `I2S_WS/LRCK`、`I2S_BCLK`、`I2S_DATA`。
 
-| Pin | 名称 | 作用 | 默认连接建议 |
-| --- | ---- | ---- | ------------ |
-| 1 | `ANT` | FM/AM 天线输入 | FM/AM 天线 |
-| 2 | `RF_GND` | 天线射频地 | 射频地 / GND |
-| 3 | `RF_GND` | 天线射频地 | 射频地 / GND |
-| 4 | `N.C` | 空脚 | 不接 |
-| 5 | `N.C` | 空脚 | 不接 |
-| 6 | `N.C` / `I2S_BCLK` | 标准改版 TEF6686 I2S BCLK 引出位 | ESP32-S3 `GPIO4` |
-| 7 | `N.C` / `I2S_WS` | 标准改版 TEF6686 I2S WS/LRCK 引出位 | ESP32-S3 `GPIO5` |
-| 8 | `N.C` / `I2S_DATA` | 标准改版 TEF6686 I2S DATA 引出位 | ESP32-S3 `GPIO6` |
-| 9 | `SDA` | I2C 数据 | ESP32-S3 `GPIO8`，上拉到 3.3V |
-| 10 | `SCL` | I2C 时钟 | ESP32-S3 `GPIO9`，上拉到 3.3V |
-| 11 | `N.C` | 空脚 | 不接 |
-| 12 | `N.C` | 空脚 | 不接 |
-| 13 | `GPIO0` | 模组 GPIO0 | 未使用时不接 |
-| 14 | `GPIO1` | 模组 GPIO1 | 未使用时不接 |
-| 15 | `GND` | 地 | ESP32-S3 / ADC 共地 |
-| 16 | `R_OUT` | AM/FM 右声道模拟音频输出 | PCM1808 `RIN`，或接后级右声道输入 |
-| 17 | `L_OUT` | AM/FM 左声道模拟音频输出 | PCM1808 `LIN`，或接后级左声道输入 |
-| 18 | `GND` | 地 | ESP32-S3 / ADC 共地 |
-| 19 | `VCC_5V` | 模组 5V 电源 | `5V/VBUS/VIN` |
+| Pin | 名称               | 作用                                | 默认连接建议                      |
+| --- | ------------------ | ----------------------------------- | --------------------------------- |
+| 1   | `ANT`              | FM/AM 天线输入                      | FM/AM 天线                        |
+| 2   | `RF_GND`           | 天线射频地                          | 射频地 / GND                      |
+| 3   | `RF_GND`           | 天线射频地                          | 射频地 / GND                      |
+| 4   | `N.C`              | 空脚                                | 不接                              |
+| 5   | `N.C`              | 空脚                                | 不接                              |
+| 6   | `N.C` / `I2S_WS`   | 标准改版 TEF6686 I2S WS/LRCK 引出位 | ESP32-S3 `GPIO4`                  |
+| 7   | `N.C` / `I2S_BCLK` | 标准改版 TEF6686 I2S BCLK 引出位    | ESP32-S3 `GPIO5`                  |
+| 8   | `N.C` / `I2S_DATA` | 标准改版 TEF6686 I2S DATA 引出位    | ESP32-S3 `GPIO6`                  |
+| 9   | `SDA`              | I2C 数据                            | ESP32-S3 `GPIO8`，上拉到 3.3V     |
+| 10  | `SCL`              | I2C 时钟                            | ESP32-S3 `GPIO9`，上拉到 3.3V     |
+| 11  | `N.C`              | 空脚                                | 不接                              |
+| 12  | `N.C`              | 空脚                                | 不接                              |
+| 13  | `GPIO0`            | 模组 GPIO0                          | 未使用时不接                      |
+| 14  | `GPIO1`            | 模组 GPIO1                          | 未使用时不接                      |
+| 15  | `GND`              | 地                                  | ESP32-S3 / ADC 共地               |
+| 16  | `R_OUT`            | AM/FM 右声道模拟音频输出            | PCM1808 `RIN`，或接后级右声道输入 |
+| 17  | `L_OUT`            | AM/FM 左声道模拟音频输出            | PCM1808 `LIN`，或接后级左声道输入 |
+| 18  | `GND`              | 地                                  | ESP32-S3 / ADC 共地               |
+| 19  | `VCC_5V`           | 模组 5V 电源                        | `5V/VBUS/VIN`                     |
 
 XF `TDQ-230V-186(R)` 10 针 TEF6686 模组参考：
 
@@ -268,18 +268,18 @@ XF `TDQ-230V-186(R)` 10 针 TEF6686 模组参考：
 
 按 XF `TDQ-230V-186(R)` 10 针 TEF6686 模组背面丝印方向观察，排针在下方时从左到右：
 
-| 顺序 | 丝印 | 作用 | 默认连接建议 |
-| ---- | ---- | ---- | ------------ |
-| 1 | `L` | 左声道模拟音频输出 | PCM1808 `LIN`，或接后级左声道输入 |
-| 2 | `R` | 右声道模拟音频输出 | PCM1808 `RIN`，或接后级右声道输入 |
-| 3 | `GND` | 地 | ESP32-S3 / ADC 共地 |
-| 4 | `5V` | 模组电源 | `5V/VBUS/VIN` |
-| 5 | `NC` | 空脚 | 不接 |
-| 6 | `SDA` | I2C 数据 | ESP32-S3 `GPIO8`，上拉到 3.3V |
-| 7 | `SCL` | I2C 时钟 | ESP32-S3 `GPIO9`，上拉到 3.3V |
-| 8 | `EN` | 使能脚 | 通常保持模块默认；如硬件要求再接使能控制 |
-| 9 | `GND` | 地 | ESP32-S3 / ADC 共地 |
-| 10 | `ANT` | 天线输入 | FM/AM 天线 |
+| 顺序 | 丝印  | 作用               | 默认连接建议                             |
+| ---- | ----- | ------------------ | ---------------------------------------- |
+| 1    | `L`   | 左声道模拟音频输出 | PCM1808 `LIN`，或接后级左声道输入        |
+| 2    | `R`   | 右声道模拟音频输出 | PCM1808 `RIN`，或接后级右声道输入        |
+| 3    | `GND` | 地                 | ESP32-S3 / ADC 共地                      |
+| 4    | `5V`  | 模组电源           | `5V/VBUS/VIN`                            |
+| 5    | `NC`  | 空脚               | 不接                                     |
+| 6    | `SDA` | I2C 数据           | ESP32-S3 `GPIO8`，上拉到 3.3V            |
+| 7    | `SCL` | I2C 时钟           | ESP32-S3 `GPIO9`，上拉到 3.3V            |
+| 8    | `EN`  | 使能脚             | 通常保持模块默认；如硬件要求再接使能控制 |
+| 9    | `GND` | 地                 | ESP32-S3 / ADC 共地                      |
+| 10   | `ANT` | 天线输入           | FM/AM 天线                               |
 
 ### 音频输出策略
 
@@ -510,43 +510,43 @@ USB CDC 接口实现 headless 场景需要的 XDR-GTK 控制主路径，面向 `
 
 Wi-Fi STA 凭据可以在 Web 管理登录后配置。固件会先进入 APSTA 模式验证候选凭据，验证成功后才保存到 NVS；验证失败时仍保留 AP 恢复路径。同样的操作也可以通过 USB CDC 管理命令完成。这些命令是本固件扩展，不属于 XDR-GTK 命令。它们只在 `x` XDR-GTK 握手前生效。一旦客户端进入 XDR 会话，所有命令行都会交给 XDR core，因此正常 XDR `W<hz>` 带宽命令不会被 Wi-Fi 管理逻辑拦截。
 
-| 命令                                   | 说明                                                           |
-| -------------------------------------- | -------------------------------------------------------------- |
+| 命令                                   | 说明                                                                       |
+| -------------------------------------- | -------------------------------------------------------------------------- |
 | `VI`                                   | 查询固件版本、git 构建、板卡 profile、chip、Flash、PSRAM、晶振和 TEF patch |
-| `WI`                                   | 查询 Wi-Fi 模式、连接状态、是否保存 STA 凭据、IP 和 AP SSID    |
-| `WE,<0\|1>`                            | 运行时关闭或开启 Wi-Fi 射频，不改变已保存的 Wi-Fi 模式         |
-| `WM,<AP\|APSTA>`                       | 保存并切换 Wi-Fi 工作模式                                      |
-| `WF,<ssid>,<password>`                 | 设置并验证 STA 凭据，验证成功后保存到 NVS                      |
-| `WC`                                   | 清除已保存的 STA 凭据并回到 AP 模式                            |
-| `AI`                                   | 查询当前音频 profile、采样率、位深、I2S 主从角色和 MCLK GPIO   |
-| `AS,<tef-digital-i2s\|tef-analog-adc>` | 将音频输入 profile 保存到 NVS；重启后生效                      |
-| `AS,`                                  | 清除已保存的音频输入 profile；重启后使用默认 `tef-digital-i2s` |
-| `SI`                                   | 查询应用级调谐器设置和设备设置摘要                             |
-| `SR`                                   | 将应用级调谐器设置和设备设置重置为固件默认值                   |
-| `PI`                                   | 查询 Web 管理密码状态，不返回密码                              |
-| `PR`                                   | 只删除 auth key，将 Web 管理密码重置为固件默认值               |
+| `WI`                                   | 查询 Wi-Fi 模式、开启状态、连接状态、是否保存 STA 凭据、IP 和 AP SSID      |
+| `WE,<0\|1>`                            | 保存并应用 Wi-Fi 射频开启状态                                              |
+| `WM,<AP\|APSTA>`                       | 保存并切换 Wi-Fi 工作模式；同时重新开启 Wi-Fi                              |
+| `WF,<ssid>,<password>`                 | 设置并验证 STA 凭据，验证成功后保存到 NVS                                  |
+| `WC`                                   | 清除已保存的 STA 凭据并回到 AP 模式                                        |
+| `AI`                                   | 查询当前音频 profile、采样率、位深、I2S 主从角色和 MCLK GPIO               |
+| `AS,<tef-digital-i2s\|tef-analog-adc>` | 将音频输入 profile 保存到 NVS；重启后生效                                  |
+| `AS,`                                  | 清除已保存的音频输入 profile；重启后使用默认 `tef-digital-i2s`             |
+| `SI`                                   | 查询应用级调谐器设置和设备设置摘要                                         |
+| `SR`                                   | 将应用级调谐器设置和设备设置重置为固件默认值                               |
+| `PI`                                   | 查询 Web 管理密码状态，不返回密码                                          |
+| `PR`                                   | 只删除 auth key，将 Web 管理密码重置为固件默认值                           |
 
 ### REST API
 
-| 端点                 | 方法 | 说明                                                                                                                                |
-| -------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                  | GET  | 调谐器状态与本地设置页面                                                                                                            |
-| `/system`            | GET  | 系统状态、安全配置与 OTA 页面                                                                                                        |
-| `/api/wifi`          | GET  | Wi-Fi 状态                                                                                                                          |
-| `/api/wifi`          | POST | 设置或清除 Wi-Fi STA 凭据；需要 `Authorization: Bearer <token>`                                                                     |
-| `/api/system`        | GET  | 系统与运行状态                                                                                                                      |
-| `/api/state`         | GET  | 内嵌页面使用的聚合状态：调谐器状态、信号质量、RDS                                                                                   |
-| `/api/tuner-settings`  | GET  | 当前调谐器设置                                                                                                                    |
-| `/api/tuner-settings`  | POST | 更新调谐器设置；需要 `Authorization: Bearer <token>`                                                                              |
-| `/api/device-settings` | GET  | 当前设备侧设置（例如天线选择）                                                                                                    |
-| `/api/device-settings` | POST | 更新设备侧设置；需要 `Authorization: Bearer <token>`                                                                              |
-| `/api/audio-profile` | POST | 保存音频输入 profile；需要登录并重启后生效                                                                                          |
-| `/api/ota`           | POST | 上传 OTA app 镜像（`*_app.bin` 或原始 app 镜像），写入下一个 OTA 槽并设为下次启动分区；需要登录；不要上传整包烧录用的 `*_flash.bin` |
-| `/api/reboot`        | POST | 重启设备；需要登录                                                                                                                  |
-| `/api/auth/status`   | GET  | Web 管理密码状态                                                                                                                    |
-| `/api/auth/login`    | POST | 创建仅保存在 RAM 中的 Web 管理 session token                                                                                        |
-| `/api/auth/password` | POST | 修改 Web 管理密码；需要登录                                                                                                         |
-| `/api/version`       | GET  | 固件版本信息                                                                                                                        |
+| 端点                   | 方法 | 说明                                                                                                                                |
+| ---------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                    | GET  | 调谐器状态与本地设置页面                                                                                                            |
+| `/system`              | GET  | 系统状态、安全配置与 OTA 页面                                                                                                       |
+| `/api/wifi`            | GET  | Wi-Fi 状态                                                                                                                          |
+| `/api/wifi`            | POST | 设置或清除 Wi-Fi STA 凭据；需要 `Authorization: Bearer <token>`                                                                     |
+| `/api/system`          | GET  | 系统与运行状态                                                                                                                      |
+| `/api/state`           | GET  | 内嵌页面使用的聚合状态：调谐器状态、信号质量、RDS                                                                                   |
+| `/api/tuner-settings`  | GET  | 当前调谐器设置                                                                                                                      |
+| `/api/tuner-settings`  | POST | 更新调谐器设置；需要 `Authorization: Bearer <token>`                                                                                |
+| `/api/device-settings` | GET  | 当前设备侧设置（例如天线选择）                                                                                                      |
+| `/api/device-settings` | POST | 更新设备侧设置；需要 `Authorization: Bearer <token>`                                                                                |
+| `/api/audio-profile`   | POST | 保存音频输入 profile；需要登录并重启后生效                                                                                          |
+| `/api/ota`             | POST | 上传 OTA app 镜像（`*_app.bin` 或原始 app 镜像），写入下一个 OTA 槽并设为下次启动分区；需要登录；不要上传整包烧录用的 `*_flash.bin` |
+| `/api/reboot`          | POST | 重启设备；需要登录                                                                                                                  |
+| `/api/auth/status`     | GET  | Web 管理密码状态                                                                                                                    |
+| `/api/auth/login`      | POST | 创建仅保存在 RAM 中的 Web 管理 session token                                                                                        |
+| `/api/auth/password`   | POST | 修改 Web 管理密码；需要登录                                                                                                         |
+| `/api/version`         | GET  | 固件版本信息                                                                                                                        |
 
 ## 主机侧 CLI
 
@@ -594,3 +594,7 @@ python host/tef_control.py --scan-fm
 - 本仓库优先关注 headless 使用路径，而不是本地 UI。
 - 参考项目主要用于借鉴 TEF 补丁数据、调谐器行为和 headless 产品形态。
 - 当社区实现与 Espressif 官方 USB 文档存在差异时，应以官方文档和 `ESP-IDF` 约束为准。
+
+## 参考
+
+https://github.com/FMDX-org/headless-tef-lite

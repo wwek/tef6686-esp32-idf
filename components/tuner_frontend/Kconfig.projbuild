@@ -51,13 +51,13 @@ config AUDIO_EXTERNAL_I2S_MCLK_PIN
 
 config AUDIO_BCLK_PIN
     int "I2S BCLK GPIO"
-    default 4
+    default 5
     help
         GPIO for I2S BCLK.
 
 config AUDIO_WS_PIN
     int "I2S WS (LRCLK) GPIO"
-    default 5
+    default 4
     help
         GPIO for I2S word select.
 
