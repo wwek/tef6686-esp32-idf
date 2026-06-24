@@ -30,7 +30,8 @@ typedef struct {
 esp_err_t wifi_manager_init(void);
 const char *wifi_manager_get_ip(void);
 wifi_mgr_mode_t wifi_manager_get_mode(void);
-esp_err_t wifi_manager_set_enabled(bool enabled);
+bool wifi_manager_is_enabled(void);
+esp_err_t wifi_manager_set_enabled(bool enabled, bool persist);
 esp_err_t wifi_manager_set_mode(wifi_mgr_mode_t mode, bool persist);
 esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password);
 esp_err_t wifi_manager_clear_sta_config(void);

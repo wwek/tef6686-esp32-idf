@@ -19,6 +19,7 @@ static const char *TAG = "wifi_mgr";
 #define NVS_KEY_STA_SSID   "sta_ssid"
 #define NVS_KEY_STA_PASS   "sta_pass"
 #define NVS_KEY_MODE       "mode"
+#define NVS_KEY_ENABLED    "enabled"
 
 #define STA_CONNECTED_BIT  BIT0
 #define STA_FAIL_BIT       BIT1
@@ -61,6 +62,7 @@ static bool s_event_loop_owned;
 static bool s_has_last_sta_config_write_tick;
 static TickType_t s_last_sta_config_write_tick;
 static uint32_t s_disconnect_count;
+static bool s_wifi_enabled = true;
 static bool s_has_saved_mode;
 static wifi_mgr_mode_t s_saved_mode = WIFI_MGR_MODE_APSTA;
 
@@ -410,6 +412,32 @@ static esp_err_t load_saved_mode(void)
     return ESP_OK;
 }
 
+static esp_err_t load_saved_enabled(void)
+{
+    uint8_t enabled = 1;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        s_wifi_enabled = true;
+        return err;
+    }
+
+    err = nvs_get_u8(handle, NVS_KEY_ENABLED, &enabled);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        s_wifi_enabled = true;
+        return err;
+    }
+    if (enabled > 1) {
+        ESP_LOGW(TAG, "ignoring invalid persisted Wi-Fi enabled value: %u", (unsigned)enabled);
+        s_wifi_enabled = true;
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    s_wifi_enabled = enabled != 0;
+    return ESP_OK;
+}
+
 static esp_err_t write_saved_mode(wifi_mgr_mode_t mode)
 {
     const char *mode_name = wifi_mode_config_name(mode);
@@ -436,6 +464,29 @@ static esp_err_t write_saved_mode(wifi_mgr_mode_t mode)
 
     s_saved_mode = mode;
     s_has_saved_mode = true;
+    return ESP_OK;
+}
+
+static esp_err_t write_saved_enabled(bool enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS open for Wi-Fi enabled failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_set_u8(handle, NVS_KEY_ENABLED, enabled ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS write Wi-Fi enabled failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    s_wifi_enabled = enabled;
     return ESP_OK;
 }
 
@@ -870,6 +921,14 @@ esp_err_t wifi_manager_init(void)
     // Build AP SSID
     build_ap_ssid();
     (void)load_saved_mode();
+    (void)load_saved_enabled();
+
+    if (!s_wifi_enabled) {
+        clear_restore_sta_state();
+        set_mode(WIFI_MGR_MODE_OFF, false);
+        ESP_LOGW(TAG, "Wi-Fi disabled by persisted configuration");
+        return ESP_OK;
+    }
 
     err = load_active_sta_credentials();
     if (err == ESP_OK) {
@@ -906,8 +965,22 @@ wifi_mgr_mode_t wifi_manager_get_mode(void)
     return s_mode;
 }
 
-esp_err_t wifi_manager_set_enabled(bool enabled)
+bool wifi_manager_is_enabled(void)
 {
+    return s_wifi_enabled;
+}
+
+esp_err_t wifi_manager_set_enabled(bool enabled, bool persist)
+{
+    if (persist) {
+        esp_err_t err = write_saved_enabled(enabled);
+        if (err != ESP_OK) {
+            return err;
+        }
+    } else {
+        s_wifi_enabled = enabled;
+    }
+
     cancel_transition_task();
 
     if (!enabled) {
@@ -916,7 +989,7 @@ esp_err_t wifi_manager_set_enabled(bool enabled)
             return err;
         }
         set_mode(WIFI_MGR_MODE_OFF, false);
-        ESP_LOGW(TAG, "Wi-Fi disabled at runtime");
+        ESP_LOGW(TAG, "Wi-Fi disabled");
         return ESP_OK;
     }
 
@@ -927,7 +1000,7 @@ esp_err_t wifi_manager_set_enabled(bool enabled)
     }
     err = start_saved_or_default_mode();
     if (err == ESP_OK) {
-        ESP_LOGI(TAG, "Wi-Fi enabled at runtime");
+        ESP_LOGI(TAG, "Wi-Fi enabled");
     }
     return err;
 }
@@ -943,6 +1016,12 @@ esp_err_t wifi_manager_set_mode(wifi_mgr_mode_t mode, bool persist)
         if (err != ESP_OK) {
             return err;
         }
+        err = write_saved_enabled(true);
+        if (err != ESP_OK) {
+            return err;
+        }
+    } else {
+        s_wifi_enabled = true;
     }
 
     cancel_transition_task();

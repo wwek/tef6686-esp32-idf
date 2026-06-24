@@ -74,13 +74,14 @@ static void wifi_mgmt_send_status(const char *prefix)
     const char *ip = wifi_manager_get_ip();
 
     wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
-    (void)usb_cdc_write_fmt("%s,mode=%s,connected=%d,saved=%d,ip=%s,ap_ssid=%s\n",
+    (void)usb_cdc_write_fmt("%s,mode=%s,connected=%d,saved=%d,ip=%s,ap_ssid=%s,enabled=%d\n",
                             prefix,
                             wifi_mgmt_mode_name(wifi_manager_get_mode()),
                             wifi_manager_is_connected() ? 1 : 0,
                             wifi_manager_has_sta_config() ? 1 : 0,
                             ip ? ip : "",
-                            ap_ssid);
+                            ap_ssid,
+                            wifi_manager_is_enabled() ? 1 : 0);
 }
 
 static void wifi_mgmt_send_error(const char *prefix, esp_err_t err)
@@ -309,7 +310,7 @@ static bool wifi_mgmt_handle_line(const char *line)
             return true;
         }
 
-        esp_err_t err = wifi_manager_set_enabled(line[3] == '1');
+        esp_err_t err = wifi_manager_set_enabled(line[3] == '1', true);
         if (err == ESP_OK) {
             wifi_mgmt_send_status("WE,OK");
         } else {
