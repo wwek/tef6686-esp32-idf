@@ -46,7 +46,8 @@ button{width:auto;margin-top:8px}
 <div id="systemInfo" class="hidden" data-auth-gate="required">
 <div class="grid-2">
 <section class="card">
-<div class="section-title" data-i18n="system_firmware">Firmware</div>
+<div class="section-head"><h2 data-i18n="system_firmware">Firmware</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
+<div class="section-copy" data-i18n="system_firmware_note">Current image and OTA slot state.</div>
 <div class="kv"><span class="label" data-i18n="system_version">Version</span><span class="value" id="version">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_running">Running</span><span class="value" id="running">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_boot">Boot</span><span class="value" id="boot">--</span></div>
@@ -54,13 +55,43 @@ button{width:auto;margin-top:8px}
 </section>
 
 <section class="card">
-<div class="section-title" data-i18n="system_audio">Audio</div>
+<div class="section-head"><h2 data-i18n="system_wifi">Wi-Fi</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
+<div class="section-copy" data-i18n="system_wifi_note">Network mode and address currently used by the device.</div>
+<div class="kv"><span class="label" data-i18n="system_wifi_mode">Mode</span><span class="value" id="wifi_mode">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_connected">Connected</span><span class="value" id="wifi_connected">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_ip">IP</span><span class="value" id="wifi_ip">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_ap_ssid">AP SSID</span><span class="value" id="wifi_ap_ssid">--</span></div>
+</section>
+
+<section class="card">
+<div class="section-head"><h2 data-i18n="system_runtime">Runtime</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
+<div class="section-copy" data-i18n="system_runtime_note">Memory and uptime diagnostics for HTTP and audio troubleshooting.</div>
+<div class="kv"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
+</section>
+
+<section class="card">
+<div class="section-head"><h2 data-i18n="system_audio">Audio</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
+<div class="section-copy" data-i18n="system_audio_note">Active input profile and DSP enhancement state.</div>
 <div class="kv"><span class="label" data-i18n="system_audio_profile">Input profile</span><span class="value" id="audio_profile">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
 </section>
 
+<section class="card">
+<div class="section-head"><h2 data-i18n="system_hardware">Hardware</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
+<div class="section-copy" data-i18n="system_hardware_note">Board capabilities and TEF crystal currently in use.</div>
+<div class="kv"><span class="label" data-i18n="system_chip_model">Chip Model</span><span class="value" id="chip_model">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_chip_revision">Revision</span><span class="value" id="chip_revision">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_cpu_cores">CPU Cores</span><span class="value" id="cpu_cores">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_flash_size">Flash Size</span><span class="value" id="flash_size">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_psram">PSRAM</span><span class="value" id="psram">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_tef_xtal">TEF crystal</span><span class="value" id="tef_xtal">--</span></div>
+</section>
+
 <section class="card" id="otaBox">
-<div class="section-title" data-i18n="system_ota_upgrade">OTA Upgrade</div>
+<div class="section-head"><h2 data-i18n="system_ota_upgrade">OTA Upgrade</h2><span class="pill" data-i18n="system_action_admin">Action</span></div>
+<div class="section-copy" data-i18n="system_ota_note">Upload an app image, then reboot into the upgraded slot.</div>
 <div class="kv"><span class="label" data-i18n="system_ota_current">Current firmware</span><span class="value" id="otaCurrent">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_ota_target">Target slot</span><span class="value" id="otaTarget">--</span></div>
 <label class="field"><span data-i18n="system_ota_file">OTA app image</span><input id="otaFile" type="file" accept=".bin,application/octet-stream"></label>
@@ -73,7 +104,8 @@ button{width:auto;margin-top:8px}
 </section>
 
 <section class="card" id="securityBox">
-<div class="section-title" data-i18n="system_security">Security</div>
+<div class="section-head"><h2 data-i18n="system_security">Security</h2><span class="pill" data-i18n="system_action_admin">Action</span></div>
+<div class="section-copy" data-i18n="system_security_note">Change the shared Web Admin password for Settings and System.</div>
 <div class="kv"><span class="label" data-i18n="system_password_state">Password</span><span class="value" id="adminPasswordState">--</span></div>
 <label class="field"><span data-i18n="system_new_password">New password</span><input id="newPassword" type="password" autocomplete="new-password"></label>
 <label class="field"><span data-i18n="system_confirm_password">Confirm password</span><input id="confirmPassword" type="password" autocomplete="new-password"></label>
@@ -83,35 +115,11 @@ button{width:auto;margin-top:8px}
 </section>
 
 <section class="card" id="maintenanceBox">
-<div class="section-title" data-i18n="system_maintenance">Maintenance</div>
+<div class="section-head"><h2 data-i18n="system_maintenance">Maintenance</h2><span class="pill" data-i18n="system_action_admin">Action</span></div>
+<div class="section-copy" data-i18n="system_maintenance_note">Restart the ESP32 without changing persistent configuration.</div>
 <div class="kv"><span class="label" data-i18n="system_restart">Restart</span><span class="value" data-i18n="system_soft_reboot">Soft reboot</span></div>
 <button class="danger" id="systemRebootBtn" data-i18n="system_reboot_device">Reboot device</button>
 <div class="msg" id="systemRebootMsg" aria-live="polite"></div>
-</section>
-
-<section class="card">
-<div class="section-title" data-i18n="system_hardware">Hardware</div>
-<div class="kv"><span class="label" data-i18n="system_chip_model">Chip Model</span><span class="value" id="chip_model">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_chip_revision">Revision</span><span class="value" id="chip_revision">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_cpu_cores">CPU Cores</span><span class="value" id="cpu_cores">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_flash_size">Flash Size</span><span class="value" id="flash_size">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_psram">PSRAM</span><span class="value" id="psram">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_tef_xtal">TEF crystal</span><span class="value" id="tef_xtal">--</span></div>
-</section>
-
-<section class="card">
-<div class="section-title" data-i18n="system_runtime">Runtime</div>
-<div class="kv"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
-</section>
-
-<section class="card">
-<div class="section-title" data-i18n="system_wifi">Wi-Fi</div>
-<div class="kv"><span class="label" data-i18n="system_wifi_mode">Mode</span><span class="value" id="wifi_mode">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_wifi_connected">Connected</span><span class="value" id="wifi_connected">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_wifi_ip">IP</span><span class="value" id="wifi_ip">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_wifi_ap_ssid">AP SSID</span><span class="value" id="wifi_ap_ssid">--</span></div>
 </section>
 </div>
 

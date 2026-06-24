@@ -56,9 +56,27 @@
 
 <div class="card form wide">
 <div class="section-head">
-<h2 data-i18n="settings_tuner">Tuner</h2>
+<h2 data-i18n="settings_network_access">Network Access</h2>
+</div>
+<div class="section-copy" data-i18n="settings_network_note">Wi-Fi controls how this Web UI is reached. Save only when you can reopen the new address.</div>
+<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="wifiState">--</div></div>
+<div class="row">
+<label class="field"><span data-i18n="settings_ssid">SSID</span><input id="wifiSsid" maxlength="32" autocomplete="off"></label>
+<label class="field"><span data-i18n="settings_wifi_password">Password</span><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
+</div>
+<div class="actions">
+<button class="secondary" id="saveWifiBtn" data-i18n="settings_save_wifi">Save Wi-Fi</button>
+<button class="secondary" id="clearWifiBtn" data-i18n="settings_clear_wifi">Clear Wi-Fi</button>
+</div>
+<div class="msg" id="wifiMsg" aria-live="polite"></div>
+</div>
+
+<div class="card form wide">
+<div class="section-head">
+<h2 data-i18n="settings_tuner_runtime">Tuner Runtime</h2>
 <span class="pill info" data-i18n="settings_runtime_runtime">Runtime</span>
 </div>
+<div class="section-copy" data-i18n="settings_tuner_note">These settings change tuner behavior without rebooting the device.</div>
 <div class="row">
 <label class="field"><span data-i18n="settings_volume">Volume %</span><input id="setVolume" type="number" inputmode="numeric" min="0" max="100"></label>
 <label class="field"><span data-i18n="settings_deemphasis">Deemphasis</span><select id="setDeemphasis"><option value="50">50 us</option><option value="75">75 us</option><option value="0" data-i18n="settings_off">Off</option></select></label>
@@ -91,9 +109,10 @@
 
 <div class="card form wide">
 <div class="section-head">
-<h2 data-i18n="settings_device">Device</h2>
+<h2 data-i18n="settings_device_runtime">Device Runtime</h2>
 <span class="pill info" data-i18n="settings_runtime_runtime">Runtime</span>
 </div>
+<div class="section-copy" data-i18n="settings_device_note">Application-level device choices that are not TEF chip parameters.</div>
 <div class="row">
 <label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
 <span></span>
@@ -106,25 +125,10 @@
 
 <div class="card form wide">
 <div class="section-head">
-<h2 data-i18n="settings_wifi">Wi-Fi</h2>
-</div>
-<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="wifiState">--</div></div>
-<div class="row">
-<label class="field"><span data-i18n="settings_ssid">SSID</span><input id="wifiSsid" maxlength="32" autocomplete="off"></label>
-<label class="field"><span data-i18n="settings_wifi_password">Password</span><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
-</div>
-<div class="actions">
-<button class="secondary" id="saveWifiBtn" data-i18n="settings_save_wifi">Save Wi-Fi</button>
-<button class="secondary" id="clearWifiBtn" data-i18n="settings_clear_wifi">Clear Wi-Fi</button>
-</div>
-<div class="msg" id="wifiMsg" aria-live="polite"></div>
-</div>
-
-<div class="card form wide">
-<div class="section-head">
 <h2 data-i18n="settings_hardware_profile">Hardware Profile</h2>
 <span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
 </div>
+<div class="section-copy" data-i18n="settings_hardware_note">Boot-time hardware choices are stored in NVS and only take effect after restart.</div>
 
 <div class="sub-block">
 <div class="sub-title" data-i18n="settings_audio_input">Audio Input</div>

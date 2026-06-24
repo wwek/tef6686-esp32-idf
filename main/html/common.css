@@ -89,6 +89,7 @@ header.site .links{display:flex;gap:4px;align-items:center;flex-wrap:wrap;justif
 }
 .card.elevated{border-color:#3a424a}
 .section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.section-copy{margin:-6px 0 12px;color:var(--muted);font-size:.82rem;line-height:1.45}
 .section-title{
   margin:0;font-size:.78rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;
   color:var(--muted);
