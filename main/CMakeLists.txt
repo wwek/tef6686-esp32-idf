@@ -56,27 +56,61 @@ idf_component_register(
 
 if(NOT CMAKE_SCRIPT_MODE_FILE)
     set(WEB_ASSET_VERSION "${FIRMWARE_VERSION}-${GIT_COMMIT_SHORT}")
-    set(WEB_ASSETS_C "${CMAKE_CURRENT_BINARY_DIR}/web_assets.c")
-    set(WEB_ASSETS_H "${CMAKE_CURRENT_BINARY_DIR}/web_assets.h")
+    set(WEB_ASSET_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/web_assets")
 
-    add_custom_command(
-        OUTPUT "${WEB_ASSETS_C}" "${WEB_ASSETS_H}"
-        COMMAND ${PYTHON} "${PROJECT_DIR}/scripts/build_web_assets.py"
-            --input-dir "${CMAKE_CURRENT_SOURCE_DIR}/html"
-            --output-c "${WEB_ASSETS_C}"
-            --output-h "${WEB_ASSETS_H}"
-            --asset-version "${WEB_ASSET_VERSION}"
-        DEPENDS
-            "${PROJECT_DIR}/scripts/build_web_assets.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/html/index.html"
-            "${CMAKE_CURRENT_SOURCE_DIR}/html/common.css"
-            "${CMAKE_CURRENT_SOURCE_DIR}/html/common.js"
-            "${CMAKE_CURRENT_SOURCE_DIR}/html/settings.html"
-            "${CMAKE_CURRENT_SOURCE_DIR}/html/system.html"
-        VERBATIM
+    find_program(GZIP_TOOL gzip)
+    if(NOT GZIP_TOOL)
+        message(FATAL_ERROR "gzip was not found; required for Web asset pre-compression")
+    endif()
+
+    file(MAKE_DIRECTORY "${WEB_ASSET_BUILD_DIR}")
+
+    function(add_gzipped_web_asset source_file output_name needs_version)
+        set(prepared_file "${WEB_ASSET_BUILD_DIR}/${output_name}")
+        set(gzip_file "${prepared_file}.gz")
+
+        if(needs_version)
+            add_custom_command(
+                OUTPUT "${prepared_file}"
+                COMMAND ${CMAKE_COMMAND}
+                    "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/html/${source_file}"
+                    "-DOUTPUT=${prepared_file}"
+                    "-DASSET_VERSION=${WEB_ASSET_VERSION}"
+                    -P "${PROJECT_DIR}/scripts/prepare_web_asset.cmake"
+                DEPENDS
+                    "${CMAKE_CURRENT_SOURCE_DIR}/html/${source_file}"
+                    "${PROJECT_DIR}/scripts/prepare_web_asset.cmake"
+                VERBATIM
+            )
+        else()
+            add_custom_command(
+                OUTPUT "${prepared_file}"
+                COMMAND ${CMAKE_COMMAND} -E copy
+                    "${CMAKE_CURRENT_SOURCE_DIR}/html/${source_file}"
+                    "${prepared_file}"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/html/${source_file}"
+                VERBATIM
+            )
+        endif()
+
+        add_custom_command(
+            OUTPUT "${gzip_file}"
+            COMMAND "${GZIP_TOOL}" -9 -n -c "${prepared_file}" > "${gzip_file}"
+            DEPENDS "${prepared_file}"
+            VERBATIM
+        )
+        target_add_binary_data(${COMPONENT_LIB} "${gzip_file}" BINARY)
+    endfunction()
+
+    add_gzipped_web_asset("index.html" "index.html" TRUE)
+    add_gzipped_web_asset("common.css" "common.css" FALSE)
+    add_gzipped_web_asset("common.js" "common.js" FALSE)
+    add_gzipped_web_asset("settings.html" "settings.html" TRUE)
+    add_gzipped_web_asset("system.html" "system.html" TRUE)
+
+    add_custom_target(web_asset_report ALL
+        COMMAND ${CMAKE_COMMAND} -E echo "Web assets are versioned as ${WEB_ASSET_VERSION} and pre-compressed with gzip"
     )
-    target_sources(${COMPONENT_LIB} PRIVATE "${WEB_ASSETS_C}")
-    target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
 target_include_directories(${COMPONENT_LIB} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")

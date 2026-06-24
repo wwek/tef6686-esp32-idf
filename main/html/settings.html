@@ -8,9 +8,8 @@
 <style>
 /* Settings page overrides on top of common.css. */
 .settings{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
-.settings.hidden,#settingsBox.hidden,.login-card.hidden,.hidden{display:none}
+.settings.hidden,#settingsBox.hidden,.hidden{display:none}
 .wide{grid-column:1/-1}
-.login-card{max-width:440px;margin:0 auto}
 .sub-block{
   background:var(--panel-2);border:1px solid var(--line-soft);
   border-radius:var(--radius-sm);padding:12px 14px;display:grid;gap:10px;
@@ -50,13 +49,6 @@
 </header>
 
 <main>
-<section class="card form login-card" data-auth-login-gate>
-<h2 data-i18n="settings_admin">Web Admin</h2>
-<p class="note" data-i18n="auth_requires_login">Login required</p>
-<div class="msg" id="loginMsg" aria-live="polite"></div>
-<div class="actions"><button type="button" data-auth-open data-i18n="auth_login">Log in</button></div>
-</section>
-
 <section class="settings hidden" id="settingsBox" data-auth-gate="required">
 <div class="session-bar wide">
 <span id="sessionState" data-i18n="settings_logged_in">Logged in</span>
@@ -196,7 +188,7 @@ if(btn)btn.textContent=tr(busyButtons[id]);
 });
 }
 function clearMessages(){
-['loginMsg','profileMsg','tefConfigMsg','audioProcessingMsg','wifiMsg','tunerMsg','deviceMsg'].forEach(id=>msg(id,''));
+['profileMsg','tefConfigMsg','audioProcessingMsg','wifiMsg','tunerMsg','deviceMsg'].forEach(id=>msg(id,''));
 }
 function renderLoginState(){
 text('adminSummary',tr(AuthBar.isLoggedIn()?'settings_admin_active':'settings_admin'));
@@ -223,7 +215,6 @@ loadAuthStatus();
 renderLoginState();
 }
 function onLogout(message){
-if(message)msg('loginMsg',message,'warn');
 renderLoginState();
 }
 function fillTunerSettings(d){
@@ -466,8 +457,7 @@ renderBusyButtons();
 if(window.AuthBar)AuthBar.init({
 requiresAuth:true,
 onLogin,
-onLogout,
-onLoginFail:(m)=>msg('loginMsg',m,'err')
+onLogout
 });
 if(AuthBar.isLoggedIn())onLogin();
 </script>

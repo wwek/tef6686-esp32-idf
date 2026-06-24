@@ -7,8 +7,6 @@
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
 <style>
 /* System page overrides on top of common.css. */
-.login-card{max-width:440px;margin:0 auto;display:grid;gap:12px}
-.login-card .section-title{margin-bottom:2px}
 #systemInfo{display:block}
 #systemInfo.hidden{display:none}
 #systemInfo .grid-2{gap:14px;align-items:start}
@@ -45,13 +43,6 @@ button{width:auto;margin-top:8px}
 </header>
 
 <main>
-<section class="card login-card" id="systemLoginBox" data-auth-login-gate>
-<div class="section-title" data-i18n="system_admin_password">Web Admin password</div>
-<p class="note" data-i18n="auth_requires_login">Login required</p>
-<div class="msg" id="systemLoginMsg" aria-live="polite"></div>
-<div class="actions"><button type="button" data-auth-open data-i18n="auth_login">Log in</button></div>
-</section>
-
 <div id="systemInfo" class="hidden" data-auth-gate="required">
 <div class="grid-2">
 <section class="card">
@@ -157,11 +148,6 @@ el.textContent=tr(key,vars);
 el.className='msg'+(kind?' '+kind:'');
 }
 
-function setLoginMessage(value,kind){
-const el=document.getElementById('systemLoginMsg');
-el.textContent=value||'';
-el.className='msg'+(kind?' '+kind:'');
-}
 function setPasswordMessage(value,kind){
 const el=document.getElementById('passwordMsg');
 el.textContent=value||'';
@@ -210,7 +196,6 @@ function onLogout(message){
 setOtaBusy(false);
 setBusy('systemRebootBtn',false);
 setBusy('changePasswordBtn',false);
-if(message)setLoginMessage(message,'warn');
 }
 function apiPost(path,data,auth){return AuthBar.apiPost(path,data,auth)}
 function handleAuthError(e,setter){
@@ -498,8 +483,7 @@ else startUptime();
 if(window.AuthBar)AuthBar.init({
 requiresAuth:true,
 onLogin,
-onLogout,
-onLoginFail:(m)=>setLoginMessage(m,'err')
+onLogout
 });
 if(AuthBar.isLoggedIn()){
 loadSystem();

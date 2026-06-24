@@ -403,8 +403,47 @@ window.I18N=I18N;
 // Shared Web Admin session UI. Protected nav clicks open a common login dialog.
 (function(){
 const TOKEN_KEY='adminToken';
+let memoryToken='';
 
-let authToken=sessionStorage.getItem(TOKEN_KEY)||'';
+function storageGet(storageName,key){
+try{return window[storageName].getItem(key)||''}
+catch(e){return''}
+}
+
+function storageSet(storageName,key,value){
+try{window[storageName].setItem(key,value)}
+catch(e){}
+}
+
+function storageRemove(storageName,key){
+try{window[storageName].removeItem(key)}
+catch(e){}
+}
+
+function readStoredToken(){
+const local=storageGet('localStorage',TOKEN_KEY);
+if(local)return local;
+const session=storageGet('sessionStorage',TOKEN_KEY);
+if(session){
+storageSet('localStorage',TOKEN_KEY,session);
+storageRemove('sessionStorage',TOKEN_KEY);
+}
+return session||memoryToken;
+}
+
+function writeStoredToken(token){
+memoryToken=token||'';
+storageSet('localStorage',TOKEN_KEY,memoryToken);
+storageRemove('sessionStorage',TOKEN_KEY);
+}
+
+function clearStoredToken(){
+memoryToken='';
+storageRemove('localStorage',TOKEN_KEY);
+storageRemove('sessionStorage',TOKEN_KEY);
+}
+
+let authToken=readStoredToken();
 let busy=false;
 let requiresAuth=false;
 let pendingHref='';
@@ -513,9 +552,6 @@ document.querySelectorAll('[data-auth-gate]').forEach(node=>{
 const required=node.getAttribute('data-auth-gate')==='required';
 node.classList.toggle('hidden',required&&!logged);
 });
-document.querySelectorAll('[data-auth-login-gate]').forEach(node=>{
-node.classList.toggle('hidden',logged);
-});
 }
 
 async function login(){
@@ -535,7 +571,7 @@ body:JSON.stringify({password})
 const body=await r.json().catch(()=>({}));
 if(!r.ok)throw new Error(body.error||r.statusText);
 authToken=body.token||'';
-sessionStorage.setItem(TOKEN_KEY,authToken);
+writeStoredToken(authToken);
 modalPassword.value='';
 setBusy(false);
 hideLogin();
@@ -556,7 +592,7 @@ reportLoginFail(e.message);
 
 function logout(message){
 authToken='';
-sessionStorage.removeItem(TOKEN_KEY);
+clearStoredToken();
 applyState();
 if(onLogoutCallback)onLogoutCallback(message);
 if(requiresAuth)showLogin(window.location.href,message||tr('auth_login_again'));
@@ -633,6 +669,13 @@ onLogoutCallback=options.onLogout||null;
 loginFailHandler=options.onLoginFail||null;
 bind();
 applyState();
+window.addEventListener('storage',e=>{
+if(e.key!==TOKEN_KEY)return;
+authToken=e.newValue||'';
+applyState();
+if(authToken&&onLoginCallback)onLoginCallback(authToken);
+if(!authToken&&onLogoutCallback)onLogoutCallback(tr('auth_logged_out'));
+});
 setTimeout(()=>{
 updateModalText();
 applyState();

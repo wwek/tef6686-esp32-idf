@@ -6,7 +6,6 @@
 #include "audio.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
-#include "web_assets.h"
 #include "wifi_manager.h"
 #include "version.h"
 #include "esp_chip_info.h"
@@ -31,6 +30,17 @@
 #include <stdlib.h>
 
 static const char *TAG = "web_server";
+
+extern const uint8_t web_asset_index_html_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t web_asset_index_html_gz_end[] asm("_binary_index_html_gz_end");
+extern const uint8_t web_asset_common_css_gz_start[] asm("_binary_common_css_gz_start");
+extern const uint8_t web_asset_common_css_gz_end[] asm("_binary_common_css_gz_end");
+extern const uint8_t web_asset_common_js_gz_start[] asm("_binary_common_js_gz_start");
+extern const uint8_t web_asset_common_js_gz_end[] asm("_binary_common_js_gz_end");
+extern const uint8_t web_asset_settings_html_gz_start[] asm("_binary_settings_html_gz_start");
+extern const uint8_t web_asset_settings_html_gz_end[] asm("_binary_settings_html_gz_end");
+extern const uint8_t web_asset_system_html_gz_start[] asm("_binary_system_html_gz_start");
+extern const uint8_t web_asset_system_html_gz_end[] asm("_binary_system_html_gz_end");
 
 static httpd_handle_t s_server;
 static bool s_reboot_pending;
@@ -868,6 +878,13 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "diag_http_ota_recv_failures", http_diag.ota_recv_failures);
 }
 
+typedef struct {
+    const uint8_t *start;
+    const uint8_t *end;
+    const char *content_type;
+    const char *label;
+} web_asset_t;
+
 // --- URI handlers ---
 
 static esp_err_t send_web_asset(httpd_req_t *req, const web_asset_t *asset, bool cacheable)
@@ -879,35 +896,66 @@ static esp_err_t send_web_asset(httpd_req_t *req, const web_asset_t *asset, bool
     if (err != ESP_OK) return err;
     err = httpd_resp_set_type(req, asset->content_type);
     if (err != ESP_OK) return err;
-    ESP_LOGI(TAG, "HTTP GET %s -> %s (%u bytes gzip)", req->uri, asset->label, (unsigned)asset->len);
-    err = httpd_resp_send(req, (const char *)asset->data, asset->len);
+    size_t len = (size_t)(asset->end - asset->start);
+    ESP_LOGI(TAG, "HTTP GET %s -> %s (%u bytes gzip)", req->uri, asset->label, (unsigned)len);
+    err = httpd_resp_send(req, (const char *)asset->start, len);
     http_diag_record_asset_response((uint32_t)(esp_timer_get_time() - start_us));
     return err;
 }
 
 static esp_err_t h_index(httpd_req_t *req)
 {
-    return send_web_asset(req, &web_asset_index_html_gz, false);
+    const web_asset_t asset = {
+        web_asset_index_html_gz_start,
+        web_asset_index_html_gz_end,
+        "text/html; charset=utf-8",
+        "index",
+    };
+    return send_web_asset(req, &asset, false);
 }
 
 static esp_err_t h_common_css(httpd_req_t *req)
 {
-    return send_web_asset(req, &web_asset_common_css_gz, true);
+    const web_asset_t asset = {
+        web_asset_common_css_gz_start,
+        web_asset_common_css_gz_end,
+        "text/css; charset=utf-8",
+        "common css",
+    };
+    return send_web_asset(req, &asset, true);
 }
 
 static esp_err_t h_common_js(httpd_req_t *req)
 {
-    return send_web_asset(req, &web_asset_common_js_gz, true);
+    const web_asset_t asset = {
+        web_asset_common_js_gz_start,
+        web_asset_common_js_gz_end,
+        "application/javascript; charset=utf-8",
+        "common js",
+    };
+    return send_web_asset(req, &asset, true);
 }
 
 static esp_err_t h_settings_page(httpd_req_t *req)
 {
-    return send_web_asset(req, &web_asset_settings_html_gz, false);
+    const web_asset_t asset = {
+        web_asset_settings_html_gz_start,
+        web_asset_settings_html_gz_end,
+        "text/html; charset=utf-8",
+        "settings page",
+    };
+    return send_web_asset(req, &asset, false);
 }
 
 static esp_err_t h_system_page(httpd_req_t *req)
 {
-    return send_web_asset(req, &web_asset_system_html_gz, false);
+    const web_asset_t asset = {
+        web_asset_system_html_gz_start,
+        web_asset_system_html_gz_end,
+        "text/html; charset=utf-8",
+        "system page",
+    };
+    return send_web_asset(req, &asset, false);
 }
 
 static esp_err_t h_get_version(httpd_req_t *req)
