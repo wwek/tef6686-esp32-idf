@@ -129,8 +129,8 @@ GPIO assignments are configurable via `menuconfig`. The audio wiring depends on 
     |  GPIO  9 (SCL)  ------- SCL      (23)  |
     |              4.7k pull-up to 3V3        |
     |                                         |
-    |  GPIO  4 (BCLK) <------ I2S BCLK        |
-    |  GPIO  5 (WS)   <------ I2S WS / LRCK   |
+    |  GPIO  4 (WS)   <------ I2S WS / LRCK   |
+    |  GPIO  5 (BCLK) <------ I2S BCLK        |
     |  GPIO  6 (DATA) <------ I2S DATA        |
     |  MCLK           --- not connected       |
     |  5V/VBUS/VIN --------- B+5V             |
@@ -157,8 +157,8 @@ If the module only exposes analog `LCH/RCH`, or USB audio must come from an exte
     |              4.7k pull-up to 3V3        |
     |                                         |
     |  GPIO  7 (MCLK) ------ SCKI   PCM1808  |
-    |  GPIO  4 (BCLK) ------ BCK             |
-    |  GPIO  5 (WS)   ------ LRCK            |
+    |  GPIO  4 (WS)   ------ LRCK            |
+    |  GPIO  5 (BCLK) ------ BCK             |
     |  GPIO  6 (DATA) <----- DOUT            |
     |  5V/VBUS/VIN --------- 5V              |
     |  3V3 ----------------- 3.3V            |
@@ -201,8 +201,8 @@ Default profile. TEF6686 drives I2S clocks and ESP32-S3 receives audio as I2S sl
 
 | Function | ESP32-S3 GPIO | Target                  | Notes                                         |
 | -------- | ------------- | ----------------------- | --------------------------------------------- |
-| I2S BCLK | 4             | TEF6686 I2S BCLK        | TEF6686 is I2S master                         |
-| I2S WS   | 5             | TEF6686 I2S WS/LRCK     | TEF6686 is I2S master                         |
+| I2S BCLK | 5             | TEF6686 I2S BCLK        | TEF6686 is I2S master                         |
+| I2S WS   | 4             | TEF6686 I2S WS/LRCK     | TEF6686 is I2S master                         |
 | I2S Data | 6             | TEF6686 I2S data output | Audio data to ESP32-S3                        |
 | I2S MCLK | Not connected | -                       | ESP32-S3 does not output MCLK in this profile |
 
@@ -213,8 +213,8 @@ Use this profile when the TEF6686 module only exposes analog `LCH/RCH`, or when 
 | Function           | ESP32-S3 GPIO | Target                                     | Notes                                           |
 | ------------------ | ------------- | ------------------------------------------ | ----------------------------------------------- |
 | I2S MCLK           | 7             | PCM1808 SCKI/MCLK                          | Required unless the ADC board has its own clock |
-| I2S BCLK           | 4             | PCM1808 BCK                                | ESP32-S3 is I2S master                          |
-| I2S WS             | 5             | PCM1808 LRCK/WS                            | ESP32-S3 is I2S master                          |
+| I2S BCLK           | 5             | PCM1808 BCK                                | ESP32-S3 is I2S master                          |
+| I2S WS             | 4             | PCM1808 LRCK/WS                            | ESP32-S3 is I2S master                          |
 | I2S Data           | 6             | PCM1808 DOUT                               | Audio data to ESP32-S3                          |
 | ADC analog supply  | 5V/VBUS/VIN   | PCM1808 5V                                 | Analog supply on the common purple module       |
 | ADC digital supply | 3V3           | PCM1808 3.3V                               | Digital supply and I/O level                    |
@@ -255,7 +255,7 @@ XF `TDQ-230V-86(R)` / `160728ND` 19-pin TEF6686 module reference:
 
 XF `TDQ-230V-86(R)` 19-pin TEF6686 module pinout:
 
-Project convention: when modifying the `TDQ-230V-86(R)` 19-pin module to expose TEF6686 digital I2S, use the original `N.C` Pin 6/7/8 as the standard breakout positions for `I2S_BCLK`, `I2S_WS/LRCK`, and `I2S_DATA`.
+Project convention: when modifying the `TDQ-230V-86(R)` 19-pin module to expose TEF6686 digital I2S, use the original `N.C` Pin 6/7/8 as the standard breakout positions in the physical soldering order: `I2S_WS/LRCK`, `I2S_BCLK`, and `I2S_DATA`.
 
 | Pin | Name | Function | Default connection |
 | --- | ---- | -------- | ------------------ |
@@ -264,8 +264,8 @@ Project convention: when modifying the `TDQ-230V-86(R)` 19-pin module to expose 
 | 3 | `RF_GND` | Antenna RF ground | RF ground / GND |
 | 4 | `N.C` | No connect | Leave floating |
 | 5 | `N.C` | No connect | Leave floating |
-| 6 | `N.C` / `I2S_BCLK` | Standard modified TEF6686 I2S BCLK breakout | ESP32-S3 `GPIO4` |
-| 7 | `N.C` / `I2S_WS` | Standard modified TEF6686 I2S WS/LRCK breakout | ESP32-S3 `GPIO5` |
+| 6 | `N.C` / `I2S_WS` | Standard modified TEF6686 I2S WS/LRCK breakout | ESP32-S3 `GPIO4` |
+| 7 | `N.C` / `I2S_BCLK` | Standard modified TEF6686 I2S BCLK breakout | ESP32-S3 `GPIO5` |
 | 8 | `N.C` / `I2S_DATA` | Standard modified TEF6686 I2S DATA breakout | ESP32-S3 `GPIO6` |
 | 9 | `SDA` | I2C data | ESP32-S3 `GPIO8`, pulled up to 3.3V |
 | 10 | `SCL` | I2C clock | ESP32-S3 `GPIO9`, pulled up to 3.3V |
