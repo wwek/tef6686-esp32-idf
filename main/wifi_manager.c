@@ -18,6 +18,7 @@ static const char *TAG = "wifi_mgr";
 #define NVS_NAMESPACE      "wifi_mgr"
 #define NVS_KEY_STA_SSID   "sta_ssid"
 #define NVS_KEY_STA_PASS   "sta_pass"
+#define NVS_KEY_MODE       "mode"
 
 #define STA_CONNECTED_BIT  BIT0
 #define STA_FAIL_BIT       BIT1
@@ -60,6 +61,8 @@ static bool s_event_loop_owned;
 static bool s_has_last_sta_config_write_tick;
 static TickType_t s_last_sta_config_write_tick;
 static uint32_t s_disconnect_count;
+static bool s_has_saved_mode;
+static wifi_mgr_mode_t s_saved_mode = WIFI_MGR_MODE_APSTA;
 
 static wifi_mgr_event_cb_t s_event_cb;
 static void *s_event_cb_ctx;
@@ -67,6 +70,8 @@ static void *s_event_cb_ctx;
 static const char *wifi_mode_name_local(wifi_mgr_mode_t mode)
 {
     switch (mode) {
+    case WIFI_MGR_MODE_OFF:
+        return "OFF";
     case WIFI_MGR_MODE_AP:
         return "AP";
     case WIFI_MGR_MODE_STA:
@@ -76,6 +81,34 @@ static const char *wifi_mode_name_local(wifi_mgr_mode_t mode)
     default:
         return "UNKNOWN";
     }
+}
+
+static const char *wifi_mode_config_name(wifi_mgr_mode_t mode)
+{
+    switch (mode) {
+    case WIFI_MGR_MODE_AP:
+        return "AP";
+    case WIFI_MGR_MODE_APSTA:
+        return "APSTA";
+    default:
+        return "";
+    }
+}
+
+static bool parse_persisted_mode(const char *value, wifi_mgr_mode_t *mode)
+{
+    if (value == NULL || mode == NULL) {
+        return false;
+    }
+    if (strcmp(value, "AP") == 0) {
+        *mode = WIFI_MGR_MODE_AP;
+        return true;
+    }
+    if (strcmp(value, "APSTA") == 0) {
+        *mode = WIFI_MGR_MODE_APSTA;
+        return true;
+    }
+    return false;
 }
 
 #ifndef CONFIG_WIFI_AP_SSID_PREFIX
@@ -347,6 +380,65 @@ static esp_err_t erase_active_sta_credentials(void)
     return ESP_OK;
 }
 
+static esp_err_t load_saved_mode(void)
+{
+    char mode_name[8] = {0};
+    size_t mode_len = sizeof(mode_name);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        s_has_saved_mode = false;
+        return err;
+    }
+
+    err = nvs_get_str(handle, NVS_KEY_MODE, mode_name, &mode_len);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        s_has_saved_mode = false;
+        return err;
+    }
+
+    wifi_mgr_mode_t mode = WIFI_MGR_MODE_APSTA;
+    if (!parse_persisted_mode(mode_name, &mode)) {
+        ESP_LOGW(TAG, "ignoring invalid persisted Wi-Fi mode: %s", mode_name);
+        s_has_saved_mode = false;
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    s_saved_mode = mode;
+    s_has_saved_mode = true;
+    return ESP_OK;
+}
+
+static esp_err_t write_saved_mode(wifi_mgr_mode_t mode)
+{
+    const char *mode_name = wifi_mode_config_name(mode);
+    if (mode_name[0] == '\0') {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS open for Wi-Fi mode failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_set_str(handle, NVS_KEY_MODE, mode_name);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS write Wi-Fi mode failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    s_saved_mode = mode;
+    s_has_saved_mode = true;
+    return ESP_OK;
+}
+
 static esp_err_t configure_ap_interface(void)
 {
     wifi_config_t ap_cfg = {
@@ -549,6 +641,48 @@ static esp_err_t start_apsta_validation_mode(const char *ssid, const char *passw
     return ESP_ERR_TIMEOUT;
 }
 
+static esp_err_t start_apsta_or_ap_fallback(void)
+{
+    if (!s_has_active_sta_config) {
+        ESP_LOGI(TAG, "APSTA requested without STA credentials, starting AP-only");
+        return start_ap();
+    }
+
+    esp_err_t err = start_apsta_validation_mode(s_active_ssid, s_active_pass);
+    if (err == ESP_OK) {
+        set_restore_sta_state(s_active_ssid, s_active_pass);
+        return ESP_OK;
+    }
+
+    ESP_LOGW(TAG, "APSTA start failed, falling back to AP-only: %s", esp_err_to_name(err));
+    esp_err_t fallback_err = start_ap();
+    return fallback_err == ESP_OK ? ESP_OK : fallback_err;
+}
+
+static esp_err_t start_saved_or_default_mode(void)
+{
+    if (s_has_saved_mode) {
+        if (s_saved_mode == WIFI_MGR_MODE_AP) {
+            return start_ap();
+        }
+        if (s_saved_mode == WIFI_MGR_MODE_APSTA) {
+            return start_apsta_or_ap_fallback();
+        }
+    }
+
+    if (s_has_active_sta_config) {
+        esp_err_t err = start_sta_with_credentials(s_active_ssid, s_active_pass);
+        if (err == ESP_OK) {
+            set_restore_sta_state(s_active_ssid, s_active_pass);
+            return ESP_OK;
+        }
+        ESP_LOGW(TAG, "active STA connect failed, entering AP recovery mode");
+    }
+
+    clear_restore_sta_state();
+    return start_ap();
+}
+
 static void wifi_transition_task(void *arg)
 {
     (void)arg;
@@ -735,22 +869,16 @@ esp_err_t wifi_manager_init(void)
 
     // Build AP SSID
     build_ap_ssid();
+    (void)load_saved_mode();
 
     err = load_active_sta_credentials();
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "found active STA credentials for %s", s_active_ssid);
-        err = start_sta_with_credentials(s_active_ssid, s_active_pass);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "active STA connect failed, entering AP recovery mode");
-            clear_restore_sta_state();
-            err = start_ap();
-        } else {
-            set_restore_sta_state(s_active_ssid, s_active_pass);
-        }
+        err = start_saved_or_default_mode();
     } else {
         ESP_LOGI(TAG, "no active STA credentials, starting AP-only");
         clear_restore_sta_state();
-        err = start_ap();
+        err = start_saved_or_default_mode();
     }
 
     if (err == ESP_OK) {
@@ -776,6 +904,53 @@ const char *wifi_manager_get_ip(void)
 wifi_mgr_mode_t wifi_manager_get_mode(void)
 {
     return s_mode;
+}
+
+esp_err_t wifi_manager_set_enabled(bool enabled)
+{
+    cancel_transition_task();
+
+    if (!enabled) {
+        esp_err_t err = stop_wifi_if_running();
+        if (err != ESP_OK) {
+            return err;
+        }
+        set_mode(WIFI_MGR_MODE_OFF, false);
+        ESP_LOGW(TAG, "Wi-Fi disabled at runtime");
+        return ESP_OK;
+    }
+
+    esp_err_t err = load_active_sta_credentials();
+    if (err != ESP_OK) {
+        clear_active_sta_state();
+        clear_restore_sta_state();
+    }
+    err = start_saved_or_default_mode();
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Wi-Fi enabled at runtime");
+    }
+    return err;
+}
+
+esp_err_t wifi_manager_set_mode(wifi_mgr_mode_t mode, bool persist)
+{
+    if (mode != WIFI_MGR_MODE_AP && mode != WIFI_MGR_MODE_APSTA) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (persist) {
+        esp_err_t err = write_saved_mode(mode);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
+    cancel_transition_task();
+    if (mode == WIFI_MGR_MODE_AP) {
+        return start_ap();
+    }
+
+    return start_apsta_or_ap_fallback();
 }
 
 esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password)
@@ -875,6 +1050,11 @@ esp_err_t wifi_manager_clear_sta_config(void)
     }
     if (had_config) {
         mark_sta_config_write();
+    }
+
+    if (s_mode == WIFI_MGR_MODE_OFF) {
+        ESP_LOGI(TAG, "active STA credentials cleared while Wi-Fi is disabled");
+        return ESP_OK;
     }
 
     if (s_mode != WIFI_MGR_MODE_AP || s_connected) {

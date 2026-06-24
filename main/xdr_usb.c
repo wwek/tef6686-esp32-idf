@@ -43,6 +43,8 @@ static xdr_client_t s_client;
 static const char *wifi_mgmt_mode_name(wifi_mgr_mode_t mode)
 {
     switch (mode) {
+    case WIFI_MGR_MODE_OFF:
+        return "OFF";
     case WIFI_MGR_MODE_AP:
         return "AP";
     case WIFI_MGR_MODE_STA:
@@ -298,6 +300,46 @@ static bool wifi_mgmt_handle_line(const char *line)
 {
     if (strcmp(line, "WI") == 0) {
         wifi_mgmt_send_status("WI");
+        return true;
+    }
+
+    if (strncmp(line, "WE", 2) == 0) {
+        if (line[2] != ',' || (line[3] != '0' && line[3] != '1') || line[4] != '\0') {
+            (void)usb_cdc_write_str("WE,ERR,usage=WE,<0|1>\n");
+            return true;
+        }
+
+        esp_err_t err = wifi_manager_set_enabled(line[3] == '1');
+        if (err == ESP_OK) {
+            wifi_mgmt_send_status("WE,OK");
+        } else {
+            wifi_mgmt_send_error("WE", err);
+        }
+        return true;
+    }
+
+    if (strncmp(line, "WM", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("WM,ERR,usage=WM,<AP|APSTA>\n");
+            return true;
+        }
+
+        wifi_mgr_mode_t mode;
+        if (strcmp(line + 3, "AP") == 0) {
+            mode = WIFI_MGR_MODE_AP;
+        } else if (strcmp(line + 3, "APSTA") == 0) {
+            mode = WIFI_MGR_MODE_APSTA;
+        } else {
+            (void)usb_cdc_write_str("WM,ERR,usage=WM,<AP|APSTA>\n");
+            return true;
+        }
+
+        esp_err_t err = wifi_manager_set_mode(mode, true);
+        if (err == ESP_OK) {
+            wifi_mgmt_send_status("WM,OK");
+        } else {
+            wifi_mgmt_send_error("WM", err);
+        }
         return true;
     }
 

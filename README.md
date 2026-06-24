@@ -533,6 +533,8 @@ Wi-Fi STA credentials can be configured from the Web UI after Web admin login. T
 | -------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `VI`                                   | Query firmware version, git build, board profile, chip, flash, PSRAM, crystal, TEF patch |
 | `WI`                                   | Query Wi-Fi mode, connection state, saved-state flag, IP, and AP SSID                    |
+| `WE,<0\|1>`                            | Disable or enable the Wi-Fi radio at runtime without changing the saved mode             |
+| `WM,<AP\|APSTA>`                       | Save and switch the Wi-Fi operating mode                                                 |
 | `WF,<ssid>,<password>`                 | Set and validate STA credentials, then save them to NVS                                  |
 | `WC`                                   | Clear saved STA credentials and return to AP mode                                        |
 | `AI`                                   | Query active audio profile, sample rate, bit depth, I2S role, and MCLK GPIO              |

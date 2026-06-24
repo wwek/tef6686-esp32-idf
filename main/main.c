@@ -23,6 +23,8 @@ static const char *TAG = "main";
 static const char *wifi_mode_name(wifi_mgr_mode_t mode)
 {
     switch (mode) {
+    case WIFI_MGR_MODE_OFF:
+        return "OFF";
     case WIFI_MGR_MODE_AP:
         return "AP";
     case WIFI_MGR_MODE_STA:

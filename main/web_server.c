@@ -172,6 +172,8 @@ static int ota_recv_chunk(httpd_req_t *req, char *buffer, size_t max_len,
 static const char *wifi_mode_name(wifi_mgr_mode_t mode)
 {
     switch (mode) {
+    case WIFI_MGR_MODE_OFF:
+        return "OFF";
     case WIFI_MGR_MODE_AP:
         return "AP";
     case WIFI_MGR_MODE_STA:
@@ -825,9 +827,9 @@ static void add_system_state(cJSON *root)
     cJSON_AddStringToObject(root, "tef_xtal_saved_name", tef6686_xtal_type_name(next_xtal));
     cJSON_AddStringToObject(root, "wifi_mode", wifi_mode_name(wifi_mode));
     cJSON_AddBoolToObject(root, "wifi_connected", wifi_manager_is_connected());
-    cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode != WIFI_MGR_MODE_STA);
+    cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode == WIFI_MGR_MODE_AP || wifi_mode == WIFI_MGR_MODE_APSTA);
     cJSON_AddStringToObject(root, "wifi_ip", get_preferred_wifi_ip(wifi_ip, sizeof(wifi_ip), wifi_mode) ?: "");
-    cJSON_AddStringToObject(root, "wifi_ap_ssid", wifi_mode == WIFI_MGR_MODE_STA ? "" : ap_ssid);
+    cJSON_AddStringToObject(root, "wifi_ap_ssid", (wifi_mode == WIFI_MGR_MODE_AP || wifi_mode == WIFI_MGR_MODE_APSTA) ? ap_ssid : "");
     cJSON_AddBoolToObject(root, "wifi_link_available", wifi_link.available);
     cJSON_AddNumberToObject(root, "wifi_rssi_dbm", wifi_link.rssi);
     cJSON_AddNumberToObject(root, "wifi_primary_channel", wifi_link.primary_channel);

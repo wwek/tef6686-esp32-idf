@@ -8,6 +8,7 @@
 #define WIFI_MANAGER_ERR_RATE_LIMIT ((esp_err_t)0x7F01)
 
 typedef enum {
+    WIFI_MGR_MODE_OFF,
     WIFI_MGR_MODE_AP,
     WIFI_MGR_MODE_STA,
     WIFI_MGR_MODE_APSTA,
@@ -29,6 +30,8 @@ typedef struct {
 esp_err_t wifi_manager_init(void);
 const char *wifi_manager_get_ip(void);
 wifi_mgr_mode_t wifi_manager_get_mode(void);
+esp_err_t wifi_manager_set_enabled(bool enabled);
+esp_err_t wifi_manager_set_mode(wifi_mgr_mode_t mode, bool persist);
 esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password);
 esp_err_t wifi_manager_clear_sta_config(void);
 void wifi_manager_register_event_cb(wifi_mgr_event_cb_t cb, void *ctx);
