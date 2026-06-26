@@ -20,6 +20,7 @@ static const char *TAG = "wifi_mgr";
 #define NVS_KEY_STA_PASS   "sta_pass"
 #define NVS_KEY_MODE       "mode"
 #define NVS_KEY_ENABLED    "enabled"
+#define NVS_KEY_POWER_SAVE "power_save"
 
 #define STA_CONNECTED_BIT  BIT0
 #define STA_FAIL_BIT       BIT1
@@ -63,6 +64,7 @@ static bool s_has_last_sta_config_write_tick;
 static TickType_t s_last_sta_config_write_tick;
 static uint32_t s_disconnect_count;
 static bool s_wifi_enabled = true;
+static bool s_wifi_power_save;
 static bool s_has_saved_mode;
 static wifi_mgr_mode_t s_saved_mode = WIFI_MGR_MODE_APSTA;
 
@@ -438,6 +440,32 @@ static esp_err_t load_saved_enabled(void)
     return ESP_OK;
 }
 
+static esp_err_t load_saved_power_save(void)
+{
+    uint8_t power_save = 0;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        s_wifi_power_save = false;
+        return err;
+    }
+
+    err = nvs_get_u8(handle, NVS_KEY_POWER_SAVE, &power_save);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        s_wifi_power_save = false;
+        return err;
+    }
+    if (power_save > 1) {
+        ESP_LOGW(TAG, "ignoring invalid persisted Wi-Fi power-save value: %u", (unsigned)power_save);
+        s_wifi_power_save = false;
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    s_wifi_power_save = power_save != 0;
+    return ESP_OK;
+}
+
 static esp_err_t write_saved_mode(wifi_mgr_mode_t mode)
 {
     const char *mode_name = wifi_mode_config_name(mode);
@@ -487,6 +515,58 @@ static esp_err_t write_saved_enabled(bool enabled)
     }
 
     s_wifi_enabled = enabled;
+    return ESP_OK;
+}
+
+static esp_err_t write_saved_power_save(bool power_save)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS open for Wi-Fi power-save failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_set_u8(handle, NVS_KEY_POWER_SAVE, power_save ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS write Wi-Fi power-save failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    s_wifi_power_save = power_save;
+    return ESP_OK;
+}
+
+static esp_err_t apply_wifi_power_save(void)
+{
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    esp_err_t err = esp_wifi_get_mode(&mode);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "get Wi-Fi mode for power-save failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    if (mode == WIFI_MODE_AP) {
+        if (s_wifi_power_save) {
+            ESP_LOGW(TAG, "Wi-Fi power-save requested, but AP-only mode must keep beaconing");
+        }
+        return ESP_OK;
+    }
+
+    wifi_ps_type_t ps = s_wifi_power_save ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE;
+    err = esp_wifi_set_ps(ps);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "set Wi-Fi power-save %s failed: %s",
+                 s_wifi_power_save ? "MIN_MODEM" : "NONE",
+                 esp_err_to_name(err));
+        return err;
+    }
+
+    ESP_LOGI(TAG, "Wi-Fi power-save: %s", s_wifi_power_save ? "MIN_MODEM" : "NONE");
     return ESP_OK;
 }
 
@@ -604,6 +684,10 @@ static esp_err_t start_ap(void)
         ESP_LOGE(TAG, "AP start failed: %s", esp_err_to_name(err));
         return err;
     }
+    err = apply_wifi_power_save();
+    if (err != ESP_OK) {
+        return err;
+    }
 
     set_mode(WIFI_MGR_MODE_AP, false);
     ESP_LOGI(TAG, "AP started: %s", s_ap_ssid);
@@ -633,6 +717,10 @@ static esp_err_t start_sta_with_credentials(const char *ssid, const char *passwo
     err = esp_wifi_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "STA start failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = apply_wifi_power_save();
+    if (err != ESP_OK) {
         return err;
     }
 
@@ -676,6 +764,10 @@ static esp_err_t start_apsta_validation_mode(const char *ssid, const char *passw
     err = esp_wifi_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "APSTA start failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = apply_wifi_power_save();
+    if (err != ESP_OK) {
         return err;
     }
 
@@ -877,7 +969,7 @@ esp_err_t wifi_manager_init(void)
         return err;
     }
 
-    // Disable WiFi power save for real-time audio streaming latency
+    // Keep Wi-Fi low-latency until persisted settings are loaded and a mode starts.
     esp_wifi_set_ps(WIFI_PS_NONE);
 
     // Create event group for STA signaling
@@ -922,6 +1014,7 @@ esp_err_t wifi_manager_init(void)
     build_ap_ssid();
     (void)load_saved_mode();
     (void)load_saved_enabled();
+    (void)load_saved_power_save();
 
     if (!s_wifi_enabled) {
         clear_restore_sta_state();
@@ -970,6 +1063,11 @@ bool wifi_manager_is_enabled(void)
     return s_wifi_enabled;
 }
 
+bool wifi_manager_is_power_save_enabled(void)
+{
+    return s_wifi_power_save;
+}
+
 esp_err_t wifi_manager_set_enabled(bool enabled, bool persist)
 {
     if (persist) {
@@ -1003,6 +1101,46 @@ esp_err_t wifi_manager_set_enabled(bool enabled, bool persist)
         ESP_LOGI(TAG, "Wi-Fi enabled");
     }
     return err;
+}
+
+esp_err_t wifi_manager_set_power_mode(wifi_mgr_power_mode_t mode, bool persist)
+{
+    switch (mode) {
+    case WIFI_MGR_POWER_OFF:
+        return wifi_manager_set_enabled(false, persist);
+    case WIFI_MGR_POWER_ON:
+    case WIFI_MGR_POWER_SAVE:
+        break;
+    default:
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    bool power_save = mode == WIFI_MGR_POWER_SAVE;
+    if (persist) {
+        esp_err_t err = write_saved_power_save(power_save);
+        if (err != ESP_OK) {
+            return err;
+        }
+    } else {
+        s_wifi_power_save = power_save;
+    }
+
+    if (s_wifi_enabled && s_mode != WIFI_MGR_MODE_OFF) {
+        if (persist) {
+            esp_err_t err = write_saved_enabled(true);
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+        return apply_wifi_power_save();
+    }
+
+    esp_err_t err = wifi_manager_set_enabled(true, persist);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    return apply_wifi_power_save();
 }
 
 esp_err_t wifi_manager_set_mode(wifi_mgr_mode_t mode, bool persist)

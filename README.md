@@ -529,11 +529,13 @@ Tuner status APIs remain available without login. System/runtime details, OTA up
 
 Wi-Fi STA credentials can be configured from the Web UI after Web admin login. The firmware validates candidate credentials in APSTA mode before saving them to NVS; if validation fails, the AP recovery path remains available. The same operations are also available through USB CDC management commands. These commands are firmware extensions, not XDR-GTK commands. They are accepted only before the `x` XDR-GTK handshake. After a client enters an XDR session, all command lines go to the XDR core, so normal XDR `W<hz>` bandwidth commands are never intercepted by Wi-Fi management.
 
+Use `WE` over USB CDC before the XDR handshake to choose one Wi-Fi power state: `WE,0` persists Wi-Fi radio-off mode, stops the embedded Web server, and keeps USB CDC/UAC plus TEF control running; `WE,1` enables normal low-latency Wi-Fi/Web; `WE,2` enables Wi-Fi modem sleep so Web/TCP stays reachable while STA mode can sleep between traffic bursts. Use `WE,1` or `WM,AP`/`WM,APSTA` to leave radio-off mode.
+
 | Command                                | Description                                                                              |
 | -------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `VI`                                   | Query firmware version, git build, board profile, chip, flash, PSRAM, crystal, TEF patch |
 | `WI`                                   | Query Wi-Fi mode, enabled state, connection state, saved-state flag, IP, and AP SSID     |
-| `WE,<0\|1>`                            | Save and apply the Wi-Fi radio enabled state                                             |
+| `WE,<0\|1\|2>`                         | Save and apply Wi-Fi power state: `0` radio off, `1` normal, `2` Web-reachable modem sleep |
 | `WM,<AP\|APSTA>`                       | Save and switch the Wi-Fi operating mode; also re-enables Wi-Fi                          |
 | `WF,<ssid>,<password>`                 | Set and validate STA credentials, then save them to NVS                                  |
 | `WC`                                   | Clear saved STA credentials and return to AP mode                                        |

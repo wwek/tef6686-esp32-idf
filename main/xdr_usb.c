@@ -74,14 +74,15 @@ static void wifi_mgmt_send_status(const char *prefix)
     const char *ip = wifi_manager_get_ip();
 
     wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
-    (void)usb_cdc_write_fmt("%s,mode=%s,connected=%d,saved=%d,ip=%s,ap_ssid=%s,enabled=%d\n",
+    (void)usb_cdc_write_fmt("%s,mode=%s,connected=%d,saved=%d,ip=%s,ap_ssid=%s,enabled=%d,ps=%d\n",
                             prefix,
                             wifi_mgmt_mode_name(wifi_manager_get_mode()),
                             wifi_manager_is_connected() ? 1 : 0,
                             wifi_manager_has_sta_config() ? 1 : 0,
                             ip ? ip : "",
                             ap_ssid,
-                            wifi_manager_is_enabled() ? 1 : 0);
+                            wifi_manager_is_enabled() ? 1 : 0,
+                            wifi_manager_is_power_save_enabled() ? 1 : 0);
 }
 
 static void wifi_mgmt_send_error(const char *prefix, esp_err_t err)
@@ -305,12 +306,19 @@ static bool wifi_mgmt_handle_line(const char *line)
     }
 
     if (strncmp(line, "WE", 2) == 0) {
-        if (line[2] != ',' || (line[3] != '0' && line[3] != '1') || line[4] != '\0') {
-            (void)usb_cdc_write_str("WE,ERR,usage=WE,<0|1>\n");
+        if (line[2] != ',' || (line[3] != '0' && line[3] != '1' && line[3] != '2') || line[4] != '\0') {
+            (void)usb_cdc_write_str("WE,ERR,usage=WE,<0|1|2>\n");
             return true;
         }
 
-        esp_err_t err = wifi_manager_set_enabled(line[3] == '1', true);
+        wifi_mgr_power_mode_t mode = WIFI_MGR_POWER_OFF;
+        if (line[3] == '1') {
+            mode = WIFI_MGR_POWER_ON;
+        } else if (line[3] == '2') {
+            mode = WIFI_MGR_POWER_SAVE;
+        }
+
+        esp_err_t err = wifi_manager_set_power_mode(mode, true);
         if (err == ESP_OK) {
             wifi_mgmt_send_status("WE,OK");
         } else {

@@ -700,6 +700,7 @@ static void add_wifi_state(cJSON *root)
     wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
     cJSON_AddStringToObject(root, "mode", wifi_mode_name(mode));
     cJSON_AddBoolToObject(root, "connected", wifi_manager_is_connected());
+    cJSON_AddBoolToObject(root, "power_save", wifi_manager_is_power_save_enabled());
     cJSON_AddBoolToObject(root, "has_saved", wifi_manager_has_sta_config());
     cJSON_AddStringToObject(root, "ap_ssid", ap_ssid);
     cJSON_AddStringToObject(root, "ip", ip ? ip : "");
@@ -827,6 +828,7 @@ static void add_system_state(cJSON *root)
     cJSON_AddStringToObject(root, "tef_xtal_saved_name", tef6686_xtal_type_name(next_xtal));
     cJSON_AddStringToObject(root, "wifi_mode", wifi_mode_name(wifi_mode));
     cJSON_AddBoolToObject(root, "wifi_connected", wifi_manager_is_connected());
+    cJSON_AddBoolToObject(root, "wifi_power_save", wifi_manager_is_power_save_enabled());
     cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode == WIFI_MGR_MODE_AP || wifi_mode == WIFI_MGR_MODE_APSTA);
     cJSON_AddStringToObject(root, "wifi_ip", get_preferred_wifi_ip(wifi_ip, sizeof(wifi_ip), wifi_mode) ?: "");
     cJSON_AddStringToObject(root, "wifi_ap_ssid", (wifi_mode == WIFI_MGR_MODE_AP || wifi_mode == WIFI_MGR_MODE_APSTA) ? ap_ssid : "");
@@ -997,8 +999,15 @@ static esp_err_t h_post_wifi(httpd_req_t *req)
 
     bool clear_saved = false;
     bool clear_present = false;
+    bool power_state_present = false;
+    int power_state = -1;
     err = json_read_bool(body, "clear", &clear_saved, &clear_present);
     if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    err = json_read_int(body, "power_state", &power_state, &power_state_present);
+    if (err != ESP_OK || (power_state_present && (power_state < 0 || power_state > 2))) {
         cJSON_Delete(body);
         return send_json_error(req, "400 Bad Request", "invalid_arg");
     }
@@ -1007,11 +1016,16 @@ static esp_err_t h_post_wifi(httpd_req_t *req)
     } else {
         const char *ssid = json_get_string(body, "ssid");
         const char *password = json_get_string(body, "password");
-        if (ssid == NULL || ssid[0] == '\0') {
+        if ((ssid == NULL || ssid[0] == '\0') && !power_state_present) {
             cJSON_Delete(body);
             return send_json_error(req, "400 Bad Request", "invalid_ssid");
         }
-        err = wifi_manager_set_sta_config(ssid, password != NULL ? password : "");
+        if (ssid != NULL && ssid[0] != '\0') {
+            err = wifi_manager_set_sta_config(ssid, password != NULL ? password : "");
+        }
+    }
+    if (err == ESP_OK && power_state_present) {
+        err = wifi_manager_set_power_mode((wifi_mgr_power_mode_t)power_state, true);
     }
     cJSON_Delete(body);
 
@@ -1578,6 +1592,10 @@ static const uri_entry_t s_uris[] = {
 
 esp_err_t web_server_start(void)
 {
+    if (s_server) {
+        return ESP_OK;
+    }
+
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size        = 8192;
     config.core_id           = 0;

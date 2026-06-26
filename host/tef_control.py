@@ -20,7 +20,7 @@ Usage:
 
 CDC management commands:
     WI                    Show Wi-Fi state
-    WE,<0|1>              Persist and apply Wi-Fi radio enabled state
+    WE,<0|1|2>            Persist Wi-Fi state: off, normal, modem sleep
     WM,<AP|APSTA>         Persist and switch Wi-Fi operating mode
     VI                    Show firmware, board, chip, flash, PSRAM, TEF info
     WF,<ssid>,<password>  Validate and save Wi-Fi STA credentials
@@ -616,7 +616,7 @@ def print_cdc_help() -> None:
 
 Commands:
   WI                    Show Wi-Fi state
-  WE,<0|1>              Persist and apply Wi-Fi radio enabled state
+  WE,<0|1|2>            Persist Wi-Fi state: off, normal, modem sleep
   WM,<AP|APSTA>         Persist and switch Wi-Fi operating mode
   VI                    Show firmware, board, chip, flash, PSRAM, TEF info
   WF,<ssid>,<password>  Validate and save Wi-Fi STA credentials

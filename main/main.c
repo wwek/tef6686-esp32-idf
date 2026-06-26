@@ -62,6 +62,22 @@ static char const *s_string_desc[] = {
     "TEF668X Audio",              // 5: Audio interface
 };
 
+static void wifi_web_server_sync(wifi_mgr_mode_t mode, bool connected, void *ctx)
+{
+    (void)connected;
+    (void)ctx;
+
+    if (mode == WIFI_MGR_MODE_OFF) {
+        web_server_stop();
+        return;
+    }
+
+    esp_err_t err = web_server_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Web server start after Wi-Fi transition failed: %s", esp_err_to_name(err));
+    }
+}
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "TEF6686 Headless Tuner v" FIRMWARE_VERSION " (" FIRMWARE_COMMIT "@" FIRMWARE_BRANCH " " FIRMWARE_BUILD_DATE ")");
@@ -202,12 +218,15 @@ void app_main(void)
     }
 
     // Initialize Wi-Fi (non-fatal if it fails)
+    bool wifi_ready = false;
     err = wifi_manager_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Wi-Fi init failed: %s", esp_err_to_name(err));
     } else {
         char ap_ssid[32] = {0};
 
+        wifi_ready = true;
+        wifi_manager_register_event_cb(wifi_web_server_sync, NULL);
         wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
         ESP_LOGI(TAG,
                  "Startup config: AP SSID=%s, Wi-Fi mode=%s, I2C SDA=%d, SCL=%d",
@@ -227,12 +246,16 @@ void app_main(void)
         }
     }
 
-    // Start web server and XDR-GTK USB CDC transport.
-    err = web_server_start();
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Web server start failed: %s", esp_err_to_name(err));
+    // Start the Web UI only when Wi-Fi is active. USB CDC remains available
+    // while Wi-Fi is in radio-off mode.
+    if (wifi_ready && wifi_manager_get_mode() != WIFI_MGR_MODE_OFF) {
+        err = web_server_start();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Web server start failed: %s", esp_err_to_name(err));
+        }
     }
 
+    // Start XDR-GTK USB CDC transport.
     err = xdr_usb_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "XDR USB start failed: %s", esp_err_to_name(err));
