@@ -1309,6 +1309,19 @@ bool wifi_manager_has_sta_config(void)
     return s_has_active_sta_config;
 }
 
+void wifi_manager_get_sta_ssid(char *buf, size_t buf_len)
+{
+    if (buf == NULL || buf_len == 0) {
+        return;
+    }
+
+    buf[0] = '\0';
+    if (s_has_active_sta_config) {
+        strncpy(buf, s_active_ssid, buf_len - 1);
+        buf[buf_len - 1] = '\0';
+    }
+}
+
 bool wifi_manager_can_restore_sta_config(void)
 {
     return s_has_restore_sta_config;

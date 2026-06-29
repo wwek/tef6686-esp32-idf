@@ -757,6 +757,7 @@ static void add_system_state(cJSON *root)
     uint8_t next_xtal = has_saved_xtal ? saved_xtal : default_xtal;
     char wifi_ip[16] = {0};
     char ap_ssid[32] = {0};
+    char sta_ssid[33] = {0};
     wifi_mgr_link_info_t wifi_link = {0};
     http_diagnostics_t http_diag = {0};
     audio_diagnostics_t audio_diag = {0};
@@ -771,6 +772,7 @@ static void add_system_state(cJSON *root)
 
     esp_chip_info(&chip_info);
     wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
+    wifi_manager_get_sta_ssid(sta_ssid, sizeof(sta_ssid));
     (void)wifi_manager_get_link_info(&wifi_link);
     taskENTER_CRITICAL(&s_http_diag_lock);
     http_diag = s_http_diag;
@@ -815,6 +817,7 @@ static void add_system_state(cJSON *root)
     cJSON_AddBoolToObject(root, "wifi_ap_active", wifi_mode == WIFI_MGR_MODE_AP || wifi_mode == WIFI_MGR_MODE_APSTA);
     cJSON_AddStringToObject(root, "wifi_ip", get_preferred_wifi_ip(wifi_ip, sizeof(wifi_ip), wifi_mode) ?: "");
     cJSON_AddStringToObject(root, "wifi_ap_ssid", (wifi_mode == WIFI_MGR_MODE_AP || wifi_mode == WIFI_MGR_MODE_APSTA) ? ap_ssid : "");
+    cJSON_AddStringToObject(root, "wifi_sta_ssid", sta_ssid);
     cJSON_AddBoolToObject(root, "wifi_link_available", wifi_link.available);
     cJSON_AddNumberToObject(root, "wifi_rssi_dbm", wifi_link.rssi);
     cJSON_AddNumberToObject(root, "wifi_primary_channel", wifi_link.primary_channel);
@@ -994,20 +997,21 @@ static esp_err_t h_post_wifi(httpd_req_t *req)
         cJSON_Delete(body);
         return send_json_error(req, "400 Bad Request", "invalid_arg");
     }
+
+    const char *ssid = json_get_string(body, "ssid");
+    const char *password = json_get_string(body, "password");
+    bool has_ssid = ssid != NULL && ssid[0] != '\0';
+    int action_count = (clear_saved ? 1 : 0) + (has_ssid ? 1 : 0) + (power_state_present ? 1 : 0);
+    if (action_count != 1) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+
     if (clear_saved) {
         err = wifi_manager_clear_sta_config();
+    } else if (has_ssid) {
+        err = wifi_manager_set_sta_config(ssid, password != NULL ? password : "");
     } else {
-        const char *ssid = json_get_string(body, "ssid");
-        const char *password = json_get_string(body, "password");
-        if ((ssid == NULL || ssid[0] == '\0') && !power_state_present) {
-            cJSON_Delete(body);
-            return send_json_error(req, "400 Bad Request", "invalid_ssid");
-        }
-        if (ssid != NULL && ssid[0] != '\0') {
-            err = wifi_manager_set_sta_config(ssid, password != NULL ? password : "");
-        }
-    }
-    if (err == ESP_OK && power_state_present) {
         err = wifi_manager_set_power_mode((wifi_mgr_power_mode_t)power_state, true);
     }
     cJSON_Delete(body);

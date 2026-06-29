@@ -61,6 +61,9 @@
 <div class="section-copy" data-i18n="settings_network_note">Wi-Fi controls how this Web UI is reached. Save only when you can reopen the new address.</div>
 <div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="wifiState">--</div></div>
 <label class="field"><span data-i18n="settings_wifi_power_state">Wi-Fi power</span><select id="wifiPowerState"><option value="0" data-i18n="settings_wifi_power_off">Radio off</option><option value="1" data-i18n="settings_wifi_power_normal">Normal</option><option value="2" data-i18n="settings_wifi_power_sleep">Modem sleep</option></select></label>
+<div class="actions">
+<button class="secondary" id="applyWifiPowerBtn" data-i18n="settings_apply_wifi_power">Apply power</button>
+</div>
 <div class="row">
 <label class="field"><span data-i18n="settings_ssid">SSID</span><input id="wifiSsid" maxlength="32" autocomplete="off"></label>
 <label class="field"><span data-i18n="settings_wifi_password">Password</span><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
@@ -279,6 +282,7 @@ if(sys.audio_enhancer_enabled!==undefined){
 currentAudioEnhancerEnabled=!!sys.audio_enhancer_enabled;
 renderAudioEnhancer();
 }
+if(sys.wifi_sta_ssid&&!document.getElementById('wifiSsid').value)document.getElementById('wifiSsid').value=sys.wifi_sta_ssid;
 renderTefConfig();
 }
 }catch(_e){}
@@ -318,22 +322,34 @@ text('sessionState',tr(d.default_password_active?'settings_logged_in_default':'s
 async function saveWifi(){
 const ssid=document.getElementById('wifiSsid').value.trim();
 const password=document.getElementById('wifiPassword').value;
-const powerState=Number(document.getElementById('wifiPowerState').value);
-if(powerState!==0&&!ssid&&!currentWifiState?.has_saved){msg('wifiMsg',tr('settings_wifi_ssid_required'),'err');return}
+if(!ssid){msg('wifiMsg',tr('settings_wifi_ssid_required'),'err');return}
 setBusy('saveWifiBtn',true,'settings_saving');
 msg('wifiMsg',tr('settings_validating_wifi'),'warn');
 try{
-const body={power_state:powerState};
-if(ssid){body.ssid=ssid;body.password=password}
-const d=await apiPost('/api/wifi',body,true);
+const d=await apiPost('/api/wifi',{ssid,password},true);
 const nextIp=d.ip||'';
 msg('wifiMsg',nextIp?tr('settings_wifi_saved_reopen',{ip:nextIp}):tr('settings_wifi_saved'),'ok');
 document.getElementById('wifiPassword').value='';
 loadWifi();
+loadSettings();
 }catch(e){
 handleAuthError(e,'wifiMsg');
 }finally{
 setBusy('saveWifiBtn',false);
+}
+}
+async function applyWifiPower(){
+const powerState=Number(document.getElementById('wifiPowerState').value);
+setBusy('applyWifiPowerBtn',true,'settings_saving');
+try{
+const d=await apiPost('/api/wifi',{power_state:powerState},true);
+const nextIp=d.ip||'';
+msg('wifiMsg',nextIp?tr('settings_wifi_saved_reopen',{ip:nextIp}):tr('settings_wifi_saved'),'ok');
+loadWifi();
+}catch(e){
+handleAuthError(e,'wifiMsg');
+}finally{
+setBusy('applyWifiPowerBtn',false);
 }
 }
 async function clearWifi(){
@@ -448,6 +464,7 @@ renderAudioEnhancer();
 }
 }
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
+document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
 document.getElementById('saveDeviceSettingsBtn').addEventListener('click',saveDeviceSettings);
