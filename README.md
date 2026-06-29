@@ -234,9 +234,9 @@ On this module, pin 1 is on the front side near the metal can. Pin numbers then 
 | 4   | SDA   | I2C data                  | GPIO8                       | I2C pull-up must go to 3.3V                            |
 | 5   | SCL   | I2C clock                 | GPIO9                       | I2C pull-up must go to 3.3V                            |
 | 6   | GND   | Power ground              | GND                         | Common ground with ESP32-S3                            |
-| 7   | LCH   | Left analog audio output  | PCM1808 LIN                 | MPX mode may use this as MPX/baseband input            |
-| 8   | RCH   | Right analog audio output | PCM1808 RIN                 | Stereo audio or a duplicate/unused channel in MPX mode |
-| 9   | GND   | Audio/power ground        | PCM1808 GND / ESP32-S3 GND  | All audio grounds must be common                       |
+| 7   | LCH   | Left analog audio output  | Downstream left audio input | MPX mode may use this as MPX/baseband input            |
+| 8   | RCH   | Right analog audio output | Downstream right audio input | Stereo audio or a duplicate/unused channel in MPX mode |
+| 9   | GND   | Audio/power ground        | ESP32-S3 GND                | All audio grounds must be common                       |
 | 10  | B+5V  | Module power              | 5V/VBUS/VIN                 | Do not connect to ESP32-S3 3V3                         |
 
 Minimum control wiring only needs `B+5V`, `GND`, `SDA`, `SCL`, and `ANT`: two power wires, two I2C wires, and the antenna.
@@ -246,8 +246,24 @@ Minimum control wiring only needs `B+5V`, `GND`, `SDA`, `SCL`, and `ANT`: two po
 | Module marking                  | Pins | Notes                                                                      |
 | ------------------------------- | ---- | -------------------------------------------------------------------------- |
 | 高信昌 TEF6686 metal-can module | 10   | Uses `B+5V`; typical crystal is `4 MHz`                                    |
+| 金海威 JHW `XD-6686AF-5` / `XD-6851AF-5` | 10 | Analog `L/R` output, `5V` power, I2C, and antenna on one 10-pin header |
 | `XF` / `TDQ-230V-86(R)`         | 19   | Uses a `9.216 MHz` crystal; Pin 6/7/8 are the standard TEF6686 I2S breakout positions |
 | `XF` / `TDQ-230V-186(R)`        | 10   | Uses a `9.216 MHz` crystal; see the pinout table below                     |
+
+金海威 JHW `XD-6686AF-5` / `XD-6851AF-5` 10-pin TEF6686 module pin order:
+
+| Pin | Name | Function | Default connection |
+| --- | ---- | -------- | ------------------ |
+| 1 | `L` | Left analog audio output | Downstream left audio input |
+| 2 | `R` | Right analog audio output | Downstream right audio input |
+| 3 | `GND` | Audio/power ground | ESP32-S3 / ADC common ground |
+| 4 | `5V` | Module power | ESP32-S3 `5V/VBUS/VIN` |
+| 5 | `NC` | Not connected | Leave floating |
+| 6 | `SDA` | I2C data | ESP32-S3 `GPIO8`, pulled up to 3.3V |
+| 7 | `SCL` | I2C clock | ESP32-S3 `GPIO9`, pulled up to 3.3V |
+| 8 | `NC` | Not connected | Leave floating |
+| 9 | `GND` | Power ground | ESP32-S3 common ground |
+| 10 | `ANT` | Antenna input | FM/AM antenna |
 
 XF `TDQ-230V-86(R)` / `160728ND` 19-pin TEF6686 module reference:
 
@@ -274,8 +290,8 @@ Project convention: when modifying the `TDQ-230V-86(R)` 19-pin module to expose 
 | 13 | `GPIO0` | Module GPIO0 | Leave floating when unused |
 | 14 | `GPIO1` | Module GPIO1 | Leave floating when unused |
 | 15 | `GND` | Ground | Common ground with ESP32-S3 / ADC |
-| 16 | `R_OUT` | AM/FM right analog audio output | PCM1808 `RIN`, or downstream right audio input |
-| 17 | `L_OUT` | AM/FM left analog audio output | PCM1808 `LIN`, or downstream left audio input |
+| 16 | `R_OUT` | AM/FM right analog audio output | Downstream right audio input |
+| 17 | `L_OUT` | AM/FM left analog audio output | Downstream left audio input |
 | 18 | `GND` | Ground | Common ground with ESP32-S3 / ADC |
 | 19 | `VCC_5V` | Module 5V power | `5V/VBUS/VIN` |
 
@@ -287,8 +303,8 @@ Viewed from the PCB back-side silkscreen of the XF `TDQ-230V-186(R)` 10-pin TEF6
 
 | Order | Marking | Function | Default connection |
 | ----- | ------- | -------- | ------------------ |
-| 1 | `L` | Left analog audio output | PCM1808 `LIN`, or downstream left audio input |
-| 2 | `R` | Right analog audio output | PCM1808 `RIN`, or downstream right audio input |
+| 1 | `L` | Left analog audio output | Downstream left audio input |
+| 2 | `R` | Right analog audio output | Downstream right audio input |
 | 3 | `GND` | Ground | Common ground with ESP32-S3 / ADC |
 | 4 | `5V` | Module power | `5V/VBUS/VIN` |
 | 5 | `NC` | No connect | Leave floating |
