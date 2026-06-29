@@ -1,7 +1,6 @@
 #pragma once
 
 #include "esp_err.h"
-#include "rds_decode.h"
 #include "tef6686.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -9,7 +8,6 @@
 typedef struct {
     tef_status_t status;
     tef_quality_t quality;
-    rds_decoded_t rds;
     tef_band_t active_band;
     bool seeking;
 } tuner_state_t;
@@ -33,12 +31,7 @@ typedef struct {
     uint8_t antenna_index;
 } tuner_xdr_settings_t;
 
-typedef void (*status_cb_t)(const tuner_state_t *state, bool rds_changed, void *ctx);
-
 esp_err_t tuner_controller_start(void);
-
-int tuner_controller_register_cb(status_cb_t cb, void *ctx);
-void tuner_controller_unregister_cb(status_cb_t cb);
 
 tuner_state_t tuner_controller_get_state(void);
 

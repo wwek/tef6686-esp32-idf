@@ -979,7 +979,7 @@ esp_err_t tef6686_get_status(tef_status_t *status)
 
         tef_rds_raw_t rds;
         if (tef6686_get_rds_status(&rds) == ESP_OK) {
-            status->rds_sync = (rds.status & (1U << 9)) != 0;
+            status->rds_sync = (rds.status & 0x8000U) != 0;
         }
     } else {
         tef_quality_t q;

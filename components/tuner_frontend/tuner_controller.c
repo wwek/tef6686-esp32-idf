@@ -8,8 +8,6 @@
 #include "sdkconfig.h"
 #include <stddef.h>
 
-#define MAX_STATUS_CBS 4
-
 #define FM_MIN_FREQ_KHZ          64000U
 #define FM_MAX_FREQ_KHZ         108000U
 #define FM_STEP_KHZ               100U
@@ -32,15 +30,9 @@
 #define SEEK_WAIT_TIMEOUT_MS      500U
 #define SEEK_SETTLE_DELAY_MS       80U
 #define EVENT_POLL_INTERVAL_MS    100U
-#define EVENT_REPORT_INTERVAL_MS 2000U
 #define SEEK_QUALITY_SAMPLE_COUNT   2U
 #define SEEK_QUALITY_SAMPLE_GAP_MS 10U
 #define VOLUME_PERCENT_MAX        100U
-
-typedef struct {
-    status_cb_t cb;
-    void *ctx;
-} status_cb_entry_t;
 
 typedef struct {
     tef_band_t band;
@@ -58,7 +50,6 @@ static const band_profile_t s_band_profiles[] = {
 };
 
 static SemaphoreHandle_t s_state_mutex;
-static status_cb_entry_t s_status_cbs[MAX_STATUS_CBS];
 static TaskHandle_t s_seek_task;
 static TaskHandle_t s_event_task;
 static volatile bool s_started;
@@ -67,7 +58,6 @@ static volatile bool s_seek_abort;
 static tef_band_t s_active_band = TEF_BAND_FM;
 static bool s_seek_up;
 static bool s_seek_am_mode;
-static rds_decoded_t s_rds;
 static bool s_user_muted;
 static bool s_squelch_muted;
 static bool s_scan_muted;
@@ -258,18 +248,9 @@ static tef_band_t infer_am_band_from_freq(uint32_t freq_khz)
     return TEF_BAND_SW;
 }
 
-static void rds_state_reset_locked(void)
-{
-    rds_decode_init(&s_rds);
-}
-
 static void active_band_sync(tef_band_t band)
 {
     s_active_band = band;
-
-    if (!band_is_fm(band)) {
-        rds_state_reset_locked();
-    }
 }
 
 static esp_err_t read_live_status(tef_status_t *status)
@@ -454,11 +435,6 @@ static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq
 
     if (band_is_fm(band)) {
         err = tef6686_tune_fm(current_freq_khz);
-        if (err == ESP_OK) {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            rds_state_reset_locked();
-            xSemaphoreGive(s_state_mutex);
-        }
     } else {
         err = tef6686_tune_am(current_freq_khz);
     }
@@ -476,83 +452,16 @@ static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq
     return ESP_OK;
 }
 
-// Fix #3: snapshot callbacks under mutex before dispatching
-static void dispatch_status_update(void)
-{
-    status_cb_t cbs[MAX_STATUS_CBS];
-    void *ctxs[MAX_STATUS_CBS];
-    int cb_count = 0;
-
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    for (int i = 0; i < MAX_STATUS_CBS; i++) {
-        if (s_status_cbs[i].cb) {
-            cbs[cb_count] = s_status_cbs[i].cb;
-            ctxs[cb_count] = s_status_cbs[i].ctx;
-            cb_count++;
-        }
-    }
-
-    if (cb_count == 0) {
-        s_rds.ps_complete = false;
-        s_rds.rt_changed = false;
-        xSemaphoreGive(s_state_mutex);
-        return;
-    }
-
-    bool rds_changed = s_rds.ps_complete || s_rds.rt_changed;
-    s_rds.ps_complete = false;
-    s_rds.rt_changed = false;
-    xSemaphoreGive(s_state_mutex);
-
-    tuner_state_t snapshot = {0};
-    if (read_live_status(&snapshot.status) != ESP_OK) {
-        return;
-    }
-
-    (void)read_snapshot_quality_for_band(snapshot.status.band, &snapshot.quality);
-
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    snapshot.rds = s_rds;
-    xSemaphoreGive(s_state_mutex);
-
-    snapshot.active_band = s_active_band;
-    snapshot.seeking = s_seeking;
-
-    for (int i = 0; i < cb_count; i++) {
-        cbs[i](&snapshot, rds_changed, ctxs[i]);
-    }
-}
-
-// Fix #4: avoid redundant quality read — use quality directly for squelch
 static void event_task(void *arg)
 {
     (void)arg;
-    uint32_t elapsed_ms = 0;
 
     while (1) {
-        // RDS decoding under mutex
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        if (band_is_fm(s_active_band)) {
-            tef_rds_raw_t raw = {0};
-            if (tef6686_get_rds_data(&raw) == ESP_OK && (raw.status & (1U << 9)) != 0) {
-                rds_decode_block(&s_rds, raw.block_a, raw.block_b, raw.block_c, raw.block_d, raw.dec_error);
-            }
-        } else if (s_rds.has_data) {
-            rds_state_reset_locked();
-        }
-        xSemaphoreGive(s_state_mutex);
-
-        // Quality for squelch — single I2C read instead of read_live_status + read_quality
+        // Keep squelch state updated from the same quality sample.
         tef_quality_t quality = {0};
         tef_band_t band = s_active_band;
         if (read_and_record_quality_for_band(band, &quality) == ESP_OK) {
             update_squelch_state(band, (quality.status & 0x0001) != 0, &quality);
-        }
-
-        elapsed_ms += EVENT_POLL_INTERVAL_MS;
-        if (!s_seeking && elapsed_ms >= EVENT_REPORT_INTERVAL_MS) {
-            elapsed_ms = 0;
-            dispatch_status_update();
         }
 
         vTaskDelay(pdMS_TO_TICKS(EVENT_POLL_INTERVAL_MS));
@@ -588,9 +497,6 @@ static void do_seek_fm(bool up)
             && (quality.status & 0x0001) != 0) {
             active_band_sync(TEF_BAND_FM);
             reset_quality_history();
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            rds_state_reset_locked();
-            xSemaphoreGive(s_state_mutex);
             break;
         }
     }
@@ -674,7 +580,6 @@ esp_err_t tuner_controller_start(void)
 
     tef_status_t status = {0};
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    rds_state_reset_locked();
     reset_quality_history_locked();
     xSemaphoreGive(s_state_mutex);
     if (read_live_status(&status) != ESP_OK) {
@@ -699,44 +604,12 @@ esp_err_t tuner_controller_start(void)
     return ESP_OK;
 }
 
-// Fix #3: register/unregister under mutex
-int tuner_controller_register_cb(status_cb_t cb, void *ctx)
-{
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    for (size_t i = 0; i < MAX_STATUS_CBS; i++) {
-        if (s_status_cbs[i].cb == NULL) {
-            s_status_cbs[i].cb = cb;
-            s_status_cbs[i].ctx = ctx;
-            xSemaphoreGive(s_state_mutex);
-            return 0;
-        }
-    }
-    xSemaphoreGive(s_state_mutex);
-    return -1;
-}
-
-void tuner_controller_unregister_cb(status_cb_t cb)
-{
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    for (size_t i = 0; i < MAX_STATUS_CBS; i++) {
-        if (s_status_cbs[i].cb == cb) {
-            s_status_cbs[i].cb = NULL;
-            s_status_cbs[i].ctx = NULL;
-        }
-    }
-    xSemaphoreGive(s_state_mutex);
-}
-
-// Fix #1: copy s_rds under mutex
 tuner_state_t tuner_controller_get_state(void)
 {
     tuner_state_t state = {0};
     if (read_live_status(&state.status) == ESP_OK) {
         (void)read_snapshot_quality_for_band(state.status.band, &state.quality);
     }
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    state.rds = s_rds;
-    xSemaphoreGive(s_state_mutex);
     state.active_band = s_active_band;
     state.seeking = s_seeking;
     return state;
@@ -806,9 +679,6 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
     if (err == ESP_OK) {
         active_band_sync(TEF_BAND_FM);
         reset_quality_history();
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        rds_state_reset_locked();
-        xSemaphoreGive(s_state_mutex);
     }
 
     return err;
@@ -878,12 +748,6 @@ esp_err_t tuner_controller_set_power(bool on)
     }
 
     esp_err_t err = tef6686_set_power(on);
-    if (err == ESP_OK && !on) {
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        rds_state_reset_locked();
-        xSemaphoreGive(s_state_mutex);
-    }
-
     return err;
 }
 

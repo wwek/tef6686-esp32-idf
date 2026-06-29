@@ -737,23 +737,6 @@ static void add_quality_state(cJSON *root, const tef_quality_t *quality)
     cJSON_AddNumberToObject(root, "snr", quality->snr);
 }
 
-static void add_rds_state(cJSON *root, const rds_decoded_t *rds)
-{
-    if (root == NULL || rds == NULL) {
-        return;
-    }
-
-    char pi[5];
-    snprintf(pi, sizeof(pi), "%04X", rds->pi);
-    cJSON_AddStringToObject(root, "pi", pi);
-    cJSON_AddStringToObject(root, "ps", rds->ps);
-    cJSON_AddStringToObject(root, "rt", rds->rt);
-    cJSON_AddNumberToObject(root, "pty", rds->pty);
-    cJSON_AddBoolToObject(root, "tp", rds->tp);
-    cJSON_AddBoolToObject(root, "ta", rds->ta);
-    cJSON_AddBoolToObject(root, "ms", rds->ms);
-}
-
 static void add_system_state(cJSON *root)
 {
     if (root == NULL) {
@@ -1543,7 +1526,6 @@ static esp_err_t h_get_state(httpd_req_t *req)
 
     add_tuner_state(status, &state);
     add_quality_state(quality, &state.quality);
-    add_rds_state(rds, &state.rds);
 
     cJSON_AddItemToObject(root, "status", status);
     cJSON_AddItemToObject(root, "quality", quality);

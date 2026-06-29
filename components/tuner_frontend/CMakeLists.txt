@@ -5,7 +5,6 @@ idf_component_register(
         "audio_enhancer.c"
         "audio_profile.c"
         "quality_history.c"
-        "rds_decode.c"
         "tuner_controller.c"
     INCLUDE_DIRS
         "."

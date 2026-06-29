@@ -1131,7 +1131,8 @@ static void push_status(xdr_client_t *c)
 
     if (state.active_band == TEF_BAND_FM
         && tuner_controller_get_rds_data(&raw) == ESP_OK
-        && (raw.status & (1U << 9)) != 0) {
+        && (raw.status & 0x8000U) != 0
+        && (raw.status & 0x2000U) == 0) {
         uint8_t packed_error = pack_rds_error_bits(raw.dec_error);
 
         if (((raw.dec_error >> 14) & 0x03U) < 3U && raw.block_a != c->last_pi) {
