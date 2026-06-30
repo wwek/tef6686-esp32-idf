@@ -46,6 +46,7 @@ static esp_netif_t *s_sta_netif;
 static wifi_mgr_mode_t s_mode = WIFI_MGR_MODE_AP;
 static bool s_connected;
 static char s_ip_str[16];
+static bool s_sta_reconnect_forever;
 static char s_ap_ssid[32];
 static int s_sta_retry_count;
 static bool s_has_active_sta_config;
@@ -628,6 +629,16 @@ static esp_err_t configure_sta_interface(const char *ssid, const char *password)
 
 static void prepare_sta_connection_wait(void)
 {
+    s_sta_reconnect_forever = false;
+    xEventGroupClearBits(s_wifi_event_group, STA_CONNECTED_BIT | STA_FAIL_BIT);
+    s_sta_retry_count = 0;
+    s_connected = false;
+    s_ip_str[0] = '\0';
+}
+
+static void prepare_persistent_sta_connection(void)
+{
+    s_sta_reconnect_forever = true;
     xEventGroupClearBits(s_wifi_event_group, STA_CONNECTED_BIT | STA_FAIL_BIT);
     s_sta_retry_count = 0;
     s_connected = false;
@@ -712,7 +723,7 @@ static esp_err_t start_sta_with_credentials(const char *ssid, const char *passwo
         return err;
     }
 
-    prepare_sta_connection_wait();
+    prepare_persistent_sta_connection();
     set_mode(WIFI_MGR_MODE_STA, false);
     err = esp_wifi_start();
     if (err != ESP_OK) {
@@ -725,14 +736,45 @@ static esp_err_t start_sta_with_credentials(const char *ssid, const char *passwo
     }
 
     ESP_LOGI(TAG, "STA started, connecting to %s", ssid);
-    err = wait_for_sta_connection();
+    return ESP_OK;
+}
+
+static esp_err_t start_apsta_with_credentials(const char *ssid, const char *password)
+{
+    esp_err_t err = stop_wifi_if_running();
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "STA connection failed for %s", ssid);
         return err;
     }
 
-    set_mode(WIFI_MGR_MODE_STA, true);
-    ESP_LOGI(TAG, "STA connected to %s", ssid);
+    err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "set APSTA mode failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = configure_ap_interface();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = configure_sta_interface(ssid, password);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    prepare_persistent_sta_connection();
+    set_mode(WIFI_MGR_MODE_APSTA, false);
+    err = esp_wifi_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "APSTA start failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = apply_wifi_power_save();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    ESP_LOGI(TAG, "APSTA started, connecting STA to %s", ssid);
     return ESP_OK;
 }
 
@@ -791,35 +833,30 @@ static esp_err_t start_apsta_or_ap_fallback(void)
         return start_ap();
     }
 
-    esp_err_t err = start_apsta_validation_mode(s_active_ssid, s_active_pass);
-    if (err == ESP_OK) {
-        set_restore_sta_state(s_active_ssid, s_active_pass);
-        return ESP_OK;
-    }
-
-    ESP_LOGW(TAG, "APSTA start failed, falling back to AP-only: %s", esp_err_to_name(err));
-    esp_err_t fallback_err = start_ap();
-    return fallback_err == ESP_OK ? ESP_OK : fallback_err;
+    return start_apsta_with_credentials(s_active_ssid, s_active_pass);
 }
 
 static esp_err_t start_saved_or_default_mode(void)
 {
-    if (s_has_saved_mode) {
-        if (s_saved_mode == WIFI_MGR_MODE_AP) {
-            return start_ap();
-        }
-        if (s_saved_mode == WIFI_MGR_MODE_APSTA) {
-            return start_apsta_or_ap_fallback();
-        }
-    }
-
     if (s_has_active_sta_config) {
+        if (s_has_saved_mode && s_saved_mode == WIFI_MGR_MODE_APSTA) {
+            esp_err_t err = start_apsta_or_ap_fallback();
+            if (err == ESP_OK) {
+                set_restore_sta_state(s_active_ssid, s_active_pass);
+            }
+            return err;
+        }
+
         esp_err_t err = start_sta_with_credentials(s_active_ssid, s_active_pass);
         if (err == ESP_OK) {
             set_restore_sta_state(s_active_ssid, s_active_pass);
             return ESP_OK;
         }
-        ESP_LOGW(TAG, "active STA connect failed, entering AP recovery mode");
+        ESP_LOGW(TAG, "active STA start failed: %s", esp_err_to_name(err));
+    }
+
+    if (s_has_saved_mode && s_saved_mode == WIFI_MGR_MODE_APSTA) {
+        return start_apsta_or_ap_fallback();
     }
 
     clear_restore_sta_state();
@@ -890,9 +927,13 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
             }
         } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
             s_disconnect_count++;
-            if (s_sta_retry_count < STA_MAX_RETRY) {
+            if (s_sta_reconnect_forever || s_sta_retry_count < STA_MAX_RETRY) {
                 s_sta_retry_count++;
-                ESP_LOGI(TAG, "STA disconnected, retrying (%d/%d)", s_sta_retry_count, STA_MAX_RETRY);
+                if (s_sta_reconnect_forever) {
+                    ESP_LOGI(TAG, "STA disconnected, retrying");
+                } else {
+                    ESP_LOGI(TAG, "STA disconnected, retrying (%d/%d)", s_sta_retry_count, STA_MAX_RETRY);
+                }
                 esp_err_t err = esp_wifi_connect();
                 if (err != ESP_OK) {
                     ESP_LOGE(TAG, "STA reconnect failed: %s", esp_err_to_name(err));
@@ -909,7 +950,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         snprintf(s_ip_str, sizeof(s_ip_str), IPSTR, IP2STR(&event->ip_info.ip));
         ESP_LOGI(TAG, "STA got IP: %s", s_ip_str);
-        s_connected = true;
+        set_mode(s_mode, true);
         xEventGroupSetBits(s_wifi_event_group, STA_CONNECTED_BIT);
     }
 }

@@ -34,6 +34,15 @@ typedef struct {
     uint32_t usb_feed_count;
     uint64_t usb_feed_total_us;
     uint32_t usb_feed_max_us;
+    uint32_t i2s_read_count;
+    uint32_t i2s_read_timeout_count;
+    uint32_t i2s_read_error_count;
+    uint32_t i2s_last_bytes_read;
+    uint32_t i2s_raw_nonzero_frames;
+    int32_t i2s_raw_peak_hi16;
+    int32_t i2s_raw_peak_lo16;
+    int32_t usb_peak_i16;
+    uint32_t usb_nonzero_frames;
 } audio_diagnostics_t;
 
 esp_err_t audio_init(const audio_config_t *config);

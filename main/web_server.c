@@ -844,6 +844,15 @@ static void add_system_state(cJSON *root)
                             audio_diag.usb_feed_count == 0 ? 0 :
                             (double)audio_diag.usb_feed_total_us / (double)audio_diag.usb_feed_count);
     cJSON_AddNumberToObject(root, "diag_audio_usb_feed_max_us", audio_diag.usb_feed_max_us);
+    cJSON_AddNumberToObject(root, "diag_audio_i2s_read_count", audio_diag.i2s_read_count);
+    cJSON_AddNumberToObject(root, "diag_audio_i2s_timeout_count", audio_diag.i2s_read_timeout_count);
+    cJSON_AddNumberToObject(root, "diag_audio_i2s_error_count", audio_diag.i2s_read_error_count);
+    cJSON_AddNumberToObject(root, "diag_audio_i2s_last_bytes_read", audio_diag.i2s_last_bytes_read);
+    cJSON_AddNumberToObject(root, "diag_audio_i2s_raw_nonzero_frames", audio_diag.i2s_raw_nonzero_frames);
+    cJSON_AddNumberToObject(root, "diag_audio_i2s_raw_peak_hi16", audio_diag.i2s_raw_peak_hi16);
+    cJSON_AddNumberToObject(root, "diag_audio_i2s_raw_peak_lo16", audio_diag.i2s_raw_peak_lo16);
+    cJSON_AddNumberToObject(root, "diag_audio_usb_nonzero_frames", audio_diag.usb_nonzero_frames);
+    cJSON_AddNumberToObject(root, "diag_audio_usb_peak_i16", audio_diag.usb_peak_i16);
     cJSON_AddNumberToObject(root, "diag_http_asset_count", http_diag.asset_response_count);
     cJSON_AddNumberToObject(root, "diag_http_asset_avg_us",
                             http_diag.asset_response_count == 0 ? 0 :

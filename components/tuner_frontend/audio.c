@@ -95,6 +95,46 @@ static void audio_diag_record_usb_feed(uint32_t duration_us)
     taskEXIT_CRITICAL(&s_diag_lock);
 }
 
+static int32_t audio_abs_i32(int32_t sample)
+{
+    return sample == INT32_MIN ? INT32_MAX : (sample < 0 ? -sample : sample);
+}
+
+static void audio_diag_record_i2s_read(esp_err_t err, size_t bytes_read)
+{
+    taskENTER_CRITICAL(&s_diag_lock);
+    if (err == ESP_OK && bytes_read > 0) {
+        s_diag.i2s_read_count++;
+        s_diag.i2s_last_bytes_read = (uint32_t)bytes_read;
+    } else if (err == ESP_ERR_TIMEOUT) {
+        s_diag.i2s_read_timeout_count++;
+    } else if (err != ESP_OK) {
+        s_diag.i2s_read_error_count++;
+    }
+    taskEXIT_CRITICAL(&s_diag_lock);
+}
+
+static void audio_diag_record_convert32(uint32_t raw_nonzero_frames,
+                                        int32_t raw_peak_hi16,
+                                        int32_t raw_peak_lo16,
+                                        uint32_t usb_nonzero_frames,
+                                        int32_t usb_peak_i16)
+{
+    taskENTER_CRITICAL(&s_diag_lock);
+    s_diag.i2s_raw_nonzero_frames += raw_nonzero_frames;
+    s_diag.usb_nonzero_frames += usb_nonzero_frames;
+    if (raw_peak_hi16 > s_diag.i2s_raw_peak_hi16) {
+        s_diag.i2s_raw_peak_hi16 = raw_peak_hi16;
+    }
+    if (raw_peak_lo16 > s_diag.i2s_raw_peak_lo16) {
+        s_diag.i2s_raw_peak_lo16 = raw_peak_lo16;
+    }
+    if (usb_peak_i16 > s_diag.usb_peak_i16) {
+        s_diag.usb_peak_i16 = usb_peak_i16;
+    }
+    taskEXIT_CRITICAL(&s_diag_lock);
+}
+
 void audio_get_diagnostics(audio_diagnostics_t *diag)
 {
     if (diag == NULL) {
@@ -349,14 +389,42 @@ static bool audio_convert_i2s_to_usb(const uint8_t *in, size_t in_len, uint8_t *
 
     if (s_i2s_bits_per_sample == 32 && s_usb_bits_per_sample == 16) {
         size_t sample_count = in_len / sizeof(int32_t);
+        uint32_t raw_nonzero_frames = 0;
+        uint32_t usb_nonzero_frames = 0;
+        int32_t raw_peak_hi16 = 0;
+        int32_t raw_peak_lo16 = 0;
+        int32_t usb_peak_i16 = 0;
 
         for (size_t i = 0; i < sample_count; i++) {
-            int32_t sample = (int32_t)((int64_t)audio_read_i32_le(in + (i * 4)) / 65536);
+            int32_t raw = audio_read_i32_le(in + (i * 4));
+            int32_t hi16 = raw / 65536;
+            int32_t lo16 = (int16_t)(raw & 0xFFFF);
+            int32_t abs_hi16 = audio_abs_i32(hi16);
+            int32_t abs_lo16 = audio_abs_i32(lo16);
+            if (raw != 0) {
+                raw_nonzero_frames++;
+            }
+            if (abs_hi16 > raw_peak_hi16) {
+                raw_peak_hi16 = abs_hi16;
+            }
+            if (abs_lo16 > raw_peak_lo16) {
+                raw_peak_lo16 = abs_lo16;
+            }
+            int32_t sample = (int32_t)((int64_t)raw / 65536);
             if (!audio_enhancer_enabled()) {
                 sample = (int32_t)(((int64_t)sample * s_usb_gain_q8) / 256);
             }
+            int32_t abs_sample = audio_abs_i32(sample);
+            if (sample != 0) {
+                usb_nonzero_frames++;
+            }
+            if (abs_sample > usb_peak_i16) {
+                usb_peak_i16 = abs_sample;
+            }
             audio_write_i16_le(out + (i * 2), audio_soft_limit_i16(sample));
         }
+        audio_diag_record_convert32(raw_nonzero_frames, raw_peak_hi16, raw_peak_lo16,
+                                    usb_nonzero_frames, usb_peak_i16);
         return true;
     }
 
@@ -561,6 +629,7 @@ static void audio_task_fn(void *arg)
         int64_t loop_start_us = esp_timer_get_time();
         size_t bytes_read = 0;
         err = i2s_channel_read(s_rx_chan, buf, s_i2s_frame_bytes, &bytes_read, pdMS_TO_TICKS(100));
+        audio_diag_record_i2s_read(err, bytes_read);
         if (err == ESP_OK && bytes_read > 0) {
             for (int i = 0; i < MAX_AUDIO_CONSUMERS; i++) {
                 if (s_consumers[i].cb) {

@@ -9,6 +9,7 @@
 
 #include "xdr_core.h"
 #include "app_settings.h"
+#include "audio.h"
 #include "audio_profile.h"
 #include "auth_manager.h"
 #include "firmware_info.h"
@@ -129,6 +130,25 @@ static void audio_profile_mgmt_send_error(const char *prefix, esp_err_t err)
 
 static bool audio_profile_mgmt_handle_line(const char *line)
 {
+    if (strcmp(line, "AD") == 0) {
+        audio_diagnostics_t diag = {0};
+        audio_get_diagnostics(&diag);
+        (void)usb_cdc_write_fmt("AD,running=%d,loops=%" PRIu32 ",reads=%" PRIu32 ",timeouts=%" PRIu32 ",errors=%" PRIu32 ",last_bytes=%" PRIu32 ",raw_nonzero=%" PRIu32 ",raw_peak_hi16=%" PRId32 ",raw_peak_lo16=%" PRId32 ",usb_nonzero=%" PRIu32 ",usb_peak_i16=%" PRId32 ",usb_feeds=%" PRIu32 "\n",
+                                diag.running ? 1 : 0,
+                                diag.loop_count,
+                                diag.i2s_read_count,
+                                diag.i2s_read_timeout_count,
+                                diag.i2s_read_error_count,
+                                diag.i2s_last_bytes_read,
+                                diag.i2s_raw_nonzero_frames,
+                                diag.i2s_raw_peak_hi16,
+                                diag.i2s_raw_peak_lo16,
+                                diag.usb_nonzero_frames,
+                                diag.usb_peak_i16,
+                                diag.usb_feed_count);
+        return true;
+    }
+
     if (strcmp(line, "AI") == 0) {
         audio_profile_mgmt_send_status("AI");
         return true;
