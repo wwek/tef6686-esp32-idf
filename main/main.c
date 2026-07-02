@@ -147,6 +147,18 @@ void app_main(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 deemphasis setup failed: %s", esp_err_to_name(err));
         }
+        // Calibrate RSSI level offset (TEF cmd 39). Automotive TEF6686 module
+        // with SMA straight to the module antenna pin has no front-end loss to
+        // compensate, so both FM and AM use 0 dB. Adjust if a preamp or input
+        // network is added.
+        err = tef6686_set_offset(0);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "TEF6686 FM level offset setup failed: %s", esp_err_to_name(err));
+        }
+        err = tef6686_set_am_offset(0);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "TEF6686 AM level offset setup failed: %s", esp_err_to_name(err));
+        }
 #if CONFIG_TUNER_DEFAULT_BAND_FM
         tef6686_set_band(TEF_BAND_FM);
         tef6686_tune_fm(87500);

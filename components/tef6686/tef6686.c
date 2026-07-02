@@ -684,7 +684,7 @@ esp_err_t tef6686_set_mono(bool mono)
 
 esp_err_t tef6686_set_offset(int8_t offset)
 {
-    return tef_send_cmd(MOD_FM, RADIO_SET_LEVEL_OFF, 1, (int)(offset * 10 - 70));
+    return tef_send_cmd(MOD_FM, RADIO_SET_LEVEL_OFF, 1, (int)(offset * 10));
 }
 
 esp_err_t tef6686_set_fm_noise_blanker(uint16_t start)
@@ -784,7 +784,7 @@ esp_err_t tef6686_set_am_agc(uint8_t agc)
 
 esp_err_t tef6686_set_am_offset(int8_t offset)
 {
-    return tef_send_cmd(MOD_AM, RADIO_SET_LEVEL_OFF, 1, (int)(offset * 10 - 70));
+    return tef_send_cmd(MOD_AM, RADIO_SET_LEVEL_OFF, 1, (int)(offset * 10));
 }
 
 esp_err_t tef6686_set_softmute_am(bool on)
