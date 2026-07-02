@@ -1,6 +1,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include "rds_decoder.h"
 #include "tef6686.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -63,4 +64,5 @@ void tuner_controller_get_xdr_settings(tuner_xdr_settings_t *settings);
 
 esp_err_t tuner_controller_get_stereo_status(tef_stereo_status_t *st);
 esp_err_t tuner_controller_get_rds_data(tef_rds_raw_t *rds);
+void tuner_controller_get_rds_state(tuner_rds_state_t *rds);
 esp_err_t tuner_controller_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_t *sw_ver);

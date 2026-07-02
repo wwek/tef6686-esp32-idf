@@ -737,6 +737,30 @@ static void add_quality_state(cJSON *root, const tef_quality_t *quality)
     cJSON_AddNumberToObject(root, "snr", quality->snr);
 }
 
+static void add_rds_state(cJSON *root)
+{
+    if (root == NULL) {
+        return;
+    }
+
+    tuner_rds_state_t rds = {0};
+    tuner_controller_get_rds_state(&rds);
+    cJSON_AddBoolToObject(root, "synced", rds.synced);
+    cJSON_AddStringToObject(root, "pi", rds.has_pi ? rds.pi : "");
+    cJSON_AddStringToObject(root, "ps", rds.has_ps ? rds.ps : "");
+    cJSON_AddStringToObject(root, "rt", rds.has_rt ? rds.rt : "");
+    cJSON_AddStringToObject(root, "ptyn", rds.has_ptyn ? rds.ptyn : "");
+    cJSON_AddStringToObject(root, "ct", rds.has_ct ? rds.ct : "");
+    if (rds.has_ct) {
+        cJSON_AddNumberToObject(root, "ctOffsetMinutes", rds.ct_offset_minutes);
+    }
+    if (rds.has_pty) {
+        cJSON_AddNumberToObject(root, "pty", rds.pty);
+    }
+    cJSON_AddBoolToObject(root, "tp", rds.has_tp && rds.tp);
+    cJSON_AddBoolToObject(root, "ta", rds.has_ta && rds.ta);
+}
+
 static void add_system_state(cJSON *root)
 {
     if (root == NULL) {
@@ -1539,6 +1563,7 @@ static esp_err_t h_get_state(httpd_req_t *req)
 
     add_tuner_state(status, &state);
     add_quality_state(quality, &state.quality);
+    add_rds_state(rds);
 
     cJSON_AddItemToObject(root, "status", status);
     cJSON_AddItemToObject(root, "quality", quality);

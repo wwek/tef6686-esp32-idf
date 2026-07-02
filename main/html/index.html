@@ -122,6 +122,8 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:sta
 <div class="rds-info">
 <span id="rdspi">PI:----</span>
 <span id="rdspty">PTY:-</span>
+<span id="rdsptyn" hidden>PTYN:-</span>
+<span id="rdsct" hidden>CT:-</span>
 <span id="rdstp">TP</span>
 <span id="rdsta">TA</span>
 </div>
@@ -253,6 +255,12 @@ ps.className='rds-ps'+(d.ps&&d.ps!=='--------'?'':' empty');
 text('rdsrt',d.rt||'');
 text('rdspi','PI:'+(d.pi||'----'));
 text('rdspty','PTY:'+(Number.isFinite(d.pty)?d.pty:'-'));
+const ptyn=document.getElementById('rdsptyn');
+ptyn.hidden=!d.ptyn;
+if(d.ptyn)ptyn.textContent='PTYN:'+d.ptyn;
+const ct=document.getElementById('rdsct');
+ct.hidden=!d.ct;
+if(d.ct)ct.textContent='CT:'+d.ct.replace('T',' ').slice(0,16);
 document.getElementById('rdstp').style.opacity=d.tp?1:.35;
 document.getElementById('rdsta').style.opacity=d.ta?1:.35;
 }

@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include <stddef.h>
+#include <string.h>
 
 #define FM_MIN_FREQ_KHZ          64000U
 #define FM_MAX_FREQ_KHZ         108000U
@@ -68,6 +69,10 @@ static int16_t s_manual_squelch_threshold_db = -1;
 static quality_history_t s_quality_history;
 static bool s_quality_history_band_valid;
 static tef_band_t s_quality_history_band;
+static tuner_rds_decoder_t s_rds_decoder;
+static bool s_rds_context_valid;
+static tef_band_t s_rds_context_band;
+static uint32_t s_rds_context_freq_khz;
 static tuner_xdr_settings_t s_xdr_settings = {
     .agc_index = 0,
     .audio_mode = TUNER_XDR_AUDIO_MODE_STEREO_AUTO,
@@ -94,6 +99,9 @@ static esp_err_t read_quality_for_band(tef_band_t band, tef_quality_t *quality);
 static esp_err_t read_and_record_quality_for_band(tef_band_t band, tef_quality_t *quality);
 static esp_err_t read_snapshot_quality_for_band(tef_band_t band, tef_quality_t *quality);
 static uint8_t map_xdr_agc_index(uint8_t index, uint8_t min_value, uint8_t max_value);
+static void reset_rds_decoder_locked(void);
+static void reset_rds_decoder(void);
+static void process_rds_sample_for_band(tef_band_t band, uint32_t freq_khz);
 
 static bool squelch_enabled_state(bool auto_squelch_enabled, int16_t manual_squelch_threshold_db)
 {
@@ -253,11 +261,28 @@ static void active_band_sync(tef_band_t band)
     s_active_band = band;
 }
 
+static void sync_rds_context(tef_band_t band, uint32_t freq_khz)
+{
+    if (!s_state_mutex) {
+        return;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    if (!s_rds_context_valid || s_rds_context_band != band || s_rds_context_freq_khz != freq_khz) {
+        reset_rds_decoder_locked();
+        s_rds_context_band = band;
+        s_rds_context_freq_khz = freq_khz;
+        s_rds_context_valid = true;
+    }
+    xSemaphoreGive(s_state_mutex);
+}
+
 static esp_err_t read_live_status(tef_status_t *status)
 {
     esp_err_t err = tef6686_get_status(status);
     if (err == ESP_OK) {
         active_band_sync(status->band);
+        sync_rds_context(status->band, status->frequency);
     }
 
     return err;
@@ -287,6 +312,42 @@ static void reset_quality_history(void)
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     reset_quality_history_locked();
+    xSemaphoreGive(s_state_mutex);
+}
+
+static void reset_rds_decoder_locked(void)
+{
+    tuner_rds_decoder_reset(&s_rds_decoder);
+}
+
+static void reset_rds_decoder(void)
+{
+    if (!s_state_mutex) {
+        reset_rds_decoder_locked();
+        return;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    reset_rds_decoder_locked();
+    xSemaphoreGive(s_state_mutex);
+}
+
+static void process_rds_sample_for_band(tef_band_t band, uint32_t freq_khz)
+{
+    if (!band_is_fm(band)) {
+        reset_rds_decoder();
+        return;
+    }
+
+    sync_rds_context(band, freq_khz);
+
+    tef_rds_raw_t raw = {0};
+    if (tef6686_get_rds_data(&raw) != ESP_OK) {
+        return;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    tuner_rds_decoder_process(&s_rds_decoder, &raw);
     xSemaphoreGive(s_state_mutex);
 }
 
@@ -445,6 +506,7 @@ static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq
 
     active_band_sync(band);
     reset_quality_history();
+    sync_rds_context(band, current_freq_khz);
     if (applied_freq_khz) {
         *applied_freq_khz = current_freq_khz;
     }
@@ -460,8 +522,20 @@ static void event_task(void *arg)
         // Keep squelch state updated from the same quality sample.
         tef_quality_t quality = {0};
         tef_band_t band = s_active_band;
+        uint32_t rds_freq_khz = 0;
+        bool can_sample_rds = false;
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        if (s_rds_context_valid && s_rds_context_band == band) {
+            rds_freq_khz = s_rds_context_freq_khz;
+            can_sample_rds = true;
+        }
+        xSemaphoreGive(s_state_mutex);
+
         if (read_and_record_quality_for_band(band, &quality) == ESP_OK) {
             update_squelch_state(band, (quality.status & 0x0001) != 0, &quality);
+        }
+        if (can_sample_rds) {
+            process_rds_sample_for_band(band, rds_freq_khz);
         }
 
         vTaskDelay(pdMS_TO_TICKS(EVENT_POLL_INTERVAL_MS));
@@ -581,6 +655,7 @@ esp_err_t tuner_controller_start(void)
     tef_status_t status = {0};
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     reset_quality_history_locked();
+    reset_rds_decoder_locked();
     xSemaphoreGive(s_state_mutex);
     if (read_live_status(&status) != ESP_OK) {
         active_band_sync(TEF_BAND_FM);
@@ -679,6 +754,7 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
     if (err == ESP_OK) {
         active_band_sync(TEF_BAND_FM);
         reset_quality_history();
+        sync_rds_context(TEF_BAND_FM, freq_khz);
     }
 
     return err;
@@ -694,6 +770,7 @@ esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
     if (err == ESP_OK) {
         active_band_sync(infer_am_band_from_freq(freq_khz));
         reset_quality_history();
+        sync_rds_context(s_active_band, freq_khz);
     }
 
     return err;
@@ -994,6 +1071,22 @@ esp_err_t tuner_controller_get_rds_data(tef_rds_raw_t *rds)
     }
 
     return tef6686_get_rds_data(rds);
+}
+
+void tuner_controller_get_rds_state(tuner_rds_state_t *rds)
+{
+    if (rds == NULL) {
+        return;
+    }
+
+    if (!s_state_mutex) {
+        memset(rds, 0, sizeof(*rds));
+        return;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    tuner_rds_decoder_snapshot(&s_rds_decoder, rds);
+    xSemaphoreGive(s_state_mutex);
 }
 
 esp_err_t tuner_controller_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_t *sw_ver)
