@@ -66,13 +66,19 @@ fi
 echo "等待 RTP 流... (Ctrl-C 退出)"
 echo ""
 
-# -protocol_whitelist: SDP references udp+rtp, both must be allowed.
-# -fflags nobuffer:    minimize latency.
-# -flags low_delay:    low-latency decoding.
-# -nodisp:             no video window (audio only).
-exec ffplay \
-    -protocol_whitelist file,udp,rtp \
-    -fflags nobuffer \
-    -flags low_delay \
-    -nodisp \
+# 播放方案:ffmpeg 解码 RTP → sox 实时播放。
+# 不用 ffplay:它对无 RTCP 的纯 RTP/UDP 流时钟同步处理不好,会累积缓冲但不
+# 播放(症状:听 1-2 秒就断,重启又有 1-2 秒)。ffmpeg+sox 管道绕过这个问题。
+if command -v sox >/dev/null 2>&1; then
+    exec ffmpeg -protocol_whitelist file,udp,rtp -i "$SDP_FILE" \
+        -f s16le -ar 48000 -ac 2 - 2>/dev/null | \
+         sox -t raw -r 48000 -c 2 -b 16 -e signed-integer - -d 2>/dev/null
+else
+    # 回退到 ffplay(可能有时钟同步断音问题)
+    exec ffplay \
+        -protocol_whitelist file,udp,rtp \
+        -nodisp \
+        -volume 100 \
+        "$SDP_FILE"
+fi
     "$SDP_FILE"

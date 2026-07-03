@@ -42,8 +42,8 @@
 #define NA_PACKET_BYTES        (NA_RTP_HEADER_BYTES + NA_PAYLOAD_BYTES)
 
 // Ring: ~10 packets worth of S16LE = ~9.6KB. Caps latency and memory.
-#define NA_RING_SIZE           (NA_PAYLOAD_BYTES * 10)
-#define NA_RING_TRIGGER        (NA_PAYLOAD_BYTES)
+#define NA_RING_SIZE           (NA_PAYLOAD_BYTES * 40)   // ~200ms buffer
+#define NA_RING_TRIGGER        1   // read as soon as any byte is available
 
 #define NA_SAMPLE_RATE         48000
 #define NA_RTP_PAYLOAD_TYPE    96
@@ -248,34 +248,41 @@ static void rtp_tx_task(void *arg)
             continue;
         }
 
-        // Normal mode: drain the tuner audio ring.
-        size_t got = xStreamBufferReceive(s_ring, payload, NA_PAYLOAD_BYTES,
-                                          pdMS_TO_TICKS(200));
-        if (!s_running) {
-            break;
-        }
-        if (got == 0) {
-            continue;  // no audio (e.g. tuner muted / USB not streaming)
-        }
-        if (got < NA_PAYLOAD_BYTES) {
-            // Partial frame: pad with silence so receivers stay synced.
-            memset(payload + got, 0, NA_PAYLOAD_BYTES - got);
-        }
+        // Normal mode: accumulate tuner audio from the ring into a packet
+        // buffer. audio_task feeds the ring in small chunks (one I2S frame per
+        // loop); we drain whatever is available every 5 ms and only emit an RTP
+        // packet once a full 960-byte payload is assembled. This avoids sending
+        // silence-padded junk that makes receivers stall.
+        static int16_t accum[NA_FRAMES_PER_PACKET * NA_CHANNELS];
+        static size_t accum_fill;  // bytes accumulated so far
 
-        swap_to_be16(payload, NA_PAYLOAD_BYTES);
-        build_rtp_header(packet);
+        // Non-blocking drain: read everything the ring has right now.
+        size_t got = xStreamBufferReceive(s_ring,
+                                          (uint8_t *)accum + accum_fill,
+                                          NA_PAYLOAD_BYTES - accum_fill,
+                                          0);
+        accum_fill += got;
 
-        int n = sendto(s_sock, packet, NA_PACKET_BYTES, 0,
-                       (struct sockaddr *)&s_peer_addr, sizeof(s_peer_addr));
-        if (n < 0) {
-            s_send_errors++;
-            // Avoid logging on every packet for transient Wi-Fi hiccups.
-            if ((s_send_errors & 0x3F) == 1) {
-                ESP_LOGW(TAG, "sendto errno=%d", errno);
+        if (accum_fill >= NA_PAYLOAD_BYTES) {
+            // Full payload ready: swap to big-endian and send.
+            swap_to_be16((uint8_t *)accum, NA_PAYLOAD_BYTES);
+            memcpy(payload, accum, NA_PAYLOAD_BYTES);
+            accum_fill = 0;
+            build_rtp_header(packet);
+            int n = sendto(s_sock, packet, NA_PACKET_BYTES, 0,
+                           (struct sockaddr *)&s_peer_addr, sizeof(s_peer_addr));
+            if (n < 0) {
+                s_send_errors++;
+                if ((s_send_errors & 0x3F) == 1) {
+                    ESP_LOGW(TAG, "sendto errno=%d", errno);
+                }
+            } else {
+                s_packets_sent++;
             }
-        } else {
-            s_packets_sent++;
         }
+        // Pace at ~5 ms so we revisit the ring at roughly the rate audio_task
+        // feeds it, keeping latency low without busy-looping.
+        vTaskDelay(pdMS_TO_TICKS(5));
     }
 
     // Task owns the socket lifetime: close it here so sendto never races a
