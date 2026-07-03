@@ -133,7 +133,7 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:sta
 <div class="section-title" data-i18n="status_device_info">Device</div>
 <div class="details summary">
 <div class="stat"><div class="label" data-i18n="status_firmware">Firmware</div><div class="value" id="fw">--</div></div>
-<div class="stat"><div class="label" data-i18n="status_branch">Branch</div><div class="value" id="branch">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_commit">Commit</div><div class="value" id="commit">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_build">Build</div><div class="value" id="builddate">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_uptime">Uptime</div><div class="value" id="uptime">--</div></div>
 </div>
@@ -303,7 +303,7 @@ pollTimer=null;
 
 getJson('/api/version',d=>{
 text('fw',d.version||'--');
-text('branch',d.branch||'--');
+text('commit',d.commit||'--');
 text('builddate',d.date||'--');
 setUptime(d.uptime_seconds);
 startUptime();

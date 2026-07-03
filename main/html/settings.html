@@ -638,20 +638,31 @@ handleAuthError(e,'deviceMsg');
 hostInput.disabled=false;portInput.disabled=false;btn.disabled=false;
 }
 }
+let toneTimer=null;
 async function toggleTestTone(){
 const btn=document.getElementById('netAudioTestToneBtn');
 const st=document.getElementById('netAudioToneState');
 btn.disabled=true;
-const wantOn=btn.dataset.on!=='1';
 try{
-const d=await apiPost('/api/net-audio',{test_tone:wantOn},true);
-const on=!!d.test_tone;
-btn.dataset.on=on?'1':'0';
-btn.textContent=on?tr('settings_net_audio_stop_tone'):tr('settings_net_audio_test_tone');
-st.textContent=on?tr('status_running'):'';
+await apiPost('/api/net-audio',{test_tone:true},true);
+// 倒计时 8 秒,固件会自动停
+let remain=8;
+btn.textContent=tr('settings_net_audio_playing');
+st.textContent=remain+'s';
+if(toneTimer)clearInterval(toneTimer);
+toneTimer=setInterval(()=>{
+remain--;
+if(remain<=0){
+clearInterval(toneTimer);toneTimer=null;
+btn.textContent=tr('settings_net_audio_test_tone');
+btn.disabled=false;
+st.textContent='';
+}else{
+st.textContent=remain+'s';
+}
+},1000);
 }catch(e){
 handleAuthError(e,'deviceMsg');
-}finally{
 btn.disabled=false;
 }
 }

@@ -105,112 +105,105 @@ static void swap_to_be16(uint8_t *p, size_t bytes)
 }
 
 // ---- Test tone generator ----------------------------------------------
-// A four-stage calibration cycle, each ~2s, that lets you hear-check the whole
-// chain without an FM signal. Stages are chosen so each validates one thing:
+// Test tone: a gentle chord melody (C-major I-V-vi-IV progression) so the RTP
+// chain can be verified without an FM station and without the harshness of a
+// bare sine. Each chord plays 2 s; one cycle = 8 s. Three sine voices (root,
+// third, fifth) are summed into a stereo pair with a slight stereo spread and
+// an attack/release envelope at chord boundaries to avoid clicks.
 //
-//   0: Stereo separation   — L = 440 Hz (A4), R = 660 Hz (E5).
-//                            Headphone test: left/right should differ in pitch.
-//   1: Level reference      — 1 kHz tone, both channels, -12 dBFS.
-//                            Clean and unclipped; silence means no audio path.
-//   2: Sweep                — 800 Hz -> 1200 Hz glide.
-//                            If it sounds ~733 Hz, the receiver is using the
-//                            wrong sample rate (e.g. 44.1k instead of 48k).
-//   3: Beats                — 1 kHz pulsed ~3 Hz ("beep beep beep").
-//                            Uneven spacing = jitter / packet loss.
+// Chords (frequencies in Hz):
+//   C  : C4 E4 G4   262 330 392
+//   G  : G3 B3 D4   196 247 294
+//   Am : A3 C4 E4   220 262 330
+//   F  : F3 A3 C4   175 220 262
 //
-// One full cycle = 8 s, then repeats. Pure integer math (no float in the audio
-// real-time path): phase is a 32-bit accumulator, frequency is a per-sample
-// phase step = freq * 2^32 / sample_rate. A 512-entry sine LUT is generated
-// once via a lazy init (using float there is fine — it is one-shot).
+// Pure integer math in the real-time path: phase is a 32-bit accumulator,
+// frequency is a per-sample phase step = freq * 2^32 / sample_rate.
 
 #define NA_TONE_LUT_SIZE   512
-#define NA_TONE_SAMPLES_PER_STAGE  (NA_SAMPLE_RATE * 2)
-#define NA_TONE_STAGES      4
-#define NA_TONE_AMP         1800   // ~ -15 dBFS for steady tones
+#define NA_TONE_CHORD_SAMPLES  (NA_SAMPLE_RATE * 2)  // 2s per chord
+#define NA_TONE_CHORDS      4
+#define NA_TONE_VOICES      3
+#define NA_TONE_VOICE_AMP   5500  // per-voice; 3 voices sum to ~ -6 dBFS peak
 
 static int16_t s_tone_lut[NA_TONE_LUT_SIZE];
 static bool s_tone_lut_ready;
 
-// 32-bit phase -> LUT index. Phase step per sample for freq Hz is:
-//   step = freq * 2^32 / sample_rate
 #define TONE_STEP(freq)  ((uint32_t)((uint64_t)(freq) * (1ULL << 32) / NA_SAMPLE_RATE))
+
+// Chord table: [chord][voice] -> phase step.
+static const uint32_t s_chord_steps[NA_TONE_CHORDS][NA_TONE_VOICES] = {
+    { TONE_STEP(262), TONE_STEP(330), TONE_STEP(392) },  // C
+    { TONE_STEP(196), TONE_STEP(247), TONE_STEP(294) },  // G
+    { TONE_STEP(220), TONE_STEP(262), TONE_STEP(330) },  // Am
+    { TONE_STEP(175), TONE_STEP(220), TONE_STEP(262) },  // F
+};
 
 static void tone_lut_init(void)
 {
     if (s_tone_lut_ready) return;
     for (int i = 0; i < NA_TONE_LUT_SIZE; i++) {
-        // one full sine period over the LUT, amplitude NA_TONE_AMP
         double a = sin(2.0 * M_PI * i / NA_TONE_LUT_SIZE);
-        s_tone_lut[i] = (int16_t)(a * NA_TONE_AMP);
+        s_tone_lut[i] = (int16_t)(a * NA_TONE_VOICE_AMP);
     }
     s_tone_lut_ready = true;
 }
 
 static inline int16_t tone_sine(uint32_t phase)
 {
-    // Top 9 bits of phase index the 512-entry LUT (no interpolation; fine for
-    // a test tone).
-    uint32_t idx = phase >> (32 - 9);   // 32 - log2(512)
+    uint32_t idx = phase >> (32 - 9);   // top 9 bits -> 512-entry LUT
     return s_tone_lut[idx & (NA_TONE_LUT_SIZE - 1)];
 }
 
-// Fill an S16LE stereo payload (960 bytes = 240 frames) with the current test
-// tone stage. Uses a phase accumulator (not multiply-by-index) so phase stays
-// continuous regardless of how large the sample index grows.
-static uint32_t s_tone_phase_l;
-static uint32_t s_tone_phase_r;
+// Three phase accumulators, one per voice.
+static uint32_t s_tone_phase[NA_TONE_VOICES];
+// Sample-frame index into the melody; reset by set_test_tone so each trigger
+// starts from the top.
+static uint32_t s_tone_frame_idx;
 
 static void tone_fill_payload(int16_t *out, uint32_t frame_idx)
 {
-    uint32_t stage = (frame_idx / NA_TONE_SAMPLES_PER_STAGE) % NA_TONE_STAGES;
-    uint32_t in_stage = frame_idx % NA_TONE_SAMPLES_PER_STAGE;
-    uint32_t span = NA_TONE_SAMPLES_PER_STAGE;
+    uint32_t chord = (frame_idx / NA_TONE_CHORD_SAMPLES) % NA_TONE_CHORDS;
+    uint32_t in_chord = frame_idx % NA_TONE_CHORD_SAMPLES;
+    const uint32_t *steps = s_chord_steps[chord];
 
-    // Per-sample phase steps for each stage.
-    uint32_t step_l, step_r;
-    bool gated = false;
-    switch (stage) {
-    case 0:  // L=440, R=660
-        step_l = TONE_STEP(440);
-        step_r = TONE_STEP(660);
-        break;
-    case 1:  // 1 kHz both
-        step_l = step_r = TONE_STEP(1000);
-        break;
-    case 2: {  // 800->1200 sweep, midpoint freq ~1000 for the step
-        // Use a fixed step at the stage's center frequency; the "sweep" is
-        // approximated by stepping L slightly below and R slightly above so the
-        // listener hears a gentle pitch drift. Exact FM needs per-sample step
-        // update which the LUT approach handles fine.
-        uint32_t frac = in_stage;
-        uint32_t freq = 800 + 400U * frac / span;  // current freq in Hz
-        step_l = step_r = (uint32_t)((uint64_t)freq * (1ULL << 32) / NA_SAMPLE_RATE);
-        break;
-    }
-    case 3:  // 1 kHz gated ~3 Hz
-        step_l = step_r = TONE_STEP(1000);
-        gated = true;
-        break;
-    default:
-        step_l = step_r = 0;
-    }
-
-    uint32_t period = NA_SAMPLE_RATE / 6;   // ~6 bursts / 2s
-    uint32_t on_dur = period / 3;
+    // Envelope: 20 ms attack at the start, 60 ms release at the end of each
+    // chord so transitions are click-free. Linear in Q15.
+    const uint32_t attack = NA_SAMPLE_RATE / 50;   // 20 ms
+    const uint32_t release = NA_SAMPLE_RATE * 3 / 50;  // 60 ms
+    const uint32_t chord_end = NA_TONE_CHORD_SAMPLES;
 
     for (int i = 0; i < NA_FRAMES_PER_PACKET; i++) {
-        int16_t l = tone_sine(s_tone_phase_l);
-        int16_t r = tone_sine(s_tone_phase_r);
-        if (gated) {
-            uint32_t pos = (in_stage + i) % period;
-            if (pos >= on_dur) { l = r = 0; }
+        uint32_t pos = in_chord + i;
+
+        // Sum the three voices.
+        int32_t sum = 0;
+        for (int v = 0; v < NA_TONE_VOICES; v++) {
+            sum += tone_sine(s_tone_phase[v]);
+            s_tone_phase[v] += steps[v];
         }
-        out[i * 2]     = l;
-        out[i * 2 + 1] = r;
-        s_tone_phase_l += step_l;
-        s_tone_phase_r += step_r;
+        // Slight stereo spread: voice 0 (root) center, voice 1 left, voice 2
+        // right, gives a subtle wide feel on headphones.
+        int32_t center = sum / 3;
+        int32_t left  = center + (tone_sine(s_tone_phase[1] - steps[1]) / 6);
+        int32_t right = center + (tone_sine(s_tone_phase[2] - steps[2]) / 6);
+
+        // Apply envelope (Q15 gain, 0..32768).
+        uint32_t env = 32768;
+        if (pos < attack) {
+            env = (pos * 32768U) / attack;
+        } else if (pos > chord_end - release) {
+            uint32_t rem = chord_end - pos;
+            env = (rem * 32768U) / release;
+        }
+        left  = (left  * (int32_t)env) >> 15;
+        right = (right * (int32_t)env) >> 15;
+
+        out[i * 2]     = (int16_t)left;
+        out[i * 2 + 1] = (int16_t)right;
     }
 }
+
 
 
 
@@ -225,13 +218,19 @@ static void rtp_tx_task(void *arg)
     if (s_test_tone) {
         tone_lut_init();
     }
-    uint32_t tone_frame_idx = 0;
 
     while (s_running) {
         if (s_test_tone) {
+            // Auto-stop after one full 8-second melody cycle (4 chords x 2s).
+            const uint32_t tone_total = NA_TONE_CHORD_SAMPLES * NA_TONE_CHORDS;
+            if (s_tone_frame_idx >= tone_total) {
+                s_test_tone = false;
+                ESP_LOGI(TAG, "test tone cycle complete, stopping");
+                continue;  // fall through to normal tuner-audio mode
+            }
             // Generate a fixed-rate test tone regardless of tuner audio.
-            tone_fill_payload((int16_t *)payload, tone_frame_idx);
-            tone_frame_idx += NA_FRAMES_PER_PACKET;
+            tone_fill_payload((int16_t *)payload, s_tone_frame_idx);
+            s_tone_frame_idx += NA_FRAMES_PER_PACKET;
             swap_to_be16(payload, NA_PAYLOAD_BYTES);
             build_rtp_header(packet);
             int n = sendto(s_sock, packet, NA_PACKET_BYTES, 0,
@@ -483,10 +482,15 @@ bool net_audio_is_running(void)
 
 bool net_audio_set_test_tone(bool enabled)
 {
-    s_test_tone = enabled;
     if (enabled) {
         tone_lut_init();
+        // Reset melody to the top so each trigger plays from the start.
+        s_tone_frame_idx = 0;
+        for (int v = 0; v < NA_TONE_VOICES; v++) {
+            s_tone_phase[v] = 0;
+        }
     }
+    s_test_tone = enabled;
     ESP_LOGI(TAG, "test tone %s", enabled ? "ON" : "OFF");
     return s_test_tone;
 }
