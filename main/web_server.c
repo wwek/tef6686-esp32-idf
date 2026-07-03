@@ -18,6 +18,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_psram.h"
+#include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -1686,6 +1687,31 @@ static esp_err_t h_get_state(httpd_req_t *req)
     cJSON_AddItemToObject(root, "status", status);
     cJSON_AddItemToObject(root, "quality", quality);
     cJSON_AddItemToObject(root, "rds", rds);
+
+    // Live memory snapshot: heap_caps reads global counters (microsecond cost,
+    // no flash), safe to call on every poll. Reported per-region so the status
+    // page can show internal vs PSRAM usage separately.
+    cJSON *mem = cJSON_CreateObject();
+    if (mem != NULL) {
+        size_t int_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
+        size_t int_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        cJSON *iram = cJSON_CreateObject();
+        cJSON_AddNumberToObject(iram, "total", (double)int_total);
+        cJSON_AddNumberToObject(iram, "free", (double)int_free);
+        cJSON_AddNumberToObject(iram, "used", (double)(int_total - int_free));
+        cJSON_AddItemToObject(mem, "internal", iram);
+
+        bool psram = esp_psram_is_initialized();
+        size_t ps_total = psram ? heap_caps_get_total_size(MALLOC_CAP_SPIRAM) : 0;
+        size_t ps_free = psram ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
+        cJSON *spram = cJSON_CreateObject();
+        cJSON_AddNumberToObject(spram, "total", (double)ps_total);
+        cJSON_AddNumberToObject(spram, "free", (double)ps_free);
+        cJSON_AddNumberToObject(spram, "used", (double)(ps_total - ps_free));
+        cJSON_AddItemToObject(mem, "psram", spram);
+
+        cJSON_AddItemToObject(root, "memory", mem);
+    }
 
     esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);
