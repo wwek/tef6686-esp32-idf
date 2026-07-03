@@ -69,10 +69,15 @@ echo ""
 # 播放方案:ffmpeg 解码 RTP → sox 实时播放。
 # 不用 ffplay:它对无 RTCP 的纯 RTP/UDP 流时钟同步处理不好,会累积缓冲但不
 # 播放(症状:听 1-2 秒就断,重启又有 1-2 秒)。ffmpeg+sox 管道绕过这个问题。
+#
+# sox --buffer 加大到 81920(~850ms):默认 8192 太小(~85ms),Wi-Fi 抖动(偶发
+# 20ms 包间隔)会让 sox 撏钟产生周期性抖动。大缓冲吸收抖动,代价是延迟略增。
 if command -v sox >/dev/null 2>&1; then
-    exec ffmpeg -protocol_whitelist file,udp,rtp -i "$SDP_FILE" \
+    exec ffmpeg -protocol_whitelist file,udp,rtp \
+        -fflags +nobuffer -flags low_delay \
+        -i "$SDP_FILE" \
         -f s16le -ar 48000 -ac 2 - 2>/dev/null | \
-         sox -t raw -r 48000 -c 2 -b 16 -e signed-integer - -d 2>/dev/null
+         sox --buffer 81920 -t raw -r 48000 -c 2 -b 16 -e signed-integer - -d 2>/dev/null
 else
     # 回退到 ffplay(可能有时钟同步断音问题)
     exec ffplay \

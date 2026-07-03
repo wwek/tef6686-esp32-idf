@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_err.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
@@ -219,7 +220,27 @@ static void rtp_tx_task(void *arg)
         tone_lut_init();
     }
 
+    // Absolute-time pacing: each packet is due 5ms after the previous one
+    // (5000us = 240 frames @ 48kHz). We compute the next due time from the
+    // monotonic clock and sleep until then. This compensates for sendto()
+    // jitter — if one packet takes 7ms, the next delay is 3ms, keeping the
+    // average rate at exactly 200 pkt/s with minimal per-packet deviation.
+    const int64_t PKT_PERIOD_US = 1000000LL * NA_FRAMES_PER_PACKET / NA_SAMPLE_RATE;
+    int64_t next_send_us = esp_timer_get_time() + PKT_PERIOD_US;
+
     while (s_running) {
+        // Sleep until the next scheduled send time.
+        int64_t now = esp_timer_get_time();
+        int64_t delay_us = next_send_us - now;
+        if (delay_us > 1000) {
+            vTaskDelay(pdMS_TO_TICKS(delay_us / 1000));
+        } else if (delay_us < -PKT_PERIOD_US) {
+            // Fell behind by more than one period (e.g. long sendto stall):
+            // reset the schedule to avoid a burst catch-up.
+            next_send_us = now;
+        }
+        next_send_us += PKT_PERIOD_US;
+
         if (s_test_tone) {
             // Auto-stop after one full 8-second melody cycle (4 chords x 2s).
             const uint32_t tone_total = NA_TONE_CHORD_SAMPLES * NA_TONE_CHORDS;
@@ -243,20 +264,17 @@ static void rtp_tx_task(void *arg)
             } else {
                 s_packets_sent++;
             }
-            // Pace: ~200 packets/s (5 ms each).
-            vTaskDelay(pdMS_TO_TICKS(5));
             continue;
         }
 
         // Normal mode: accumulate tuner audio from the ring into a packet
-        // buffer. audio_task feeds the ring in small chunks (one I2S frame per
-        // loop); we drain whatever is available every 5 ms and only emit an RTP
-        // packet once a full 960-byte payload is assembled. This avoids sending
-        // silence-padded junk that makes receivers stall.
+        // buffer. audio_task feeds the ring in small chunks; we drain whatever
+        // is available each tick and emit an RTP packet once a full 960-byte
+        // payload is assembled. If the ring is empty we still send a silence
+        // packet so the RTP timeline stays continuous for receivers.
         static int16_t accum[NA_FRAMES_PER_PACKET * NA_CHANNELS];
-        static size_t accum_fill;  // bytes accumulated so far
+        static size_t accum_fill;
 
-        // Non-blocking drain: read everything the ring has right now.
         size_t got = xStreamBufferReceive(s_ring,
                                           (uint8_t *)accum + accum_fill,
                                           NA_PAYLOAD_BYTES - accum_fill,
@@ -264,25 +282,28 @@ static void rtp_tx_task(void *arg)
         accum_fill += got;
 
         if (accum_fill >= NA_PAYLOAD_BYTES) {
-            // Full payload ready: swap to big-endian and send.
             swap_to_be16((uint8_t *)accum, NA_PAYLOAD_BYTES);
             memcpy(payload, accum, NA_PAYLOAD_BYTES);
             accum_fill = 0;
-            build_rtp_header(packet);
-            int n = sendto(s_sock, packet, NA_PACKET_BYTES, 0,
-                           (struct sockaddr *)&s_peer_addr, sizeof(s_peer_addr));
-            if (n < 0) {
-                s_send_errors++;
-                if ((s_send_errors & 0x3F) == 1) {
-                    ESP_LOGW(TAG, "sendto errno=%d", errno);
-                }
-            } else {
-                s_packets_sent++;
-            }
+        } else {
+            // Not enough real audio yet: send whatever we have (padded with
+            // silence) so the receiver doesn't gap. Timestamp still advances.
+            memset(payload, 0, NA_PAYLOAD_BYTES);
+            memcpy(payload, accum, accum_fill);
+            accum_fill = 0;
         }
-        // Pace at ~5 ms so we revisit the ring at roughly the rate audio_task
-        // feeds it, keeping latency low without busy-looping.
-        vTaskDelay(pdMS_TO_TICKS(5));
+
+        build_rtp_header(packet);
+        int n = sendto(s_sock, packet, NA_PACKET_BYTES, 0,
+                       (struct sockaddr *)&s_peer_addr, sizeof(s_peer_addr));
+        if (n < 0) {
+            s_send_errors++;
+            if ((s_send_errors & 0x3F) == 1) {
+                ESP_LOGW(TAG, "sendto errno=%d", errno);
+            }
+        } else {
+            s_packets_sent++;
+        }
     }
 
     // Task owns the socket lifetime: close it here so sendto never races a
