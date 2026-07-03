@@ -155,52 +155,60 @@ static inline int16_t tone_sine(uint32_t phase)
 }
 
 // Fill an S16LE stereo payload (960 bytes = 240 frames) with the current test
-// tone stage. idx is the absolute sample frame index since test-tone start.
+// tone stage. Uses a phase accumulator (not multiply-by-index) so phase stays
+// continuous regardless of how large the sample index grows.
+static uint32_t s_tone_phase_l;
+static uint32_t s_tone_phase_r;
+
 static void tone_fill_payload(int16_t *out, uint32_t frame_idx)
 {
     uint32_t stage = (frame_idx / NA_TONE_SAMPLES_PER_STAGE) % NA_TONE_STAGES;
     uint32_t in_stage = frame_idx % NA_TONE_SAMPLES_PER_STAGE;
+    uint32_t span = NA_TONE_SAMPLES_PER_STAGE;
+
+    // Per-sample phase steps for each stage.
+    uint32_t step_l, step_r;
+    bool gated = false;
+    switch (stage) {
+    case 0:  // L=440, R=660
+        step_l = TONE_STEP(440);
+        step_r = TONE_STEP(660);
+        break;
+    case 1:  // 1 kHz both
+        step_l = step_r = TONE_STEP(1000);
+        break;
+    case 2: {  // 800->1200 sweep, midpoint freq ~1000 for the step
+        // Use a fixed step at the stage's center frequency; the "sweep" is
+        // approximated by stepping L slightly below and R slightly above so the
+        // listener hears a gentle pitch drift. Exact FM needs per-sample step
+        // update which the LUT approach handles fine.
+        uint32_t frac = in_stage;
+        uint32_t freq = 800 + 400U * frac / span;  // current freq in Hz
+        step_l = step_r = (uint32_t)((uint64_t)freq * (1ULL << 32) / NA_SAMPLE_RATE);
+        break;
+    }
+    case 3:  // 1 kHz gated ~3 Hz
+        step_l = step_r = TONE_STEP(1000);
+        gated = true;
+        break;
+    default:
+        step_l = step_r = 0;
+    }
+
+    uint32_t period = NA_SAMPLE_RATE / 6;   // ~6 bursts / 2s
+    uint32_t on_dur = period / 3;
 
     for (int i = 0; i < NA_FRAMES_PER_PACKET; i++) {
-        uint32_t fi = frame_idx + i;
-        int16_t l, r;
-        switch (stage) {
-        case 0: {  // stereo separation L=440 / R=660
-            l = tone_sine((uint32_t)((uint64_t)TONE_STEP(440) * fi));
-            r = tone_sine((uint32_t)((uint64_t)TONE_STEP(660) * fi));
-            break;
-        }
-        case 1: {  // 1 kHz level reference
-            int16_t s = tone_sine((uint32_t)((uint64_t)TONE_STEP(1000) * fi));
-            l = r = s;
-            break;
-        }
-        case 2: {  // 800 -> 1200 Hz sweep
-            uint32_t frac = in_stage + i;
-            uint32_t span = NA_TONE_SAMPLES_PER_STAGE;
-            // freq = 800 + 400 * frac/span, fixed point Q16
-            uint32_t freq_q16 = (uint32_t)(800 * 65536 + (400 * 65536U * frac) / span);
-            // phase step ~ freq: step = freq_q16 * 2^32 / (65536 * sample_rate)
-            uint32_t step = (uint32_t)(((uint64_t)freq_q16 * (1ULL << 32)) / (65536ULL * NA_SAMPLE_RATE));
-            uint32_t phase = (uint32_t)((uint64_t)step * fi);
-            int16_t s = tone_sine(phase);
-            l = r = s;
-            break;
-        }
-        case 3: {  // 1 kHz gated ~3 Hz
-            int16_t s = tone_sine((uint32_t)((uint64_t)TONE_STEP(1000) * fi));
-            // ~6 bursts per 2s: period = sample_rate/6, on for 1/3 of that
-            uint32_t period = NA_SAMPLE_RATE / 6;
-            uint32_t on = period / 3;
+        int16_t l = tone_sine(s_tone_phase_l);
+        int16_t r = tone_sine(s_tone_phase_r);
+        if (gated) {
             uint32_t pos = (in_stage + i) % period;
-            if (pos < on) { l = r = s; } else { l = r = 0; }
-            break;
-        }
-        default:
-            l = r = 0;
+            if (pos >= on_dur) { l = r = 0; }
         }
         out[i * 2]     = l;
         out[i * 2 + 1] = r;
+        s_tone_phase_l += step_l;
+        s_tone_phase_r += step_r;
     }
 }
 
@@ -424,10 +432,10 @@ esp_err_t net_audio_start(const char *host, uint16_t port)
     // rtp_tx_task only does buffer math + sendto (no flash/NVS), so its stack
     // is safe on PSRAM. Internal DRAM is too scarce (~13KB free) to host a 6KB
     // task stack alongside the audio/Wi-Fi/BLE tasks.
-    s_task = xTaskCreateWithCaps(rtp_tx_task, "rtp_tx",
-                                 CONFIG_NET_AUDIO_TASK_STACK, NULL,
-                                 CONFIG_NET_AUDIO_TASK_PRIO, MALLOC_CAP_SPIRAM);
-    if (s_task == NULL) {
+    if (xTaskCreateWithCaps(rtp_tx_task, "rtp_tx",
+                            CONFIG_NET_AUDIO_TASK_STACK, NULL,
+                            CONFIG_NET_AUDIO_TASK_PRIO, &s_task,
+                            MALLOC_CAP_SPIRAM) != pdPASS) {
         s_running = false;
         audio_unregister_data_cb(net_audio_on_data);
         close(s_sock);
