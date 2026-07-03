@@ -110,6 +110,9 @@ static void rtp_tx_task(void *arg)
     while (s_running) {
         size_t got = xStreamBufferReceive(s_ring, payload, NA_PAYLOAD_BYTES,
                                           pdMS_TO_TICKS(200));
+        if (!s_running) {
+            break;
+        }
         if (got == 0) {
             continue;  // no audio (e.g. tuner muted / USB not streaming)
         }
@@ -125,21 +128,35 @@ static void rtp_tx_task(void *arg)
                        (struct sockaddr *)&s_peer_addr, sizeof(s_peer_addr));
         if (n < 0) {
             s_send_errors++;
-            int e = errno;
             // Avoid logging on every packet for transient Wi-Fi hiccups.
             if ((s_send_errors & 0x3F) == 1) {
-                ESP_LOGW(TAG, "sendto errno=%d", e);
+                ESP_LOGW(TAG, "sendto errno=%d", errno);
             }
         } else {
             s_packets_sent++;
         }
     }
 
+    // Task owns the socket lifetime: close it here so sendto never races a
+    // close from net_audio_stop().
+    if (s_sock >= 0) {
+        close(s_sock);
+        s_sock = -1;
+    }
+
     ESP_LOGI(TAG, "RTP tx task stopped");
-    vTaskDelete(NULL);
+    // Self-delete; net_audio_stop() clears s_task after waiting for our exit.
+    TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    s_task = NULL;
+    vTaskDelete(self);
 }
 
 // ---- Audio consumer callback -------------------------------------------
+
+// Worst-case I2S frame at 48k stereo 32-bit, 8 DMA descriptors of ~192 bytes:
+// a single callback never exceeds this. Using a fixed-size scratch (not a VLA)
+// keeps the audio_task stack usage bounded and predictable.
+#define NA_MAX_FRAME_SAMPLES  (1024)
 
 // Called on audio_task (core 1) for every I2S frame. Converts raw I2S to S16LE
 // and pushes into the ring with zero timeout (drop on overflow). Must never
@@ -150,15 +167,16 @@ static void net_audio_on_data(const uint8_t *data, size_t len, void *ctx)
     if (!s_running || !s_ring) return;
 
     // Convert raw I2S to S16LE inline. Source bit depth comes from the active
-    // audio profile. We allocate a scratch buffer on the stack each call; audio
-    // frames are small (a few hundred bytes).
+    // audio profile.
     const audio_profile_config_t *prof = audio_profile_get_active();
     int src_bits = prof->i2s_bits_per_sample;
 
-    // Worst-case scratch: same number of samples, S16LE output.
     size_t samples = len / (src_bits / 8);
-    int16_t s16[ samples ];  // VLA, bounded by frame size
+    if (samples > NA_MAX_FRAME_SAMPLES) {
+        samples = NA_MAX_FRAME_SAMPLES;  // defensive: never overflow scratch
+    }
     size_t out_bytes = samples * 2;
+    static int16_t s16[NA_MAX_FRAME_SAMPLES];  // file-scope static, not stack
 
     if (src_bits == 16) {
         memcpy(s16, data, out_bytes);
@@ -182,9 +200,10 @@ static void net_audio_on_data(const uint8_t *data, size_t len, void *ctx)
         return;  // unsupported bit depth, drop silently
     }
 
-    size_t free_space = xStreamBufferSpacesAvailable(s_ring);
-    if (free_space > NA_RING_SIZE - s_ring_high_watermark) {
-        s_ring_high_watermark = NA_RING_SIZE - free_space;
+    // Track high watermark (bytes currently queued).
+    size_t used = NA_RING_SIZE - xStreamBufferSpacesAvailable(s_ring);
+    if (used > s_ring_high_watermark) {
+        s_ring_high_watermark = used;
     }
 
     size_t wrote = xStreamBufferSend(s_ring, s16, out_bytes, 0);
@@ -202,7 +221,7 @@ esp_err_t net_audio_start(const char *host, uint16_t port)
     }
 
     // Already running to the same peer: nothing to do.
-    if (s_running && strcmp(s_peer_str + strlen(s_peer_str), "") != 0) {
+    if (s_running && s_peer_str[0] != '\0') {
         char existing[48];
         snprintf(existing, sizeof(existing), "%s:%u", host, (unsigned)port);
         if (strcmp(existing, s_peer_str) == 0) {
@@ -214,8 +233,6 @@ esp_err_t net_audio_start(const char *host, uint16_t port)
     if (s_running) {
         net_audio_stop();
     }
-
-    // Resolve host. Accept numeric IP directly; otherwise DNS.
     memset(&s_peer_addr, 0, sizeof(s_peer_addr));
     s_peer_addr.sin_family = AF_INET;
     s_peer_addr.sin_port = htons(port);
@@ -293,15 +310,15 @@ esp_err_t net_audio_stop(void)
     s_running = false;
     audio_unregister_data_cb(net_audio_on_data);
 
-    // Let the task exit on its next loop iteration.
-    if (s_task) {
-        // Wait briefly for deletion.
-        for (int i = 0; i < 20 && s_task; i++) {
-            vTaskDelay(pdMS_TO_TICKS(10));
-        }
-        s_task = NULL;
+    // Wait for rtp_tx_task to exit. It closes the socket itself before
+    // self-deleting and clears s_task, so we just poll for s_task == NULL.
+    // The task blocks up to 200ms in xStreamBufferReceive, hence the budget.
+    for (int i = 0; i < 30 && s_task != NULL; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
+    s_task = NULL;
 
+    // Defensive: if the task never ran or crashed, ensure socket is closed.
     if (s_sock >= 0) {
         close(s_sock);
         s_sock = -1;
