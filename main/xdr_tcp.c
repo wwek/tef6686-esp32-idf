@@ -320,6 +320,24 @@ static void xdr_tcp_task(void *arg)
 
         ESP_LOGI(TAG, "peer authenticated");
 
+        // xdrd protocol: after auth, notify the client of the online user count
+        // so it knows it is the first (and only) authenticated user. fm-dx-
+        // webserver waits for this "o1,0" before sending its 'x' handshake and
+        // initial frequency; without it the client stalls and reconnects.
+        s_conn_fd = fd;
+        s_conn_alive = true;
+        s_rx_len = 0;
+        {
+            const char *online = "o1,0\n";
+            if (send(fd, online, 5, 0) != 5) {
+                ESP_LOGW(TAG, "failed to send online notice");
+                close(fd);
+                s_conn_fd = -1;
+                s_conn_alive = false;
+                continue;
+            }
+        }
+
         // Wire up the client and drive the reactor until the peer disconnects.
         // The client's 'x' (XDR_P_STARTUP) flows through the standard reactor
         // handshake, so USB/BLE/TCP all share one attach path.
