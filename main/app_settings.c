@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define TUNER_SETTINGS_VERSION  1U
-#define DEVICE_SETTINGS_VERSION 1U
+#define DEVICE_SETTINGS_VERSION 2U
 #define TUNER_SETTINGS_NVS_NAMESPACE  "tuner_cfg"
 #define TUNER_SETTINGS_NVS_KEY_BLOB   "settings"
 #define DEVICE_SETTINGS_NVS_NAMESPACE "device_cfg"
@@ -100,6 +100,9 @@ static void app_device_settings_set_defaults(app_device_settings_t *settings)
 {
     memset(settings, 0, sizeof(*settings));
     settings->antenna_index = 0;
+    // ble_enabled defaults to false: the BLE control path is opt-in. memset
+    // already zeroed it; the explicit line documents the intended default.
+    settings->ble_enabled = false;
 }
 
 static void app_settings_set_defaults(app_settings_t *settings)
@@ -945,6 +948,26 @@ esp_err_t app_settings_set_antenna(uint8_t antenna_index)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     device_settings_mut()->antenna_index = antenna_index;
     err = persist_device_settings_locked("set_antenna");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ble_enabled(bool enabled)
+{
+    // BLE on/off takes effect at boot (nimble init), not immediately: switching
+    // requires a reboot. So this setter only persists the flag; no hardware
+    // action here. The caller surfaces the reboot-required expectation.
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    device_settings_mut()->ble_enabled = enabled;
+    err = persist_device_settings_locked("set_ble_enabled");
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

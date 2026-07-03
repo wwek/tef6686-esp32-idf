@@ -1010,6 +1010,19 @@ esp_err_t wifi_manager_init(void)
         return err;
     }
 
+    // Lock Wi-Fi to 20 MHz to make room for BLE under TDM coexistence (the
+    // ESP32-S3 shares one 2.4 GHz radio between them). The tuner control path
+    // and Web UI are low-throughput, so HT40 is not worth the coex cost.
+    // These are best-effort: they apply once each interface starts.
+    esp_err_t bw = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    if (bw != ESP_OK) {
+        ESP_LOGD(TAG, "STA HT20 preset: %s", esp_err_to_name(bw));
+    }
+    bw = esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
+    if (bw != ESP_OK) {
+        ESP_LOGD(TAG, "AP HT20 preset: %s", esp_err_to_name(bw));
+    }
+
     // Keep Wi-Fi low-latency until persisted settings are loaded and a mode starts.
     esp_wifi_set_ps(WIFI_PS_NONE);
 

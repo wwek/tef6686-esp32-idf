@@ -121,6 +121,9 @@
 <label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
 <span></span>
 </div>
+<div class="row">
+<label class="toggle-label"><input id="bleEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_ble_toggle">Enable BLE control port</span></label>
+</div>
 <div class="actions">
 <button id="saveDeviceSettingsBtn" data-i18n="settings_save_device">Save device settings</button>
 </div>
@@ -242,6 +245,9 @@ document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
 }
 function fillDeviceSettings(d){
 document.getElementById('setAntenna').value=String(d.antenna_index??0);
+const bleToggle=document.getElementById('bleEnabledToggle');
+bleToggle.checked=!!d.ble_enabled;
+bleToggle.disabled=false;
 }
 function renderAudioEnhancer(){
 const known=currentAudioEnhancerEnabled!==null;
@@ -463,6 +469,21 @@ audioEnhancerBusy=false;
 renderAudioEnhancer();
 }
 }
+async function setBleEnabled(enabled){
+const toggle=document.getElementById('bleEnabledToggle');
+toggle.disabled=true;
+msg('deviceMsg',tr('settings_ble_saving'),'warn');
+try{
+const d=await apiPost('/api/ble',{enabled},true);
+toggle.checked=!!d.ble_enabled;
+msg('deviceMsg',tr('settings_ble_saved_reboot'),'ok');
+}catch(e){
+toggle.checked=!enabled;
+handleAuthError(e,'deviceMsg');
+}finally{
+toggle.disabled=false;
+}
+}
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
@@ -471,6 +492,7 @@ document.getElementById('saveDeviceSettingsBtn').addEventListener('click',saveDe
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
 document.getElementById('saveTefConfigBtn').addEventListener('click',saveTefConfig);
 document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
+document.getElementById('bleEnabledToggle').addEventListener('change',e=>setBleEnabled(e.target.checked));
 if(window.I18N){
 I18N.init('settings_title');
 document.addEventListener('i18nchange',()=>{

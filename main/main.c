@@ -10,6 +10,7 @@
 #include "wifi_manager.h"
 #include "web_server.h"
 #include "xdr_usb.h"
+#include "xdr_ble.h"
 #include "version.h"
 #include "tinyusb.h"
 #include "esp_log.h"
@@ -273,9 +274,31 @@ void app_main(void)
         ESP_LOGE(TAG, "XDR USB start failed: %s", esp_err_to_name(err));
     }
 
+    // Start XDR-GTK BLE SPP transport. Opt-in: only initializes the NimBLE
+    // stack when the persisted ble_enabled flag is set. Off (the default) means
+    // zero BT overhead. Toggling the flag writes NVS and requires a reboot.
+    app_device_settings_t device_cfg;
+    app_settings_get_device(&device_cfg);
+    if (device_cfg.ble_enabled) {
+        err = xdr_ble_start();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "XDR BLE start failed: %s", esp_err_to_name(err));
+        }
+    } else {
+        ESP_LOGI(TAG, "BLE control path disabled (enable via Web UI / BI command)");
+    }
+
 #if USB_COMPOSITE_AUDIO_ENABLED
-    ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + WiFi");
+    if (device_cfg.ble_enabled) {
+        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + BLE + WiFi");
+    } else {
+        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + WiFi");
+    }
 #else
-    ESP_LOGI(TAG, "System ready - XDR-GTK CDC + WiFi");
+    if (device_cfg.ble_enabled) {
+        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + BLE + WiFi");
+    } else {
+        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + WiFi");
+    }
 #endif
 }

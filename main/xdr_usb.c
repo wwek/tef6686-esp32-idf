@@ -37,9 +37,64 @@
 
 static const char *TAG = "xdr_usb";
 
+// Forward declarations for management command handlers defined later in this file.
+static bool version_mgmt_handle_line(const char *line);
+static bool auth_mgmt_handle_line(const char *line);
+static bool tef_config_mgmt_handle_line(const char *line);
+static bool app_settings_mgmt_handle_line(const char *line);
+static bool audio_profile_mgmt_handle_line(const char *line);
+static bool wifi_mgmt_handle_line(const char *line);
+static bool ble_mgmt_handle_line(const char *line);
+
 static TaskHandle_t s_task;
 static volatile bool s_running;
 static xdr_client_t s_client;
+
+// ---- Transport primitives for the shared reactor ---------------------
+
+static bool usb_transport_connected(xdr_client_t *c)
+{
+    (void)c;
+    return usb_cdc_connected();
+}
+
+static int usb_transport_read_line(xdr_client_t *c, char *buf, int buf_size)
+{
+    (void)c;
+    return usb_cdc_read_line(buf, buf_size);
+}
+
+static bool usb_transport_pre_handshake(xdr_client_t *c, const char *line)
+{
+    (void)c;
+    if (auth_mgmt_handle_line(line)) {
+        return true;
+    }
+    if (version_mgmt_handle_line(line)) {
+        return true;
+    }
+    if (tef_config_mgmt_handle_line(line)) {
+        return true;
+    }
+    if (app_settings_mgmt_handle_line(line)) {
+        return true;
+    }
+    if (audio_profile_mgmt_handle_line(line)) {
+        return true;
+    }
+    if (ble_mgmt_handle_line(line)) {
+        return true;
+    }
+    return wifi_mgmt_handle_line(line);
+}
+
+static const xdr_transport_t s_usb_transport = {
+    .name = "usb",
+    .connected = usb_transport_connected,
+    .read_line = usb_transport_read_line,
+    .tx = usb_cdc_client_tx,
+    .pre_handshake_line = usb_transport_pre_handshake,
+};
 
 static const char *wifi_mgmt_mode_name(wifi_mgr_mode_t mode)
 {
@@ -423,72 +478,46 @@ static bool wifi_mgmt_handle_line(const char *line)
     return false;
 }
 
+static bool ble_mgmt_handle_line(const char *line)
+{
+    // BI  — query BLE control-path state.
+    // BE,0|1 — set BLE enabled (persists; takes effect after reboot).
+    if (strcmp(line, "BI") == 0) {
+        app_device_settings_t dev;
+        app_settings_get_device(&dev);
+        (void)usb_cdc_write_fmt("BI,enabled=%d,reboot_to_apply=1\n",
+                                dev.ble_enabled ? 1 : 0);
+        return true;
+    }
+
+    if (strncmp(line, "BE", 2) == 0) {
+        if (line[2] != ',' || (line[3] != '0' && line[3] != '1') || line[4] != '\0') {
+            (void)usb_cdc_write_str("BE,ERR,usage=BE,<0|1>\n");
+            return true;
+        }
+        bool enabled = (line[3] == '1');
+        esp_err_t err = app_settings_set_ble_enabled(enabled);
+        if (err == ESP_OK) {
+            (void)usb_cdc_write_fmt("BI,enabled=%d,reboot_to_apply=1\n",
+                                    enabled ? 1 : 0);
+        } else {
+            (void)usb_cdc_write_fmt("BE,ERR,%s\n", esp_err_to_name(err));
+        }
+        return true;
+    }
+
+    return false;
+}
+
 static void xdr_usb_task(void *arg)
 {
     (void)arg;
-
-    char line[256];
-    TickType_t last_push = xTaskGetTickCount();
+    uint32_t last_push_ms = 0;
 
     ESP_LOGI(TAG, "USB XDR-GTK task started");
 
     while (s_running) {
-        // (1) Disconnect detection (TCP close_client equivalent).
-        if (s_client.active && !usb_cdc_connected()) {
-            ESP_LOGI(TAG, "host disconnected");
-            xdr_core_on_detach(&s_client);
-        }
-
-        // (2) Handshake: 'x\n' starts a session (no SHA1 — kkonradpl style).
-        //
-        // fm-dx-webserver opens SerialPort with dtr=false and rts=false, so
-        // line-state alone cannot be used as a pre-handshake readiness gate.
-        if (!s_client.active) {
-            int n = usb_cdc_read_line(line, sizeof(line));
-            if (n > 0 && line[0] == 'x') {
-                memset(&s_client, 0, sizeof(s_client));
-                s_client.active = true;
-                s_client.session_id = xdr_core_next_session_id();
-                ESP_LOGI(TAG, "client attached (session=%" PRIu32 ")",
-                         s_client.session_id);
-                xdr_core_on_attach(&s_client);
-            } else if (n > 0) {
-                if (auth_mgmt_handle_line(line)) {
-                    // handled
-                } else if (version_mgmt_handle_line(line)) {
-                    // handled
-                } else if (tef_config_mgmt_handle_line(line)) {
-                    // handled
-                } else if (app_settings_mgmt_handle_line(line)) {
-                    // handled
-                } else if (!audio_profile_mgmt_handle_line(line)) {
-                    (void)wifi_mgmt_handle_line(line);
-                }
-            }
-            // Unrecognized pre-handshake lines are ignored.
-        }
-
-        // (3) Established session: dispatch commands.
-        if (s_client.active) {
-            int n = usb_cdc_read_line(line, sizeof(line));
-            if (n > 0) {
-                xdr_core_handle_line(&s_client, line);
-                // 'X' command may have flipped active=false; respect that.
-                if (!s_client.active) {
-                    ESP_LOGI(TAG, "client requested disconnect");
-                }
-            }
-        }
-
-        // (4) ~15Hz status push (signal/RDS frame).
-        if (s_client.active) {
-            TickType_t now = xTaskGetTickCount();
-            if ((now - last_push) >= pdMS_TO_TICKS(xdr_core_get_status_interval_ms())) {
-                last_push = now;
-                xdr_core_push_status(&s_client);
-            }
-        }
-
+        xdr_core_drive(&s_client, &last_push_ms);
         vTaskDelay(pdMS_TO_TICKS(LOOP_DELAY_MS));
     }
 
@@ -512,6 +541,8 @@ esp_err_t xdr_usb_start(void)
 
     s_running = true;
     memset(&s_client, 0, sizeof(s_client));
+    s_client.transport = &s_usb_transport;
+    s_client.tx = usb_cdc_client_tx;
 
     if (xTaskCreate(xdr_usb_task, "xdr_usb",
                     CONFIG_XDR_USB_TASK_STACK, NULL,

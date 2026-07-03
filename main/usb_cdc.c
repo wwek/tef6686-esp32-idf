@@ -115,3 +115,30 @@ bool usb_cdc_connected(void)
 {
     return s_connected || s_line_seen;
 }
+
+bool usb_cdc_client_tx(xdr_client_t *c, const char *buf, size_t len, bool drop_on_overflow)
+{
+    (void)c;
+    if (len == 0) return true;
+
+    size_t written = tinyusb_cdcacm_write_queue(TINYUSB_CDC_ACM_0,
+                                                 (const uint8_t *)buf, len);
+    if (written < len && !drop_on_overflow) {
+        // Retry until delivered (command responses). Matches the previous core retry budget.
+        int waited = 0;
+        while (written < len && waited < 1000) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+            waited += 5;
+            written += tinyusb_cdcacm_write_queue(TINYUSB_CDC_ACM_0,
+                                                  (const uint8_t *)(buf + written),
+                                                  len - written);
+        }
+    }
+    esp_err_t err = tinyusb_cdcacm_write_flush(TINYUSB_CDC_ACM_0, pdMS_TO_TICKS(100));
+
+    if (written < len) {
+        ESP_LOGW(TAG, "CDC TX overflow: %d/%u written", (int)written, (unsigned)len);
+        return false;
+    }
+    return err == ESP_OK;
+}

@@ -36,6 +36,7 @@ idf_component_register(
         "web_server.c"
         "xdr_core.c"
         "xdr_usb.c"
+        "xdr_ble.c"
     INCLUDE_DIRS "."
     REQUIRES
         driver
@@ -52,6 +53,7 @@ idf_component_register(
         mbedtls
         json
         lwip
+        bt
 )
 
 if(NOT CMAKE_SCRIPT_MODE_FILE)

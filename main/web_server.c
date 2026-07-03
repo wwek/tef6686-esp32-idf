@@ -685,6 +685,7 @@ static void add_device_settings_state(cJSON *root, const app_device_settings_t *
     }
 
     cJSON_AddNumberToObject(root, "antenna_index", settings->antenna_index);
+    cJSON_AddBoolToObject(root, "ble_enabled", settings->ble_enabled);
 }
 
 static void add_wifi_state(cJSON *root)
@@ -1381,6 +1382,45 @@ static esp_err_t h_post_audio_enhancer(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_ble(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    bool enabled = false;
+    bool present = false;
+    err = json_read_bool(body, "enabled", &enabled, &present);
+    cJSON_Delete(body);
+    if (err != ESP_OK || !present) {
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+
+    err = app_settings_set_ble_enabled(enabled);
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    // The flag only takes effect at boot (NimBLE init), so the response flags a
+    // pending reboot regardless of whether the value changed.
+    app_device_settings_t dev = {0};
+    app_settings_get_device(&dev);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "ble_enabled", dev.ble_enabled);
+    cJSON_AddBoolToObject(root, "reboot_required", true);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 static esp_err_t h_post_reboot(httpd_req_t *req)
 {
     esp_err_t err = require_auth(req);
@@ -1602,6 +1642,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/audio-profile", HTTP_POST, h_post_audio_profile },
     { "/api/tef-config", HTTP_POST, h_post_tef_config },
     { "/api/audio-enhancer", HTTP_POST, h_post_audio_enhancer },
+    { "/api/ble",       HTTP_POST, h_post_ble       },
     { "/api/ota",       HTTP_POST, h_post_ota      },
     { "/api/reboot",    HTTP_POST, h_post_reboot   },
     { "/api/version",   HTTP_GET,  h_get_version   },

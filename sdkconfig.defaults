@@ -31,6 +31,17 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=10240
 CONFIG_ESP_WIFI_ENABLED=y
 CONFIG_LWIP_MAX_SOCKETS=16
 
+# Bluetooth: BLE only (NimBLE). ESP32-S3 has no Classic BT; NimBLE gives the
+# smallest footprint and a ready BLE SPP example to model the transport on.
+# Runs under TDM coexistence with Wi-Fi on the shared 2.4 GHz radio.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# Negotiate a larger ATT MTU so XDR status/RDS frames fit in one notification.
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=512
+# Persist bonding keys across reboots so a paired central stays paired.
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+
 # HTTP Server
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_HTTPD_MAX_URI_LEN=256

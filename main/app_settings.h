@@ -28,6 +28,7 @@ typedef struct {
 
 typedef struct {
     uint8_t antenna_index;
+    bool    ble_enabled;   // BLE SPP control path enable; default false, reboot to apply
 } app_device_settings_t;
 
 typedef struct {
@@ -66,5 +67,6 @@ esp_err_t app_settings_set_agc_index(uint8_t index);
 esp_err_t app_settings_set_xdr_audio_mode(tuner_xdr_audio_mode_t mode);
 esp_err_t app_settings_set_xdr_eq(bool ims_enabled, bool eq_enabled);
 esp_err_t app_settings_set_antenna(uint8_t antenna_index);
+esp_err_t app_settings_set_ble_enabled(bool enabled);
 esp_err_t app_settings_set_auto_squelch(bool on);
 esp_err_t app_settings_set_squelch(int16_t threshold_db);

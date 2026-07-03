@@ -3,10 +3,15 @@
 #pragma once
 
 #include "esp_err.h"
+#include "xdr_transport.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
-typedef struct {
+// A connected control client (USB CDC or BLE SPP). The transport pointer binds
+// this client to its reactor primitives; the reactor (xdr_core_drive) drives the
+// connect/handshake/dispatch/15Hz-push loop through those primitives.
+typedef struct xdr_client {
     bool     active;
     uint32_t session_id;
     uint16_t last_pi;
@@ -15,6 +20,8 @@ typedef struct {
     uint16_t last_rds_d;
     uint8_t  last_rds_err;
     bool     last_seeking;
+    const xdr_transport_t *transport;
+    bool (*tx)(struct xdr_client *self, const char *buf, size_t len, bool drop_on_overflow);
 } xdr_client_t;
 
 esp_err_t xdr_core_init(void);
@@ -24,6 +31,12 @@ void xdr_core_handle_line(xdr_client_t *c, const char *line);
 void xdr_core_on_attach(xdr_client_t *c);
 void xdr_core_on_detach(xdr_client_t *c);
 
+// Run one reactor iteration for this client: detect disconnect, accept the
+// 'x' handshake, dispatch established commands, and emit a timed status push.
+// A transport task calls this in a loop with a short vTaskDelay between calls.
+// last_push_ms tracks the 15Hz cadence across calls (pass a per-task uint32_t).
+void xdr_core_drive(xdr_client_t *c, uint32_t *last_push_ms);
+
 void xdr_core_push_status(xdr_client_t *c);
 
 bool xdr_core_scan_active_for(const xdr_client_t *c);
@@ -31,3 +44,10 @@ uint32_t xdr_core_get_status_interval_ms(void);
 
 // Allocate a fresh session id (1..UINT32_MAX, never 0). Bumped on each attach.
 uint32_t xdr_core_next_session_id(void);
+
+// Routed TX helpers: dispatch through c->tx. Serialized internally so concurrent
+// callers (command handler / scan task / 15Hz push) do not interleave frames.
+bool xdr_client_tx(xdr_client_t *c, const char *buf, size_t len);
+bool xdr_client_tx_drop(xdr_client_t *c, const char *buf, size_t len);
+bool xdr_client_tx_str(xdr_client_t *c, const char *str);
+bool xdr_client_tx_str_drop(xdr_client_t *c, const char *str);
