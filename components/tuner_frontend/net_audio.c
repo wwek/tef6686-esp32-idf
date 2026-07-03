@@ -21,6 +21,7 @@
 #include "lwip/sockets.h"
 #include "netdb.h"
 #include <string.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -61,6 +62,10 @@ static uint16_t s_seq;
 static uint32_t s_ts;
 static uint32_t s_ssrc;
 
+// Test-tone mode: bypass the tuner ring and emit a multi-stage calibration
+// signal so the RTP chain can be verified without an FM station.
+static volatile bool s_test_tone;
+
 // Diagnostics (atomically read; single writer per counter mostly)
 static volatile uint32_t s_packets_sent;
 static volatile uint32_t s_send_errors;
@@ -99,7 +104,107 @@ static void swap_to_be16(uint8_t *p, size_t bytes)
     }
 }
 
-// ---- Sender task -------------------------------------------------------
+// ---- Test tone generator ----------------------------------------------
+// A four-stage calibration cycle, each ~2s, that lets you hear-check the whole
+// chain without an FM signal. Stages are chosen so each validates one thing:
+//
+//   0: Stereo separation   — L = 440 Hz (A4), R = 660 Hz (E5).
+//                            Headphone test: left/right should differ in pitch.
+//   1: Level reference      — 1 kHz tone, both channels, -12 dBFS.
+//                            Clean and unclipped; silence means no audio path.
+//   2: Sweep                — 800 Hz -> 1200 Hz glide.
+//                            If it sounds ~733 Hz, the receiver is using the
+//                            wrong sample rate (e.g. 44.1k instead of 48k).
+//   3: Beats                — 1 kHz pulsed ~3 Hz ("beep beep beep").
+//                            Uneven spacing = jitter / packet loss.
+//
+// One full cycle = 8 s, then repeats. Pure integer math (no float in the audio
+// real-time path): phase is a 32-bit accumulator, frequency is a per-sample
+// phase step = freq * 2^32 / sample_rate. A 512-entry sine LUT is generated
+// once via a lazy init (using float there is fine — it is one-shot).
+
+#define NA_TONE_LUT_SIZE   512
+#define NA_TONE_SAMPLES_PER_STAGE  (NA_SAMPLE_RATE * 2)
+#define NA_TONE_STAGES      4
+#define NA_TONE_AMP         1800   // ~ -15 dBFS for steady tones
+
+static int16_t s_tone_lut[NA_TONE_LUT_SIZE];
+static bool s_tone_lut_ready;
+
+// 32-bit phase -> LUT index. Phase step per sample for freq Hz is:
+//   step = freq * 2^32 / sample_rate
+#define TONE_STEP(freq)  ((uint32_t)((uint64_t)(freq) * (1ULL << 32) / NA_SAMPLE_RATE))
+
+static void tone_lut_init(void)
+{
+    if (s_tone_lut_ready) return;
+    for (int i = 0; i < NA_TONE_LUT_SIZE; i++) {
+        // one full sine period over the LUT, amplitude NA_TONE_AMP
+        double a = sin(2.0 * M_PI * i / NA_TONE_LUT_SIZE);
+        s_tone_lut[i] = (int16_t)(a * NA_TONE_AMP);
+    }
+    s_tone_lut_ready = true;
+}
+
+static inline int16_t tone_sine(uint32_t phase)
+{
+    // Top 9 bits of phase index the 512-entry LUT (no interpolation; fine for
+    // a test tone).
+    uint32_t idx = phase >> (32 - 9);   // 32 - log2(512)
+    return s_tone_lut[idx & (NA_TONE_LUT_SIZE - 1)];
+}
+
+// Fill an S16LE stereo payload (960 bytes = 240 frames) with the current test
+// tone stage. idx is the absolute sample frame index since test-tone start.
+static void tone_fill_payload(int16_t *out, uint32_t frame_idx)
+{
+    uint32_t stage = (frame_idx / NA_TONE_SAMPLES_PER_STAGE) % NA_TONE_STAGES;
+    uint32_t in_stage = frame_idx % NA_TONE_SAMPLES_PER_STAGE;
+
+    for (int i = 0; i < NA_FRAMES_PER_PACKET; i++) {
+        uint32_t fi = frame_idx + i;
+        int16_t l, r;
+        switch (stage) {
+        case 0: {  // stereo separation L=440 / R=660
+            l = tone_sine((uint32_t)((uint64_t)TONE_STEP(440) * fi));
+            r = tone_sine((uint32_t)((uint64_t)TONE_STEP(660) * fi));
+            break;
+        }
+        case 1: {  // 1 kHz level reference
+            int16_t s = tone_sine((uint32_t)((uint64_t)TONE_STEP(1000) * fi));
+            l = r = s;
+            break;
+        }
+        case 2: {  // 800 -> 1200 Hz sweep
+            uint32_t frac = in_stage + i;
+            uint32_t span = NA_TONE_SAMPLES_PER_STAGE;
+            // freq = 800 + 400 * frac/span, fixed point Q16
+            uint32_t freq_q16 = (uint32_t)(800 * 65536 + (400 * 65536U * frac) / span);
+            // phase step ~ freq: step = freq_q16 * 2^32 / (65536 * sample_rate)
+            uint32_t step = (uint32_t)(((uint64_t)freq_q16 * (1ULL << 32)) / (65536ULL * NA_SAMPLE_RATE));
+            uint32_t phase = (uint32_t)((uint64_t)step * fi);
+            int16_t s = tone_sine(phase);
+            l = r = s;
+            break;
+        }
+        case 3: {  // 1 kHz gated ~3 Hz
+            int16_t s = tone_sine((uint32_t)((uint64_t)TONE_STEP(1000) * fi));
+            // ~6 bursts per 2s: period = sample_rate/6, on for 1/3 of that
+            uint32_t period = NA_SAMPLE_RATE / 6;
+            uint32_t on = period / 3;
+            uint32_t pos = (in_stage + i) % period;
+            if (pos < on) { l = r = s; } else { l = r = 0; }
+            break;
+        }
+        default:
+            l = r = 0;
+        }
+        out[i * 2]     = l;
+        out[i * 2 + 1] = r;
+    }
+}
+
+
 
 static void rtp_tx_task(void *arg)
 {
@@ -107,9 +212,36 @@ static void rtp_tx_task(void *arg)
     uint8_t packet[NA_PACKET_BYTES];
     uint8_t *payload = packet + NA_RTP_HEADER_BYTES;
 
-    ESP_LOGI(TAG, "RTP tx task started -> %s", s_peer_str);
+    ESP_LOGI(TAG, "RTP tx task started -> %s (test_tone=%d)", s_peer_str, s_test_tone ? 1 : 0);
+
+    if (s_test_tone) {
+        tone_lut_init();
+    }
+    uint32_t tone_frame_idx = 0;
 
     while (s_running) {
+        if (s_test_tone) {
+            // Generate a fixed-rate test tone regardless of tuner audio.
+            tone_fill_payload((int16_t *)payload, tone_frame_idx);
+            tone_frame_idx += NA_FRAMES_PER_PACKET;
+            swap_to_be16(payload, NA_PAYLOAD_BYTES);
+            build_rtp_header(packet);
+            int n = sendto(s_sock, packet, NA_PACKET_BYTES, 0,
+                           (struct sockaddr *)&s_peer_addr, sizeof(s_peer_addr));
+            if (n < 0) {
+                s_send_errors++;
+                if ((s_send_errors & 0x3F) == 1) {
+                    ESP_LOGW(TAG, "sendto errno=%d", errno);
+                }
+            } else {
+                s_packets_sent++;
+            }
+            // Pace: ~200 packets/s (5 ms each).
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+
+        // Normal mode: drain the tuner audio ring.
         size_t got = xStreamBufferReceive(s_ring, payload, NA_PAYLOAD_BYTES,
                                           pdMS_TO_TICKS(200));
         if (!s_running) {
@@ -289,16 +421,19 @@ esp_err_t net_audio_start(const char *host, uint16_t port)
     // Register as an audio consumer so audio_task feeds the ring.
     audio_register_data_cb(net_audio_on_data, NULL);
 
-    // Stack in internal DRAM: this task does not do flash ops, but we keep it
-    // internal for determinism (audio path should not touch PSRAM latency).
-    if (xTaskCreate(rtp_tx_task, "rtp_tx",
-                    CONFIG_NET_AUDIO_TASK_STACK, NULL,
-                    CONFIG_NET_AUDIO_TASK_PRIO, &s_task) != pdPASS) {
+    // rtp_tx_task only does buffer math + sendto (no flash/NVS), so its stack
+    // is safe on PSRAM. Internal DRAM is too scarce (~13KB free) to host a 6KB
+    // task stack alongside the audio/Wi-Fi/BLE tasks.
+    s_task = xTaskCreateWithCaps(rtp_tx_task, "rtp_tx",
+                                 CONFIG_NET_AUDIO_TASK_STACK, NULL,
+                                 CONFIG_NET_AUDIO_TASK_PRIO, MALLOC_CAP_SPIRAM);
+    if (s_task == NULL) {
         s_running = false;
         audio_unregister_data_cb(net_audio_on_data);
         close(s_sock);
         s_sock = -1;
         ESP_LOGE(TAG, "failed to spawn rtp_tx task");
+        snprintf(s_last_error, sizeof(s_last_error), "task spawn");
         return ESP_FAIL;
     }
 
@@ -338,10 +473,26 @@ bool net_audio_is_running(void)
     return s_running;
 }
 
+bool net_audio_set_test_tone(bool enabled)
+{
+    s_test_tone = enabled;
+    if (enabled) {
+        tone_lut_init();
+    }
+    ESP_LOGI(TAG, "test tone %s", enabled ? "ON" : "OFF");
+    return s_test_tone;
+}
+
+bool net_audio_test_tone_enabled(void)
+{
+    return s_test_tone;
+}
+
 void net_audio_get_diagnostics(net_audio_diagnostics_t *diag)
 {
     if (!diag) return;
     diag->running = s_running;
+    diag->test_tone = s_test_tone;
     diag->packets_sent = s_packets_sent;
     diag->send_errors = s_send_errors;
     diag->ring_drops = s_ring_drops;

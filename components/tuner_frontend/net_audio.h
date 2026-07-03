@@ -10,6 +10,7 @@
 
 typedef struct {
     bool     running;
+    bool     test_tone;
     uint32_t packets_sent;
     uint32_t send_errors;
     uint32_t ring_drops;
@@ -29,6 +30,13 @@ esp_err_t net_audio_stop(void);
 
 // True while the RTP sender task is active.
 bool net_audio_is_running(void);
+
+// Test-tone mode: when enabled, the sender ignores the tuner audio ring and
+// emits a multi-stage calibration tone (stereo separation / level / sweep /
+// beats) so the full RTP→receiver chain can be verified without an FM signal.
+// Toggling is instant (no restart). Returns the new state.
+bool net_audio_set_test_tone(bool enabled);
+bool net_audio_test_tone_enabled(void);
 
 // Fill diagnostics for Web/USB status output.
 void net_audio_get_diagnostics(net_audio_diagnostics_t *diag);

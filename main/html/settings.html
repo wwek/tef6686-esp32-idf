@@ -160,6 +160,10 @@
 <label class="field"><span data-i18n="settings_net_audio_port">Port</span><input id="netAudioPort" type="number" min="1" max="65535" placeholder="5004" disabled></label>
 <button class="secondary compact" id="applyNetAudioBtn" data-i18n="settings_apply" disabled>Apply</button>
 </div>
+<div class="setting-line">
+<button class="secondary compact" id="netAudioTestToneBtn" data-i18n="settings_net_audio_test_tone" disabled>Send test tone</button>
+<span class="stat" id="netAudioToneState" style="font-size:.78rem;color:var(--muted)"></span>
+</div>
 <div class="stat" id="netAudioDiag" style="font-size:.78rem;color:var(--muted)">--</div>
 </div>
 </div>
@@ -310,6 +314,7 @@ const naPort=document.getElementById('netAudioPort');
 naPort.value=String(d.net_audio_port??5004);
 naPort.disabled=false;
 document.getElementById('applyNetAudioBtn').disabled=false;
+document.getElementById('netAudioTestToneBtn').disabled=!d.net_audio_running;
 text('netAudioDiag', d.net_audio_running?tr('status_running'):'--');
 }
 function renderAudioEnhancer(){
@@ -633,6 +638,23 @@ handleAuthError(e,'deviceMsg');
 hostInput.disabled=false;portInput.disabled=false;btn.disabled=false;
 }
 }
+async function toggleTestTone(){
+const btn=document.getElementById('netAudioTestToneBtn');
+const st=document.getElementById('netAudioToneState');
+btn.disabled=true;
+const wantOn=btn.dataset.on!=='1';
+try{
+const d=await apiPost('/api/net-audio',{test_tone:wantOn},true);
+const on=!!d.test_tone;
+btn.dataset.on=on?'1':'0';
+btn.textContent=on?tr('settings_net_audio_stop_tone'):tr('settings_net_audio_test_tone');
+st.textContent=on?tr('status_running'):'';
+}catch(e){
+handleAuthError(e,'deviceMsg');
+}finally{
+btn.disabled=false;
+}
+}
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
@@ -647,6 +669,7 @@ document.getElementById('applyTcpPasswordBtn').addEventListener('click',applyTcp
 document.getElementById('applyTcpPortBtn').addEventListener('click',applyTcpPort);
 document.getElementById('netAudioToggle').addEventListener('change',e=>setNetAudioEnabled(e.target.checked));
 document.getElementById('applyNetAudioBtn').addEventListener('click',applyNetAudio);
+document.getElementById('netAudioTestToneBtn').addEventListener('click',toggleTestTone);
 if(window.I18N){
 I18N.init('settings_title');
 document.addEventListener('i18nchange',()=>{

@@ -597,11 +597,12 @@ static bool net_audio_mgmt_handle_line(const char *line)
         app_settings_get_device(&dev);
         net_audio_diagnostics_t diag = {0};
         net_audio_get_diagnostics(&diag);
-        (void)usb_cdc_write_fmt("OI,enabled=%d,host=%s,port=%u,running=%d,sent=%u,err=%u,drops=%u\n",
+        (void)usb_cdc_write_fmt("OI,enabled=%d,host=%s,port=%u,running=%d,test_tone=%d,sent=%u,err=%u,drops=%u\n",
                                 dev.net_audio_enabled ? 1 : 0,
                                 dev.net_audio_host[0] ? dev.net_audio_host : "<unset>",
                                 (unsigned)dev.net_audio_port,
                                 diag.running ? 1 : 0,
+                                diag.test_tone ? 1 : 0,
                                 (unsigned)diag.packets_sent,
                                 (unsigned)diag.send_errors,
                                 (unsigned)diag.ring_drops);
@@ -662,6 +663,19 @@ static bool net_audio_mgmt_handle_line(const char *line)
         } else {
             (void)usb_cdc_write_fmt("OI,port=%ld\n", port);
         }
+        return true;
+    }
+
+    // OT,0|1 — toggle test tone (instant; emits a calibration signal instead of
+    // tuner audio, for verifying the RTP chain without an FM station).
+    if (strncmp(line, "OT", 2) == 0) {
+        if (line[2] != ',' || (line[3] != '0' && line[3] != '1') || line[4] != '\0') {
+            (void)usb_cdc_write_str("OT,ERR,usage=OT,<0|1>\n");
+            return true;
+        }
+        bool on = (line[3] == '1');
+        net_audio_set_test_tone(on);
+        (void)usb_cdc_write_fmt("OI,test_tone=%d\n", net_audio_test_tone_enabled() ? 1 : 0);
         return true;
     }
 

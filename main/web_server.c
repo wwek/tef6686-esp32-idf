@@ -826,8 +826,15 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "flash_size_bytes", get_flash_size_bytes());
     cJSON_AddBoolToObject(root, "psram_enabled", psram_enabled);
     cJSON_AddNumberToObject(root, "psram_size_bytes", psram_enabled ? esp_psram_get_size() : 0);
+    // Heap metrics follow the ESPHome Debug component convention: free,
+    // minimum since boot, and the largest contiguous free block (a low block
+    // relative to free signals fragmentation). Per-region free lets the
+    // reader see that an "internal" pool near-full is normal (DMA buffers).
     cJSON_AddNumberToObject(root, "free_heap_bytes", esp_get_free_heap_size());
     cJSON_AddNumberToObject(root, "minimum_free_heap_bytes", esp_get_minimum_free_heap_size());
+    cJSON_AddNumberToObject(root, "largest_free_block_bytes", heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
+    cJSON_AddNumberToObject(root, "internal_free_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(root, "psram_free_bytes", psram_enabled ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0);
     cJSON_AddNumberToObject(root, "uptime_seconds", esp_timer_get_time() / 1000000LL);
     cJSON_AddStringToObject(root, "audio_profile", audio_profile->name);
     cJSON_AddNumberToObject(root, "audio_sample_rate", audio_profile->sample_rate);
@@ -1693,31 +1700,6 @@ static esp_err_t h_get_state(httpd_req_t *req)
     cJSON_AddItemToObject(root, "quality", quality);
     cJSON_AddItemToObject(root, "rds", rds);
 
-    // Live memory snapshot: heap_caps reads global counters (microsecond cost,
-    // no flash), safe to call on every poll. Reported per-region so the status
-    // page can show internal vs PSRAM usage separately.
-    cJSON *mem = cJSON_CreateObject();
-    if (mem != NULL) {
-        size_t int_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
-        size_t int_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-        cJSON *iram = cJSON_CreateObject();
-        cJSON_AddNumberToObject(iram, "total", (double)int_total);
-        cJSON_AddNumberToObject(iram, "free", (double)int_free);
-        cJSON_AddNumberToObject(iram, "used", (double)(int_total - int_free));
-        cJSON_AddItemToObject(mem, "internal", iram);
-
-        bool psram = esp_psram_is_initialized();
-        size_t ps_total = psram ? heap_caps_get_total_size(MALLOC_CAP_SPIRAM) : 0;
-        size_t ps_free = psram ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
-        cJSON *spram = cJSON_CreateObject();
-        cJSON_AddNumberToObject(spram, "total", (double)ps_total);
-        cJSON_AddNumberToObject(spram, "free", (double)ps_free);
-        cJSON_AddNumberToObject(spram, "used", (double)(ps_total - ps_free));
-        cJSON_AddItemToObject(mem, "psram", spram);
-
-        cJSON_AddItemToObject(root, "memory", mem);
-    }
-
     esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;
@@ -1782,6 +1764,18 @@ static esp_err_t h_post_net_audio(httpd_req_t *req)
         }
     }
 
+    // Optional "test_tone" toggle (instant, no restart; only meaningful while running).
+    bool tone = false;
+    bool tone_present = false;
+    err = json_read_bool(body, "test_tone", &tone, &tone_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (tone_present) {
+        net_audio_set_test_tone(tone);
+    }
+
     cJSON_Delete(body);
 
     // Apply: if enabled with a host, (re)start the stream; if disabled, stop it.
@@ -1801,6 +1795,7 @@ static esp_err_t h_post_net_audio(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "net_audio_enabled", dev.net_audio_enabled);
     cJSON_AddStringToObject(root, "net_audio_host", dev.net_audio_host);
     cJSON_AddNumberToObject(root, "net_audio_port", dev.net_audio_port);
+    cJSON_AddBoolToObject(root, "test_tone", net_audio_test_tone_enabled());
     cJSON_AddBoolToObject(root, "net_audio_running", net_audio_is_running());
     err = send_json_response(req, root);
     cJSON_Delete(root);
@@ -1819,6 +1814,7 @@ static esp_err_t h_get_net_audio_diag(httpd_req_t *req)
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "running", diag.running);
+    cJSON_AddBoolToObject(root, "test_tone", diag.test_tone);
     cJSON_AddNumberToObject(root, "packets_sent", (double)diag.packets_sent);
     cJSON_AddNumberToObject(root, "send_errors", (double)diag.send_errors);
     cJSON_AddNumberToObject(root, "ring_drops", (double)diag.ring_drops);

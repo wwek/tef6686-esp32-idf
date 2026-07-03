@@ -136,8 +136,6 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:sta
 <div class="stat"><div class="label" data-i18n="status_branch">Branch</div><div class="value" id="branch">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_build">Build</div><div class="value" id="builddate">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_uptime">Uptime</div><div class="value" id="uptime">--</div></div>
-<div class="stat"><div class="label" data-i18n="status_mem_internal">Internal RAM</div><div class="value" id="memInternal">--</div></div>
-<div class="stat"><div class="label" data-i18n="status_mem_psram">PSRAM</div><div class="value" id="memPsram">--</div></div>
 </div>
 </section>
 </main>
@@ -272,21 +270,6 @@ if(n>=1048576)return (n/1048576).toFixed(1)+' MB';
 if(n>=1024)return (n/1024).toFixed(0)+' KB';
 return n+' B';
 }
-function updateMemory(m){
-if(!m){
-text('memInternal','--');
-text('memPsram','--');
-return;
-}
-if(m.internal){
-const u=m.internal.used||0,t=m.internal.total||0;
-text('memInternal',fmtBytes(u)+' / '+fmtBytes(t));
-}else{text('memInternal','--');}
-if(m.psram){
-const u=m.psram.used||0,t=m.psram.total||0;
-if(t>0){text('memPsram',fmtBytes(u)+' / '+fmtBytes(t));}else{text('memPsram',tr('status_mem_disabled')||'disabled');}
-}else{text('memPsram','--');}
-}
 async function getJson(path,handler){
 try{
 const r=await fetch(path);
@@ -303,7 +286,6 @@ setConn(true);
 updateStatus(d.status);
 updateQuality(d.quality);
 updateRds(d.rds);
-updateMemory(d.memory);
 })
 .catch(()=>setConn(false))
 .finally(()=>{polling=false});

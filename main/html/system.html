@@ -68,6 +68,9 @@ button{width:auto;margin-top:8px}
 <div class="section-copy" data-i18n="system_runtime_note">Memory and uptime diagnostics for HTTP and audio troubleshooting.</div>
 <div class="kv"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_largest_free_block">Largest Free Block</span><span class="value" id="largest_free_block">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_internal_free">Internal RAM Free</span><span class="value" id="internal_free">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_psram_free">PSRAM Free</span><span class="value" id="psram_free">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
 </section>
 
@@ -296,6 +299,9 @@ setText('psram',formatPsram(data.psram_enabled,data.psram_size_bytes));
 setText('tef_xtal',formatTefXtal(data.tef_xtal_type,data.tef_xtal_hz));
 setText('free_heap',formatBytes(data.free_heap_bytes));
 setText('minimum_free_heap',formatBytes(data.minimum_free_heap_bytes));
+setText('largest_free_block',formatBytes(data.largest_free_block_bytes));
+setText('internal_free',formatBytes(data.internal_free_bytes));
+setText('psram_free',data.psram_enabled?formatBytes(data.psram_free_bytes):tr('system_not_available'));
 setUptime(data.uptime_seconds);
 startUptime();
 setText('audio_profile',data.audio_profile||'--');
