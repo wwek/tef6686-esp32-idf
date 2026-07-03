@@ -16,6 +16,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "lwip/sockets.h"
 #include "netdb.h"
 #include <string.h>
@@ -256,9 +258,12 @@ esp_err_t net_audio_start(const char *host, uint16_t port)
         return ESP_FAIL;
     }
 
-    // Create the ring if it does not exist yet.
+    // Create the ring if it does not exist yet. The audio ring lives in PSRAM:
+    // it is bulk audio data (not on the call stack, never touched during flash
+    // ops), and internal DRAM is too scarce after Wi-Fi/BLE init to host ~10KB.
     if (!s_ring) {
-        s_ring = xStreamBufferCreate(NA_RING_SIZE, NA_RING_TRIGGER);
+        s_ring = xStreamBufferCreateWithCaps(NA_RING_SIZE, NA_RING_TRIGGER,
+                                             MALLOC_CAP_SPIRAM);
         if (!s_ring) {
             snprintf(s_last_error, sizeof(s_last_error), "ring alloc");
             close(s_sock);

@@ -346,6 +346,7 @@ static void xdr_tcp_task(void *arg)
         memset(&s_client, 0, sizeof(s_client));
         s_client.transport = &s_tcp_transport;
         s_client.tx = tcp_transport_tx;
+        xdr_core_register_client(&s_client);
         s_rx_len = 0;
         xQueueReset(s_rx_queue);
 

@@ -69,6 +69,17 @@ typedef struct {
 } xdr_scan_state_t;
 
 static SemaphoreHandle_t s_state_mutex;
+
+// Registry of all transport client slots (USB/TCP/BLE each register one on
+// start). Enumerated by broadcast_to_others() so a tune/band/output change by
+// one client is mirrored to every other attached client. The array holds
+// pointers to each transport's file-static s_client, which lives for the whole
+// firmware run; attach/detach only flips c->active, it never frees the slot,
+// so the pointers stay valid. Guarded by s_state_mutex.
+#define XDR_CLIENT_MAX 4
+static xdr_client_t *s_clients[XDR_CLIENT_MAX];
+static int s_client_count;
+
 static xdr_runtime_t s_xdr_runtime = {
     .autosquelch_enabled = false,
     .fm_scan_sensitivity = 15,
@@ -329,6 +340,57 @@ static void send_xdr_b_state_client(xdr_client_t *c)
     int value = settings.audio_mode == TUNER_XDR_AUDIO_MODE_STEREO_AUTO ? 0 : 1;
     int len = snprintf(buf, sizeof(buf), "B%d\n", value);
     (void)xdr_client_tx(c, buf, (size_t)len);
+}
+
+// ---- Client registry / broadcast -------------------------------------
+
+void xdr_core_register_client(xdr_client_t *c)
+{
+    if (!c) return;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    // Idempotent: skip if this slot is already registered (a transport may be
+    // started more than once across a re-init without a matching stop).
+    for (int i = 0; i < s_client_count; i++) {
+        if (s_clients[i] == c) {
+            xSemaphoreGive(s_state_mutex);
+            return;
+        }
+    }
+    if (s_client_count < XDR_CLIENT_MAX) {
+        s_clients[s_client_count++] = c;
+    } else {
+        ESP_LOGE(TAG, "client registry full (XDR_CLIENT_MAX=%d); transport not registered",
+                 XDR_CLIENT_MAX);
+    }
+    xSemaphoreGive(s_state_mutex);
+}
+
+// Send buf to every active client EXCEPT the sender. Used by T/M/B handlers so
+// a tune/band/output change by one client is mirrored to all other attached
+// clients; the sender already received its own single-cast reply. Cross-task
+// tx is safe: xdr_client_tx serializes all transports via s_tx_mutex, and the
+// per-transport tx callbacks read their link state under their own locks.
+static void broadcast_to_others(const xdr_client_t *sender, const char *buf, size_t len)
+{
+    if (len == 0) return;
+    // Snapshot the registry under the lock, then release before tx: xdr_client_tx
+    // takes s_tx_mutex and may block on retries; holding s_state_mutex across it
+    // would stall scan ownership changes for the whole broadcast.
+    xdr_client_t *snap[XDR_CLIENT_MAX];
+    int n;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    n = s_client_count;
+    memcpy(snap, s_clients, sizeof(xdr_client_t *) * (size_t)n);
+    xSemaphoreGive(s_state_mutex);
+
+    for (int i = 0; i < n; i++) {
+        xdr_client_t *c = snap[i];
+        if (c == sender) continue;
+        // Re-check active per client: a peer may have detached between the
+        // snapshot and the send. xdr_client_tx does not check active itself.
+        if (!c->active) continue;
+        (void)xdr_client_tx(c, buf, len);
+    }
 }
 
 // ---- Scan task -------------------------------------------------------
@@ -614,6 +676,8 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             int value = mode > 1 ? 2 : mode;
             int len = snprintf(resp, sizeof(resp), "B%d\n", value);
             (void)xdr_client_tx(c, resp, (size_t)len);
+            // Mirror the output-mode change to every other attached client.
+            broadcast_to_others(c, resp, (size_t)len);
         }
         break;
     }
@@ -642,16 +706,23 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
 
         char resp[32];
         int len;
-        if (band_mode_is_am(before.active_band) != band_mode_is_am(after.active_band)) {
+        bool band_class_changed =
+            band_mode_is_am(before.active_band) != band_mode_is_am(after.active_band);
+        if (band_class_changed) {
             len = snprintf(resp, sizeof(resp), "M%d\n",
                            band_mode_is_am(after.active_band) ? 1 : 0);
             (void)xdr_client_tx(c, resp, (size_t)len);
+            // Mirror the band-class change to other attached clients.
+            broadcast_to_others(c, resp, (size_t)len);
         }
         s_xdr_runtime.alignment_db = 0;
         len = snprintf(resp, sizeof(resp), "T%" PRIu32 ",%" PRIu32 "\n",
                        after.status.frequency,
                        xdr_step_for_band(after.active_band));
         (void)xdr_client_tx(c, resp, (size_t)len);
+        // Mirror the tuned frequency to other attached clients. V0 (alignment
+        // marker) is sender-local, so it is not broadcast.
+        broadcast_to_others(c, resp, (size_t)len);
         (void)xdr_client_tx_str(c, "V0\n");
         break;
     }
@@ -677,6 +748,8 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
                                applied_freq,
                                xdr_step_for_band(state.active_band));
             (void)xdr_client_tx(c, resp, (size_t)len);
+            // Mirror band switch + resulting frequency to other attached clients.
+            broadcast_to_others(c, resp, (size_t)len);
         }
         break;
     }

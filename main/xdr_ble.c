@@ -473,6 +473,7 @@ esp_err_t xdr_ble_start(void)
     memset(&s_client, 0, sizeof(s_client));
     s_client.transport = &s_ble_transport;
     s_client.tx = xdr_ble_client_tx;
+    xdr_core_register_client(&s_client);
 
     esp_err_t ret = nimble_port_init();
     if (ret != ESP_OK) {
