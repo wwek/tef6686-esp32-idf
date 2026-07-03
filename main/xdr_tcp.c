@@ -187,21 +187,27 @@ static bool tcp_transport_tx(xdr_client_t *c, const char *buf, size_t len, bool 
     if (!s_conn_alive) return false;
 
     size_t sent = 0;
+    // Cap how long a command response waits on a full send buffer. Without this
+    // a slow client (not draining TCP) blocks the TX mutex forever, starving
+    // the reactor and stalling the connection. ~100ms is enough for a
+    // well-behaved client; beyond that the frame is dropped.
+    int retries = drop_on_overflow ? 0 : 50;
     while (sent < len) {
-        int n = send(s_conn_fd, buf + sent, len - sent, 0);
+        int n = send(s_conn_fd, buf + sent, len - sent, MSG_DONTWAIT);
         if (n < 0) {
-            // EAGAIN on send means the send buffer is full (slow peer). For
-            // drop_on_overflow (15Hz push) just drop; for command responses
-            // back off briefly. Any other error (EPIPE/ECONNRESET) = dead link.
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                if (drop_on_overflow) {
-                    ESP_LOGW(TAG, "send buffer full, dropping %u bytes",
-                             (unsigned)(len - sent));
+                if (retries <= 0) {
+                    if (!drop_on_overflow) {
+                        ESP_LOGW(TAG, "send buffer full after retries, dropping %u bytes",
+                                 (unsigned)(len - sent));
+                    }
                     return false;
                 }
+                retries--;
                 vTaskDelay(pdMS_TO_TICKS(2));
                 continue;
             }
+            // Hard error (EPIPE/ECONNRESET) — peer is gone.
             s_conn_alive = false;
             ESP_LOGW(TAG, "send error: errno=%d", errno);
             return false;
@@ -399,11 +405,11 @@ esp_err_t xdr_tcp_start(void)
     }
 
     s_running = true;
-    // Stack on PSRAM (see xdr_ble for rationale).
-    if (xTaskCreateWithCaps(xdr_tcp_task, "xdr_tcp",
-                            CONFIG_XDR_TCP_TASK_STACK, NULL,
-                            CONFIG_XDR_TCP_TASK_PRIO, &s_task,
-                            MALLOC_CAP_SPIRAM) != pdPASS) {
+    // Stack in internal DRAM (see xdr_ble: flash/NVS during command handling
+    // forbids PSRAM stacks).
+    if (xTaskCreate(xdr_tcp_task, "xdr_tcp",
+                    CONFIG_XDR_TCP_TASK_STACK, NULL,
+                    CONFIG_XDR_TCP_TASK_PRIO, &s_task) != pdPASS) {
         s_running = false;
         close(s_listen_fd);
         s_listen_fd = -1;

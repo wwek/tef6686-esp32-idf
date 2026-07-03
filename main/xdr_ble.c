@@ -525,14 +525,13 @@ esp_err_t xdr_ble_start(void)
     nimble_port_freertos_init(xdr_ble_host_task);
 
     s_running = true;
-    // Stack on PSRAM: NimBLE + Wi-Fi consume most internal DRAM, so the BLE
-    // reactor task would fail to allocate a 6KB internal stack. SPIRAM_ALLOW_
-    // STACK_EXTERNAL_MEMORY is enabled; the task body only touches PSRAM-safe
-    // APIs (NimBLE host, lwip, mutexes).
-    if (xTaskCreateWithCaps(xdr_ble_task, "xdr_ble",
-                            CONFIG_XDR_BLE_TASK_STACK, NULL,
-                            CONFIG_XDR_BLE_TASK_PRIO, &s_task,
-                            MALLOC_CAP_SPIRAM) != pdPASS) {
+    // Task stack must stay in internal DRAM: command handlers (e.g. antenna
+    // set) persist to NVS, which performs flash operations that disable the
+    // cache — a PSRAM stack would assert-fail there. NimBLE buffers moved to
+    // PSRAM (BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL) freed enough internal DRAM.
+    if (xTaskCreate(xdr_ble_task, "xdr_ble",
+                    CONFIG_XDR_BLE_TASK_STACK, NULL,
+                    CONFIG_XDR_BLE_TASK_PRIO, &s_task) != pdPASS) {
         s_running = false;
         ESP_LOGE(TAG, "failed to spawn xdr_ble task");
         return ESP_FAIL;

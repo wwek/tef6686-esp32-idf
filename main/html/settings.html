@@ -20,11 +20,24 @@
 }
 .action-align{display:flex;align-items:flex-end}
 .checks label{font-size:.82rem}
+.device-card{gap:14px}
+.device-layout{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(320px,1.2fr);gap:14px;align-items:start}
+.device-panel{display:grid;gap:10px}
+.device-panel-title{color:var(--muted);font-size:.78rem;font-weight:650}
+.toggle-stack{display:grid;gap:8px}
+.toggle-stack .toggle-label{
+  min-height:38px;padding:8px 10px;background:var(--panel-2);
+  border:1px solid var(--line-soft);border-radius:var(--radius-sm);
+}
+.setting-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
+.setting-line button{min-width:86px;height:39px}
+.device-actions{justify-content:flex-start;margin-top:2px}
 
 @media(max-width:760px){
   .settings,.row,.checks{grid-template-columns:1fr}
+  .device-layout,.setting-line{grid-template-columns:1fr}
   .action-align{align-items:stretch}
-  .action-align button{width:100%}
+  .action-align button,.setting-line button{width:100%}
 }
 </style>
 </head>
@@ -111,31 +124,34 @@
 <div class="msg" id="tunerMsg" aria-live="polite"></div>
 </div>
 
-<div class="card form wide">
+<div class="card form wide device-card">
 <div class="section-head">
 <h2 data-i18n="settings_device_runtime">Device Runtime</h2>
 <span class="pill info" data-i18n="settings_runtime_runtime">Runtime</span>
 </div>
 <div class="section-copy" data-i18n="settings_device_note">Application-level device choices that are not TEF chip parameters.</div>
-<div class="row">
+<div class="device-layout">
+<div class="device-panel">
+<div class="device-panel-title" data-i18n="settings_device">Device</div>
 <label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
-<span></span>
-</div>
-<div class="row">
+<div class="toggle-stack">
 <label class="toggle-label"><input id="bleEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_ble_toggle">Enable BLE control port</span></label>
-</div>
-<div class="row">
 <label class="toggle-label"><input id="tcpEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_tcp_toggle">Enable TCP control port (xdrd)</span></label>
 </div>
-<div class="row">
+</div>
+<div class="device-panel">
+<div class="device-panel-title">TCP</div>
+<div class="setting-line">
 <label class="field"><span data-i18n="settings_tcp_password">TCP password</span><input id="tcpPassword" type="text" maxlength="31" placeholder="xdrd-style SHA1 challenge" disabled></label>
-<button id="applyTcpPasswordBtn" data-i18n="settings_apply" disabled>Apply</button>
+<button class="secondary compact" id="applyTcpPasswordBtn" data-i18n="settings_apply" disabled>Apply</button>
 </div>
-<div class="row">
+<div class="setting-line">
 <label class="field"><span data-i18n="settings_tcp_port">TCP port</span><input id="tcpPort" type="number" min="1" max="65535" placeholder="7373" disabled></label>
-<button id="applyTcpPortBtn" data-i18n="settings_apply" disabled>Apply</button>
+<button class="secondary compact" id="applyTcpPortBtn" data-i18n="settings_apply" disabled>Apply</button>
 </div>
-<div class="actions">
+</div>
+</div>
+<div class="actions device-actions">
 <button id="saveDeviceSettingsBtn" data-i18n="settings_save_device">Save device settings</button>
 </div>
 <div class="msg" id="deviceMsg" aria-live="polite"></div>
