@@ -964,16 +964,12 @@ esp_err_t app_settings_set_antenna(uint8_t antenna_index)
 
 esp_err_t app_settings_set_ble_enabled(bool enabled)
 {
-    // BLE on/off takes effect at boot (nimble init), not immediately: switching
-    // requires a reboot. So this setter only persists the flag; no hardware
-    // action here. The caller surfaces the reboot-required expectation.
-    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
-    if (err != ESP_OK) {
-        return err;
-    }
+    // Pure config persistence (reboot to apply); does not touch tuner hardware,
+    // so it must not be blocked by a scan busy lock.
     if (!app_settings_ready()) {
         return ESP_OK;
     }
+    esp_err_t err;
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     device_settings_mut()->ble_enabled = enabled;
@@ -984,14 +980,11 @@ esp_err_t app_settings_set_ble_enabled(bool enabled)
 
 esp_err_t app_settings_set_tcp_enabled(bool enabled)
 {
-    // TCP on/off takes effect at boot (listen socket), reboot to apply.
-    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
-    if (err != ESP_OK) {
-        return err;
-    }
+    // Pure config persistence (reboot to apply); not tuner-hardware related.
     if (!app_settings_ready()) {
         return ESP_OK;
     }
+    esp_err_t err;
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     device_settings_mut()->tcp_enabled = enabled;
@@ -1009,14 +1002,10 @@ esp_err_t app_settings_set_tcp_password(const char *password)
     if (len >= APP_TCP_PASSWORD_MAX) {
         return ESP_ERR_INVALID_SIZE;
     }
-
-    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
-    if (err != ESP_OK) {
-        return err;
-    }
     if (!app_settings_ready()) {
         return ESP_OK;
     }
+    esp_err_t err;
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     memcpy(device_settings_mut()->tcp_password, password, len + 1);
@@ -1030,13 +1019,10 @@ esp_err_t app_settings_set_tcp_port(uint16_t port)
     if (port == 0) {
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
-    if (err != ESP_OK) {
-        return err;
-    }
     if (!app_settings_ready()) {
         return ESP_OK;
     }
+    esp_err_t err;
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     device_settings_mut()->tcp_port = port;
