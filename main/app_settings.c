@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define TUNER_SETTINGS_VERSION  1U
-#define DEVICE_SETTINGS_VERSION 2U
+#define DEVICE_SETTINGS_VERSION 3U
 #define TUNER_SETTINGS_NVS_NAMESPACE  "tuner_cfg"
 #define TUNER_SETTINGS_NVS_KEY_BLOB   "settings"
 #define DEVICE_SETTINGS_NVS_NAMESPACE "device_cfg"
@@ -100,9 +100,12 @@ static void app_device_settings_set_defaults(app_device_settings_t *settings)
 {
     memset(settings, 0, sizeof(*settings));
     settings->antenna_index = 0;
-    // ble_enabled defaults to false: the BLE control path is opt-in. memset
-    // already zeroed it; the explicit line documents the intended default.
+    // ble_enabled / tcp_enabled default to false: control paths are opt-in.
     settings->ble_enabled = false;
+    settings->tcp_enabled = false;
+    // Default TCP password: xdrd clients must be told this; empty disables auth
+    // acceptance (handshake always fails until a password is set).
+    settings->tcp_password[0] = '\0';
 }
 
 static void app_settings_set_defaults(app_settings_t *settings)
@@ -154,6 +157,8 @@ static void app_device_settings_normalize(app_device_settings_t *settings)
     if (settings->antenna_index > 3) {
         settings->antenna_index = 0;
     }
+    // Guarantee NUL termination even if a corrupted blob skipped it.
+    settings->tcp_password[APP_TCP_PASSWORD_MAX - 1] = '\0';
 }
 
 static void app_settings_normalize(app_settings_t *settings)
@@ -968,6 +973,49 @@ esp_err_t app_settings_set_ble_enabled(bool enabled)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     device_settings_mut()->ble_enabled = enabled;
     err = persist_device_settings_locked("set_ble_enabled");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_tcp_enabled(bool enabled)
+{
+    // TCP on/off takes effect at boot (listen socket), reboot to apply.
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    device_settings_mut()->tcp_enabled = enabled;
+    err = persist_device_settings_locked("set_tcp_enabled");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_tcp_password(const char *password)
+{
+    if (password == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    size_t len = strlen(password);
+    if (len >= APP_TCP_PASSWORD_MAX) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    memcpy(device_settings_mut()->tcp_password, password, len + 1);
+    err = persist_device_settings_locked("set_tcp_password");
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

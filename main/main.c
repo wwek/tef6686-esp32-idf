@@ -11,6 +11,7 @@
 #include "web_server.h"
 #include "xdr_usb.h"
 #include "xdr_ble.h"
+#include "xdr_tcp.h"
 #include "version.h"
 #include "tinyusb.h"
 #include "esp_log.h"
@@ -288,15 +289,37 @@ void app_main(void)
         ESP_LOGI(TAG, "BLE control path disabled (enable via Web UI / BI command)");
     }
 
+    // Start XDR-GTK TCP transport (xdrd-compatible). Opt-in like BLE; only
+    // useful when Wi-Fi brought the network up. Requires a non-empty password
+    // (xdrd SHA1 challenge rejects empty). Reboot to apply.
+    if (device_cfg.tcp_enabled && wifi_ready && device_cfg.tcp_password[0] != '\0') {
+        err = xdr_tcp_start();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "XDR TCP start failed: %s", esp_err_to_name(err));
+        }
+    } else if (device_cfg.tcp_enabled && device_cfg.tcp_password[0] == '\0') {
+        ESP_LOGW(TAG, "TCP enabled but no password set; not starting (set one via Web UI / TW)");
+    } else {
+        ESP_LOGI(TAG, "TCP control path disabled");
+    }
+
 #if USB_COMPOSITE_AUDIO_ENABLED
-    if (device_cfg.ble_enabled) {
+    if (device_cfg.ble_enabled && device_cfg.tcp_enabled) {
+        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + BLE + TCP + WiFi");
+    } else if (device_cfg.ble_enabled) {
         ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + BLE + WiFi");
+    } else if (device_cfg.tcp_enabled) {
+        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + TCP + WiFi");
     } else {
         ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + WiFi");
     }
 #else
-    if (device_cfg.ble_enabled) {
+    if (device_cfg.ble_enabled && device_cfg.tcp_enabled) {
+        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + BLE + TCP + WiFi");
+    } else if (device_cfg.ble_enabled) {
         ESP_LOGI(TAG, "System ready - XDR-GTK CDC + BLE + WiFi");
+    } else if (device_cfg.tcp_enabled) {
+        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + TCP + WiFi");
     } else {
         ESP_LOGI(TAG, "System ready - XDR-GTK CDC + WiFi");
     }

@@ -37,6 +37,7 @@ idf_component_register(
         "xdr_core.c"
         "xdr_usb.c"
         "xdr_ble.c"
+        "xdr_tcp.c"
     INCLUDE_DIRS "."
     REQUIRES
         driver

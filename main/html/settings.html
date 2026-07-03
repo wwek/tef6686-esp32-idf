@@ -124,6 +124,13 @@
 <div class="row">
 <label class="toggle-label"><input id="bleEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_ble_toggle">Enable BLE control port</span></label>
 </div>
+<div class="row">
+<label class="toggle-label"><input id="tcpEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_tcp_toggle">Enable TCP control port (xdrd)</span></label>
+</div>
+<div class="row">
+<label class="field"><span data-i18n="settings_tcp_password">TCP password</span><input id="tcpPassword" type="text" maxlength="31" placeholder="xdrd-style SHA1 challenge" disabled></label>
+<button id="applyTcpPasswordBtn" data-i18n="settings_apply" disabled>Apply</button>
+</div>
 <div class="actions">
 <button id="saveDeviceSettingsBtn" data-i18n="settings_save_device">Save device settings</button>
 </div>
@@ -248,6 +255,14 @@ document.getElementById('setAntenna').value=String(d.antenna_index??0);
 const bleToggle=document.getElementById('bleEnabledToggle');
 bleToggle.checked=!!d.ble_enabled;
 bleToggle.disabled=false;
+const tcpToggle=document.getElementById('tcpEnabledToggle');
+tcpToggle.checked=!!d.tcp_enabled;
+tcpToggle.disabled=false;
+const tcpPass=document.getElementById('tcpPassword');
+tcpPass.placeholder=d.tcp_password_set?'(password set — enter new to change)':'xdrd-style SHA1 challenge';
+tcpPass.value='';
+tcpPass.disabled=false;
+document.getElementById('applyTcpPasswordBtn').disabled=false;
 }
 function renderAudioEnhancer(){
 const known=currentAudioEnhancerEnabled!==null;
@@ -484,6 +499,39 @@ handleAuthError(e,'deviceMsg');
 toggle.disabled=false;
 }
 }
+async function setTcpEnabled(enabled){
+const toggle=document.getElementById('tcpEnabledToggle');
+toggle.disabled=true;
+msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+try{
+const d=await apiPost('/api/tcp',{enabled},true);
+toggle.checked=!!d.tcp_enabled;
+msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+}catch(e){
+toggle.checked=!enabled;
+handleAuthError(e,'deviceMsg');
+}finally{
+toggle.disabled=false;
+}
+}
+async function applyTcpPassword(){
+const input=document.getElementById('tcpPassword');
+const btn=document.getElementById('applyTcpPasswordBtn');
+const pw=input.value.trim();
+if(!pw){msg('deviceMsg',tr('settings_tcp_password_empty'),'warn');return;}
+input.disabled=true;btn.disabled=true;
+msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+try{
+const d=await apiPost('/api/tcp',{password:pw},true);
+input.value='';
+input.placeholder=d.tcp_password_set?'(password set — enter new to change)':'xdrd-style SHA1 challenge';
+msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+}catch(e){
+handleAuthError(e,'deviceMsg');
+}finally{
+input.disabled=false;btn.disabled=false;
+}
+}
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
@@ -493,6 +541,8 @@ document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
 document.getElementById('saveTefConfigBtn').addEventListener('click',saveTefConfig);
 document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
 document.getElementById('bleEnabledToggle').addEventListener('change',e=>setBleEnabled(e.target.checked));
+document.getElementById('tcpEnabledToggle').addEventListener('change',e=>setTcpEnabled(e.target.checked));
+document.getElementById('applyTcpPasswordBtn').addEventListener('click',applyTcpPassword);
 if(window.I18N){
 I18N.init('settings_title');
 document.addEventListener('i18nchange',()=>{

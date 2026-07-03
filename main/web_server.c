@@ -686,6 +686,8 @@ static void add_device_settings_state(cJSON *root, const app_device_settings_t *
 
     cJSON_AddNumberToObject(root, "antenna_index", settings->antenna_index);
     cJSON_AddBoolToObject(root, "ble_enabled", settings->ble_enabled);
+    cJSON_AddBoolToObject(root, "tcp_enabled", settings->tcp_enabled);
+    cJSON_AddBoolToObject(root, "tcp_password_set", settings->tcp_password[0] != '\0');
 }
 
 static void add_wifi_state(cJSON *root)
@@ -1421,6 +1423,60 @@ static esp_err_t h_post_ble(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_tcp(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    // Optional "enabled" toggle.
+    bool enabled = false;
+    bool enabled_present = false;
+    err = json_read_bool(body, "enabled", &enabled, &enabled_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (enabled_present) {
+        err = app_settings_set_tcp_enabled(enabled);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    }
+
+    // Optional "password" set (non-empty string to change; empty clears).
+    cJSON *jpass = cJSON_GetObjectItemCaseSensitive(body, "password");
+    if (cJSON_IsString(jpass)) {
+        err = app_settings_set_tcp_password(jpass->valuestring);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", esp_err_to_name(err));
+        }
+    }
+
+    cJSON_Delete(body);
+
+    app_device_settings_t dev = {0};
+    app_settings_get_device(&dev);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "tcp_enabled", dev.tcp_enabled);
+    cJSON_AddBoolToObject(root, "tcp_password_set", dev.tcp_password[0] != '\0');
+    // Both flags take effect at boot, so a reboot is always expected after a change.
+    cJSON_AddBoolToObject(root, "reboot_required", true);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 static esp_err_t h_post_reboot(httpd_req_t *req)
 {
     esp_err_t err = require_auth(req);
@@ -1643,6 +1699,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/tef-config", HTTP_POST, h_post_tef_config },
     { "/api/audio-enhancer", HTTP_POST, h_post_audio_enhancer },
     { "/api/ble",       HTTP_POST, h_post_ble       },
+    { "/api/tcp",       HTTP_POST, h_post_tcp       },
     { "/api/ota",       HTTP_POST, h_post_ota      },
     { "/api/reboot",    HTTP_POST, h_post_reboot   },
     { "/api/version",   HTTP_GET,  h_get_version   },

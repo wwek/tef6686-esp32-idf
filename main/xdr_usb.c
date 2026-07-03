@@ -45,6 +45,7 @@ static bool app_settings_mgmt_handle_line(const char *line);
 static bool audio_profile_mgmt_handle_line(const char *line);
 static bool wifi_mgmt_handle_line(const char *line);
 static bool ble_mgmt_handle_line(const char *line);
+static bool tcp_mgmt_handle_line(const char *line);
 
 static TaskHandle_t s_task;
 static volatile bool s_running;
@@ -83,6 +84,9 @@ static bool usb_transport_pre_handshake(xdr_client_t *c, const char *line)
         return true;
     }
     if (ble_mgmt_handle_line(line)) {
+        return true;
+    }
+    if (tcp_mgmt_handle_line(line)) {
         return true;
     }
     return wifi_mgmt_handle_line(line);
@@ -502,6 +506,53 @@ static bool ble_mgmt_handle_line(const char *line)
                                     enabled ? 1 : 0);
         } else {
             (void)usb_cdc_write_fmt("BE,ERR,%s\n", esp_err_to_name(err));
+        }
+        return true;
+    }
+
+    return false;
+}
+
+static bool tcp_mgmt_handle_line(const char *line)
+{
+    // NI  — query TCP control-path state.
+    // NE,0|1 — set TCP enabled (persists; takes effect after reboot).
+    // NP,<password> — set TCP password (xdrd SHA1 challenge; reboot to apply).
+    if (strcmp(line, "NI") == 0) {
+        app_device_settings_t dev;
+        app_settings_get_device(&dev);
+        (void)usb_cdc_write_fmt("NI,enabled=%d,password_set=%d,reboot_to_apply=1\n",
+                                dev.tcp_enabled ? 1 : 0,
+                                dev.tcp_password[0] != '\0' ? 1 : 0);
+        return true;
+    }
+
+    if (strncmp(line, "NE", 2) == 0) {
+        if (line[2] != ',' || (line[3] != '0' && line[3] != '1') || line[4] != '\0') {
+            (void)usb_cdc_write_str("NE,ERR,usage=NE,<0|1>\n");
+            return true;
+        }
+        bool enabled = (line[3] == '1');
+        esp_err_t err = app_settings_set_tcp_enabled(enabled);
+        if (err == ESP_OK) {
+            (void)usb_cdc_write_fmt("NI,enabled=%d,reboot_to_apply=1\n", enabled ? 1 : 0);
+        } else {
+            (void)usb_cdc_write_fmt("NE,ERR,%s\n", esp_err_to_name(err));
+        }
+        return true;
+    }
+
+    if (strncmp(line, "NP", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("NP,ERR,usage=NP,<password>\n");
+            return true;
+        }
+        const char *pw = line + 3;
+        esp_err_t err = app_settings_set_tcp_password(pw);
+        if (err == ESP_OK) {
+            (void)usb_cdc_write_str("NI,password_set=1,reboot_to_apply=1\n");
+        } else {
+            (void)usb_cdc_write_fmt("NP,ERR,%s\n", esp_err_to_name(err));
         }
         return true;
     }
