@@ -13,6 +13,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "lwip/sockets.h"
 #include "mbedtls/sha1.h"
 #include <string.h>
@@ -362,7 +364,8 @@ esp_err_t xdr_tcp_start(void)
     s_listen_port = dev.tcp_port ? dev.tcp_port : APP_TCP_PORT_DEFAULT;
 
     if (!s_rx_queue) {
-        s_rx_queue = xQueueCreate(XDR_TCP_RX_QUEUE_DEPTH, XDR_TCP_RX_LINE_MAX);
+        s_rx_queue = xQueueCreateWithCaps(XDR_TCP_RX_QUEUE_DEPTH, XDR_TCP_RX_LINE_MAX,
+                                          MALLOC_CAP_SPIRAM);
         if (!s_rx_queue) {
             ESP_LOGE(TAG, "failed to create rx queue");
             return ESP_ERR_NO_MEM;
@@ -396,9 +399,11 @@ esp_err_t xdr_tcp_start(void)
     }
 
     s_running = true;
-    if (xTaskCreate(xdr_tcp_task, "xdr_tcp",
-                    CONFIG_XDR_TCP_TASK_STACK, NULL,
-                    CONFIG_XDR_TCP_TASK_PRIO, &s_task) != pdPASS) {
+    // Stack on PSRAM (see xdr_ble for rationale).
+    if (xTaskCreateWithCaps(xdr_tcp_task, "xdr_tcp",
+                            CONFIG_XDR_TCP_TASK_STACK, NULL,
+                            CONFIG_XDR_TCP_TASK_PRIO, &s_task,
+                            MALLOC_CAP_SPIRAM) != pdPASS) {
         s_running = false;
         close(s_listen_fd);
         s_listen_fd = -1;
