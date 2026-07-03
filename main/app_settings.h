@@ -27,12 +27,14 @@ typedef struct {
 } app_tuner_settings_t;
 
 #define APP_TCP_PASSWORD_MAX 32
+#define APP_TCP_PORT_DEFAULT 7373
 
 typedef struct {
     uint8_t antenna_index;
     bool    ble_enabled;   // BLE SPP control path enable; default false, reboot to apply
     bool    tcp_enabled;   // TCP control path enable; default false, reboot to apply
     char    tcp_password[APP_TCP_PASSWORD_MAX]; // xdrd-style TCP auth password
+    uint16_t tcp_port;     // TCP listen port; default 7373, reboot to apply
 } app_device_settings_t;
 
 typedef struct {
@@ -74,5 +76,6 @@ esp_err_t app_settings_set_antenna(uint8_t antenna_index);
 esp_err_t app_settings_set_ble_enabled(bool enabled);
 esp_err_t app_settings_set_tcp_enabled(bool enabled);
 esp_err_t app_settings_set_tcp_password(const char *password);
+esp_err_t app_settings_set_tcp_port(uint16_t port);
 esp_err_t app_settings_set_auto_squelch(bool on);
 esp_err_t app_settings_set_squelch(int16_t threshold_db);

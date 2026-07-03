@@ -518,12 +518,14 @@ static bool tcp_mgmt_handle_line(const char *line)
     // NI  — query TCP control-path state.
     // NE,0|1 — set TCP enabled (persists; takes effect after reboot).
     // NP,<password> — set TCP password (xdrd SHA1 challenge; reboot to apply).
+    // NT,<port> — set TCP listen port (1..65535; reboot to apply).
     if (strcmp(line, "NI") == 0) {
         app_device_settings_t dev;
         app_settings_get_device(&dev);
-        (void)usb_cdc_write_fmt("NI,enabled=%d,password_set=%d,reboot_to_apply=1\n",
+        (void)usb_cdc_write_fmt("NI,enabled=%d,password_set=%d,port=%u,reboot_to_apply=1\n",
                                 dev.tcp_enabled ? 1 : 0,
-                                dev.tcp_password[0] != '\0' ? 1 : 0);
+                                dev.tcp_password[0] != '\0' ? 1 : 0,
+                                (unsigned)dev.tcp_port);
         return true;
     }
 
@@ -553,6 +555,25 @@ static bool tcp_mgmt_handle_line(const char *line)
             (void)usb_cdc_write_str("NI,password_set=1,reboot_to_apply=1\n");
         } else {
             (void)usb_cdc_write_fmt("NP,ERR,%s\n", esp_err_to_name(err));
+        }
+        return true;
+    }
+
+    if (strncmp(line, "NT", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("NT,ERR,usage=NT,<port 1..65535>\n");
+            return true;
+        }
+        long port = strtol(line + 3, NULL, 10);
+        if (port < 1 || port > 65535) {
+            (void)usb_cdc_write_str("NT,ERR,invalid_port\n");
+            return true;
+        }
+        esp_err_t err = app_settings_set_tcp_port((uint16_t)port);
+        if (err == ESP_OK) {
+            (void)usb_cdc_write_fmt("NI,port=%ld,reboot_to_apply=1\n", port);
+        } else {
+            (void)usb_cdc_write_fmt("NT,ERR,%s\n", esp_err_to_name(err));
         }
         return true;
     }

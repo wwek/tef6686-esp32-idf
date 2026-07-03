@@ -27,9 +27,9 @@
 #define CONFIG_XDR_TCP_TASK_PRIO 4
 #endif
 
-#ifndef CONFIG_XDR_TCP_LISTEN_PORT
-#define CONFIG_XDR_TCP_LISTEN_PORT 7373
-#endif
+// Listen port comes from app_settings (NVS-persisted), not a compile-time
+// constant, so it can be changed via Web UI / USB without rebuilding.
+static uint16_t s_listen_port = APP_TCP_PORT_DEFAULT;
 
 #define XDR_TCP_LISTEN_BACKLOG   1
 #define XDR_TCP_RX_LINE_MAX      256
@@ -282,7 +282,7 @@ static void xdr_tcp_task(void *arg)
     (void)arg;
     uint32_t last_push_ms = 0;
 
-    ESP_LOGI(TAG, "TCP XDR-GTK task started (port %d)", CONFIG_XDR_TCP_LISTEN_PORT);
+    ESP_LOGI(TAG, "TCP XDR-GTK task started (port %d)", s_listen_port);
 
     while (s_running) {
         struct sockaddr_in src;
@@ -356,6 +356,11 @@ esp_err_t xdr_tcp_start(void)
         return ESP_ERR_INVALID_STATE;
     }
 
+    // Read the listen port from persisted device settings (default 7373).
+    app_device_settings_t dev;
+    app_settings_get_device(&dev);
+    s_listen_port = dev.tcp_port ? dev.tcp_port : APP_TCP_PORT_DEFAULT;
+
     if (!s_rx_queue) {
         s_rx_queue = xQueueCreate(XDR_TCP_RX_QUEUE_DEPTH, XDR_TCP_RX_LINE_MAX);
         if (!s_rx_queue) {
@@ -376,7 +381,7 @@ esp_err_t xdr_tcp_start(void)
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(CONFIG_XDR_TCP_LISTEN_PORT);
+    addr.sin_port = htons(s_listen_port);
     if (bind(s_listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         ESP_LOGE(TAG, "bind failed: errno=%d", errno);
         close(s_listen_fd);
@@ -401,7 +406,7 @@ esp_err_t xdr_tcp_start(void)
         return ESP_FAIL;
     }
 
-    ESP_LOGI(TAG, "listening on TCP %d", CONFIG_XDR_TCP_LISTEN_PORT);
+    ESP_LOGI(TAG, "listening on TCP %d", s_listen_port);
     return ESP_OK;
 }
 

@@ -688,6 +688,7 @@ static void add_device_settings_state(cJSON *root, const app_device_settings_t *
     cJSON_AddBoolToObject(root, "ble_enabled", settings->ble_enabled);
     cJSON_AddBoolToObject(root, "tcp_enabled", settings->tcp_enabled);
     cJSON_AddBoolToObject(root, "tcp_password_set", settings->tcp_password[0] != '\0');
+    cJSON_AddNumberToObject(root, "tcp_port", settings->tcp_port);
 }
 
 static void add_wifi_state(cJSON *root)
@@ -1462,6 +1463,26 @@ static esp_err_t h_post_tcp(httpd_req_t *req)
         }
     }
 
+    // Optional "port" set (1..65535; takes effect at boot).
+    int port_value = 0;
+    bool port_present = false;
+    err = json_read_int(body, "port", &port_value, &port_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (port_present) {
+        if (port_value < 1 || port_value > 65535) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_port");
+        }
+        err = app_settings_set_tcp_port((uint16_t)port_value);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    }
+
     cJSON_Delete(body);
 
     app_device_settings_t dev = {0};
@@ -1470,7 +1491,8 @@ static esp_err_t h_post_tcp(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddBoolToObject(root, "tcp_enabled", dev.tcp_enabled);
     cJSON_AddBoolToObject(root, "tcp_password_set", dev.tcp_password[0] != '\0');
-    // Both flags take effect at boot, so a reboot is always expected after a change.
+    cJSON_AddNumberToObject(root, "tcp_port", dev.tcp_port);
+    // All TCP settings take effect at boot, so a reboot is always expected after a change.
     cJSON_AddBoolToObject(root, "reboot_required", true);
     err = send_json_response(req, root);
     cJSON_Delete(root);

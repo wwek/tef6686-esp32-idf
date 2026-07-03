@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define TUNER_SETTINGS_VERSION  1U
-#define DEVICE_SETTINGS_VERSION 3U
+#define DEVICE_SETTINGS_VERSION 4U
 #define TUNER_SETTINGS_NVS_NAMESPACE  "tuner_cfg"
 #define TUNER_SETTINGS_NVS_KEY_BLOB   "settings"
 #define DEVICE_SETTINGS_NVS_NAMESPACE "device_cfg"
@@ -106,6 +106,7 @@ static void app_device_settings_set_defaults(app_device_settings_t *settings)
     // Default TCP password: xdrd clients must be told this; empty disables auth
     // acceptance (handshake always fails until a password is set).
     settings->tcp_password[0] = '\0';
+    settings->tcp_port = APP_TCP_PORT_DEFAULT;
 }
 
 static void app_settings_set_defaults(app_settings_t *settings)
@@ -159,6 +160,10 @@ static void app_device_settings_normalize(app_device_settings_t *settings)
     }
     // Guarantee NUL termination even if a corrupted blob skipped it.
     settings->tcp_password[APP_TCP_PASSWORD_MAX - 1] = '\0';
+    // Port 0 or out of range falls back to the xdrd default.
+    if (settings->tcp_port == 0) {
+        settings->tcp_port = APP_TCP_PORT_DEFAULT;
+    }
 }
 
 static void app_settings_normalize(app_settings_t *settings)
@@ -1016,6 +1021,26 @@ esp_err_t app_settings_set_tcp_password(const char *password)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     memcpy(device_settings_mut()->tcp_password, password, len + 1);
     err = persist_device_settings_locked("set_tcp_password");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_tcp_port(uint16_t port)
+{
+    if (port == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    device_settings_mut()->tcp_port = port;
+    err = persist_device_settings_locked("set_tcp_port");
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

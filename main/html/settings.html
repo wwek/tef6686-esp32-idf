@@ -131,6 +131,10 @@
 <label class="field"><span data-i18n="settings_tcp_password">TCP password</span><input id="tcpPassword" type="text" maxlength="31" placeholder="xdrd-style SHA1 challenge" disabled></label>
 <button id="applyTcpPasswordBtn" data-i18n="settings_apply" disabled>Apply</button>
 </div>
+<div class="row">
+<label class="field"><span data-i18n="settings_tcp_port">TCP port</span><input id="tcpPort" type="number" min="1" max="65535" placeholder="7373" disabled></label>
+<button id="applyTcpPortBtn" data-i18n="settings_apply" disabled>Apply</button>
+</div>
 <div class="actions">
 <button id="saveDeviceSettingsBtn" data-i18n="settings_save_device">Save device settings</button>
 </div>
@@ -263,6 +267,10 @@ tcpPass.placeholder=d.tcp_password_set?'(password set — enter new to change)':
 tcpPass.value='';
 tcpPass.disabled=false;
 document.getElementById('applyTcpPasswordBtn').disabled=false;
+const tcpPort=document.getElementById('tcpPort');
+tcpPort.value=String(d.tcp_port??7373);
+tcpPort.disabled=false;
+document.getElementById('applyTcpPortBtn').disabled=false;
 }
 function renderAudioEnhancer(){
 const known=currentAudioEnhancerEnabled!==null;
@@ -532,6 +540,23 @@ handleAuthError(e,'deviceMsg');
 input.disabled=false;btn.disabled=false;
 }
 }
+async function applyTcpPort(){
+const input=document.getElementById('tcpPort');
+const btn=document.getElementById('applyTcpPortBtn');
+const port=parseInt(input.value,10);
+if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');return;}
+input.disabled=true;btn.disabled=true;
+msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+try{
+const d=await apiPost('/api/tcp',{port:port},true);
+input.value=String(d.tcp_port??port);
+msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+}catch(e){
+handleAuthError(e,'deviceMsg');
+}finally{
+input.disabled=false;btn.disabled=false;
+}
+}
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
@@ -543,6 +568,7 @@ document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setA
 document.getElementById('bleEnabledToggle').addEventListener('change',e=>setBleEnabled(e.target.checked));
 document.getElementById('tcpEnabledToggle').addEventListener('change',e=>setTcpEnabled(e.target.checked));
 document.getElementById('applyTcpPasswordBtn').addEventListener('click',applyTcpPassword);
+document.getElementById('applyTcpPortBtn').addEventListener('click',applyTcpPort);
 if(window.I18N){
 I18N.init('settings_title');
 document.addEventListener('i18nchange',()=>{
