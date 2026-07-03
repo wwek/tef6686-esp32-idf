@@ -4,6 +4,7 @@
 #include "audio_enhancer.h"
 #include "audio_profile.h"
 #include "audio.h"
+#include "net_audio.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
@@ -690,6 +691,10 @@ static void add_device_settings_state(cJSON *root, const app_device_settings_t *
     cJSON_AddBoolToObject(root, "tcp_enabled", settings->tcp_enabled);
     cJSON_AddBoolToObject(root, "tcp_password_set", settings->tcp_password[0] != '\0');
     cJSON_AddNumberToObject(root, "tcp_port", settings->tcp_port);
+    cJSON_AddBoolToObject(root, "net_audio_enabled", settings->net_audio_enabled);
+    cJSON_AddStringToObject(root, "net_audio_host", settings->net_audio_host);
+    cJSON_AddNumberToObject(root, "net_audio_port", settings->net_audio_port);
+    cJSON_AddBoolToObject(root, "net_audio_running", net_audio_is_running());
 }
 
 static void add_wifi_state(cJSON *root)
@@ -1718,6 +1723,113 @@ static esp_err_t h_get_state(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_net_audio(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    // Optional "enabled" toggle.
+    bool enabled = false;
+    bool enabled_present = false;
+    err = json_read_bool(body, "enabled", &enabled, &enabled_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (enabled_present) {
+        err = app_settings_set_net_audio_enabled(enabled);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    }
+
+    // Optional "host" set.
+    cJSON *jhost = cJSON_GetObjectItemCaseSensitive(body, "host");
+    if (cJSON_IsString(jhost)) {
+        err = app_settings_set_net_audio_host(jhost->valuestring);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", esp_err_to_name(err));
+        }
+    }
+
+    // Optional "port" set.
+    int port_value = 0;
+    bool port_present = false;
+    err = json_read_int(body, "port", &port_value, &port_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (port_present) {
+        if (port_value < 1 || port_value > 65535) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_port");
+        }
+        err = app_settings_set_net_audio_port((uint16_t)port_value);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    }
+
+    cJSON_Delete(body);
+
+    // Apply: if enabled with a host, (re)start the stream; if disabled, stop it.
+    app_device_settings_t dev = {0};
+    app_settings_get_device(&dev);
+    if (dev.net_audio_enabled && dev.net_audio_host[0] != '\0') {
+        err = net_audio_start(dev.net_audio_host, dev.net_audio_port);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "net_audio_start: %s", esp_err_to_name(err));
+        }
+    } else {
+        net_audio_stop();
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "net_audio_enabled", dev.net_audio_enabled);
+    cJSON_AddStringToObject(root, "net_audio_host", dev.net_audio_host);
+    cJSON_AddNumberToObject(root, "net_audio_port", dev.net_audio_port);
+    cJSON_AddBoolToObject(root, "net_audio_running", net_audio_is_running());
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_get_net_audio_diag(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    net_audio_diagnostics_t diag;
+    net_audio_get_diagnostics(&diag);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "running", diag.running);
+    cJSON_AddNumberToObject(root, "packets_sent", (double)diag.packets_sent);
+    cJSON_AddNumberToObject(root, "send_errors", (double)diag.send_errors);
+    cJSON_AddNumberToObject(root, "ring_drops", (double)diag.ring_drops);
+    cJSON_AddNumberToObject(root, "ring_high_watermark", (double)diag.ring_high_watermark);
+    cJSON_AddStringToObject(root, "last_peer", diag.last_peer);
+    cJSON_AddStringToObject(root, "last_error", diag.last_error);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 // --- Registration ---
 
 typedef struct {
@@ -1748,6 +1860,8 @@ static const uri_entry_t s_uris[] = {
     { "/api/audio-enhancer", HTTP_POST, h_post_audio_enhancer },
     { "/api/ble",       HTTP_POST, h_post_ble       },
     { "/api/tcp",       HTTP_POST, h_post_tcp       },
+    { "/api/net-audio", HTTP_POST, h_post_net_audio },
+    { "/api/net-audio/diagnostics", HTTP_GET, h_get_net_audio_diag },
     { "/api/ota",       HTTP_POST, h_post_ota      },
     { "/api/reboot",    HTTP_POST, h_post_reboot   },
     { "/api/version",   HTTP_GET,  h_get_version   },

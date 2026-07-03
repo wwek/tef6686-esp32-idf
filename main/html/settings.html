@@ -149,6 +149,18 @@
 <label class="field"><span data-i18n="settings_tcp_port">TCP port</span><input id="tcpPort" type="number" min="1" max="65535" placeholder="7373" disabled></label>
 <button class="secondary compact" id="applyTcpPortBtn" data-i18n="settings_apply" disabled>Apply</button>
 </div>
+<div class="device-panel-title" data-i18n="settings_net_audio">Network Audio (RTP)</div>
+<div class="toggle-stack">
+<label class="toggle-label"><input id="netAudioToggle" type="checkbox" disabled> <span data-i18n="settings_net_audio_toggle">Enable RTP/UDP audio</span></label>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_net_audio_host">Receiver host</span><input id="netAudioHost" type="text" placeholder="e.g. 192.168.1.10" disabled></label>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_net_audio_port">Port</span><input id="netAudioPort" type="number" min="1" max="65535" placeholder="5004" disabled></label>
+<button class="secondary compact" id="applyNetAudioBtn" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="stat" id="netAudioDiag" style="font-size:.78rem;color:var(--muted)">--</div>
 </div>
 </div>
 <div class="actions device-actions">
@@ -287,6 +299,18 @@ const tcpPort=document.getElementById('tcpPort');
 tcpPort.value=String(d.tcp_port??7373);
 tcpPort.disabled=false;
 document.getElementById('applyTcpPortBtn').disabled=false;
+// Network audio
+const naToggle=document.getElementById('netAudioToggle');
+naToggle.checked=!!d.net_audio_enabled;
+naToggle.disabled=false;
+const naHost=document.getElementById('netAudioHost');
+naHost.value=d.net_audio_host||'';
+naHost.disabled=false;
+const naPort=document.getElementById('netAudioPort');
+naPort.value=String(d.net_audio_port??5004);
+naPort.disabled=false;
+document.getElementById('applyNetAudioBtn').disabled=false;
+text('netAudioDiag', d.net_audio_running?tr('status_running'):'--');
 }
 function renderAudioEnhancer(){
 const known=currentAudioEnhancerEnabled!==null;
@@ -573,6 +597,42 @@ handleAuthError(e,'deviceMsg');
 input.disabled=false;btn.disabled=false;
 }
 }
+async function setNetAudioEnabled(enabled){
+const toggle=document.getElementById('netAudioToggle');
+toggle.disabled=true;
+msg('deviceMsg',tr('settings_net_audio_saving'),'warn');
+try{
+const d=await apiPost('/api/net-audio',{enabled:enabled},true);
+toggle.checked=!!d.net_audio_enabled;
+text('netAudioDiag', d.net_audio_running?tr('status_running'):'--');
+msg('deviceMsg',tr('settings_net_audio_applied'),'ok');
+}catch(e){
+toggle.checked=!enabled;
+handleAuthError(e,'deviceMsg');
+}finally{
+toggle.disabled=false;
+}
+}
+async function applyNetAudio(){
+const hostInput=document.getElementById('netAudioHost');
+const portInput=document.getElementById('netAudioPort');
+const btn=document.getElementById('applyNetAudioBtn');
+const port=parseInt(portInput.value,10);
+if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');return;}
+hostInput.disabled=true;portInput.disabled=true;btn.disabled=true;
+msg('deviceMsg',tr('settings_net_audio_saving'),'warn');
+try{
+const d=await apiPost('/api/net-audio',{host:hostInput.value.trim(),port:port},true);
+hostInput.value=d.net_audio_host||'';
+portInput.value=String(d.net_audio_port??port);
+text('netAudioDiag', d.net_audio_running?tr('status_running'):'--');
+msg('deviceMsg',tr('settings_net_audio_applied'),'ok');
+}catch(e){
+handleAuthError(e,'deviceMsg');
+}finally{
+hostInput.disabled=false;portInput.disabled=false;btn.disabled=false;
+}
+}
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
@@ -585,6 +645,8 @@ document.getElementById('bleEnabledToggle').addEventListener('change',e=>setBleE
 document.getElementById('tcpEnabledToggle').addEventListener('change',e=>setTcpEnabled(e.target.checked));
 document.getElementById('applyTcpPasswordBtn').addEventListener('click',applyTcpPassword);
 document.getElementById('applyTcpPortBtn').addEventListener('click',applyTcpPort);
+document.getElementById('netAudioToggle').addEventListener('change',e=>setNetAudioEnabled(e.target.checked));
+document.getElementById('applyNetAudioBtn').addEventListener('click',applyNetAudio);
 if(window.I18N){
 I18N.init('settings_title');
 document.addEventListener('i18nchange',()=>{

@@ -28,6 +28,8 @@ typedef struct {
 
 #define APP_TCP_PASSWORD_MAX 32
 #define APP_TCP_PORT_DEFAULT 7373
+#define APP_NET_AUDIO_HOST_MAX 64
+#define APP_NET_AUDIO_PORT_DEFAULT 5004
 
 typedef struct {
     uint8_t antenna_index;
@@ -35,6 +37,9 @@ typedef struct {
     bool    tcp_enabled;   // TCP control path enable; default false, reboot to apply
     char    tcp_password[APP_TCP_PASSWORD_MAX]; // xdrd-style TCP auth password
     uint16_t tcp_port;     // TCP listen port; default 7373, reboot to apply
+    bool    net_audio_enabled;  // RTP/UDP audio; default false
+    char    net_audio_host[APP_NET_AUDIO_HOST_MAX]; // receiver IP/host; empty = off
+    uint16_t net_audio_port;   // RTP target port; default 5004
 } app_device_settings_t;
 
 typedef struct {
@@ -77,5 +82,8 @@ esp_err_t app_settings_set_ble_enabled(bool enabled);
 esp_err_t app_settings_set_tcp_enabled(bool enabled);
 esp_err_t app_settings_set_tcp_password(const char *password);
 esp_err_t app_settings_set_tcp_port(uint16_t port);
+esp_err_t app_settings_set_net_audio_enabled(bool enabled);
+esp_err_t app_settings_set_net_audio_host(const char *host);
+esp_err_t app_settings_set_net_audio_port(uint16_t port);
 esp_err_t app_settings_set_auto_squelch(bool on);
 esp_err_t app_settings_set_squelch(int16_t threshold_db);

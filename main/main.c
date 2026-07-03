@@ -12,6 +12,7 @@
 #include "xdr_usb.h"
 #include "xdr_ble.h"
 #include "xdr_tcp.h"
+#include "net_audio.h"
 #include "version.h"
 #include "tinyusb.h"
 #include "esp_log.h"
@@ -301,6 +302,18 @@ void app_main(void)
         ESP_LOGW(TAG, "TCP enabled but no password set; not starting (set one via Web UI / TW)");
     } else {
         ESP_LOGI(TAG, "TCP control path disabled");
+    }
+
+    // Start network audio (RTP/UDP L16). Opt-in; requires a non-empty host and
+    // Wi-Fi. Unlike BLE/TCP, this runs entirely at runtime (no reboot needed to
+    // change host/port — the stream is hot-restartable).
+    if (device_cfg.net_audio_enabled && wifi_ready && device_cfg.net_audio_host[0] != '\0') {
+        err = net_audio_start(device_cfg.net_audio_host, device_cfg.net_audio_port);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Net audio start failed: %s", esp_err_to_name(err));
+        }
+    } else if (device_cfg.net_audio_enabled && device_cfg.net_audio_host[0] == '\0') {
+        ESP_LOGW(TAG, "Net audio enabled but no host set");
     }
 
 #if USB_COMPOSITE_AUDIO_ENABLED

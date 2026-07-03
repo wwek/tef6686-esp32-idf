@@ -9,6 +9,7 @@
 
 #include "xdr_core.h"
 #include "app_settings.h"
+#include "net_audio.h"
 #include "audio.h"
 #include "audio_profile.h"
 #include "auth_manager.h"
@@ -46,6 +47,7 @@ static bool audio_profile_mgmt_handle_line(const char *line);
 static bool wifi_mgmt_handle_line(const char *line);
 static bool ble_mgmt_handle_line(const char *line);
 static bool tcp_mgmt_handle_line(const char *line);
+static bool net_audio_mgmt_handle_line(const char *line);
 
 static TaskHandle_t s_task;
 static volatile bool s_running;
@@ -87,6 +89,9 @@ static bool usb_transport_pre_handshake(xdr_client_t *c, const char *line)
         return true;
     }
     if (tcp_mgmt_handle_line(line)) {
+        return true;
+    }
+    if (net_audio_mgmt_handle_line(line)) {
         return true;
     }
     return wifi_mgmt_handle_line(line);
@@ -581,6 +586,88 @@ static bool tcp_mgmt_handle_line(const char *line)
     return false;
 }
 
+static bool net_audio_mgmt_handle_line(const char *line)
+{
+    // OI  — query network audio state.
+    // OE,0|1 — enable/disable (applies immediately, hot restart).
+    // OH,<host> — set receiver host (empty allowed = off).
+    // OP,<port> — set receiver port.
+    if (strcmp(line, "OI") == 0) {
+        app_device_settings_t dev;
+        app_settings_get_device(&dev);
+        net_audio_diagnostics_t diag = {0};
+        net_audio_get_diagnostics(&diag);
+        (void)usb_cdc_write_fmt("OI,enabled=%d,host=%s,port=%u,running=%d,sent=%u,err=%u,drops=%u\n",
+                                dev.net_audio_enabled ? 1 : 0,
+                                dev.net_audio_host[0] ? dev.net_audio_host : "<unset>",
+                                (unsigned)dev.net_audio_port,
+                                diag.running ? 1 : 0,
+                                (unsigned)diag.packets_sent,
+                                (unsigned)diag.send_errors,
+                                (unsigned)diag.ring_drops);
+        return true;
+    }
+
+    if (strncmp(line, "OE", 2) == 0) {
+        if (line[2] != ',' || (line[3] != '0' && line[3] != '1') || line[4] != '\0') {
+            (void)usb_cdc_write_str("OE,ERR,usage=OE,<0|1>\n");
+            return true;
+        }
+        bool enabled = (line[3] == '1');
+        esp_err_t err = app_settings_set_net_audio_enabled(enabled);
+        if (err != ESP_OK) {
+            (void)usb_cdc_write_fmt("OE,ERR,%s\n", esp_err_to_name(err));
+            return true;
+        }
+        // Apply immediately.
+        app_device_settings_t dev;
+        app_settings_get_device(&dev);
+        if (enabled && dev.net_audio_host[0] != '\0') {
+            net_audio_start(dev.net_audio_host, dev.net_audio_port);
+        } else {
+            net_audio_stop();
+        }
+        (void)usb_cdc_write_fmt("OI,enabled=%d,running=%d\n",
+                                enabled ? 1 : 0, net_audio_is_running() ? 1 : 0);
+        return true;
+    }
+
+    if (strncmp(line, "OH", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("OH,ERR,usage=OH,<host>\n");
+            return true;
+        }
+        esp_err_t err = app_settings_set_net_audio_host(line + 3);
+        if (err != ESP_OK) {
+            (void)usb_cdc_write_fmt("OH,ERR,%s\n", esp_err_to_name(err));
+            return true;
+        }
+        (void)usb_cdc_write_str("OI,host_updated\n");
+        return true;
+    }
+
+    if (strncmp(line, "OP", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("OP,ERR,usage=OP,<port>\n");
+            return true;
+        }
+        long port = strtol(line + 3, NULL, 10);
+        if (port < 1 || port > 65535) {
+            (void)usb_cdc_write_str("OP,ERR,invalid_port\n");
+            return true;
+        }
+        esp_err_t err = app_settings_set_net_audio_port((uint16_t)port);
+        if (err != ESP_OK) {
+            (void)usb_cdc_write_fmt("OP,ERR,%s\n", esp_err_to_name(err));
+        } else {
+            (void)usb_cdc_write_fmt("OI,port=%ld\n", port);
+        }
+        return true;
+    }
+
+    return false;
+}
+
 static void xdr_usb_task(void *arg)
 {
     (void)arg;
@@ -615,6 +702,7 @@ esp_err_t xdr_usb_start(void)
     memset(&s_client, 0, sizeof(s_client));
     s_client.transport = &s_usb_transport;
     s_client.tx = usb_cdc_client_tx;
+    xdr_core_register_client(&s_client);
 
     if (xTaskCreate(xdr_usb_task, "xdr_usb",
                     CONFIG_XDR_USB_TASK_STACK, NULL,

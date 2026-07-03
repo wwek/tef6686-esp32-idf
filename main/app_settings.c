@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define TUNER_SETTINGS_VERSION  1U
-#define DEVICE_SETTINGS_VERSION 4U
+#define DEVICE_SETTINGS_VERSION 5U
 #define TUNER_SETTINGS_NVS_NAMESPACE  "tuner_cfg"
 #define TUNER_SETTINGS_NVS_KEY_BLOB   "settings"
 #define DEVICE_SETTINGS_NVS_NAMESPACE "device_cfg"
@@ -107,6 +107,10 @@ static void app_device_settings_set_defaults(app_device_settings_t *settings)
     // acceptance (handshake always fails until a password is set).
     settings->tcp_password[0] = '\0';
     settings->tcp_port = APP_TCP_PORT_DEFAULT;
+    // Network audio defaults off with an empty host (cannot send without one).
+    settings->net_audio_enabled = false;
+    settings->net_audio_host[0] = '\0';
+    settings->net_audio_port = APP_NET_AUDIO_PORT_DEFAULT;
 }
 
 static void app_settings_set_defaults(app_settings_t *settings)
@@ -160,9 +164,13 @@ static void app_device_settings_normalize(app_device_settings_t *settings)
     }
     // Guarantee NUL termination even if a corrupted blob skipped it.
     settings->tcp_password[APP_TCP_PASSWORD_MAX - 1] = '\0';
+    settings->net_audio_host[APP_NET_AUDIO_HOST_MAX - 1] = '\0';
     // Port 0 or out of range falls back to the xdrd default.
     if (settings->tcp_port == 0) {
         settings->tcp_port = APP_TCP_PORT_DEFAULT;
+    }
+    if (settings->net_audio_port == 0) {
+        settings->net_audio_port = APP_NET_AUDIO_PORT_DEFAULT;
     }
 }
 
@@ -1027,6 +1035,55 @@ esp_err_t app_settings_set_tcp_port(uint16_t port)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     device_settings_mut()->tcp_port = port;
     err = persist_device_settings_locked("set_tcp_port");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_net_audio_enabled(bool enabled)
+{
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    esp_err_t err;
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    device_settings_mut()->net_audio_enabled = enabled;
+    err = persist_device_settings_locked("set_net_audio_enabled");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_net_audio_host(const char *host)
+{
+    if (host == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    size_t len = strlen(host);
+    if (len >= APP_NET_AUDIO_HOST_MAX) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    esp_err_t err;
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    memcpy(device_settings_mut()->net_audio_host, host, len + 1);
+    err = persist_device_settings_locked("set_net_audio_host");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_net_audio_port(uint16_t port)
+{
+    if (port == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    esp_err_t err;
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    device_settings_mut()->net_audio_port = port;
+    err = persist_device_settings_locked("set_net_audio_port");
     xSemaphoreGive(s_settings_mutex);
     return err;
 }
