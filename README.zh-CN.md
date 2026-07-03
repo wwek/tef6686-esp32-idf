@@ -1,3 +1,5 @@
+≥
+
 # ESP32 TEF6686 Tuner
 
 [![CI](https://github.com/wwek/tef-headless-tuner/actions/workflows/ci.yml/badge.svg)](https://github.com/wwek/tef-headless-tuner/actions/workflows/ci.yml)
@@ -615,3 +617,4 @@ python host/tef_control.py --scan-fm
 
 - https://github.com/kkonradpl/FM-DX-Tuner
 - https://github.com/FMDX-org/headless-tef-lite
+- https://github.com/RTVDXRO/TEF6686-AM_FM_RDS-Radio
