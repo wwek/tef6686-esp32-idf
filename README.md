@@ -220,6 +220,22 @@ Use this profile when the TEF6686 module only exposes analog `LCH/RCH`, or when 
 | ADC digital supply | 3V3           | PCM1808 3.3V                               | Digital supply and I/O level                    |
 | ADC analog input   | -             | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | Keep audio ground common                        |
 
+#### Reference Firmware: Arduino Nano V3.0 + `TEF6686GTK102.ino`
+
+`firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` is an Arduino Nano V3.0 reference firmware. It only calls `Wire.begin()` and `Serial.begin(115200)`, with no custom GPIO assignment. Wire it using the Arduino Nano V3.0 default I2C pins:
+
+| Function      | Arduino Nano V3.0 | Target           | Notes                                  |
+| ------------- | ----------------- | ---------------- | -------------------------------------- |
+| I2C SDA       | A4 / SDA          | TEF6686 SDA/SDI  | Default `Wire` data line               |
+| I2C SCL       | A5 / SCL          | TEF6686 SCL      | Default `Wire` clock line              |
+| TEF6686 power | 5V                | TEF6686 5V/B+5V  | Reference firmware notes 5V Nano test  |
+| Ground        | GND               | TEF6686 GND      | Common ground required                 |
+| USB serial    | Nano USB          | Host             | 115200 bps command/status transport    |
+| Audio output  | -                 | TEF6686 L/R/GND  | Does not enter Nano; connect amp/ADC   |
+| Antenna       | -                 | TEF6686 ANT      | Connect FM/AM antenna                  |
+
+If the TEF6686 module pulls I2C up to 3.3V, wire according to the module documentation. If the module only allows 3.3V I/O and the Nano side pulls up to 5V, use level shifting instead of wiring it directly.
+
 ### 高信昌 TEF6686 10-pin Metal-can Module
 
 On this module, pin 1 is on the front side near the metal can. Pin numbers then increase from left to right.

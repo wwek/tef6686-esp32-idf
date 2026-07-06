@@ -222,6 +222,22 @@ TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这
 | ADC 数字电源 | 3V3           | PCM1808 3.3V                               | 数字电源和 I/O 电平             |
 | ADC 模拟输入 | -             | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | 音频地必须共地                  |
 
+#### 参考固件：Arduino Nano V3.0 + `TEF6686GTK102.ino`
+
+`firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` 是 Arduino Nano V3.0 参考固件，文件内只调用 `Wire.begin()` 和 `Serial.begin(115200)`，没有自定义 GPIO。按 Arduino Nano V3.0 默认 I2C 引脚接线：
+
+| 功能         | Arduino Nano V3.0 | 目标             | 说明                         |
+| ------------ | ----------------- | ---------------- | ---------------------------- |
+| I2C SDA      | A4 / SDA          | TEF6686 SDA/SDI  | 默认 `Wire` 数据线           |
+| I2C SCL      | A5 / SCL          | TEF6686 SCL      | 默认 `Wire` 时钟线           |
+| TEF6686 电源 | 5V                | TEF6686 5V/B+5V  | 参考固件标注在 5V Nano 上测试 |
+| 地           | GND               | TEF6686 GND      | 必须共地                     |
+| USB 串口     | Nano USB          | 主机             | 115200 bps 命令与状态交互    |
+| 音频输出     | -                 | TEF6686 L/R/GND  | 不进 Nano，接功放、声卡或 ADC |
+| 天线         | -                 | TEF6686 ANT      | 接 FM/AM 天线                |
+
+如果 TEF6686 模块的 I2C 上拉到 3.3V，可以直接按模块说明接；如果模块只允许 3.3V I/O，而 Nano 侧上拉到 5V，则需要电平转换，不能直接硬接。
+
 ### 已知 TEF6686 模组
 
 | 模组标识                                 | 脚位数 | 备注                                                      |
