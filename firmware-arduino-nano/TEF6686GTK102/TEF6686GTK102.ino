@@ -1,6 +1,6 @@
 /*
   HIgh performance AM/FM RDS software-defined radio signal processing tuner with TEF668X marked F8602 and I2C Arduino Controller
-  for modified NXP/TEF-GTK user interface
+  for modified NXP/TEF-GTK user interface 
   by RTVDXRO - Xmas Edition
   ( for old "historical" versions visit rdi.boards.net ! )
 
@@ -61,7 +61,6 @@ char buff[SERIAL_BUFFER_SIZE];
 #define TIMER_INTERVAL 80
 #define DATA_TIMER_INTERVAL 20
 #define AM_VOL_SCALE -1
-uint16_t QualityInterval = TIMER_INTERVAL;  // 'I' command: status push period in ms
 byte DSP_I2C = 0x64;
 
 uint32_t MODA_FREQ = 0;
@@ -77,8 +76,8 @@ int16_t Level;
 int8_t current_filter = -1;  // Current FIR filter (-1 is adaptive)
 int8_t current_set = -1;
 int8_t AGC_tress;
-int8_t CEQ_en;   // channel equalizer flag (G high digit)
-int8_t IMS_en;   // iMS / multipath suppression flag (G low digit)
+int8_t RF1plus;
+int8_t RF2plus;
 int8_t Squelch;
 int8_t Setsquelch;
 int8_t Filter_AM = 16;
@@ -97,10 +96,6 @@ uint8_t AM_scan_filter = 0;
 uint16_t AM_start_scan = 0;
 uint16_t AM_scan_end = 0;
 uint16_t AM_scan_step = 0;
-uint16_t scan_bandwidth_hz = 0;  // 'Sw' command: scan bandwidth in Hz, 0 = leave current
-bool autosquelch = false;        // 'H' command: auto-squelch during scan
-bool dx_scan = false;            // 'J' command: DX scan flag
-uint8_t scan_hold = 5;           // 'K' command: scan hold time (0-30)
 
 static const uint8_t DSP_INIT[] PROGMEM = {
   0x03, 0x1C, 0x00, 0x00,  // Clear Required Initialization Control
@@ -370,26 +365,26 @@ static const uint8_t DSP_INIT[] PROGMEM = {
   0x03, 0x1C, 0x00, 0x00,  // Clear Required Initialization Control
   0x03, 0x14, 0x00, 0x01,  // ‘Start’ brings the device into ‘idle state’
   0x02, 0xFF, 50,          // Wait 50 mS
-  // 0x09, 0x40, 0x04, 0x01, 0x00, 0x3D, 0x09, 0x00, 0x00, 0x00,             // 4000 kHz crystal reference
+  //0x09, 0x40, 0x04, 0x01, 0x00, 0x3D, 0x09, 0x00, 0x00, 0x00,             // 4000 kHz crystal reference
   0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xA0, 0x00, 0x00, 0x00,  // 9216 kHz crystal reference
-  // 0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xB7, 0x1B, 0x00, 0x00,  // 12000 kHz crystal reference
-  0x05, 0x40, 0x05, 0x01, 0x00, 0x01,  // APPL_Activate brings the device into ‘active state’ = radio standby
-  0x02, 0xFF, 100,                     // Wait 100 mS
+  //0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xB7, 0x1B, 0x00, 0x00,  // 12000 kHz crystal reference
+  0x05, 0x40, 0x05, 0x01, 0x00, 0x01,                          // APPL_Activate brings the device into ‘active state’ = radio standby
+  0x02, 0xFF, 100,                                             // Wait 100 mS
   // 0x05, 0x20, 0x16, 0x01, 0x00, 0x01,                                      //FM_Set_ChannelEqualizer (1, 1)
-  0x07, 0x20, 0x17, 0x01, 0x00, 0x00, 0x03, 0xE8,                          // FM_Set_NoiseBlanker (1, 0, 1000)
-  0x09, 0x20, 0x18, 0x01, 0x00, 0xD2, 0x00, 0xD2, 0x00, 0xFA,              // FM_Set_NoiseBlanker_Options (1, 210, 210, 250)
-  0x05, 0x20, 0x20, 0x01, 0x00, 0x00,                                      // FM_Set_StereoImprovement (1, 0) - available for TEF6687 and TEF6689 only !
-  0x0B, 0x20, 0x28, 0x01, 0x00, 0x78, 0x01, 0xF4, 0x00, 0x0a, 0x00, 0x14,  // FM_Set_SoftMute_Time (1, 120, 500, 10, 20)
-  0x07, 0x20, 0x2D, 0x01, 0000, 0x00, 0x00, 0x00,                          // FM_Set_Softmute_Max (1, 0, 0)
-  0x0B, 0x20, 0x32, 0x01, 0x00, 0xC8, 0x07, 0xD0, 0x00, 0x0a, 0x00, 0x50,  // FM_Set_HighCut_Time (1, 200, 2000, 10, 80)
-  0x09, 0x20, 0x35, 0x01, 0x00, 0x03, 0x00, 0x96, 0x00, 0xC8,              // FM_Set_HighCut_Noise (1, 3, 150, 200)
-  0x09, 0x20, 0x36, 0x01, 0x00, 0x03, 0x00, 0x78, 0x00, 0xA0,              // FM_Set_HighCut_Mph (1, 3, 120, 160)
-  0x07, 0x20, 0x37, 0x01, 0x00, 0x01, 0x1B, 0x58,                          // FM_Set_HighCut_Max (1, 1, 7000)
-  0x07, 0x20, 0x39, 0x01, 0x00, 0x01, 0x00, 0x32,                          // FM_Set_Lowcut_Max (1, 1, 50)
-  0x0B, 0x20, 0x3C, 0x01, 0x00, 0xC8, 0x0F, 0xA0, 0x00, 0x14, 0x00, 0x50,  // FM_Set_Stereo_Time ( 1, 200, 4000, 20, 80)
-  0x09, 0x20, 0x3F, 0x01, 0x00, 0x03, 0x00, 0x78, 0x00, 0xA0,              // FM_Set_Stereo_Noise (1, 3, 120, 160)
-  0x09, 0x20, 0x40, 0x01, 0x00, 0x03, 0x00, 0x64, 0x00, 0x96,              // FM_Set_Stereo_Mph (1, 3, 100, 150)
-  0x09, 0x20, 0x4A, 0x01, 0x00, 0x03, 0x00, 0x50, 0x00, 0x8C,              // FM_Set_StHiBlend_Mph (1, 3, 80, 140)
+  0x07, 0x20, 0x17, 0x01, 0x00, 0x00, 0x03, 0xE8,                          //FM_Set_NoiseBlanker (1, 0, 1000)
+  0x09, 0x20, 0x18, 0x01, 0x00, 0xD2, 0x00, 0xD2, 0x00, 0xFA,              //FM_Set_NoiseBlanker_Options (1, 210, 210, 250)
+  0x05, 0x20, 0x20, 0x01, 0x00, 0x00,                                      //FM_Set_StereoImprovement (1, 0) - available for TEF6687 and TEF6689 only !
+  0x0B, 0x20, 0x28, 0x01, 0x00, 0x78, 0x01, 0xF4, 0x00, 0x0a, 0x00, 0x14,  //FM_Set_SoftMute_Time (1, 120, 500, 10, 20)
+  0x07, 0x20, 0x2D, 0x01, 0000, 0x00, 0x00, 0x00,                          //FM_Set_Softmute_Max (1, 0, 0)
+  0x0B, 0x20, 0x32, 0x01, 0x00, 0xC8, 0x07, 0xD0, 0x00, 0x0a, 0x00, 0x50,  //FM_Set_HighCut_Time (1, 200, 2000, 10, 80)
+  0x09, 0x20, 0x35, 0x01, 0x00, 0x03, 0x00, 0x96, 0x00, 0xC8,              //FM_Set_HighCut_Noise (1, 3, 150, 200)
+  0x09, 0x20, 0x36, 0x01, 0x00, 0x03, 0x00, 0x78, 0x00, 0xA0,              //FM_Set_HighCut_Mph (1, 3, 120, 160)
+  0x07, 0x20, 0x37, 0x01, 0x00, 0x01, 0x1B, 0x58,                          //FM_Set_HighCut_Max (1, 1, 7000)
+  0x07, 0x20, 0x39, 0x01, 0x00, 0x01, 0x00, 0x32,                          //FM_Set_Lowcut_Max (1, 1, 50)
+  0x0B, 0x20, 0x3C, 0x01, 0x00, 0xC8, 0x0F, 0xA0, 0x00, 0x14, 0x00, 0x50,  //FM_Set_Stereo_Time ( 1, 200, 4000, 20, 80)
+  0x09, 0x20, 0x3F, 0x01, 0x00, 0x03, 0x00, 0x78, 0x00, 0xA0,              //FM_Set_Stereo_Noise (1, 3, 120, 160)
+  0x09, 0x20, 0x40, 0x01, 0x00, 0x03, 0x00, 0x64, 0x00, 0x96,              //FM_Set_Stereo_Mph (1, 3, 100, 150)
+  0x09, 0x20, 0x4A, 0x01, 0x00, 0x03, 0x00, 0x50, 0x00, 0x8C,              //FM_Set_StHiBlend_Mph (1, 3, 80, 140)
   // 0x09, 0x20, 0x51, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04,              // FM_Set_RDS (1, 1, 0, 4)
   // 0x09, 0x40, 0x03, 0x01, 0x00, 0x00, 0x00, 0x20, 0x01, 0x01,              // RDS (257) on GPIO 0 // or Set_Cmd(64, 3, 1, 0, 32, 257)
   // 0x09, 0x40, 0x03, 0x01, 0x00, 0x00, 0x00, 0x20, 0x01, 0x04,              // APPL_Set_GPIO (1, 0, 32, 260) General purpose @ GPIO 0 for FM or 260,261 ( Hex 0104, 0105 ) for RDDA, RDCL
@@ -398,6 +393,39 @@ static const uint8_t DSP_INIT[] PROGMEM = {
   // 0x09, 0x40, 0x03, 0x01, 0x00, 0x00, 0x00, 0x20, 0x01, 0x06,              // AGC (262) on GPIO 2 for FM RF Ext. AGC
   0x00
 };
+
+// XDR-GTK Antenna Switch option ( Ant n or S n or DX n ... etc )
+static const uint8_t INIT_1[] PROGMEM =  // Ant A
+  {
+    // Multipath Off & ChannelEqualizer Off
+    0x05, 0x20, 0x14, 0x01, 0x00, 0x00,  // FM_Set_MphSuppression(1,0)
+    0x05, 0x20, 0x16, 0x01, 0x00, 0x00,  // FM_Set_ChannelEqualizer(1,0)
+    0x00
+  };
+
+static const uint8_t INIT_2[] PROGMEM =  // Ant B
+  {
+    // Multipath On & ChannelEqualizer Off
+    0x05, 0x20, 0x14, 0x01, 0x00, 0x01,  // FM_Set_MphSuppression(1,1)
+    0x05, 0x20, 0x16, 0x01, 0x00, 0x00,  // FM_Set_ChannelEqualizer(1,0)
+    0x00
+  };
+
+static const uint8_t INIT_3[] PROGMEM =  // Ant C
+  {
+    // Multipath Off & ChannelEqualizer On
+    0x05, 0x20, 0x14, 0x01, 0x00, 0x00,  // FM_Set_MphSuppression(1,0)
+    0x05, 0x20, 0x16, 0x01, 0x00, 0x01,  // FM_Set_ChannelEqualizer(1,1)
+    0x00
+  };
+
+static const uint8_t INIT_4[] PROGMEM =  // Ant D
+  {
+    // Multipath On & ChannelEqualizer On
+    0x05, 0x20, 0x14, 0x01, 0x00, 0x01,  // FM_Set_MphSuppression(1,1)
+    0x05, 0x20, 0x16, 0x01, 0x00, 0x01,  // FM_Set_ChannelEqualizer(1,1)
+    0x00
+  };
 
 const uint8_t AMFilterMap[] PROGMEM = { 30, 30, 30, 30, 40, 40, 40, 40, 60, 60, 60, 60, 80, 80, 80, 80 };
 const uint16_t FMFilterMap[] PROGMEM = { 560, 640, 720, 840, 970, 1140, 1330, 1510, 1680, 1840, 2000, 2170, 2360, 2540, 2870, 3120 };
@@ -485,15 +513,6 @@ void scan(bool continous) {
     Set_Cmd(33, 10, 2, scan_filter == -1 ? 1 : 0, pgm_read_byte_near(AMFilterMap + scan_filter));
     Set_Cmd(33, 1, 2, 1, scan_start);
   }
-  // Apply scan bandwidth from 'Sw' if set (Hz -> kHz). 0 means keep current filter.
-  if (scan_bandwidth_hz > 0) {
-    uint16_t bw_khz = scan_bandwidth_hz / 1000;
-    if (scan_mode == 0) {
-      Set_Cmd(32, 10, 4, 0, bw_khz, 1150, 1150);
-    } else {
-      Set_Cmd(33, 10, 2, 0, bw_khz);
-    }
-  }
   do {
     Serial.print('U');
     for (freq = scan_start; freq <= scan_end; freq += scan_step) {
@@ -512,8 +531,6 @@ void scan(bool continous) {
   } while (continous && !Serial.available());
   //  Restore previous settings
   if (radio_mode == 0) {
-    uint16_t bw_khz = (current_filter >= 0 && current_filter <= 15) ? pgm_read_word_near(FMFilterMap + current_filter) : 1150;
-    Set_Cmd(32, 10, 4, current_filter == -1 ? 1 : 0, bw_khz, 1150, 1150);
     Set_Cmd(32, 1, 2, 1, REG_FREQ / 10);
   } else {
     Set_Cmd(33, 10, 2, 0, pgm_read_byte_near(AMFilterMap + current_filter));
@@ -567,12 +584,20 @@ void Set_AGC_tresshold(uint8_t val) {
   }
 }
 
-// Apply cEQ + iMS combination: G<eq><ims>, two-digit packed (matches the
-// fm-dx-webserver / current-firmware usage). eq/ims are 0 or 1.
-// FM module: cmd 0x14 = FM_Set_MphSuppression (iMS), cmd 0x16 = FM_Set_ChannelEqualizer (cEQ).
-void Apply_CEQ_IMS(uint8_t eq, uint8_t ims) {
-  Set_Cmd(32, 0x14, 1, ims ? 1 : 0);  // FM_Set_MphSuppression(1, ims)
-  Set_Cmd(32, 0x16, 1, eq ? 1 : 0);   // FM_Set_ChannelEqualizer(1, eq)
+void Set_LevelOffset(uint8_t val, uint8_t val1) {
+  if (val == 1 && val1 == 0) {
+    Set_Cmd(32, 39, 1, 60);
+    Set_Cmd(33, 39, 1, 60);
+  } else if (val == 0 && val1 == 1) {
+    Set_Cmd(32, 39, 1, 90);
+    Set_Cmd(33, 39, 1, 90);
+  } else if (val == 1 && val1 == 1) {
+    Set_Cmd(32, 39, 1, 150);
+    Set_Cmd(33, 39, 1, 150);
+  } else {
+    Set_Cmd(32, 39, 1, 30);
+    Set_Cmd(33, 39, 1, 0);
+  }
 }
 
 void Set_Deempasis(uint8_t val) {
@@ -585,8 +610,8 @@ void Set_Deempasis(uint8_t val) {
   } else if (val == 2) {
     Set_Cmd(32, 31, 1, 0);  // 0 uS
     Set_Cmd(32, 85, 1, 1);  // MPX
-    // Set_Cmd(32, 23, 1, 0, 1000);  // FM_Set_NoiseBlanker (1, 0, 1000) Off
-    // Set_Cmd(32, 45, 1, 0, 0);     // FM_Set_Softmute_Max (1, 0, 0) Off
+    //Set_Cmd(32, 23, 1, 0, 1000);  // FM_Set_NoiseBlanker (1, 0, 1000) Off
+    //Set_Cmd(32, 45, 1, 0, 0);     // FM_Set_Softmute_Max (1, 0, 0) Off
   }
 }
 
@@ -594,7 +619,7 @@ void setup() {
   delay(2000);
   Wire.begin();
   Serial.begin(115200);
-  Set_Cmd(48, 13, 2, 0x91, 0x18);
+   Set_Cmd(48, 13, 2, 0x91, 0x18);
   delay(400);
   int16_t uState;
   Get_Cmd(64, 128, &uState, 1);
@@ -603,12 +628,6 @@ void setup() {
   else if (uState > 2) {
     Set_Cmd(64, 1, 1, 1);
   }
-
-  // 开启 I2S 数字音频输出 (IIS_SD_1)，TEF6686 作为主：片内输出 IIS_BCK / IIS_WS
-  // 参数 = Set_Dig_IO(signal, mode, format, operation, samplerate)
-  //   signal=33(IIS_SD_1 输出) mode=2(output) format=16(I2S 16bit slot)
-  //   operation=256(master) samplerate=4800(48kHz，与 9216kHz 晶振整除取 clean clock)
-  Set_Cmd(48, 22, 5, 33, 2, 16, 256, 4800);
 
   while (true) {
     if (Serial.available() > 0) {
@@ -631,8 +650,8 @@ void setup() {
 }
 
 void loop() {
-  // check signal level and 19kHz subcarrier every QualityInterval ('I' command, default TIMER_INTERVAL)
-  if ((millis() - timer) >= QualityInterval) {
+  // check signal level and 19kHz subcarrier every TIMER_INTERVAL
+  if ((millis() - timer) >= TIMER_INTERVAL) {
     Serial.print("S");
     if (radio_mode == 0) {
       int16_t uStatus;
@@ -680,10 +699,9 @@ void loop() {
 
   if (Serial.available() > 0) {
     char c = Serial.read();
-    if (c == '\r')
-      return;
+    if (c == '\r') return;
     buff[buff_pos] = c;
-    if (buff[buff_pos] != '\n' && buff_pos != SERIAL_BUFFER_SIZE - 1)
+     if (buff[buff_pos] != '\n' && buff_pos != SERIAL_BUFFER_SIZE - 1)
       buff_pos++;
     else {
       buff[buff_pos] = 0x00;
@@ -726,10 +744,6 @@ void loop() {
             AM_scan_step = atol(buff + 2);
           } else if (buff[1] == 'f') {
             scan_filter = atol(buff + 2);
-          } else if (buff[1] == 'w') {  // Scan bandwidth in Hz (0 = keep current filter)
-            scan_bandwidth_hz = atol(buff + 2);
-          } else if (buff[1] == 'z') {  // Scan antenna alias -> same as Z (echo only, no hw action)
-            (void)atoi(buff + 2);
           } else if (scan_start > 0 && scan_end > 0 && scan_step > 0 && scan_filter >= 0) {
             if (buff[1] == 'm')
               scan(true);  // Multiple (continous) scan
@@ -748,33 +762,6 @@ void loop() {
           Serial.print(forced_mono ? '1' : '0');
           Serial.print('\n');
           break;
-
-        case 'H': {  // Auto-squelch: H0=off, H1=on, other value toggles
-          uint8_t hval = atoi(buff + 1);
-          if (hval == 0) autosquelch = false;
-          else if (hval == 1) autosquelch = true;
-          else autosquelch = !autosquelch;
-          Serial.print('H');
-          Serial.println(autosquelch ? '1' : '0');
-          break;
-        }
-
-        case 'J': {  // DX scan flag: J0=off, J1=on
-          uint8_t jval = atoi(buff + 1);
-          if (jval == 0) dx_scan = false;
-          else if (jval == 1) dx_scan = true;
-          Serial.print('J');
-          Serial.println(dx_scan ? '1' : '0');
-          break;
-        }
-
-        case 'K': {  // Scan hold time: K<0-30>
-          uint8_t kval = atoi(buff + 1);
-          if (kval < 31) scan_hold = kval;
-          Serial.print('K');
-          Serial.println(scan_hold);
-          break;
-        }
 
         case 'M':
           mode = atol(buff + 1);
@@ -867,10 +854,10 @@ void loop() {
         case 'F':  // Change FIR filters
           current_filter = atoi(buff + 1);
           if (radio_mode == 0) {
-            uint16_t filter_val = (current_filter >= 0 && current_filter <= 15) ? pgm_read_word_near(FMFilterMap + current_filter) : 1150;
+            uint16_t filter_val=(current_filter >= 0 && current_filter <=15) ? pgm_read_word_near(FMFilterMap + current_filter):1150;
             Set_Cmd(32, 10, 4, current_filter == -1 ? 1 : 0, filter_val, 1150, 1150);
           } else {
-            uint8_t filter_val = (current_filter >= 0 && current_filter <= 15) ? pgm_read_byte_near(AMFilterMap + current_filter) : 30;
+            uint8_t filter_val=(current_filter >= 0 && current_filter <=15) ? pgm_read_byte_near(AMFilterMap + current_filter):30;
             Set_Cmd(33, 10, 2, 0, filter_val);
           }
           Serial.print('F');
@@ -897,35 +884,6 @@ void loop() {
           }
           break;
 
-        case 'W': {  // Bandwidth in Hz (0 = adaptive)
-          uint32_t bw_hz = atol(buff + 1);
-          if (radio_mode == 0) {  // FM
-            uint16_t mode = (bw_hz == 0) ? 1 : 0;
-            uint16_t bw_khz = (bw_hz == 0)
-              ? ((current_filter >= 0 && current_filter <= 15) ? pgm_read_word_near(FMFilterMap + current_filter) : 1150)
-              : (bw_hz / 1000);
-            Set_Cmd(32, 10, 4, mode, bw_khz, 1150, 1150);
-          } else {  // AM
-            uint16_t bw_khz = (bw_hz == 0)
-              ? ((current_filter >= 0 && current_filter <= 15) ? pgm_read_byte_near(AMFilterMap + current_filter) : 30)
-              : (bw_hz / 1000);
-            Set_Cmd(33, 10, 2, 0, bw_khz);
-          }
-          Serial.print("W");
-          Serial.println(bw_hz);
-          break;
-        }
-
-        case 'I': {  // Quality status push period in ms
-          uint16_t val = atoi(buff + 1);
-          if (val > 0) {
-            QualityInterval = val;
-          }
-          Serial.print("I");
-          Serial.println(QualityInterval);
-          break;
-        }
-
         case 'D':  // Change the de-emphasis
           nDeemphasis = atoi(buff + 1);
           Serial.print("D");
@@ -933,15 +891,14 @@ void loop() {
           Serial.println(nDeemphasis);
           break;
 
-        case 'G': {  // cEQ + iMS, two-digit packed: G<eq><ims> (e.g. G00, G01, G10, G11)
-          CEQ_en = constrain(buff[1] - '0', 0, 1);
-          IMS_en = constrain(buff[2] - '0', 0, 1);
-          Apply_CEQ_IMS(CEQ_en, IMS_en);
+        case 'G':
           Serial.print('G');
-          Serial.print(CEQ_en);
-          Serial.println(IMS_en);
+          RF1plus = buff[1] - 48;
+          RF2plus = buff[2] - 48;
+          Set_LevelOffset(RF1plus, RF2plus);
+          Serial.print(RF1plus);
+          Serial.println(RF2plus);
           break;
-        }
 
         case 'A':  // AGC  (check what levelstepping does)
           Serial.print('A');
@@ -950,32 +907,47 @@ void loop() {
           Serial.println(AGC_tress);
           break;
           /*
-      case 'C':  // Xtra AGC
-        Serial.print('C');
-        if (buff[1] == '0') {
-          Set_Cmd(32, 11, 1, 890, 1);
-          Set_Cmd(64, 3, 1, 2, 32, 262) // Output ‘DAVN’ on GPIO 2 FM RF Ext. AGC > https://i.imgur.com/DM2MiCI.png
-          Serial.print("0");
-        } else if (buff[1] == '1') {
-          Set_Cmd(32, 11, 1, 840, 1);
-          Set_Cmd(64, 3, 1, 2, 32, 262)
-          Serial.print("1");
-        } else if (buff[1] == '2') {
-          Set_Cmd(32, 11, 1, 920, 1);
-          Set_Cmd(64, 3, 1, 2, 32, 262)
-          Serial.print("2");
-        }
-        Serial.print('\n');
-        break;
-       */
-        case 'Z': {  // Antenna select. Single SMA -> module, no switched input:
-          // accept 0..3 for protocol compatibility and echo, no hardware action.
-          // EQ/iMS is handled by 'G'.
-          uint8_t ant = constrain(atoi(buff + 1), 0, 3);
-          Serial.print('Z');
-          Serial.println(ant);
+        case 'C':  // Xtra AGC
+          Serial.print('C');
+          if (buff[1] == '0') {
+            Set_Cmd(32, 11, 1, 890, 1);
+            Set_Cmd(64, 3, 1, 2, 32, 262) // Output ‘DAVN’ on GPIO 2 FM RF Ext. AGC > https://i.imgur.com/DM2MiCI.png
+            Serial.print("0");
+          } else if (buff[1] == '1') {
+            Set_Cmd(32, 11, 1, 840, 1);
+            Set_Cmd(64, 3, 1, 2, 32, 262)
+            Serial.print("1");
+          } else if (buff[1] == '2') {
+            Set_Cmd(32, 11, 1, 920, 1);
+            Set_Cmd(64, 3, 1, 2, 32, 262)
+            Serial.print("2");
+          }
+          Serial.print('\n');
           break;
-        }
+         */
+        case 'Z':
+          Serial.print('Z');
+          if (buff[1] == '0') {
+            dsp_write_data(INIT_1);
+            Serial.print("0");
+          } else if (buff[1] == '1') {
+            dsp_write_data(INIT_2);
+            Serial.print("1");
+          } else if (buff[1] == '2') {
+            dsp_write_data(INIT_3);
+            Serial.print("2");
+          } else if (buff[1] == '3') {
+            dsp_write_data(INIT_4);
+            Serial.print("3");
+          } else {
+            Serial.print("4");
+          }
+          Serial.print('\n');
+
+          Set_AGC_tresshold(AGC_tress);
+          Set_LevelOffset(RF1plus, RF2plus);
+          Set_Deempasis(nDeemphasis);
+          break;
 
         case 'X':  // shutdown
           Set_Cmd(64, 1, 1, 1);
