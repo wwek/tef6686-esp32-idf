@@ -238,6 +238,22 @@ TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这
 
 如果 TEF6686 模块的 I2C 上拉到 3.3V，可以直接按模块说明接；如果模块只允许 3.3V I/O，而 Nano 侧上拉到 5V，则需要电平转换，不能直接硬接。
 
+本项目实测的 Arduino Nano V3.0 使用 old bootloader。烧录时使用 `atmega328old`：
+
+```bash
+arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328 firmware-arduino-nano/TEF6686GTK102
+arduino-cli upload -p /dev/cu.usbserial-1141130 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686GTK102
+```
+
+如果使用 `arduino:avr:nano:cpu=atmega328` 上传时出现 `programmer is not responding` / `not in sync: resp=0x00`，优先改用 `atmega328old`，不要先怀疑 I2C 接线。烧录后串口使用 `115200`，主机先发送 `x\n`，收到 `OK` 后再发送调谐命令。
+
+当前随仓库保存的 Nano sketch 已按 `4 MHz` 晶振初始化 TEF6686，匹配常见高信昌 10 针铁壳模块。如果实际模块是 `XF` / `TDQ` 这类 `9.216 MHz` 晶振模块，烧录前需要把 `firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` 里的 `DSP_INIT` 晶振行切回 `9216 kHz`。
+
+Nano I2C 诊断命令：
+
+- `E` 输出最近一次 I2C 写错误码和读取字节数，格式为 `E<write_error>,<read>/<expected>`。`E0,12/12` 表示最近一次 12 字节读取完成；`E5,0/12` 表示总线超时且没有读到字节。
+- `e` 扫描 7-bit I2C 地址并用十六进制输出有 ACK 的地址，例如 `e,64`。如果只返回 `e`，表示总线上没有任何设备 ACK。
+
 ### 已知 TEF6686 模组
 
 | 模组标识                                 | 脚位数 | 备注                                                      |

@@ -236,6 +236,22 @@ Use this profile when the TEF6686 module only exposes analog `LCH/RCH`, or when 
 
 If the TEF6686 module pulls I2C up to 3.3V, wire according to the module documentation. If the module only allows 3.3V I/O and the Nano side pulls up to 5V, use level shifting instead of wiring it directly.
 
+The Arduino Nano V3.0 used for this project was verified with the old bootloader. Use `atmega328old` for upload:
+
+```bash
+arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328 firmware-arduino-nano/TEF6686GTK102
+arduino-cli upload -p /dev/cu.usbserial-1141130 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686GTK102
+```
+
+If upload with `arduino:avr:nano:cpu=atmega328` reports `programmer is not responding` / `not in sync: resp=0x00`, retry with `atmega328old` before suspecting I2C wiring. After flashing, open serial at `115200`, send `x\n`, and wait for `OK` before sending tune commands.
+
+The bundled Nano sketch now initializes the TEF6686 crystal reference as `4 MHz`, matching the common 高信昌 10-pin metal-can module. If the module is an `XF` / `TDQ` variant with a `9.216 MHz` crystal, switch the active `DSP_INIT` crystal-reference line in `firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` back to `9216 kHz` before flashing.
+
+Nano I2C diagnostics:
+
+- `E` prints the most recent I2C write error and read byte count as `E<write_error>,<read>/<expected>`. `E0,12/12` means the last 12-byte read completed; `E5,0/12` means the bus timed out and no bytes were read.
+- `e` scans 7-bit I2C addresses and prints responding addresses in hex, for example `e,64`. A bare `e` means no device ACKed on the bus.
+
 ### 高信昌 TEF6686 10-pin Metal-can Module
 
 On this module, pin 1 is on the front side near the metal can. Pin numbers then increase from left to right.
