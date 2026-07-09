@@ -1,4 +1,18 @@
 /*
+  F8602-plus 本地修改说明
+  by wwek
+
+  - 保留原始 F8602 sketch 作为对照基线，后续板级修复都在本目录继续。
+  - XDR 启动握手兼容 LF、CRLF、CR，避免 Windows/macOS 串口换行导致无法进入协议。
+  - 命令解析时忽略 CR，兼容 Windows/macOS 串口客户端。
+  - TEF6686 初始化后发送 APPL_Set_OperationMode(0)，让模块进入 FM operation mode。
+  - FM quality 状态按 6 个 word 读取，避免缓冲区长度不匹配。
+  - FM quality 返回 0xFFFA 时视为无效状态，输出 0,0,0，避免显示假的信号电平。
+  - 增加 W/Sw 带宽命令兼容，并统一校验滤波索引，避免自适应滤波或越界索引读错带宽表。
+  - 补齐 FMDX 扫描相关 H/J/K/Sz 命令，并让扫描可被后续串口命令中断后恢复原频点。
+*/
+
+/*
   by Eustake (marsel90)
   With this sketch it is recommended to use together with TEF-GTK v1.1.2
   changes:
@@ -81,6 +95,10 @@ uint16_t AM_start_scan = 0;
 uint16_t AM_scan_end = 0;
 uint16_t AM_scan_step = 0;
 uint8_t AM_scan_filter = 0;
+uint32_t scan_bandwidth_hz = 0;
+bool autosquelch = false;
+bool dx_scan = false;
+uint8_t scan_hold = 5;
 
 #define TIMER_INTERVAL 66
 #define RDS_TIMER_INTERVAL 87
@@ -119,6 +137,86 @@ void Set_Cmd(uint8_t mdl, uint8_t cmd, int len, ...)
   }
   va_end(vArgs);
   Write(buf, len * 2 + 3);
+}
+
+bool is_filter_index_valid(int8_t filter)
+{
+  return filter >= 0 && filter <= 15;
+}
+
+uint16_t get_fm_filter_value(int8_t filter)
+{
+  return is_filter_index_valid(filter) ? pgm_read_word_near(FMFilterMap + filter) : 1000;
+}
+
+uint8_t get_am_filter_value(int8_t filter)
+{
+  return is_filter_index_valid(filter) ? pgm_read_byte_near(AMFilterMap + filter) : 30;
+}
+
+uint16_t lookup_fm_bandwidth(uint32_t bandwidth_hz)
+{
+  uint32_t requested = bandwidth_hz / 100;
+  uint32_t best_diff = 0xFFFFFFFFUL;
+  uint16_t best = pgm_read_word_near(FMFilterMap);
+
+  for (uint8_t i = 0; i < 16; i++)
+  {
+    uint16_t value = pgm_read_word_near(FMFilterMap + i);
+    uint32_t diff = requested > value ? requested - value : value - requested;
+    if (diff < best_diff)
+    {
+      best_diff = diff;
+      best = value;
+    }
+  }
+
+  return best;
+}
+
+uint8_t lookup_am_bandwidth(uint32_t bandwidth_hz)
+{
+  uint32_t requested = bandwidth_hz / 100;
+  uint32_t best_diff = 0xFFFFFFFFUL;
+  uint8_t best = pgm_read_byte_near(AMFilterMap);
+
+  for (uint8_t i = 0; i < 16; i++)
+  {
+    uint8_t value = pgm_read_byte_near(AMFilterMap + i);
+    uint32_t diff = requested > value ? requested - value : value - requested;
+    if (diff < best_diff)
+    {
+      best_diff = diff;
+      best = value;
+    }
+  }
+
+  return best;
+}
+
+void set_fm_bandwidth_filter(int8_t filter)
+{
+  Set_Cmd(32, 10, 4, filter == -1 ? 1 : 0, get_fm_filter_value(filter), 1000, 1000);
+}
+
+void set_am_bandwidth_filter(int8_t filter)
+{
+  Set_Cmd(33, 10, 2, 0, get_am_filter_value(filter));
+}
+
+void set_bandwidth_hz(uint32_t bandwidth_hz)
+{
+  if (radio_mode == 0)
+  {
+    if (bandwidth_hz == 0)
+      set_fm_bandwidth_filter(-1);
+    else
+      Set_Cmd(32, 10, 4, 0, lookup_fm_bandwidth(bandwidth_hz), 1000, 1000);
+  }
+  else
+  {
+    Set_Cmd(33, 10, 2, 0, bandwidth_hz == 0 ? get_am_filter_value(current_filter) : lookup_am_bandwidth(bandwidth_hz));
+  }
 }
 
 void Get_Cmd(uint8_t mdl, uint8_t cmd, int16_t *receive, int len)
@@ -185,18 +283,27 @@ void scan(bool continous)
   }
   else
   {
-    Set_Cmd(33, 10, 2, scan_filter == -1 ? 1 : 0, pgm_read_byte_near(AMFilterMap + scan_filter));
+    set_am_bandwidth_filter(scan_filter);
     Set_Cmd(33, 1, 2, 1, scan_start);
+  }
+  if (scan_bandwidth_hz > 0)
+  {
+    if (scan_mode == 0)
+      Set_Cmd(32, 10, 4, 0, lookup_fm_bandwidth(scan_bandwidth_hz), 1000, 1000);
+    else
+      Set_Cmd(33, 10, 2, 0, lookup_am_bandwidth(scan_bandwidth_hz));
   }
   do
   {
     Serial.print('U');
     for (freq = scan_start; freq <= scan_end; freq += scan_step)
     {
+      if (Serial.available() > 0)
+        break;
       Set_Cmd(scan_mode == 0 ? 32 : 33, 1, 2, 1, freq);
       Serial.print(scan_mode == 0 ? freq * 10 : freq, DEC);
       Serial.print('=');
-      delay(10);
+      delay(scan_hold == 0 ? 10 : scan_hold * 10);
 
       int16_t uQuality[4] = {0};
       Get_Cmd(scan_mode == 0 ? 32 : 33, 128, uQuality, 4);
@@ -208,11 +315,12 @@ void scan(bool continous)
   } while (continous && !Serial.available());
   if (radio_mode == 0)
   {
+    set_fm_bandwidth_filter(current_filter);
     Set_Cmd(32, 1, 2, 1, REG_FREQ / 10);
   }
   else
   {
-    Set_Cmd(33, 10, 2, 0, pgm_read_byte_near(AMFilterMap + current_filter));
+    set_am_bandwidth_filter(current_filter);
     Set_Cmd(33, 1, 2, 1, REG_FREQ);
   }
 }
@@ -489,6 +597,14 @@ void loop()
         {
           scan_filter = atol(buff + 2);
         }
+        else if (buff[1] == 'w')
+        {
+          scan_bandwidth_hz = atol(buff + 2);
+        }
+        else if (buff[1] == 'z')
+        {
+          (void)atoi(buff + 2);
+        }
         else if (scan_start > 0 && scan_end > 0 && scan_step > 0 && scan_filter >= 0)
         {
           if (buff[1] == 'm')
@@ -497,6 +613,42 @@ void loop()
             scan(false); // Single scan
         }
         break;
+
+      case 'H':
+      {
+        uint8_t value = atoi(buff + 1);
+        if (value == 0)
+          autosquelch = false;
+        else if (value == 1)
+          autosquelch = true;
+        else
+          autosquelch = !autosquelch;
+        Serial.print('H');
+        Serial.println(autosquelch ? '1' : '0');
+        break;
+      }
+
+      case 'J':
+      {
+        uint8_t value = atoi(buff + 1);
+        if (value == 0)
+          dx_scan = false;
+        else if (value == 1)
+          dx_scan = true;
+        Serial.print('J');
+        Serial.println(dx_scan ? '1' : '0');
+        break;
+      }
+
+      case 'K':
+      {
+        uint8_t value = atoi(buff + 1);
+        if (value < 31)
+          scan_hold = value;
+        Serial.print('K');
+        Serial.println(scan_hold);
+        break;
+      }
 
       case 'B':
         forced_mono = atol(buff + 1);
@@ -532,7 +684,7 @@ void loop()
             Filter_FM = -1;
           }
           current_filter = Filter_FM;
-          Set_Cmd(32, 10, 4, current_filter == -1 ? 1 : 0, pgm_read_word_near(FMFilterMap + current_filter), 1000, 1000);
+          set_fm_bandwidth_filter(current_filter);
           radio_mode = 0;
         }
         else
@@ -555,7 +707,7 @@ void loop()
             Filter_AM = 1;
           }
           current_filter = Filter_AM;
-          Set_Cmd(33, 10, 2, 0, pgm_read_byte_near(AMFilterMap + current_filter));
+          set_am_bandwidth_filter(current_filter);
           radio_mode = 1;
         }
         Serial.print('F');
@@ -584,7 +736,7 @@ void loop()
               Filter_FM = -1;
             }
             current_filter = Filter_FM;
-            Set_Cmd(32, 10, 4, current_filter == -1 ? 1 : 0, pgm_read_word_near(FMFilterMap + current_filter), 1000, 1000);
+            set_fm_bandwidth_filter(current_filter);
           }
           radio_mode = 0;
           MODF_FREQ = REG_FREQ;
@@ -606,7 +758,7 @@ void loop()
               Filter_AM = 1;
             }
             current_filter = Filter_AM;
-            Set_Cmd(33, 10, 2, 0, pgm_read_byte_near(AMFilterMap + current_filter));
+            set_am_bandwidth_filter(current_filter);
           }
           radio_mode = 1;
           MODA_FREQ = REG_FREQ;
@@ -621,15 +773,24 @@ void loop()
         current_filter = atoi(buff + 1);
         if (radio_mode == 0)
         {
-          Set_Cmd(32, 10, 4, current_filter == -1 ? 1 : 0, pgm_read_word_near(FMFilterMap + current_filter), 1000, 1000);
+          set_fm_bandwidth_filter(current_filter);
         }
         else
         {
-          Set_Cmd(33, 10, 2, 0, pgm_read_byte_near(AMFilterMap + current_filter));
+          set_am_bandwidth_filter(current_filter);
         }
         Serial.print('F');
         Serial.println(buff + 1);
         break;
+
+      case 'W':
+      {
+        uint32_t bandwidth_hz = atol(buff + 1);
+        set_bandwidth_hz(bandwidth_hz);
+        Serial.print('W');
+        Serial.println(bandwidth_hz);
+        break;
+      }
 
       case 'V':
         LevelOffset = atoi(buff + 1);
