@@ -348,7 +348,7 @@ Viewed from the PCB back-side silkscreen of the XF `TDQ-230V-186(R)` 10-pin TEF6
 
 The default firmware profile uses TEF6686 digital I2S as the ESP32-S3 audio input. TEF6686 drives BCLK/WS, ESP32-S3 receives I2S as slave, and the effective USB/I2S format is `48000 Hz`, `16-bit stereo`.
 
-If the module does not expose TEF6686 digital I2S, use the `tef-analog-adc` audio profile instead: TEF6686 `LCH/RCH` analog output goes into an external I2S ADC such as `PCM1808`, then the ADC data output goes to ESP32-S3 I2S. That profile sets ESP32-S3 as I2S master, reads `48000 Hz`, `32-bit stereo` from I2S, exposes `48000 Hz`, `16-bit stereo` over USB UAC, applies a fixed `+6 dB` USB gain, and outputs MCLK to the external I2S source.
+If the module does not expose TEF6686 digital I2S, use the `tef-analog-adc` audio profile instead: TEF6686 `LCH/RCH` analog output goes into an external I2S ADC such as `PCM1808`, then the ADC data output goes to ESP32-S3 I2S. That profile sets ESP32-S3 as I2S master, reads `48000 Hz`, `32-bit stereo` from I2S, exposes `48000 Hz`, `16-bit stereo` over USB UAC, and outputs MCLK to the external I2S source. USB output gain is controlled at runtime by the Web UI UAC digital gain setting.
 
 The common purple PCM1808 board needs both `5V` analog supply and `3.3V` digital supply. Supplying only `3.3V` can make the ADC unstable or degrade analog performance.
 

@@ -110,15 +110,15 @@ Current implementation details:
 | Stage | Current behavior | Notes |
 |-------|------------------|-------|
 | DC removal | Per-channel 20 Hz high-pass via `dsps_biquad_f32` | Prevents DC offset from consuming limiter headroom |
-| Pre-gain | Float scratch-buffer gain, default Q8 value 576 | About +7 dB; intentionally lower than the earlier external ADC-only gain |
-| EQ | Per-channel ESP-DSP biquad stages: 110 Hz low shelf at -4 dB, 750 Hz peak at +8 dB, 2.2 kHz peak at +16 dB, 3.5 kHz high shelf at +22 dB, 10.5 kHz peak at +10 dB | Aggressive spectrum-match tuning from simultaneous digital/analog captures where the ESP UAC path had enough bass but weaker 500 Hz-15 kHz energy |
+| Pre-gain | Preset-defined float scratch-buffer gain | Current presets keep DSP gain staging explicit |
+| EQ | Preset-defined per-channel ESP-DSP biquad stages | `external_adc` keeps the earlier aggressive external-ADC curve; other presets are lighter paths for TEF digital I2S, voice clarity, and weak-signal listening |
 | RMS leveling | Per-frame wideband RMS gain smoothing | Attack and release derive from the active sample rate |
 | Soft limit | Curved limit above 28000, ceiling 30000 | Avoids hard int16 clipping before USB output |
 
-The enhancer is enabled by `CONFIG_AUDIO_ENHANCER_ENABLE`. When it is enabled,
-the legacy `CONFIG_AUDIO_EXTERNAL_USB_GAIN_Q8` path is bypassed during 32-bit
-external ADC to 16-bit USB conversion, so the enhancer owns the output gain
-staging for both `tef-digital-i2s` and `tef-analog-adc`.
+`CONFIG_AUDIO_ENHANCER_ENABLE` only compiles in the DSP capability. Runtime DSP
+is off by default and is controlled from Web UI together with a DSP preset
+selection. USB output gain is controlled separately by the UAC digital gain
+setting, so tuner gain, UAC gain, and DSP processing remain distinct controls.
 
 This enhancement is not a clock-domain synchronization mechanism. Long-run USB
 audio stability still depends on the UAC/I2S timing work described above.

@@ -1,5 +1,6 @@
 #include "app_settings.h"
 
+#include "audio.h"
 #include "esp_log.h"
 #include "nvs.h"
 #include "sdkconfig.h"
@@ -9,7 +10,7 @@
 #include <string.h>
 
 #define TUNER_SETTINGS_VERSION  1U
-#define DEVICE_SETTINGS_VERSION 5U
+#define DEVICE_SETTINGS_VERSION 6U
 #define TUNER_SETTINGS_NVS_NAMESPACE  "tuner_cfg"
 #define TUNER_SETTINGS_NVS_KEY_BLOB   "settings"
 #define DEVICE_SETTINGS_NVS_NAMESPACE "device_cfg"
@@ -111,6 +112,7 @@ static void app_device_settings_set_defaults(app_device_settings_t *settings)
     settings->net_audio_enabled = false;
     settings->net_audio_host[0] = '\0';
     settings->net_audio_port = APP_NET_AUDIO_PORT_DEFAULT;
+    settings->digital_audio_gain_db = APP_DIGITAL_AUDIO_GAIN_DB_DEFAULT;
 }
 
 static void app_settings_set_defaults(app_settings_t *settings)
@@ -171,6 +173,9 @@ static void app_device_settings_normalize(app_device_settings_t *settings)
     }
     if (settings->net_audio_port == 0) {
         settings->net_audio_port = APP_NET_AUDIO_PORT_DEFAULT;
+    }
+    if (settings->digital_audio_gain_db > APP_DIGITAL_AUDIO_GAIN_DB_MAX) {
+        settings->digital_audio_gain_db = APP_DIGITAL_AUDIO_GAIN_DB_DEFAULT;
     }
 }
 
@@ -391,7 +396,11 @@ static esp_err_t apply_device_settings(const app_device_settings_t *settings)
     if (settings == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    return tuner_controller_set_antenna(settings->antenna_index);
+    esp_err_t err = tuner_controller_set_antenna(settings->antenna_index);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return audio_set_digital_gain_db(settings->digital_audio_gain_db);
 }
 
 esp_err_t app_settings_init(void)
@@ -1084,6 +1093,27 @@ esp_err_t app_settings_set_net_audio_port(uint16_t port)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     device_settings_mut()->net_audio_port = port;
     err = persist_device_settings_locked("set_net_audio_port");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_digital_audio_gain_db(uint8_t gain_db)
+{
+    if (gain_db > APP_DIGITAL_AUDIO_GAIN_DB_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t err = audio_set_digital_gain_db(gain_db);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    device_settings_mut()->digital_audio_gain_db = gain_db;
+    err = persist_device_settings_locked("set_digital_audio_gain");
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

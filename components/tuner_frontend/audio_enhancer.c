@@ -6,6 +6,7 @@
 #include "sdkconfig.h"
 #include <limits.h>
 #include <math.h>
+#include <string.h>
 
 #ifndef CONFIG_AUDIO_ENHANCER_ENABLE
 #define CONFIG_AUDIO_ENHANCER_ENABLE 0
@@ -34,22 +35,128 @@
 #define AUDIO_ENHANCER_LIMIT_CEILING (30000.0f / 32768.0f)
 #define AUDIO_ENHANCER_MIN_COMPRESSOR_GAIN 0.25f
 #define AUDIO_ENHANCER_LOW_LEVEL_RMS (1200.0f / 32768.0f)
-#define AUDIO_ENHANCER_LOW_LEVEL_MAX_GAIN 1.8f
-#define AUDIO_ENHANCER_LOW_SHELF_GAIN_DB 3.0f
-#define AUDIO_ENHANCER_BODY_FREQ_HZ 750.0f
-#define AUDIO_ENHANCER_BODY_Q 0.8f
-#define AUDIO_ENHANCER_BODY_GAIN_DB 11.0f
-#define AUDIO_ENHANCER_PEAK_FREQ_HZ 2200.0f
-#define AUDIO_ENHANCER_PEAK_Q 0.9f
-#define AUDIO_ENHANCER_PEAK_GAIN_DB 17.0f
-#define AUDIO_ENHANCER_HIGH_SHELF_FREQ_HZ 3500.0f
-#define AUDIO_ENHANCER_HIGH_SHELF_GAIN_DB 19.0f
-#define AUDIO_ENHANCER_HIGH_SHELF_Q 0.75f
-#define AUDIO_ENHANCER_AIR_PEAK_FREQ_HZ 10500.0f
-#define AUDIO_ENHANCER_AIR_PEAK_Q 0.9f
-#define AUDIO_ENHANCER_AIR_PEAK_GAIN_DB 8.0f
 #define AUDIO_ENHANCER_NVS_NAMESPACE "audio"
 #define AUDIO_ENHANCER_NVS_ENABLED_KEY "enhancer"
+#define AUDIO_ENHANCER_NVS_PRESET_KEY "enh_preset"
+
+typedef struct {
+    audio_enhancer_preset_t id;
+    const char *name;
+    uint16_t pre_gain_q8;
+    uint16_t target_rms;
+    uint16_t max_gain_q8;
+    float low_level_max_gain;
+    float hpf_hz;
+    float low_shelf_hz;
+    float low_shelf_gain_db;
+    float body_hz;
+    float body_q;
+    float body_gain_db;
+    float peak_hz;
+    float peak_q;
+    float peak_gain_db;
+    float high_shelf_hz;
+    float high_shelf_gain_db;
+    float high_shelf_q;
+    float air_hz;
+    float air_q;
+    float air_gain_db;
+} audio_enhancer_preset_config_t;
+
+static const audio_enhancer_preset_config_t s_presets[] = {
+    {
+        .id = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC,
+        .name = "external_adc",
+        .pre_gain_q8 = CONFIG_AUDIO_ENHANCER_PRE_GAIN_Q8,
+        .target_rms = CONFIG_AUDIO_ENHANCER_TARGET_RMS,
+        .max_gain_q8 = CONFIG_AUDIO_ENHANCER_MAX_GAIN_Q8,
+        .low_level_max_gain = 1.8f,
+        .hpf_hz = 20.0f,
+        .low_shelf_hz = 110.0f,
+        .low_shelf_gain_db = 3.0f,
+        .body_hz = 750.0f,
+        .body_q = 0.8f,
+        .body_gain_db = 11.0f,
+        .peak_hz = 2200.0f,
+        .peak_q = 0.9f,
+        .peak_gain_db = 17.0f,
+        .high_shelf_hz = 3500.0f,
+        .high_shelf_gain_db = 19.0f,
+        .high_shelf_q = 0.75f,
+        .air_hz = 10500.0f,
+        .air_q = 0.9f,
+        .air_gain_db = 8.0f,
+    },
+    {
+        .id = AUDIO_ENHANCER_PRESET_TEF_DIGITAL_CLEAN,
+        .name = "tef_digital_clean",
+        .pre_gain_q8 = 320,
+        .target_rms = 8500,
+        .max_gain_q8 = 640,
+        .low_level_max_gain = 1.4f,
+        .hpf_hz = 30.0f,
+        .low_shelf_hz = 120.0f,
+        .low_shelf_gain_db = 0.0f,
+        .body_hz = 700.0f,
+        .body_q = 0.9f,
+        .body_gain_db = 1.5f,
+        .peak_hz = 2500.0f,
+        .peak_q = 0.9f,
+        .peak_gain_db = 2.0f,
+        .high_shelf_hz = 4200.0f,
+        .high_shelf_gain_db = 1.5f,
+        .high_shelf_q = 0.8f,
+        .air_hz = 10000.0f,
+        .air_q = 0.9f,
+        .air_gain_db = 0.0f,
+    },
+    {
+        .id = AUDIO_ENHANCER_PRESET_VOICE_CLARITY,
+        .name = "voice_clarity",
+        .pre_gain_q8 = 320,
+        .target_rms = 9000,
+        .max_gain_q8 = 768,
+        .low_level_max_gain = 1.5f,
+        .hpf_hz = 90.0f,
+        .low_shelf_hz = 160.0f,
+        .low_shelf_gain_db = -4.0f,
+        .body_hz = 900.0f,
+        .body_q = 0.8f,
+        .body_gain_db = 2.5f,
+        .peak_hz = 2800.0f,
+        .peak_q = 0.9f,
+        .peak_gain_db = 4.0f,
+        .high_shelf_hz = 5200.0f,
+        .high_shelf_gain_db = 2.0f,
+        .high_shelf_q = 0.8f,
+        .air_hz = 10500.0f,
+        .air_q = 0.9f,
+        .air_gain_db = -2.0f,
+    },
+    {
+        .id = AUDIO_ENHANCER_PRESET_WEAK_SIGNAL_SOFT,
+        .name = "weak_signal_soft",
+        .pre_gain_q8 = 288,
+        .target_rms = 7200,
+        .max_gain_q8 = 512,
+        .low_level_max_gain = 1.2f,
+        .hpf_hz = 80.0f,
+        .low_shelf_hz = 160.0f,
+        .low_shelf_gain_db = -3.0f,
+        .body_hz = 750.0f,
+        .body_q = 0.8f,
+        .body_gain_db = 1.0f,
+        .peak_hz = 2400.0f,
+        .peak_q = 0.9f,
+        .peak_gain_db = 1.5f,
+        .high_shelf_hz = 3600.0f,
+        .high_shelf_gain_db = -4.0f,
+        .high_shelf_q = 0.75f,
+        .air_hz = 9500.0f,
+        .air_q = 0.9f,
+        .air_gain_db = -6.0f,
+    },
+};
 
 typedef struct {
     float coeffs[AUDIO_ENHANCER_BIQUADS][AUDIO_ENHANCER_COEFFS];
@@ -66,17 +173,35 @@ typedef struct {
 
 static const char *TAG = "audio_enhancer";
 
+static void audio_enhancer_gen_peaking(float *coeffs, float freq, float q_factor, float gain_db);
+
 static audio_enhancer_state_t s_enhancer = {
     .compressor_gain = 1.0f,
     .attack_coeff = 0.99f,
     .release_coeff = 0.999f,
 };
-static volatile bool s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE;
+static volatile bool s_runtime_enabled;
+static audio_enhancer_preset_t s_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
+static volatile audio_enhancer_preset_t s_requested_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
+static volatile bool s_preset_pending;
 static volatile bool s_reset_pending;
 
-static void audio_enhancer_load_enabled(void)
+static const audio_enhancer_preset_config_t *audio_enhancer_preset_config(audio_enhancer_preset_t preset)
 {
-    s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE;
+    for (size_t i = 0; i < sizeof(s_presets) / sizeof(s_presets[0]); i++) {
+        if (s_presets[i].id == preset) {
+            return &s_presets[i];
+        }
+    }
+    return &s_presets[0];
+}
+
+static void audio_enhancer_load_config(void)
+{
+    s_runtime_enabled = false;
+    s_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
+    s_requested_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
+    s_preset_pending = false;
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READONLY, &handle);
@@ -90,17 +215,20 @@ static void audio_enhancer_load_enabled(void)
 
     uint8_t stored = 0;
     err = nvs_get_u8(handle, AUDIO_ENHANCER_NVS_ENABLED_KEY, &stored);
-    nvs_close(handle);
-
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        return;
-    }
-    if (err != ESP_OK) {
+    if (err == ESP_OK) {
+        s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE && stored != 0;
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGW(TAG, "read audio enhancer state failed: %s", esp_err_to_name(err));
-        return;
     }
 
-    s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE && stored != 0;
+    err = nvs_get_u8(handle, AUDIO_ENHANCER_NVS_PRESET_KEY, &stored);
+    nvs_close(handle);
+    if (err == ESP_OK && audio_enhancer_preset_config((audio_enhancer_preset_t)stored)->id == stored) {
+        s_preset = (audio_enhancer_preset_t)stored;
+        s_requested_preset = s_preset;
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGW(TAG, "read audio enhancer preset failed: %s", esp_err_to_name(err));
+    }
 }
 
 static void audio_enhancer_reset_processing_state(void)
@@ -148,6 +276,96 @@ esp_err_t audio_enhancer_set_enabled(bool enabled)
     s_runtime_enabled = enabled;
     s_reset_pending = true;
     ESP_LOGI(TAG, "audio enhancer %s", enabled ? "enabled" : "disabled");
+    return ESP_OK;
+}
+
+audio_enhancer_preset_t audio_enhancer_get_preset(void)
+{
+    return s_requested_preset;
+}
+
+const char *audio_enhancer_preset_name(audio_enhancer_preset_t preset)
+{
+    return audio_enhancer_preset_config(preset)->name;
+}
+
+bool audio_enhancer_parse_preset(const char *name, audio_enhancer_preset_t *preset)
+{
+    if (name == NULL || preset == NULL) {
+        return false;
+    }
+
+    for (size_t i = 0; i < sizeof(s_presets) / sizeof(s_presets[0]); i++) {
+        if (strcmp(name, s_presets[i].name) == 0) {
+            *preset = s_presets[i].id;
+            return true;
+        }
+    }
+    return false;
+}
+
+static esp_err_t audio_enhancer_build_coeffs(void)
+{
+    s_enhancer.ready = false;
+    s_enhancer.error_logged = false;
+
+    if (s_enhancer.sample_rate_hz == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const audio_enhancer_preset_config_t *preset = audio_enhancer_preset_config(s_preset);
+    float sample_rate = (float)s_enhancer.sample_rate_hz;
+
+    esp_err_t err = dsps_biquad_gen_hpf_f32(s_enhancer.coeffs[0], preset->hpf_hz / sample_rate, 0.707f);
+    if (err == ESP_OK) {
+        err = dsps_biquad_gen_lowShelf_f32(s_enhancer.coeffs[1], preset->low_shelf_hz / sample_rate,
+                                           preset->low_shelf_gain_db, 0.7f);
+    }
+    audio_enhancer_gen_peaking(s_enhancer.coeffs[2], preset->body_hz / sample_rate,
+                               preset->body_q, preset->body_gain_db);
+    audio_enhancer_gen_peaking(s_enhancer.coeffs[3], preset->peak_hz / sample_rate,
+                               preset->peak_q, preset->peak_gain_db);
+    if (err == ESP_OK) {
+        err = dsps_biquad_gen_highShelf_f32(s_enhancer.coeffs[4],
+                                            preset->high_shelf_hz / sample_rate,
+                                            preset->high_shelf_gain_db,
+                                            preset->high_shelf_q);
+    }
+    if (err == ESP_OK) {
+        audio_enhancer_gen_peaking(s_enhancer.coeffs[5], preset->air_hz / sample_rate,
+                                   preset->air_q, preset->air_gain_db);
+        s_enhancer.ready = true;
+        ESP_LOGI(TAG, "audio enhancer preset loaded: %s", preset->name);
+    }
+    return err;
+}
+
+esp_err_t audio_enhancer_set_preset(audio_enhancer_preset_t preset)
+{
+    if (audio_enhancer_preset_config(preset)->id != preset) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open audio enhancer NVS for preset failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_set_u8(handle, AUDIO_ENHANCER_NVS_PRESET_KEY, (uint8_t)preset);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "save audio enhancer preset failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    s_requested_preset = preset;
+    s_preset_pending = true;
     return ESP_OK;
 }
 
@@ -212,12 +430,13 @@ static float audio_enhancer_frame_gain(float samples[AUDIO_ENHANCER_CHANNELS][AU
         rms = AUDIO_ENHANCER_RMS_FLOOR;
     }
 
-    float target_rms = (float)CONFIG_AUDIO_ENHANCER_TARGET_RMS / 32768.0f;
+    const audio_enhancer_preset_config_t *preset = audio_enhancer_preset_config(s_preset);
+    float target_rms = (float)preset->target_rms / 32768.0f;
     float target_gain = target_rms / rms;
-    float max_gain = (float)CONFIG_AUDIO_ENHANCER_MAX_GAIN_Q8 / 256.0f;
+    float max_gain = (float)preset->max_gain_q8 / 256.0f;
 
-    if (rms < AUDIO_ENHANCER_LOW_LEVEL_RMS && target_gain > AUDIO_ENHANCER_LOW_LEVEL_MAX_GAIN) {
-        target_gain = AUDIO_ENHANCER_LOW_LEVEL_MAX_GAIN;
+    if (rms < AUDIO_ENHANCER_LOW_LEVEL_RMS && target_gain > preset->low_level_max_gain) {
+        target_gain = preset->low_level_max_gain;
     }
 
     if (target_gain < AUDIO_ENHANCER_MIN_COMPRESSOR_GAIN) {
@@ -271,8 +490,9 @@ static bool audio_enhancer_process_block(int16_t *samples, size_t sample_count)
     }
 
     for (size_t ch = 0; ch < AUDIO_ENHANCER_CHANNELS; ch++) {
+        const audio_enhancer_preset_config_t *preset = audio_enhancer_preset_config(s_preset);
         esp_err_t err = dsps_mulc_f32(s_enhancer.channel_frame[ch], s_enhancer.channel_frame[ch],
-                                      (int)frames, (float)CONFIG_AUDIO_ENHANCER_PRE_GAIN_Q8 / 256.0f, 1, 1);
+                                      (int)frames, (float)preset->pre_gain_q8 / 256.0f, 1, 1);
         if (err != ESP_OK) {
             return false;
         }
@@ -310,40 +530,15 @@ static bool audio_enhancer_process_block(int16_t *samples, size_t sample_count)
 
 void audio_enhancer_init(uint32_t sample_rate_hz)
 {
-    audio_enhancer_load_enabled();
+    audio_enhancer_load_config();
     audio_enhancer_reset_processing_state();
     s_reset_pending = false;
     s_enhancer.sample_rate_hz = sample_rate_hz;
     s_enhancer.coeff_block_samples = 0;
-    s_enhancer.ready = false;
-    s_enhancer.error_logged = false;
 
     if (sample_rate_hz > 0) {
-        float sample_rate = (float)sample_rate_hz;
-
-        esp_err_t err = dsps_biquad_gen_hpf_f32(s_enhancer.coeffs[0], 20.0f / sample_rate, 0.707f);
-        if (err == ESP_OK) {
-            err = dsps_biquad_gen_lowShelf_f32(s_enhancer.coeffs[1], 110.0f / sample_rate,
-                                               AUDIO_ENHANCER_LOW_SHELF_GAIN_DB, 0.7f);
-        }
-        audio_enhancer_gen_peaking(s_enhancer.coeffs[2], AUDIO_ENHANCER_BODY_FREQ_HZ / sample_rate,
-                                   AUDIO_ENHANCER_BODY_Q, AUDIO_ENHANCER_BODY_GAIN_DB);
-        audio_enhancer_gen_peaking(s_enhancer.coeffs[3], AUDIO_ENHANCER_PEAK_FREQ_HZ / sample_rate,
-                                   AUDIO_ENHANCER_PEAK_Q, AUDIO_ENHANCER_PEAK_GAIN_DB);
-        if (err == ESP_OK) {
-            err = dsps_biquad_gen_highShelf_f32(s_enhancer.coeffs[4],
-                                                AUDIO_ENHANCER_HIGH_SHELF_FREQ_HZ / sample_rate,
-                                                AUDIO_ENHANCER_HIGH_SHELF_GAIN_DB,
-                                                AUDIO_ENHANCER_HIGH_SHELF_Q);
-        }
-        if (err == ESP_OK) {
-            audio_enhancer_gen_peaking(s_enhancer.coeffs[5], AUDIO_ENHANCER_AIR_PEAK_FREQ_HZ / sample_rate,
-                                       AUDIO_ENHANCER_AIR_PEAK_Q, AUDIO_ENHANCER_AIR_PEAK_GAIN_DB);
-        }
-
-        if (err == ESP_OK) {
-            s_enhancer.ready = true;
-        } else {
+        esp_err_t err = audio_enhancer_build_coeffs();
+        if (err != ESP_OK) {
             ESP_LOGE(TAG, "failed to initialize ESP-DSP biquad coefficients: %s", esp_err_to_name(err));
         }
     }
@@ -351,13 +546,31 @@ void audio_enhancer_init(uint32_t sample_rate_hz)
 
 void audio_enhancer_process_i16(uint8_t *data, size_t len)
 {
-    if (!audio_enhancer_enabled() || !s_enhancer.ready || data == NULL || len < sizeof(int16_t)) {
+    if (!audio_enhancer_enabled() || data == NULL || len < sizeof(int16_t)) {
         return;
+    }
+
+    if (s_preset_pending) {
+        s_preset = s_requested_preset;
+        s_preset_pending = false;
+        esp_err_t err = audio_enhancer_build_coeffs();
+        if (err != ESP_OK) {
+            if (!s_enhancer.error_logged) {
+                ESP_LOGE(TAG, "failed to apply audio enhancer preset: %s", esp_err_to_name(err));
+                s_enhancer.error_logged = true;
+            }
+            return;
+        }
+        audio_enhancer_reset_processing_state();
     }
 
     if (s_reset_pending) {
         audio_enhancer_reset_processing_state();
         s_reset_pending = false;
+    }
+
+    if (!s_enhancer.ready) {
+        return;
     }
 
     int16_t *samples = (int16_t *)data;

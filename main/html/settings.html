@@ -139,6 +139,8 @@
 <div class="device-panel">
 <div class="device-panel-title" data-i18n="settings_device">Device</div>
 <label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
+<div class="device-panel-title" data-i18n="settings_usb_audio">USB Audio</div>
+<label class="field"><span data-i18n="settings_uac_digital_gain">UAC digital gain dB</span><input id="setDigitalAudioGain" type="number" inputmode="numeric" min="0" max="10"></label>
 <div class="toggle-stack">
 <label class="toggle-label"><input id="bleEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_ble_toggle">Enable BLE control port</span></label>
 <label class="toggle-label"><input id="tcpEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_tcp_toggle">Enable TCP control port (xdrd)</span></label>
@@ -208,6 +210,7 @@
 <div class="sub-title" data-i18n="settings_audio_processing">Audio Processing</div>
 <div class="stat"><div class="label" data-i18n="settings_audio_enhancer">DSP enhancement</div><div class="value" id="audioEnhancerState">--</div></div>
 <label class="toggle-label"><input id="audioEnhancerToggle" type="checkbox" disabled> <span data-i18n="settings_audio_enhancer_toggle">Enable DSP enhancement</span></label>
+<label class="field"><span data-i18n="settings_audio_enhancer_preset">DSP preset</span><select id="audioEnhancerPreset" disabled><option value="external_adc" data-i18n="settings_dsp_preset_external_adc">External ADC dedicated DSP</option><option value="tef_digital_clean" data-i18n="settings_dsp_preset_tef_digital_clean">TEF digital I2S clean</option><option value="voice_clarity" data-i18n="settings_dsp_preset_voice_clarity">Voice clarity</option><option value="weak_signal_soft" data-i18n="settings_dsp_preset_weak_signal_soft">Weak signal soft</option></select></label>
 <div class="msg" id="audioProcessingMsg" aria-live="polite"></div>
 </div>
 </div>
@@ -220,6 +223,7 @@
 let currentWifiState=null;
 let currentAuthStatus=null;
 let currentAudioEnhancerEnabled=null;
+let currentAudioEnhancerPreset='external_adc';
 let audioEnhancerBusy=false;
 let currentSystemState=null;
 const busyButtons={};
@@ -293,6 +297,7 @@ document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
 }
 function fillDeviceSettings(d){
 document.getElementById('setAntenna').value=String(d.antenna_index??0);
+document.getElementById('setDigitalAudioGain').value=String(d.digital_audio_gain_db??3);
 const bleToggle=document.getElementById('bleEnabledToggle');
 bleToggle.checked=!!d.ble_enabled;
 bleToggle.disabled=false;
@@ -328,6 +333,9 @@ text('audioEnhancerState',known?tr(currentAudioEnhancerEnabled?'enabled':'disabl
 const toggle=document.getElementById('audioEnhancerToggle');
 toggle.checked=!!currentAudioEnhancerEnabled;
 toggle.disabled=!known||audioEnhancerBusy;
+const preset=document.getElementById('audioEnhancerPreset');
+preset.value=currentAudioEnhancerPreset||'external_adc';
+preset.disabled=!known||!currentAudioEnhancerEnabled||audioEnhancerBusy;
 }
 function formatTefXtal(type,name,hz){
 const labels={0:'4 MHz',1:'9.216 MHz',2:'12 MHz',3:'55 MHz'};
@@ -359,6 +367,7 @@ currentSystemState=sys;
 if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;
 if(sys.audio_enhancer_enabled!==undefined){
 currentAudioEnhancerEnabled=!!sys.audio_enhancer_enabled;
+currentAudioEnhancerPreset=sys.audio_enhancer_preset||'external_adc';
 renderAudioEnhancer();
 }
 if(sys.wifi_sta_ssid&&!document.getElementById('wifiSsid').value)document.getElementById('wifiSsid').value=sys.wifi_sta_ssid;
@@ -481,7 +490,11 @@ setBusy('saveSettingsBtn',false);
 async function saveDeviceSettings(){
 let data;
 try{
-data={antenna_index:readNumber('setAntenna',tr('settings_antenna'))};
+data={
+antenna_index:readNumber('setAntenna',tr('settings_antenna')),
+digital_audio_gain_db:readNumber('setDigitalAudioGain',tr('settings_uac_digital_gain'))
+};
+if(data.digital_audio_gain_db<0||data.digital_audio_gain_db>10)throw new Error(tr('settings_gain_range'));
 }catch(e){
 msg('deviceMsg',e.message,'err');
 return;
@@ -530,7 +543,27 @@ audioEnhancerBusy=true;
 renderAudioEnhancer();
 msg('audioProcessingMsg',tr('settings_audio_enhancer_saving'),'warn');
 try{
-const d=await apiPost('/api/audio-enhancer',{enabled},true);
+const d=await apiPost('/api/audio-enhancer',{enabled,preset:currentAudioEnhancerPreset},true);
+currentAudioEnhancerEnabled=!!d.audio_enhancer_enabled;
+currentAudioEnhancerPreset=d.audio_enhancer_preset||currentAudioEnhancerPreset;
+renderAudioEnhancer();
+msg('audioProcessingMsg',tr('settings_audio_enhancer_saved'),'ok');
+}catch(e){
+renderAudioEnhancer();
+handleAuthError(e,'audioProcessingMsg');
+}finally{
+audioEnhancerBusy=false;
+renderAudioEnhancer();
+}
+}
+async function setAudioEnhancerPreset(preset){
+if(currentAudioEnhancerEnabled===null)return;
+audioEnhancerBusy=true;
+renderAudioEnhancer();
+msg('audioProcessingMsg',tr('settings_audio_enhancer_saving'),'warn');
+try{
+const d=await apiPost('/api/audio-enhancer',{preset},true);
+currentAudioEnhancerPreset=d.audio_enhancer_preset||preset;
 currentAudioEnhancerEnabled=!!d.audio_enhancer_enabled;
 renderAudioEnhancer();
 msg('audioProcessingMsg',tr('settings_audio_enhancer_saved'),'ok');
@@ -679,6 +712,7 @@ document.getElementById('saveDeviceSettingsBtn').addEventListener('click',saveDe
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
 document.getElementById('saveTefConfigBtn').addEventListener('click',saveTefConfig);
 document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
+document.getElementById('audioEnhancerPreset').addEventListener('change',e=>setAudioEnhancerPreset(e.target.value));
 document.getElementById('bleEnabledToggle').addEventListener('change',e=>setBleEnabled(e.target.checked));
 document.getElementById('tcpEnabledToggle').addEventListener('change',e=>setTcpEnabled(e.target.checked));
 document.getElementById('applyTcpPasswordBtn').addEventListener('click',applyTcpPassword);

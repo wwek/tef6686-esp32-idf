@@ -20,8 +20,8 @@ config AUDIO_SOURCE_EXTERNAL_I2S
         ESP32-S3 receives audio from an external I2S source and acts as I2S
         master, driving MCLK/BCLK/WS. The current reference source is a PCM1808
         ADC fed by TEF6686 L/R analog output. ESP32-S3 reads 48000 Hz, 32-bit
-        stereo from I2S, exposes 48000 Hz, 16-bit stereo over USB UAC, and
-        applies a fixed +6 dB USB gain.
+        stereo from I2S and exposes 48000 Hz, 16-bit stereo over USB UAC. USB
+        output level is controlled at runtime by the UAC digital gain setting.
 
 config AUDIO_SOURCE_TEF6686_I2S
     bool "TEF6686 digital I2S input"
@@ -76,17 +76,6 @@ config AUDIO_TASK_CORE
         core 1 so Wi-Fi/control work on core 0 does not compete with the
         audio hot path.
 
-config AUDIO_EXTERNAL_USB_GAIN_Q8
-    int "External I2S ADC USB output gain (Q8)"
-    default 1024
-    range 256 4096
-    help
-        Fixed digital gain applied only when converting the external I2S ADC
-        32-bit input stream to the 16-bit USB audio stream. 256 is unity,
-        512 is +6 dB, 724 is about +9 dB, and 1024 is +12 dB. The
-        conversion path applies a soft limiter before writing 16-bit USB
-        samples, so short peaks do not hard-clip.
-
 config AUDIO_ENHANCER_ENABLE
     bool "Enable local USB audio enhancement"
     default y
@@ -94,10 +83,9 @@ config AUDIO_ENHANCER_ENABLE
         Apply the local audio enhancement chain before USB UAC output. The
         chain converts one USB PCM frame to per-channel float scratch buffers,
         runs ESP-DSP mono biquad stages with independent left/right filter state for
-        DC removal and EQ, then applies frame RMS leveling and soft limiting before
-        writing 16-bit PCM. When
-        enabled, the legacy external ADC USB gain is bypassed so the
-        enhancement gain staging owns the output level.
+        DC removal and EQ, then applies frame RMS leveling and soft limiting
+        before writing 16-bit PCM. Runtime preset selection owns the enhancer
+        gain staging when DSP is enabled.
 
 config AUDIO_ENHANCER_PRE_GAIN_Q8
     int "Audio enhancer pre-gain (Q8)"

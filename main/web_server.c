@@ -635,6 +635,12 @@ static esp_err_t apply_device_settings_from_json(cJSON *root)
         if (int_value < 0 || int_value > UINT8_MAX) return ESP_ERR_INVALID_ARG;
         candidate.antenna_index = (uint8_t)int_value;
     }
+    err = json_read_int(root, "digital_audio_gain_db", &int_value, &present);
+    if (err != ESP_OK) return err;
+    if (present) {
+        if (int_value < 0 || int_value > APP_DIGITAL_AUDIO_GAIN_DB_MAX) return ESP_ERR_INVALID_ARG;
+        candidate.digital_audio_gain_db = (uint8_t)int_value;
+    }
 
     return app_settings_update_device(&candidate, "web_device_settings");
 }
@@ -695,6 +701,7 @@ static void add_device_settings_state(cJSON *root, const app_device_settings_t *
     cJSON_AddStringToObject(root, "net_audio_host", settings->net_audio_host);
     cJSON_AddNumberToObject(root, "net_audio_port", settings->net_audio_port);
     cJSON_AddBoolToObject(root, "net_audio_running", net_audio_is_running());
+    cJSON_AddNumberToObject(root, "digital_audio_gain_db", settings->digital_audio_gain_db);
 }
 
 static void add_wifi_state(cJSON *root)
@@ -841,10 +848,11 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "audio_bits_per_sample", audio_profile->usb_bits_per_sample);
     cJSON_AddNumberToObject(root, "audio_i2s_bits_per_sample", audio_profile->i2s_bits_per_sample);
     cJSON_AddNumberToObject(root, "audio_usb_bits_per_sample", audio_profile->usb_bits_per_sample);
-    cJSON_AddNumberToObject(root, "audio_usb_gain_q8", audio_profile->usb_gain_q8);
+    cJSON_AddNumberToObject(root, "audio_digital_gain_db", audio_get_digital_gain_db());
     cJSON_AddStringToObject(root, "audio_i2s_role", audio_profile->i2s_master ? "master" : "slave");
     cJSON_AddNumberToObject(root, "audio_mclk_pin", audio_profile->mclk_pin);
     cJSON_AddBoolToObject(root, "audio_enhancer_enabled", audio_enhancer_enabled());
+    cJSON_AddStringToObject(root, "audio_enhancer_preset", audio_enhancer_preset_name(audio_enhancer_get_preset()));
     cJSON_AddNumberToObject(root, "tef_xtal_type", active_xtal);
     cJSON_AddStringToObject(root, "tef_xtal_name", tef6686_xtal_type_name(active_xtal));
     cJSON_AddNumberToObject(root, "tef_xtal_hz", tef6686_xtal_type_hz(active_xtal));
@@ -1375,24 +1383,53 @@ static esp_err_t h_post_audio_enhancer(httpd_req_t *req)
     }
 
     bool enabled = false;
-    bool present = false;
-    err = json_read_bool(body, "enabled", &enabled, &present);
-    cJSON_Delete(body);
-    if (err != ESP_OK || !present) {
+    bool enabled_present = false;
+    err = json_read_bool(body, "enabled", &enabled, &enabled_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
         return send_json_error(req, "400 Bad Request", "invalid_arg");
     }
 
-    err = audio_enhancer_set_enabled(enabled);
-    if (err == ESP_ERR_INVALID_STATE) {
-        return send_json_error(req, "409 Conflict", "disabled_by_firmware");
-    }
+    const char *preset_name = NULL;
+    bool preset_present = false;
+    err = json_read_string(body, "preset", &preset_name, &preset_present);
     if (err != ESP_OK) {
-        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (!enabled_present && !preset_present) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+
+    if (preset_present) {
+        audio_enhancer_preset_t preset;
+        if (!audio_enhancer_parse_preset(preset_name, &preset)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_preset");
+        }
+        err = audio_enhancer_set_preset(preset);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    }
+    cJSON_Delete(body);
+
+    if (enabled_present) {
+        err = audio_enhancer_set_enabled(enabled);
+        if (err == ESP_ERR_INVALID_STATE) {
+            return send_json_error(req, "409 Conflict", "disabled_by_firmware");
+        }
+        if (err != ESP_OK) {
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
     }
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddBoolToObject(root, "audio_enhancer_enabled", audio_enhancer_enabled());
+    cJSON_AddStringToObject(root, "audio_enhancer_preset", audio_enhancer_preset_name(audio_enhancer_get_preset()));
     err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;

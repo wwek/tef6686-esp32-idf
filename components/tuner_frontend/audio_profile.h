@@ -31,7 +31,6 @@ typedef struct {
     uint32_t sample_rate;
     int i2s_bits_per_sample;
     int usb_bits_per_sample;
-    int usb_gain_q8;
     uint16_t usb_ep_size;
 } audio_profile_config_t;
 
