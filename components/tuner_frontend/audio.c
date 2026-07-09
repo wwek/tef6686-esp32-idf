@@ -40,7 +40,8 @@ static bool s_mute[AUDIO_CHANNEL_COUNT + 1];
 static int16_t s_volume[AUDIO_CHANNEL_COUNT + 1];
 static int s_i2s_bits_per_sample;
 static int s_usb_bits_per_sample;
-static int s_usb_gain_q8 = 256;
+static uint8_t s_digital_gain_db = AUDIO_DIGITAL_GAIN_DB_DEFAULT;
+static int s_digital_gain_q8 = 362;
 static size_t s_i2s_frame_bytes;
 static size_t s_usb_frame_bytes;
 static uint8_t s_usb_stage_buf[AUDIO_MAX_FRAME_BYTES];
@@ -61,6 +62,35 @@ typedef struct {
 } audio_consumer_t;
 
 static audio_consumer_t s_consumers[MAX_AUDIO_CONSUMERS];
+
+static int audio_gain_db_to_q8(uint8_t gain_db)
+{
+    static const int q8_by_db[] = {
+        256, 287, 322, 362, 406, 455, 512, 574, 644, 723, 811,
+    };
+
+    if (gain_db >= sizeof(q8_by_db) / sizeof(q8_by_db[0])) {
+        gain_db = AUDIO_DIGITAL_GAIN_DB_MAX;
+    }
+    return q8_by_db[gain_db];
+}
+
+esp_err_t audio_set_digital_gain_db(uint8_t gain_db)
+{
+    if (gain_db > AUDIO_DIGITAL_GAIN_DB_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    s_digital_gain_db = gain_db;
+    s_digital_gain_q8 = audio_gain_db_to_q8(gain_db);
+    ESP_LOGI(TAG, "USB digital gain set: +%u dB (q8=%d)", gain_db, s_digital_gain_q8);
+    return ESP_OK;
+}
+
+uint8_t audio_get_digital_gain_db(void)
+{
+    return s_digital_gain_db;
+}
 
 static void audio_diag_record_loop(uint32_t duration_us)
 {
@@ -226,6 +256,11 @@ static int64_t audio_apply_gain_q8(int64_t sample, int16_t volume_q8)
     return (sample * gain_q8) / 256;
 }
 
+static int64_t audio_apply_q8_gain(int64_t sample, int gain_q8)
+{
+    return (sample * gain_q8) / 256;
+}
+
 static int16_t audio_clamp_i16(int32_t sample)
 {
     if (sample > INT16_MAX) {
@@ -281,21 +316,18 @@ static void audio_process_pcm_16(uint8_t *data, size_t len)
             left = 0;
         } else {
             left = audio_apply_gain_q8(left, audio_effective_volume_q8(1));
+            left = audio_apply_q8_gain(left, s_digital_gain_q8);
         }
 
         if (audio_is_muted(2)) {
             right = 0;
         } else {
             right = audio_apply_gain_q8(right, audio_effective_volume_q8(2));
+            right = audio_apply_q8_gain(right, s_digital_gain_q8);
         }
 
-        if (left > INT16_MAX) left = INT16_MAX;
-        if (left < INT16_MIN) left = INT16_MIN;
-        if (right > INT16_MAX) right = INT16_MAX;
-        if (right < INT16_MIN) right = INT16_MIN;
-
-        samples[i] = (int16_t)left;
-        samples[i + 1] = (int16_t)right;
+        samples[i] = audio_soft_limit_i16(left);
+        samples[i + 1] = audio_soft_limit_i16(right);
     }
 }
 
@@ -411,9 +443,6 @@ static bool audio_convert_i2s_to_usb(const uint8_t *in, size_t in_len, uint8_t *
                 raw_peak_lo16 = abs_lo16;
             }
             int32_t sample = (int32_t)((int64_t)raw / 65536);
-            if (!audio_enhancer_enabled()) {
-                sample = (int32_t)(((int64_t)sample * s_usb_gain_q8) / 256);
-            }
             int32_t abs_sample = audio_abs_i32(sample);
             if (sample != 0) {
                 usb_nonzero_frames++;
@@ -456,15 +485,13 @@ esp_err_t audio_init(const audio_config_t *config)
     if (config->sample_rate != AUDIO_PROFILE_FIXED_SAMPLE_RATE ||
         (config->i2s_bits_per_sample != 16 && config->i2s_bits_per_sample != 24 && config->i2s_bits_per_sample != 32) ||
         (config->usb_bits_per_sample != 16 && config->usb_bits_per_sample != 24 && config->usb_bits_per_sample != 32) ||
-        config->usb_gain_q8 <= 0 ||
         i2s_frame_bytes == 0 || i2s_frame_bytes > AUDIO_MAX_FRAME_BYTES ||
         usb_frame_bytes == 0 || usb_frame_bytes > AUDIO_MAX_FRAME_BYTES) {
         ESP_LOGE(TAG,
-                 "Unsupported audio config: %" PRIu32 "Hz i2s=%dbit usb=%dbit gain_q8=%d",
+                 "Unsupported audio config: %" PRIu32 "Hz i2s=%dbit usb=%dbit",
                  config->sample_rate,
                  config->i2s_bits_per_sample,
-                 config->usb_bits_per_sample,
-                 config->usb_gain_q8);
+                 config->usb_bits_per_sample);
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -536,7 +563,6 @@ esp_err_t audio_init(const audio_config_t *config)
     s_sample_rate_hz = config->sample_rate;
     s_i2s_bits_per_sample = config->i2s_bits_per_sample;
     s_usb_bits_per_sample = config->usb_bits_per_sample;
-    s_usb_gain_q8 = config->usb_gain_q8;
     s_i2s_frame_bytes = i2s_frame_bytes;
     s_usb_frame_bytes = usb_frame_bytes;
     s_clock_valid = 1;
@@ -553,13 +579,12 @@ esp_err_t audio_init(const audio_config_t *config)
     s_sample_rate_range.subrange[0].bMax = (int32_t)config->sample_rate;
     s_sample_rate_range.subrange[0].bRes = 0;
 
-    ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz stereo, i2s=%dbit/%u bytes, usb=%dbit/%u bytes, usb_gain_q8=%d, role=%s, dma=%ux%u frames, buffer_queued=%u bytes, MCLK=%d BCLK=%d WS=%d DIN=%d",
+    ESP_LOGI(TAG, "Audio initialized: %" PRIu32 "Hz stereo, i2s=%dbit/%u bytes, usb=%dbit/%u bytes, role=%s, dma=%ux%u frames, buffer_queued=%u bytes, MCLK=%d BCLK=%d WS=%d DIN=%d",
              config->sample_rate,
              config->i2s_bits_per_sample,
              (unsigned)s_i2s_frame_bytes,
              config->usb_bits_per_sample,
              (unsigned)s_usb_frame_bytes,
-             config->usb_gain_q8,
              config->clock_role == AUDIO_CLOCK_ROLE_MASTER ? "master" : "slave",
              (unsigned)AUDIO_I2S_DMA_DESC_NUM,
              (unsigned)AUDIO_I2S_DMA_FRAME_NUM,

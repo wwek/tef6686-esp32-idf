@@ -4,6 +4,7 @@ idf_component_register(
         "audio_buffer.c"
         "audio_enhancer.c"
         "audio_profile.c"
+        "net_audio.c"
         "quality_history.c"
         "rds_decoder.c"
         "tuner_controller.c"
@@ -17,5 +18,6 @@ idf_component_register(
         espressif__esp-dsp
         esp_timer
         freertos
+        lwip
         nvs_flash
 )

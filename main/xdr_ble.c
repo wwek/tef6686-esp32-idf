@@ -16,6 +16,8 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include <string.h>
 #include <inttypes.h>
 
@@ -471,6 +473,7 @@ esp_err_t xdr_ble_start(void)
     memset(&s_client, 0, sizeof(s_client));
     s_client.transport = &s_ble_transport;
     s_client.tx = xdr_ble_client_tx;
+    xdr_core_register_client(&s_client);
 
     esp_err_t ret = nimble_port_init();
     if (ret != ESP_OK) {
@@ -523,6 +526,10 @@ esp_err_t xdr_ble_start(void)
     nimble_port_freertos_init(xdr_ble_host_task);
 
     s_running = true;
+    // Task stack must stay in internal DRAM: command handlers (e.g. antenna
+    // set) persist to NVS, which performs flash operations that disable the
+    // cache — a PSRAM stack would assert-fail there. NimBLE buffers moved to
+    // PSRAM (BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL) freed enough internal DRAM.
     if (xTaskCreate(xdr_ble_task, "xdr_ble",
                     CONFIG_XDR_BLE_TASK_STACK, NULL,
                     CONFIG_XDR_BLE_TASK_PRIO, &s_task) != pdPASS) {

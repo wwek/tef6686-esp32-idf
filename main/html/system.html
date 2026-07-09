@@ -2,20 +2,25 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1114">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230e1114'/%3E%3Cg%20fill='none'%20stroke='%234a90e2'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M9%2017a7%207%200%200%201%2014%200'/%3E%3Cpath%20d='M12%2017a4%204%200%200%201%208%200'/%3E%3C/g%3E%3Ccircle%20cx='16'%20cy='17'%20r='1.8'%20fill='%233ad29f'/%3E%3C/svg%3E">
 <title>TEF6686 System</title>
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
 <style>
 /* System page overrides on top of common.css. */
 #systemInfo{display:block}
 #systemInfo.hidden{display:none}
-#systemInfo .grid-2{gap:14px;align-items:start}
-#systemInfo .card{display:grid;gap:6px}
-.note-card{padding:12px 16px}
-.progress{height:10px;background:#0d0f11;border:1px solid var(--line-soft);border-radius:var(--radius-pill);overflow:hidden;margin:4px 0 10px}
+#systemInfo .grid-2{gap:9px;align-items:start}
+#systemInfo .card{display:grid;gap:4px}
+.note-card{padding:9px 12px}
+.progress{height:8px;background:#0d0f11;border:1px solid var(--line-soft);border-radius:var(--radius-pill);overflow:hidden;margin:3px 0 8px}
 .progress-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--accent) 0%,var(--good) 100%);border-radius:inherit;transition:width .25s var(--ease)}
-.file-label,.text-label{display:grid;gap:6px;color:var(--muted);font-size:.85em;margin:0}
-button{width:auto;margin-top:8px}
+.file-label,.text-label{display:grid;gap:4px;color:var(--muted);font-size:.85em;margin:0}
+button{width:auto;margin-top:6px}
 #systemLoginBtn,#otaUploadBtn,#changePasswordBtn,#systemRebootBtn,#otaRebootBtn{width:100%}
 @media(max-width:760px){
   #systemInfo .grid-2{grid-template-columns:1fr}
@@ -38,7 +43,7 @@ button{width:auto;margin-top:8px}
 <button class="lang-btn" type="button" data-lang-toggle>中文</button>
 <a class="nav-link" href="/" data-i18n="nav_status">Status</a>
 <a class="nav-link" href="/settings" data-auth="required" data-i18n="nav_settings">Settings</a>
-<a class="nav-link current" href="/system" data-auth="required" data-i18n="nav_system">System</a>
+<a class="nav-link current" href="/system" aria-current="page" data-auth="required" data-i18n="nav_system">System</a>
 </div>
 </header>
 
@@ -68,6 +73,9 @@ button{width:auto;margin-top:8px}
 <div class="section-copy" data-i18n="system_runtime_note">Memory and uptime diagnostics for HTTP and audio troubleshooting.</div>
 <div class="kv"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_largest_free_block">Largest Free Block</span><span class="value" id="largest_free_block">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_internal_free">Internal RAM Free</span><span class="value" id="internal_free">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_psram_free">PSRAM Free</span><span class="value" id="psram_free">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
 </section>
 
@@ -296,6 +304,9 @@ setText('psram',formatPsram(data.psram_enabled,data.psram_size_bytes));
 setText('tef_xtal',formatTefXtal(data.tef_xtal_type,data.tef_xtal_hz));
 setText('free_heap',formatBytes(data.free_heap_bytes));
 setText('minimum_free_heap',formatBytes(data.minimum_free_heap_bytes));
+setText('largest_free_block',formatBytes(data.largest_free_block_bytes));
+setText('internal_free',formatBytes(data.internal_free_bytes));
+setText('psram_free',data.psram_enabled?formatBytes(data.psram_free_bytes):tr('system_not_available'));
 setUptime(data.uptime_seconds);
 startUptime();
 setText('audio_profile',data.audio_profile||'--');

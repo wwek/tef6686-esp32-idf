@@ -222,6 +222,38 @@ TEF6686 模块只引出模拟 `LCH/RCH`，或者 USB 音频希望走 PCM1808 这
 | ADC 数字电源 | 3V3           | PCM1808 3.3V                               | 数字电源和 I/O 电平             |
 | ADC 模拟输入 | -             | TEF6686 LCH/RCH/GND -> PCM1808 LIN/RIN/GND | 音频地必须共地                  |
 
+#### 参考固件：Arduino Nano V3.0 + `TEF6686GTK102.ino`
+
+`firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` 是 Arduino Nano V3.0 参考固件，文件内只调用 `Wire.begin()` 和 `Serial.begin(115200)`，没有自定义 GPIO。按 Arduino Nano V3.0 默认 I2C 引脚接线：
+
+| 功能         | Arduino Nano V3.0 | 目标             | 说明                         |
+| ------------ | ----------------- | ---------------- | ---------------------------- |
+| I2C SDA      | A4 / SDA          | TEF6686 SDA/SDI  | 默认 `Wire` 数据线           |
+| I2C SCL      | A5 / SCL          | TEF6686 SCL      | 默认 `Wire` 时钟线           |
+| TEF6686 电源 | 5V                | TEF6686 5V/B+5V  | 参考固件标注在 5V Nano 上测试 |
+| 地           | GND               | TEF6686 GND      | 必须共地                     |
+| USB 串口     | Nano USB          | 主机             | 115200 bps 命令与状态交互    |
+| 音频输出     | -                 | TEF6686 L/R/GND  | 不进 Nano，接功放、声卡或 ADC |
+| 天线         | -                 | TEF6686 ANT      | 接 FM/AM 天线                |
+
+如果 TEF6686 模块的 I2C 上拉到 3.3V，可以直接按模块说明接；如果模块只允许 3.3V I/O，而 Nano 侧上拉到 5V，则需要电平转换，不能直接硬接。
+
+本项目实测的 Arduino Nano V3.0 使用 old bootloader。烧录时使用 `atmega328old`：
+
+```bash
+arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328 firmware-arduino-nano/TEF6686GTK102
+arduino-cli upload -p /dev/cu.usbserial-1141130 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686GTK102
+```
+
+如果使用 `arduino:avr:nano:cpu=atmega328` 上传时出现 `programmer is not responding` / `not in sync: resp=0x00`，优先改用 `atmega328old`，不要先怀疑 I2C 接线。烧录后串口使用 `115200`，主机先发送 `x\n`，收到 `OK` 后再发送调谐命令。
+
+当前随仓库保存的 Nano sketch 已按 `4 MHz` 晶振初始化 TEF6686，匹配常见高信昌 10 针铁壳模块。如果实际模块是 `XF` / `TDQ` 这类 `9.216 MHz` 晶振模块，烧录前需要把 `firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` 里的 `DSP_INIT` 晶振行切回 `9216 kHz`。
+
+Nano I2C 诊断命令：
+
+- `E` 输出最近一次 I2C 写错误码和读取字节数，格式为 `E<write_error>,<read>/<expected>`。`E0,12/12` 表示最近一次 12 字节读取完成；`E5,0/12` 表示总线超时且没有读到字节。
+- `e` 扫描 7-bit I2C 地址并用十六进制输出有 ACK 的地址，例如 `e,64`。如果只返回 `e`，表示总线上没有任何设备 ACK。
+
 ### 已知 TEF6686 模组
 
 | 模组标识                                 | 脚位数 | 备注                                                      |
@@ -305,7 +337,7 @@ XF `TDQ-230V-186(R)` 10 针 TEF6686 模组参考：
 
 常见紫色 PCM1808 模块需要同时接 `5V` 模拟电源和 `3.3V` 数字电源。只接 `3.3V` 可能导致 ADC 工作不稳定或模拟性能下降。
 
-如果模块没有引出 TEF6686 数字 I2S，则使用 `tef-analog-adc` 音频 profile：`TEF6686 LCH/RCH` 模拟输出进入外部 I2S ADC，例如 `PCM1808`，再由 ADC 的数据输出进入 ESP32-S3 I2S。该 profile 会让 ESP32-S3 作为 I2S master，从 I2S 读取 `48000 Hz`、`32-bit stereo`，通过 USB UAC 对主机暴露 `48000 Hz`、`16-bit stereo`，对 USB 输出应用固定 `+6 dB` 数字增益，并向外部 I2S 源输出 MCLK。
+如果模块没有引出 TEF6686 数字 I2S，则使用 `tef-analog-adc` 音频 profile：`TEF6686 LCH/RCH` 模拟输出进入外部 I2S ADC，例如 `PCM1808`，再由 ADC 的数据输出进入 ESP32-S3 I2S。该 profile 会让 ESP32-S3 作为 I2S master，从 I2S 读取 `48000 Hz`、`32-bit stereo`，通过 USB UAC 对主机暴露 `48000 Hz`、`16-bit stereo`，并向外部 I2S 源输出 MCLK。USB 输出增益由 Web UI 的 UAC 数字增益运行时设置控制。
 
 TEF6686 数字 I2S 输出由独立配置项 `CONFIG_TEF6686_ENABLE_DIGITAL_I2S_OUTPUT` 控制，默认启用。也就是说，即使 ESP32-S3 当前用外部 ADC / PCM1808 profile 作为 USB 音频采集路径，固件仍会同时配置 TEF6686 数字 I2S 输出；是否可用取决于板子是否同时引出了模拟 L/R 和 TEF6686 I2S 引脚。
 

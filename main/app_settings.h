@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio.h"
 #include "esp_err.h"
 #include "tuner_controller.h"
 #include <stdbool.h>
@@ -26,9 +27,23 @@ typedef struct {
     bool auto_squelch_enabled;
 } app_tuner_settings_t;
 
+#define APP_TCP_PASSWORD_MAX 32
+#define APP_TCP_PORT_DEFAULT 7373
+#define APP_NET_AUDIO_HOST_MAX 64
+#define APP_NET_AUDIO_PORT_DEFAULT 5004
+#define APP_DIGITAL_AUDIO_GAIN_DB_DEFAULT AUDIO_DIGITAL_GAIN_DB_DEFAULT
+#define APP_DIGITAL_AUDIO_GAIN_DB_MAX AUDIO_DIGITAL_GAIN_DB_MAX
+
 typedef struct {
     uint8_t antenna_index;
     bool    ble_enabled;   // BLE SPP control path enable; default false, reboot to apply
+    bool    tcp_enabled;   // TCP control path enable; default false, reboot to apply
+    char    tcp_password[APP_TCP_PASSWORD_MAX]; // xdrd-style TCP auth password
+    uint16_t tcp_port;     // TCP listen port; default 7373, reboot to apply
+    bool    net_audio_enabled;  // RTP/UDP audio; default false
+    char    net_audio_host[APP_NET_AUDIO_HOST_MAX]; // receiver IP/host; empty = off
+    uint16_t net_audio_port;   // RTP target port; default 5004
+    uint8_t digital_audio_gain_db; // USB UAC digital gain; default +3 dB
 } app_device_settings_t;
 
 typedef struct {
@@ -68,5 +83,12 @@ esp_err_t app_settings_set_xdr_audio_mode(tuner_xdr_audio_mode_t mode);
 esp_err_t app_settings_set_xdr_eq(bool ims_enabled, bool eq_enabled);
 esp_err_t app_settings_set_antenna(uint8_t antenna_index);
 esp_err_t app_settings_set_ble_enabled(bool enabled);
+esp_err_t app_settings_set_tcp_enabled(bool enabled);
+esp_err_t app_settings_set_tcp_password(const char *password);
+esp_err_t app_settings_set_tcp_port(uint16_t port);
+esp_err_t app_settings_set_net_audio_enabled(bool enabled);
+esp_err_t app_settings_set_net_audio_host(const char *host);
+esp_err_t app_settings_set_net_audio_port(uint16_t port);
+esp_err_t app_settings_set_digital_audio_gain_db(uint8_t gain_db);
 esp_err_t app_settings_set_auto_squelch(bool on);
 esp_err_t app_settings_set_squelch(int16_t threshold_db);

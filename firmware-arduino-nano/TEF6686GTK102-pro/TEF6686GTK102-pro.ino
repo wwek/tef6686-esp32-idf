@@ -60,9 +60,13 @@ Great special thanks to Konrad Kosmatka, author of the original & brilliant vers
 char buff[SERIAL_BUFFER_SIZE];
 #define TIMER_INTERVAL 80
 #define DATA_TIMER_INTERVAL 20
+#define I2C_TIMEOUT_US 10000
 #define AM_VOL_SCALE -1
 uint16_t QualityInterval = TIMER_INTERVAL;  // 'I' command: status push period in ms
 byte DSP_I2C = 0x64;
+uint8_t last_i2c_write_error = 0;
+uint8_t last_i2c_read_len = 0;
+uint8_t last_i2c_read_expected = 0;
 
 uint32_t MODA_FREQ = 0;
 uint32_t MODF_FREQ = 0;
@@ -370,8 +374,8 @@ static const uint8_t DSP_INIT[] PROGMEM = {
   0x03, 0x1C, 0x00, 0x00,  // Clear Required Initialization Control
   0x03, 0x14, 0x00, 0x01,  // ‘Start’ brings the device into ‘idle state’
   0x02, 0xFF, 50,          // Wait 50 mS
-  // 0x09, 0x40, 0x04, 0x01, 0x00, 0x3D, 0x09, 0x00, 0x00, 0x00,             // 4000 kHz crystal reference
-  0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xA0, 0x00, 0x00, 0x00,  // 9216 kHz crystal reference
+  0x09, 0x40, 0x04, 0x01, 0x00, 0x3D, 0x09, 0x00, 0x00, 0x00,  // 4000 kHz crystal reference
+  // 0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xA0, 0x00, 0x00, 0x00,  // 9216 kHz crystal reference
   // 0x09, 0x40, 0x04, 0x01, 0x00, 0x8C, 0xB7, 0x1B, 0x00, 0x00,  // 12000 kHz crystal reference
   0x05, 0x40, 0x05, 0x01, 0x00, 0x01,  // APPL_Activate brings the device into ‘active state’ = radio standby
   0x02, 0xFF, 100,                     // Wait 100 mS
@@ -402,17 +406,21 @@ static const uint8_t DSP_INIT[] PROGMEM = {
 const uint8_t AMFilterMap[] PROGMEM = { 30, 30, 30, 30, 40, 40, 40, 40, 60, 60, 60, 60, 80, 80, 80, 80 };
 const uint16_t FMFilterMap[] PROGMEM = { 560, 640, 720, 840, 970, 1140, 1330, 1510, 1680, 1840, 2000, 2170, 2360, 2540, 2870, 3120 };
 
-void Write(uint8_t *buf, uint8_t len) {
+uint8_t Write(uint8_t *buf, uint8_t len) {
   Wire.beginTransmission(DSP_I2C);
   for (int i = 0; i < len; i++)
     Wire.write(*buf++);
-  Wire.endTransmission();
+  last_i2c_write_error = Wire.endTransmission();
+  return last_i2c_write_error;
 }
 
-void Read(uint8_t *buf, uint8_t len) {
+uint8_t Read(uint8_t *buf, uint8_t len) {
   uint8_t lenrec = Wire.requestFrom(DSP_I2C, len);
+  last_i2c_read_len = lenrec;
+  last_i2c_read_expected = len;
   for (int i = 0; i < lenrec; i++)
     *buf++ = Wire.read();
+  return lenrec;
 }
 
 void Set_Cmd(uint8_t mdl, uint8_t cmd, int len, ...) {
@@ -461,7 +469,7 @@ void dsp_write_data(const uint8_t *data) {
       Wire.beginTransmission(DSP_I2C);
       for (int i = 0; i < len; i++)
         Wire.write(pgm_read_byte_near(pa++));
-      Wire.endTransmission();
+      last_i2c_write_error = Wire.endTransmission();
     }
   }
 }
@@ -497,6 +505,9 @@ void scan(bool continous) {
   do {
     Serial.print('U');
     for (freq = scan_start; freq <= scan_end; freq += scan_step) {
+      if (Serial.available() > 0) {
+        break;
+      }
       Set_Cmd(scan_mode == 0 ? 32 : 33, 1, 2, 1, freq);
       Serial.print(scan_mode == 0 ? freq * 10 : freq, DEC);
       Serial.print('=');
@@ -591,9 +602,10 @@ void Set_Deempasis(uint8_t val) {
 }
 
 void setup() {
+  Serial.begin(115200);
   delay(2000);
   Wire.begin();
-  Serial.begin(115200);
+  Wire.setWireTimeout(I2C_TIMEOUT_US, true);
   Set_Cmd(48, 13, 2, 0x91, 0x18);
   delay(400);
   int16_t uState;
@@ -604,19 +616,17 @@ void setup() {
     Set_Cmd(64, 1, 1, 1);
   }
 
-  // 开启 I2S 数字音频输出 (IIS_SD_1)，TEF6686 作为主：片内输出 IIS_BCK / IIS_WS
-  // 参数 = Set_Dig_IO(signal, mode, format, operation, samplerate)
-  //   signal=33(IIS_SD_1 输出) mode=2(output) format=16(I2S 16bit slot)
-  //   operation=256(master) samplerate=4800(48kHz，与 9216kHz 晶振整除取 clean clock)
+  // Enable I2S digital audio output on IIS_SD_1 with TEF6686 as master.
+  // Parameters = Set_Dig_IO(signal, mode, format, operation, samplerate).
+  // signal=33(IIS_SD_1 output) mode=2(output) format=16(I2S 16bit slot).
+  // operation=256(master) samplerate=4800(48kHz).
   Set_Cmd(48, 22, 5, 33, 2, 16, 256, 4800);
 
-  while (true) {
+  uint32_t handshake_deadline = millis() + 3000;
+  while (millis() < handshake_deadline) {
     if (Serial.available() > 0) {
       if (Serial.read() == 'x') {
-        while (!Serial.available())
-          ;
-        if (Serial.read() == '\n')
-          break;
+        break;
       }
     }
   }
@@ -632,7 +642,7 @@ void setup() {
 
 void loop() {
   // check signal level and 19kHz subcarrier every QualityInterval ('I' command, default TIMER_INTERVAL)
-  if ((millis() - timer) >= QualityInterval) {
+  if (Serial.available() == 0 && (millis() - timer) >= QualityInterval) {
     Serial.print("S");
     if (radio_mode == 0) {
       int16_t uStatus;
@@ -647,7 +657,7 @@ void loop() {
       Serial.print('m');
     }
 
-    int16_t uQuality[4] = { 0 };
+    int16_t uQuality[6] = { 0 };
     if (radio_mode == 0) {
       Get_Cmd(32, 128, uQuality, 6);
     } else {
@@ -671,17 +681,17 @@ void loop() {
     timer = millis();
   }
 
-  if (radio_mode == 0) {
+  if (Serial.available() == 0 && radio_mode == 0) {
     if ((millis() - timer_DATA) >= DATA_TIMER_INTERVAL) {
       get_DATA();
       timer_DATA = millis();
     }
   }
 
-  if (Serial.available() > 0) {
+  while (Serial.available() > 0) {
     char c = Serial.read();
     if (c == '\r')
-      return;
+      continue;
     buff[buff_pos] = c;
     if (buff[buff_pos] != '\n' && buff_pos != SERIAL_BUFFER_SIZE - 1)
       buff_pos++;
@@ -931,6 +941,32 @@ void loop() {
           Serial.print("D");
           Set_Deempasis(nDeemphasis);
           Serial.println(nDeemphasis);
+          break;
+
+        case 'E':  // I2C diagnostics: last write error, last read bytes/expected bytes
+          Serial.print('E');
+          Serial.print(last_i2c_write_error);
+          Serial.print(',');
+          Serial.print(last_i2c_read_len);
+          Serial.print('/');
+          Serial.println(last_i2c_read_expected);
+          break;
+
+        case 'e':  // I2C address scan, prints responding 7-bit addresses in hex
+          Serial.print('e');
+          Wire.setWireTimeout(5000, true);
+          for (uint8_t addr = 1; addr < 127; addr++) {
+            Wire.beginTransmission(addr);
+            if (Wire.endTransmission() == 0) {
+              Serial.print(',');
+              if (addr < 16) {
+                Serial.print('0');
+              }
+              Serial.print(addr, HEX);
+            }
+          }
+          Wire.setWireTimeout(I2C_TIMEOUT_US, true);
+          Serial.println();
           break;
 
         case 'G': {  // cEQ + iMS, two-digit packed: G<eq><ims> (e.g. G00, G01, G10, G11)

@@ -2,29 +2,47 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1114">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230e1114'/%3E%3Cg%20fill='none'%20stroke='%234a90e2'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M9%2017a7%207%200%200%201%2014%200'/%3E%3Cpath%20d='M12%2017a4%204%200%200%201%208%200'/%3E%3C/g%3E%3Ccircle%20cx='16'%20cy='17'%20r='1.8'%20fill='%233ad29f'/%3E%3C/svg%3E">
 <title>TEF6686 Settings</title>
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
 <style>
 /* Settings page overrides on top of common.css. */
-.settings{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.settings{display:grid;grid-template-columns:1fr 1fr;gap:9px;align-items:start}
 .settings.hidden,#settingsBox.hidden,.hidden{display:none}
 .wide{grid-column:1/-1}
 .sub-block{
   background:var(--panel-2);border:1px solid var(--line-soft);
-  border-radius:var(--radius-sm);padding:12px 14px;display:grid;gap:10px;
+  border-radius:var(--radius-sm);padding:9px 11px;display:grid;gap:8px;
 }
 .sub-title{
-  color:var(--muted);font-size:.74rem;font-weight:700;letter-spacing:.08em;
-  text-transform:uppercase;border-bottom:1px solid var(--line-soft);padding-bottom:6px;
+  color:var(--muted);font-size:.7rem;font-weight:700;letter-spacing:.08em;
+  text-transform:uppercase;border-bottom:1px solid var(--line-soft);padding-bottom:4px;
 }
 .action-align{display:flex;align-items:flex-end}
-.checks label{font-size:.82rem}
+.checks label{font-size:.78rem}
+.device-card{gap:10px}
+.device-layout{display:grid;grid-template-columns:minmax(210px,.8fr) minmax(300px,1.2fr);gap:10px;align-items:start}
+.device-panel{display:grid;gap:8px}
+.device-panel-title{color:var(--muted);font-size:.74rem;font-weight:650}
+.toggle-stack{display:grid;gap:6px}
+.toggle-stack .toggle-label{
+  min-height:32px;padding:5px 9px;background:var(--panel-2);
+  border:1px solid var(--line-soft);border-radius:var(--radius-sm);
+}
+.setting-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.setting-line button{min-width:78px;height:32px}
+.device-actions{justify-content:flex-start;margin-top:2px}
 
 @media(max-width:760px){
   .settings,.row,.checks{grid-template-columns:1fr}
+  .device-layout,.setting-line{grid-template-columns:1fr}
   .action-align{align-items:stretch}
-  .action-align button{width:100%}
+  .action-align button,.setting-line button{width:100%}
 }
 </style>
 </head>
@@ -43,7 +61,7 @@
 <span class="divider"></span>
 <button class="lang-btn" type="button" data-lang-toggle>中文</button>
 <a class="nav-link" href="/" data-i18n="nav_status">Status</a>
-<a class="nav-link current" href="/settings" data-auth="required" data-i18n="nav_settings">Settings</a>
+<a class="nav-link current" href="/settings" aria-current="page" data-auth="required" data-i18n="nav_settings">Settings</a>
 <a class="nav-link" href="/system" data-auth="required" data-i18n="nav_system">System</a>
 </div>
 </header>
@@ -111,20 +129,52 @@
 <div class="msg" id="tunerMsg" aria-live="polite"></div>
 </div>
 
-<div class="card form wide">
+<div class="card form wide device-card">
 <div class="section-head">
 <h2 data-i18n="settings_device_runtime">Device Runtime</h2>
 <span class="pill info" data-i18n="settings_runtime_runtime">Runtime</span>
 </div>
 <div class="section-copy" data-i18n="settings_device_note">Application-level device choices that are not TEF chip parameters.</div>
-<div class="row">
+<div class="device-layout">
+<div class="device-panel">
+<div class="device-panel-title" data-i18n="settings_device">Device</div>
 <label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
-<span></span>
-</div>
-<div class="row">
+<div class="device-panel-title" data-i18n="settings_usb_audio">USB Audio</div>
+<label class="field"><span data-i18n="settings_uac_digital_gain">UAC digital gain dB</span><input id="setDigitalAudioGain" type="number" inputmode="numeric" min="0" max="10"></label>
+<div class="toggle-stack">
 <label class="toggle-label"><input id="bleEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_ble_toggle">Enable BLE control port</span></label>
+<label class="toggle-label"><input id="tcpEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_tcp_toggle">Enable TCP control port (xdrd)</span></label>
 </div>
-<div class="actions">
+</div>
+<div class="device-panel">
+<div class="device-panel-title">TCP</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_tcp_password">TCP password</span><input id="tcpPassword" type="text" maxlength="31" placeholder="xdrd-style SHA1 challenge" disabled></label>
+<button class="secondary compact" id="applyTcpPasswordBtn" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_tcp_port">TCP port</span><input id="tcpPort" type="number" min="1" max="65535" placeholder="7373" disabled></label>
+<button class="secondary compact" id="applyTcpPortBtn" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="device-panel-title" data-i18n="settings_net_audio">Network Audio (RTP)</div>
+<div class="toggle-stack">
+<label class="toggle-label"><input id="netAudioToggle" type="checkbox" disabled> <span data-i18n="settings_net_audio_toggle">Enable RTP/UDP audio</span></label>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_net_audio_host">Receiver host</span><input id="netAudioHost" type="text" placeholder="e.g. 192.168.1.10" disabled></label>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_net_audio_port">Port</span><input id="netAudioPort" type="number" min="1" max="65535" placeholder="5004" disabled></label>
+<button class="secondary compact" id="applyNetAudioBtn" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="setting-line">
+<button class="secondary compact" id="netAudioTestToneBtn" data-i18n="settings_net_audio_test_tone" disabled>Send test tone</button>
+<span class="stat" id="netAudioToneState" style="font-size:.78rem;color:var(--muted)"></span>
+</div>
+<div class="stat" id="netAudioDiag" style="font-size:.78rem;color:var(--muted)">--</div>
+</div>
+</div>
+<div class="actions device-actions">
 <button id="saveDeviceSettingsBtn" data-i18n="settings_save_device">Save device settings</button>
 </div>
 <div class="msg" id="deviceMsg" aria-live="polite"></div>
@@ -160,6 +210,7 @@
 <div class="sub-title" data-i18n="settings_audio_processing">Audio Processing</div>
 <div class="stat"><div class="label" data-i18n="settings_audio_enhancer">DSP enhancement</div><div class="value" id="audioEnhancerState">--</div></div>
 <label class="toggle-label"><input id="audioEnhancerToggle" type="checkbox" disabled> <span data-i18n="settings_audio_enhancer_toggle">Enable DSP enhancement</span></label>
+<label class="field"><span data-i18n="settings_audio_enhancer_preset">DSP preset</span><select id="audioEnhancerPreset" disabled><option value="external_adc" data-i18n="settings_dsp_preset_external_adc">External ADC dedicated DSP</option><option value="tef_digital_clean" data-i18n="settings_dsp_preset_tef_digital_clean">TEF digital I2S clean</option><option value="voice_clarity" data-i18n="settings_dsp_preset_voice_clarity">Voice clarity</option><option value="weak_signal_soft" data-i18n="settings_dsp_preset_weak_signal_soft">Weak signal soft</option></select></label>
 <div class="msg" id="audioProcessingMsg" aria-live="polite"></div>
 </div>
 </div>
@@ -172,6 +223,7 @@
 let currentWifiState=null;
 let currentAuthStatus=null;
 let currentAudioEnhancerEnabled=null;
+let currentAudioEnhancerPreset='external_adc';
 let audioEnhancerBusy=false;
 let currentSystemState=null;
 const busyButtons={};
@@ -245,9 +297,35 @@ document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
 }
 function fillDeviceSettings(d){
 document.getElementById('setAntenna').value=String(d.antenna_index??0);
+document.getElementById('setDigitalAudioGain').value=String(d.digital_audio_gain_db??3);
 const bleToggle=document.getElementById('bleEnabledToggle');
 bleToggle.checked=!!d.ble_enabled;
 bleToggle.disabled=false;
+const tcpToggle=document.getElementById('tcpEnabledToggle');
+tcpToggle.checked=!!d.tcp_enabled;
+tcpToggle.disabled=false;
+const tcpPass=document.getElementById('tcpPassword');
+tcpPass.placeholder=d.tcp_password_set?'(password set — enter new to change)':'xdrd-style SHA1 challenge';
+tcpPass.value='';
+tcpPass.disabled=false;
+document.getElementById('applyTcpPasswordBtn').disabled=false;
+const tcpPort=document.getElementById('tcpPort');
+tcpPort.value=String(d.tcp_port??7373);
+tcpPort.disabled=false;
+document.getElementById('applyTcpPortBtn').disabled=false;
+// Network audio
+const naToggle=document.getElementById('netAudioToggle');
+naToggle.checked=!!d.net_audio_enabled;
+naToggle.disabled=false;
+const naHost=document.getElementById('netAudioHost');
+naHost.value=d.net_audio_host||'';
+naHost.disabled=false;
+const naPort=document.getElementById('netAudioPort');
+naPort.value=String(d.net_audio_port??5004);
+naPort.disabled=false;
+document.getElementById('applyNetAudioBtn').disabled=false;
+document.getElementById('netAudioTestToneBtn').disabled=!d.net_audio_running;
+text('netAudioDiag', d.net_audio_running?tr('status_running'):'--');
 }
 function renderAudioEnhancer(){
 const known=currentAudioEnhancerEnabled!==null;
@@ -255,6 +333,9 @@ text('audioEnhancerState',known?tr(currentAudioEnhancerEnabled?'enabled':'disabl
 const toggle=document.getElementById('audioEnhancerToggle');
 toggle.checked=!!currentAudioEnhancerEnabled;
 toggle.disabled=!known||audioEnhancerBusy;
+const preset=document.getElementById('audioEnhancerPreset');
+preset.value=currentAudioEnhancerPreset||'external_adc';
+preset.disabled=!known||!currentAudioEnhancerEnabled||audioEnhancerBusy;
 }
 function formatTefXtal(type,name,hz){
 const labels={0:'4 MHz',1:'9.216 MHz',2:'12 MHz',3:'55 MHz'};
@@ -286,6 +367,7 @@ currentSystemState=sys;
 if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;
 if(sys.audio_enhancer_enabled!==undefined){
 currentAudioEnhancerEnabled=!!sys.audio_enhancer_enabled;
+currentAudioEnhancerPreset=sys.audio_enhancer_preset||'external_adc';
 renderAudioEnhancer();
 }
 if(sys.wifi_sta_ssid&&!document.getElementById('wifiSsid').value)document.getElementById('wifiSsid').value=sys.wifi_sta_ssid;
@@ -408,7 +490,11 @@ setBusy('saveSettingsBtn',false);
 async function saveDeviceSettings(){
 let data;
 try{
-data={antenna_index:readNumber('setAntenna',tr('settings_antenna'))};
+data={
+antenna_index:readNumber('setAntenna',tr('settings_antenna')),
+digital_audio_gain_db:readNumber('setDigitalAudioGain',tr('settings_uac_digital_gain'))
+};
+if(data.digital_audio_gain_db<0||data.digital_audio_gain_db>10)throw new Error(tr('settings_gain_range'));
 }catch(e){
 msg('deviceMsg',e.message,'err');
 return;
@@ -457,7 +543,27 @@ audioEnhancerBusy=true;
 renderAudioEnhancer();
 msg('audioProcessingMsg',tr('settings_audio_enhancer_saving'),'warn');
 try{
-const d=await apiPost('/api/audio-enhancer',{enabled},true);
+const d=await apiPost('/api/audio-enhancer',{enabled,preset:currentAudioEnhancerPreset},true);
+currentAudioEnhancerEnabled=!!d.audio_enhancer_enabled;
+currentAudioEnhancerPreset=d.audio_enhancer_preset||currentAudioEnhancerPreset;
+renderAudioEnhancer();
+msg('audioProcessingMsg',tr('settings_audio_enhancer_saved'),'ok');
+}catch(e){
+renderAudioEnhancer();
+handleAuthError(e,'audioProcessingMsg');
+}finally{
+audioEnhancerBusy=false;
+renderAudioEnhancer();
+}
+}
+async function setAudioEnhancerPreset(preset){
+if(currentAudioEnhancerEnabled===null)return;
+audioEnhancerBusy=true;
+renderAudioEnhancer();
+msg('audioProcessingMsg',tr('settings_audio_enhancer_saving'),'warn');
+try{
+const d=await apiPost('/api/audio-enhancer',{preset},true);
+currentAudioEnhancerPreset=d.audio_enhancer_preset||preset;
 currentAudioEnhancerEnabled=!!d.audio_enhancer_enabled;
 renderAudioEnhancer();
 msg('audioProcessingMsg',tr('settings_audio_enhancer_saved'),'ok');
@@ -484,6 +590,120 @@ handleAuthError(e,'deviceMsg');
 toggle.disabled=false;
 }
 }
+async function setTcpEnabled(enabled){
+const toggle=document.getElementById('tcpEnabledToggle');
+toggle.disabled=true;
+msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+try{
+const d=await apiPost('/api/tcp',{enabled},true);
+toggle.checked=!!d.tcp_enabled;
+msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+}catch(e){
+toggle.checked=!enabled;
+handleAuthError(e,'deviceMsg');
+}finally{
+toggle.disabled=false;
+}
+}
+async function applyTcpPassword(){
+const input=document.getElementById('tcpPassword');
+const btn=document.getElementById('applyTcpPasswordBtn');
+const pw=input.value.trim();
+if(!pw){msg('deviceMsg',tr('settings_tcp_password_empty'),'warn');return;}
+input.disabled=true;btn.disabled=true;
+msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+try{
+const d=await apiPost('/api/tcp',{password:pw},true);
+input.value='';
+input.placeholder=d.tcp_password_set?'(password set — enter new to change)':'xdrd-style SHA1 challenge';
+msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+}catch(e){
+handleAuthError(e,'deviceMsg');
+}finally{
+input.disabled=false;btn.disabled=false;
+}
+}
+async function applyTcpPort(){
+const input=document.getElementById('tcpPort');
+const btn=document.getElementById('applyTcpPortBtn');
+const port=parseInt(input.value,10);
+if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');return;}
+input.disabled=true;btn.disabled=true;
+msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+try{
+const d=await apiPost('/api/tcp',{port:port},true);
+input.value=String(d.tcp_port??port);
+msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+}catch(e){
+handleAuthError(e,'deviceMsg');
+}finally{
+input.disabled=false;btn.disabled=false;
+}
+}
+async function setNetAudioEnabled(enabled){
+const toggle=document.getElementById('netAudioToggle');
+toggle.disabled=true;
+msg('deviceMsg',tr('settings_net_audio_saving'),'warn');
+try{
+const d=await apiPost('/api/net-audio',{enabled:enabled},true);
+toggle.checked=!!d.net_audio_enabled;
+text('netAudioDiag', d.net_audio_running?tr('status_running'):'--');
+msg('deviceMsg',tr('settings_net_audio_applied'),'ok');
+}catch(e){
+toggle.checked=!enabled;
+handleAuthError(e,'deviceMsg');
+}finally{
+toggle.disabled=false;
+}
+}
+async function applyNetAudio(){
+const hostInput=document.getElementById('netAudioHost');
+const portInput=document.getElementById('netAudioPort');
+const btn=document.getElementById('applyNetAudioBtn');
+const port=parseInt(portInput.value,10);
+if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');return;}
+hostInput.disabled=true;portInput.disabled=true;btn.disabled=true;
+msg('deviceMsg',tr('settings_net_audio_saving'),'warn');
+try{
+const d=await apiPost('/api/net-audio',{host:hostInput.value.trim(),port:port},true);
+hostInput.value=d.net_audio_host||'';
+portInput.value=String(d.net_audio_port??port);
+text('netAudioDiag', d.net_audio_running?tr('status_running'):'--');
+msg('deviceMsg',tr('settings_net_audio_applied'),'ok');
+}catch(e){
+handleAuthError(e,'deviceMsg');
+}finally{
+hostInput.disabled=false;portInput.disabled=false;btn.disabled=false;
+}
+}
+let toneTimer=null;
+async function toggleTestTone(){
+const btn=document.getElementById('netAudioTestToneBtn');
+const st=document.getElementById('netAudioToneState');
+btn.disabled=true;
+try{
+await apiPost('/api/net-audio',{test_tone:true},true);
+// 倒计时 8 秒,固件会自动停
+let remain=8;
+btn.textContent=tr('settings_net_audio_playing');
+st.textContent=remain+'s';
+if(toneTimer)clearInterval(toneTimer);
+toneTimer=setInterval(()=>{
+remain--;
+if(remain<=0){
+clearInterval(toneTimer);toneTimer=null;
+btn.textContent=tr('settings_net_audio_test_tone');
+btn.disabled=false;
+st.textContent='';
+}else{
+st.textContent=remain+'s';
+}
+},1000);
+}catch(e){
+handleAuthError(e,'deviceMsg');
+btn.disabled=false;
+}
+}
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
@@ -492,7 +712,14 @@ document.getElementById('saveDeviceSettingsBtn').addEventListener('click',saveDe
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
 document.getElementById('saveTefConfigBtn').addEventListener('click',saveTefConfig);
 document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
+document.getElementById('audioEnhancerPreset').addEventListener('change',e=>setAudioEnhancerPreset(e.target.value));
 document.getElementById('bleEnabledToggle').addEventListener('change',e=>setBleEnabled(e.target.checked));
+document.getElementById('tcpEnabledToggle').addEventListener('change',e=>setTcpEnabled(e.target.checked));
+document.getElementById('applyTcpPasswordBtn').addEventListener('click',applyTcpPassword);
+document.getElementById('applyTcpPortBtn').addEventListener('click',applyTcpPort);
+document.getElementById('netAudioToggle').addEventListener('change',e=>setNetAudioEnabled(e.target.checked));
+document.getElementById('applyNetAudioBtn').addEventListener('click',applyNetAudio);
+document.getElementById('netAudioTestToneBtn').addEventListener('click',toggleTestTone);
 if(window.I18N){
 I18N.init('settings_title');
 document.addEventListener('i18nchange',()=>{

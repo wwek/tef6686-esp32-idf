@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#define AUDIO_DIGITAL_GAIN_DB_DEFAULT 3U
+#define AUDIO_DIGITAL_GAIN_DB_MAX 10U
+
 typedef enum {
     AUDIO_CLOCK_ROLE_SLAVE = 0,
     AUDIO_CLOCK_ROLE_MASTER,
@@ -19,7 +22,6 @@ typedef struct {
     uint32_t sample_rate;
     int i2s_bits_per_sample;
     int usb_bits_per_sample;
-    int usb_gain_q8;
 } audio_config_t;
 
 typedef struct {
@@ -48,6 +50,8 @@ typedef struct {
 esp_err_t audio_init(const audio_config_t *config);
 esp_err_t audio_start(void);
 esp_err_t audio_stop(void);
+esp_err_t audio_set_digital_gain_db(uint8_t gain_db);
+uint8_t audio_get_digital_gain_db(void);
 void audio_get_diagnostics(audio_diagnostics_t *diag);
 
 typedef void (*audio_data_cb_t)(const uint8_t *data, size_t len, void *ctx);

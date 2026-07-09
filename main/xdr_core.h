@@ -26,6 +26,10 @@ typedef struct xdr_client {
 
 esp_err_t xdr_core_init(void);
 
+// Register a transport's client slot so tune/band/output-mode changes can be
+// broadcast to every attached client. Called once per transport at start.
+void xdr_core_register_client(xdr_client_t *c);
+
 void xdr_core_handle_line(xdr_client_t *c, const char *line);
 
 void xdr_core_on_attach(xdr_client_t *c);

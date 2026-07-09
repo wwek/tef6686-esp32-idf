@@ -92,6 +92,8 @@ idf.py \
     -DSDKCONFIG_DEFAULTS="$defaults" \
     build
 
+mkdir -p "$output_dir"
+
 metadata="$(
     python3 - "$build_dir/project_description.json" "$board_profile" <<'PY'
 import json
