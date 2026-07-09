@@ -1,23 +1,27 @@
 # Arduino Nano 固件说明
 
 本目录保存用于 Arduino Nano + TEF6686 模块的参考固件。它们不是主 ESP-IDF 固件路径，主要用于 TEF6686 模块验证、对照调试和临时烧录。
+代码来源参考 https://www.hackster.io/mircemk/simple-tef6686-arduino-pc-am-fm-radio-receiver-227a38
+
+![img](./f595898f-ca5f-4419-93af-b07092b8dbf7.jpg)
 
 ## 目录版本
 
-| 目录 | 说明 | 适用性 |
-| --- | --- | --- |
-| `TEF6686-arduino-F8602/` | Eustake / VoXiTPro 风格版本，使用 `TEF_INIT_V102_p224.h` 初始化。 | 当前优先用于 old Arduino Nano 板验证。 |
-| `TEF6686-arduino-F8605/` | 与 F8602 主 sketch 基本一致，但使用 `TEF_INIT_V205_p512.h`。 | 用于 F8605 / V205 patch 对照。 |
-| `TEF6686GTK102/` | GTK102 风格单文件版本，DSP 初始化直接内嵌在 `.ino`。 | 可作协议和初始化对照。 |
-| `TEF6686GTK102-pro/` | GTK102 pro 变体。 | 需要单独验证后再用于烧录。 |
+| 目录                          | 说明                                                                        | 适用性                                 |
+| ----------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
+| `TEF6686-arduino-F8602/`      | Eustake / VoXiTPro 风格原始版本，使用 `TEF_INIT_V102_p224.h` 初始化。       | 保留原始基线，用于对照。               |
+| `TEF6686-arduino-F8602-plus/` | 基于 F8602 的本项目验证版本，保留 XDR-GTK 换行兼容和 TEF6686 启动状态修复。 | 当前优先用于 old Arduino Nano 板验证。 |
+| `TEF6686-arduino-F8605/`      | 与 F8602 主 sketch 基本一致，但使用 `TEF_INIT_V205_p512.h`。                | 用于 F8605 / V205 patch 对照。         |
+| `TEF6686GTK102/`              | GTK102 风格单文件版本，DSP 初始化直接内嵌在 `.ino`。                        | 可作协议和初始化对照。                 |
+| `TEF6686GTK102-pro/`          | GTK102 pro 变体。                                                           | 需要单独验证后再用于烧录。             |
 
 ## 当前推荐烧录版本
 
 当前板子是 old Arduino Nano，优先烧录：
 
 ```sh
-arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602
-arduino-cli upload -p /dev/cu.usbserial-1141130 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602
+arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
+arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
 ```
 
 如果串口号变化，先查看：
@@ -62,24 +66,44 @@ arduino-cli board list
 
 实际选择规则：
 
-- 板上 TEF 芯片/模块标识或已知固件基线是 F8602 时，用 `TEF6686-arduino-F8602/`。
+- 板上 TEF 芯片/模块标识或已知固件基线是 F8602 时，优先用 `TEF6686-arduino-F8602-plus/` 做当前项目验证；需要回到原始对照时再用 `TEF6686-arduino-F8602/`。
 - 板上 TEF 芯片/模块标识或已知固件基线是 F8605 时，用 `TEF6686-arduino-F8605/`。
-- 不确定模块版本时，优先使用当前已验证可编译、可上传的 `F8602` 做基础验证；如果 I2C 正常但解调表现异常，再切换 `F8605` 对照。
+- 不确定模块版本时，优先使用当前已验证可编译、可上传的 `F8602-plus` 做基础验证；如果 I2C 正常但解调表现异常，再切换 `F8605` 对照。
 
 ## 验证记录
 
-在本机已验证 F8602 old bootloader 编译和上传：
+在本机已验证 F8602-plus old bootloader 编译和上传：
 
 ```sh
-arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602
-arduino-cli upload -p /dev/cu.usbserial-1141130 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602
+arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
+arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
 ```
 
 编译结果：
 
-- Sketch 使用 `19042 bytes`
-- 全局变量使用 `503 bytes`
-- 上传端口：`/dev/cu.usbserial-1141130`
+- Sketch 使用约 `19088 bytes`
+- 全局变量使用 `509 bytes`
+- 上传端口：`/dev/cu.usbserial-1120`
+
+### XDR-GTK 换行兼容
+
+F8602 原始 sketch 在 `setup()` 阶段只接受严格的 `x\n` 启动握手。部分 Windows 或 macOS 串口工具会发送 `x\r\n` 或 `x\r`，旧代码会在收到 `\r` 后继续等待，导致上位机看起来无法进入 XDR 协议；Linux 工具常见默认发送 `\n`，所以可能表现为只在 Linux 正常。
+
+当前 F8602-plus sketch 已改为接受 `x\n`、`x\r\n`、`x\r`，并在后续命令解析时忽略 `\r`。这属于应用层 XDR 协议兼容问题，不是 ATmega328PB bootloader 问题；更新 bootloader 只能改善上传/复位稳定性，不能修复已经运行后的串口换行解析。
+
+### TEF6686 启动状态与电平返回
+
+F8602 上电后如果 TEF6686 停在 `state=2`，`Get_Cmd(32, 128, ...)` 会返回 `0xFFFA` 这类无效质量状态。此时不能把后续字段当作真实电平处理，否则上位机会看到错误的信号强度。
+
+当前 F8602-plus sketch 在初始化后显式发送 `Set_Cmd(64, 1, 1, 0)`，让 TEF6686 进入 FM operation mode。实测进入 `state=3` 后，FM quality 才返回有效字段。状态仍无效时，固件会把 XDR 状态推送中的电平、USN、WAM 输出为 `0,0,0`，避免把无效返回误显示成高电平。
+
+本机当前板子验证：
+
+```sh
+arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
+```
+
+烧录后实测 `x\r\n` 和 `x\n` 都会返回 `OK`，随后开始输出 `S` / `P` / `R` 状态流。
 
 ## 注意事项
 
