@@ -22,8 +22,21 @@ I2S RX
 
 - 不用 `MQTT` 承载连续音频流。
 - 第一版不做 `RTSP` 服务端。
-- 第一版不在 ESP32-S3 上做 `Opus`、`AAC` 或其它压缩编码。
+- 第一版不在 ESP32-S3 上做 `Opus`、`AAC`、`MP2` 或其它压缩编码。
+- 第一版不在 ESP32-S3 上实现 `SAT>IP`、`MPEG-TS` mux、PCR/PTS 打包。
 - 第一版不直接做浏览器 `WebRTC` 或 `AudioWorklet` 播放。
+
+## 主机侧下游
+
+ESP32-S3 只负责把 PCM 通过 `RTP/UDP` 推给一个局域网接收端。压缩编码（`MP2` / `AAC`）、`MPEG-TS` 复用、`SAT>IP` 的 `RTSP` 信令和 `RTP PT=33` 打包，全部由主机侧网关完成。
+
+这条边界已经验证过：
+
+- ESP32-S3 没有 `AAC` / `MP2` 硬件编码器，`esp_audio_codec` 和 `libtwolame` 都是纯软件编码，在现有 160 MHz、Wi-Fi + BLE + TLS + DSP enhancer 同时运行的预算下风险过高。
+- `tvheadend` 不解析 `MPEG-TS` 里的 `LPCM`（`stream_type=0x83` 无对应 `SCT_`），ESP32 侧无法用 PCM 直接接 SAT>IP；唯一能在 ESP32 上跑通的是软件 MP2 编码，但需要先做 POC 验证 CPU 余量。
+- 把编码、`MPEG-TS`、`SAT>IP` 全部卸载到主机后，ESP32 侧契约只剩 `RTP L16/48000/2`，固件不再承担媒体格式转换。
+
+主机侧 SAT>IP 网关的目标平台是 `Linux` / `macOS`，暂不支持 Windows。具体实现属于 `host/` 下独立子项目，设计文档在该子项目立项时再写。
 
 ## 协议选择
 
@@ -75,6 +88,15 @@ ESP32-S3 -> RTP/UDP packets -> host:port
 ```
 
 不要设计成接收端反复向 ESP32 拉音频包。音频是连续实时流，拉模式会增加请求开销、调度抖动和缓冲复杂度。
+
+**下游消费者（ffplay / VLC / fm-satip-gateway）只被动接收 RTP/UDP，不反向控制 ESP32 是否推送**。原因：
+
+- `RTP/UDP` 本来就是单向连续流，拉模式违背协议设计
+- 下游有多个候选消费者（ffplay 调试、网关转发、潜在的多客户端），让接收方各自决定是否消费，而不是让 ESP32 跟踪每个订阅者
+- ESP32 没有客户端时浪费的 Wi-Fi airtime（1.536 Mbps）在局域网内可忽略，不需要为此增加固件复杂度
+- 如果确实需要节省 airtime，由用户在 ESP32 侧手动关 `net_audio_enabled`，而不是让网关通过 XDR/Web 反向控制
+
+`fm-satip-gateway` 的 SAT>IP 客户端 `PLAY`/`TEARDOWN` 只影响网关是否往客户端发 `RTP PT=33`，不影响 ESP32 推 `RTP L16`。ESP32 是"笨推送方"，网关是"智能消费者"。
 
 第一版约束：
 
