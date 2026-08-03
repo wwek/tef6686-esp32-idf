@@ -21,10 +21,14 @@ I2S RX
 非目标：
 
 - 不用 `MQTT` 承载连续音频流。
-- 第一版不做 `RTSP` 服务端。
 - 第一版不在 ESP32-S3 上做 `Opus`、`AAC`、`MP2` 或其它压缩编码。
 - 第一版不在 ESP32-S3 上实现 `SAT>IP`、`MPEG-TS` mux、PCR/PTS 打包。
 - 第一版不直接做浏览器 `WebRTC` 或 `AudioWorklet` 播放。
+
+已实现的会话控制：
+
+- 极简 `RTSP` 服务端（`OPTIONS` / `DESCRIBE` / `SETUP` / `PLAY` / `TEARDOWN`），用于按需把现有 `RTP L16` 推到客户端报出的 `client_port`。
+- RTSP 不调台、不做压缩、不封装 MPEG-TS；调台仍走 XDR。
 
 ## 主机侧下游
 
@@ -40,12 +44,21 @@ ESP32-S3 只负责把 PCM 通过 `RTP/UDP` 推给一个局域网接收端。压�
 
 ## 协议选择
 
-音频流使用 `RTP/UDP` 推送：
+音频流使用 `RTP/UDP` 推送；会话可用固定配置推送，或用极简 RTSP 按需启动：
 
 ```text
-控制面: USB CDC / Web API / MQTT
-音频面: ESP32-S3 -> RTP/UDP -> receiver_ip:receiver_port
+控制面: USB CDC / Web API / 极简 RTSP (会话)
+音频面: ESP32-S3 -> RTP/UDP L16 -> receiver_ip:receiver_port
 ```
+
+两种启动方式：
+
+| 模式 | 触发 | 目的地 |
+|------|------|--------|
+| NVS 固定推送 | `net_audio_enabled` + host/port | 配置里的固定接收端 |
+| RTSP on-demand | 客户端 `SETUP`/`PLAY` | Transport `client_port=` 指向的客户端 |
+
+媒体面始终是推送，不是拉包。RTSP 只负责告诉固件「推到哪里」以及何时开始/停止。
 
 `RTP/UDP` 比 `MQTT` 更适合连续实时音频：
 
@@ -89,22 +102,41 @@ ESP32-S3 -> RTP/UDP packets -> host:port
 
 不要设计成接收端反复向 ESP32 拉音频包。音频是连续实时流，拉模式会增加请求开销、调度抖动和缓冲复杂度。
 
-**下游消费者（ffplay / VLC / fm-satip-gateway）只被动接收 RTP/UDP，不反向控制 ESP32 是否推送**。原因：
+**下游消费者（ffplay / VLC）可通过极简 RTSP 触发推送**；`fm-satip-gateway` 仍可被动接收固定 RTP，或后续改为 RTSP 客户端。原因：
 
-- `RTP/UDP` 本来就是单向连续流，拉模式违背协议设计
-- 下游有多个候选消费者（ffplay 调试、网关转发、潜在的多客户端），让接收方各自决定是否消费，而不是让 ESP32 跟踪每个订阅者
-- ESP32 没有客户端时浪费的 Wi-Fi airtime（1.536 Mbps）在局域网内可忽略，不需要为此增加固件复杂度
-- 如果确实需要节省 airtime，由用户在 ESP32 侧手动关 `net_audio_enabled`，而不是让网关通过 XDR/Web 反向控制
+- `RTP/UDP` 本身是单向连续流，媒体面不做拉包
+- RTSP 是标准会话控制：`PLAY` 后固件调用现有 `net_audio_start(client_ip, client_rtp_port)`
+- 单客户端；新会话替换旧会话
+- 若要节省 airtime，可关 `rtsp_enabled` / `net_audio_enabled`，或依赖 `TEARDOWN` / 断连自动停推
 
-`fm-satip-gateway` 的 SAT>IP 客户端 `PLAY`/`TEARDOWN` 只影响网关是否往客户端发 `RTP PT=33`，不影响 ESP32 推 `RTP L16`。ESP32 是"笨推送方"，网关是"智能消费者"。
+`fm-satip-gateway` 的 SAT>IP 客户端 `PLAY`/`TEARDOWN` 只影响网关是否往客户端发 `RTP PT=33`。ESP32 侧 RTSP 与主机 SAT>IP 是不同层级：前者推 PCM L16，后者在主机做 MP2/TS。
 
 第一版约束：
 
-- 只支持一个接收端。
-- 接收端地址和端口来自配置。
-- 开启后 Wi-Fi 连接可用时自动推送。
+- 只支持一个接收端（NVS 固定推送或一个 RTSP 会话）。
+- NVS 接收端地址和端口来自配置。
+- 开启 NVS 推送后 Wi-Fi 连接可用时自动推送。
+- RTSP 默认关闭；开启后监听 `rtsp_port`（默认 `8554`）。
 - 接收端不可达时继续丢弃网络发送失败，不影响 USB UAC。
-- 停止网络音频后释放网络 ring 和发送任务资源。
+- 停止网络音频后释放 network ring 和发送任务资源。
+
+## 极简 RTSP
+
+| 项 | 值 |
+|----|----|
+| 方法 | `OPTIONS` / `DESCRIBE` / `SETUP` / `PLAY` / `TEARDOWN` |
+| 默认端口 | `8554` |
+| SDP | `m=audio` + `RTP/AVP 96` + `a=rtpmap:96 L16/48000/2` |
+| Transport | 仅 `RTP/AVP;unicast;client_port=` |
+| 单客户端 | 是；新连接替换活动会话 |
+| 调台 | 不在 RTSP 内；继续用 XDR |
+| 非目标 | MPEG-TS、MP2、SAT>IP query、鉴权、多会话、`PAUSE` |
+
+验证示例：
+
+```bash
+ffplay -rtsp_transport udp rtsp://<esp-ip>:8554/stream
+```
 
 后续如需多接收端，再评估：
 
@@ -166,6 +198,8 @@ rtp_tx_task
 | `net_audio_host` | 空 | 接收端 IP 或主机名；空值不发送 |
 | `net_audio_port` | `5004` | RTP/UDP 目标端口 |
 | `net_audio_format` | `rtp-l16-48k-stereo` | 第一版固定格式，预留状态展示 |
+| `rtsp_enabled` | `false` | 是否开启极简 RTSP 监听 |
+| `rtsp_port` | `8554` | RTSP 监听端口 |
 
 配置原则：
 

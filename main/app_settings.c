@@ -10,7 +10,7 @@
 #include <string.h>
 
 #define TUNER_SETTINGS_VERSION  1U
-#define DEVICE_SETTINGS_VERSION 6U
+#define DEVICE_SETTINGS_VERSION 7U
 #define TUNER_SETTINGS_NVS_NAMESPACE  "tuner_cfg"
 #define TUNER_SETTINGS_NVS_KEY_BLOB   "settings"
 #define DEVICE_SETTINGS_NVS_NAMESPACE "device_cfg"
@@ -112,6 +112,9 @@ static void app_device_settings_set_defaults(app_device_settings_t *settings)
     settings->net_audio_enabled = false;
     settings->net_audio_host[0] = '\0';
     settings->net_audio_port = APP_NET_AUDIO_PORT_DEFAULT;
+    // RTSP session control defaults off; port 8554 avoids privileged 554.
+    settings->rtsp_enabled = false;
+    settings->rtsp_port = APP_RTSP_PORT_DEFAULT;
     settings->digital_audio_gain_db = APP_DIGITAL_AUDIO_GAIN_DB_DEFAULT;
 }
 
@@ -173,6 +176,9 @@ static void app_device_settings_normalize(app_device_settings_t *settings)
     }
     if (settings->net_audio_port == 0) {
         settings->net_audio_port = APP_NET_AUDIO_PORT_DEFAULT;
+    }
+    if (settings->rtsp_port == 0) {
+        settings->rtsp_port = APP_RTSP_PORT_DEFAULT;
     }
     if (settings->digital_audio_gain_db > APP_DIGITAL_AUDIO_GAIN_DB_MAX) {
         settings->digital_audio_gain_db = APP_DIGITAL_AUDIO_GAIN_DB_DEFAULT;
@@ -1093,6 +1099,35 @@ esp_err_t app_settings_set_net_audio_port(uint16_t port)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     device_settings_mut()->net_audio_port = port;
     err = persist_device_settings_locked("set_net_audio_port");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_rtsp_enabled(bool enabled)
+{
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    esp_err_t err;
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    device_settings_mut()->rtsp_enabled = enabled;
+    err = persist_device_settings_locked("set_rtsp_enabled");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_rtsp_port(uint16_t port)
+{
+    if (port == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    esp_err_t err;
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    device_settings_mut()->rtsp_port = port;
+    err = persist_device_settings_locked("set_rtsp_port");
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

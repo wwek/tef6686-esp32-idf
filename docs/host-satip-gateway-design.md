@@ -4,6 +4,8 @@
 
 `docs/rtp-udp-network-audio-design.md` 已经约定：ESP32-S3 不做压缩编码和 MPEG-TS，只发 `RTP L16/48000/2` PCM。压缩、TS 复用、SAT>IP 信令全部由本网关承担。
 
+ESP32 可选的极简 RTSP（`rtsp_audio`）只用于按需启动同一路 PCM RTP，**不是** SAT>IP，也不替代本网关。
+
 ## 目标
 
 - 在 Linux/macOS 主机上以单进程 CLI 运行。

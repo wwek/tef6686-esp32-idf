@@ -10,6 +10,7 @@
 #include "xdr_core.h"
 #include "app_settings.h"
 #include "net_audio.h"
+#include "rtsp_audio.h"
 #include "audio.h"
 #include "audio_profile.h"
 #include "auth_manager.h"
@@ -48,6 +49,7 @@ static bool wifi_mgmt_handle_line(const char *line);
 static bool ble_mgmt_handle_line(const char *line);
 static bool tcp_mgmt_handle_line(const char *line);
 static bool net_audio_mgmt_handle_line(const char *line);
+static bool rtsp_audio_mgmt_handle_line(const char *line);
 
 static TaskHandle_t s_task;
 static volatile bool s_running;
@@ -92,6 +94,9 @@ static bool usb_transport_pre_handshake(xdr_client_t *c, const char *line)
         return true;
     }
     if (net_audio_mgmt_handle_line(line)) {
+        return true;
+    }
+    if (rtsp_audio_mgmt_handle_line(line)) {
         return true;
     }
     return wifi_mgmt_handle_line(line);
@@ -675,6 +680,87 @@ static bool net_audio_mgmt_handle_line(const char *line)
         bool on = (line[3] == '1');
         net_audio_set_test_tone(on);
         (void)usb_cdc_write_fmt("OI,test_tone=%d\n", net_audio_test_tone_enabled() ? 1 : 0);
+        return true;
+    }
+
+    return false;
+}
+
+static bool rtsp_audio_mgmt_handle_line(const char *line)
+{
+    // RI — query RTSP listen / session state.
+    // RE,0|1 — enable/disable RTSP server (hot apply).
+    // RP,<port> — set RTSP listen port (hot rebind when enabled).
+    if (strcmp(line, "RI") == 0) {
+        app_device_settings_t dev;
+        app_settings_get_device(&dev);
+        rtsp_audio_diagnostics_t diag = {0};
+        rtsp_audio_get_diagnostics(&diag);
+        (void)usb_cdc_write_fmt(
+            "RI,enabled=%d,port=%u,listening=%d,playing=%d,peer=%s,session=%s\n",
+            dev.rtsp_enabled ? 1 : 0,
+            (unsigned)dev.rtsp_port,
+            diag.listening ? 1 : 0,
+            diag.playing ? 1 : 0,
+            diag.peer[0] ? diag.peer : "<none>",
+            diag.session[0] ? diag.session : "<none>");
+        return true;
+    }
+
+    if (strncmp(line, "RE", 2) == 0) {
+        if (line[2] != ',' || (line[3] != '0' && line[3] != '1') || line[4] != '\0') {
+            (void)usb_cdc_write_str("RE,ERR,usage=RE,<0|1>\n");
+            return true;
+        }
+        bool enabled = (line[3] == '1');
+        esp_err_t err = app_settings_set_rtsp_enabled(enabled);
+        if (err != ESP_OK) {
+            (void)usb_cdc_write_fmt("RE,ERR,%s\n", esp_err_to_name(err));
+            return true;
+        }
+        app_device_settings_t dev;
+        app_settings_get_device(&dev);
+        if (enabled) {
+            err = rtsp_audio_start(dev.rtsp_port);
+            if (err != ESP_OK) {
+                (void)usb_cdc_write_fmt("RE,ERR,%s\n", esp_err_to_name(err));
+                return true;
+            }
+        } else {
+            (void)rtsp_audio_stop();
+        }
+        (void)usb_cdc_write_fmt("RI,enabled=%d,listening=%d\n",
+                                enabled ? 1 : 0,
+                                rtsp_audio_is_listening() ? 1 : 0);
+        return true;
+    }
+
+    if (strncmp(line, "RP", 2) == 0) {
+        if (line[2] != ',') {
+            (void)usb_cdc_write_str("RP,ERR,usage=RP,<port>\n");
+            return true;
+        }
+        long port = strtol(line + 3, NULL, 10);
+        if (port < 1 || port > 65535) {
+            (void)usb_cdc_write_str("RP,ERR,invalid_port\n");
+            return true;
+        }
+        esp_err_t err = app_settings_set_rtsp_port((uint16_t)port);
+        if (err != ESP_OK) {
+            (void)usb_cdc_write_fmt("RP,ERR,%s\n", esp_err_to_name(err));
+            return true;
+        }
+        app_device_settings_t dev;
+        app_settings_get_device(&dev);
+        if (dev.rtsp_enabled) {
+            err = rtsp_audio_start((uint16_t)port);
+            if (err != ESP_OK) {
+                (void)usb_cdc_write_fmt("RP,ERR,%s\n", esp_err_to_name(err));
+                return true;
+            }
+        }
+        (void)usb_cdc_write_fmt("RI,port=%ld,listening=%d\n",
+                                port, rtsp_audio_is_listening() ? 1 : 0);
         return true;
     }
 

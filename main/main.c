@@ -13,6 +13,7 @@
 #include "xdr_ble.h"
 #include "xdr_tcp.h"
 #include "net_audio.h"
+#include "rtsp_audio.h"
 #include "version.h"
 #include "tinyusb.h"
 #include "esp_log.h"
@@ -312,6 +313,17 @@ void app_main(void)
         }
     } else if (device_cfg.net_audio_enabled && device_cfg.net_audio_host[0] == '\0') {
         ESP_LOGW(TAG, "Net audio enabled but no host set");
+    }
+
+    // Minimal RTSP session control for on-demand RTP push. Opt-in; PLAY calls
+    // net_audio_start() toward the RTSP client. Hot-startable like net_audio.
+    if (device_cfg.rtsp_enabled && wifi_ready) {
+        err = rtsp_audio_start(device_cfg.rtsp_port);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "RTSP audio start failed: %s", esp_err_to_name(err));
+        }
+    } else if (device_cfg.rtsp_enabled) {
+        ESP_LOGW(TAG, "RTSP enabled but Wi-Fi not ready");
     }
 
 #if USB_COMPOSITE_AUDIO_ENABLED

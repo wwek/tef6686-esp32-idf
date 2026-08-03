@@ -5,6 +5,7 @@
 #include "audio_profile.h"
 #include "audio.h"
 #include "net_audio.h"
+#include "rtsp_audio.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
@@ -701,6 +702,10 @@ static void add_device_settings_state(cJSON *root, const app_device_settings_t *
     cJSON_AddStringToObject(root, "net_audio_host", settings->net_audio_host);
     cJSON_AddNumberToObject(root, "net_audio_port", settings->net_audio_port);
     cJSON_AddBoolToObject(root, "net_audio_running", net_audio_is_running());
+    cJSON_AddBoolToObject(root, "rtsp_enabled", settings->rtsp_enabled);
+    cJSON_AddNumberToObject(root, "rtsp_port", settings->rtsp_port);
+    cJSON_AddBoolToObject(root, "rtsp_listening", rtsp_audio_is_listening());
+    cJSON_AddBoolToObject(root, "rtsp_playing", rtsp_audio_is_playing());
     cJSON_AddNumberToObject(root, "digital_audio_gain_db", settings->digital_audio_gain_db);
 }
 
@@ -1863,6 +1868,76 @@ static esp_err_t h_get_net_audio_diag(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_post_rtsp(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    bool enabled = false;
+    bool enabled_present = false;
+    err = json_read_bool(body, "enabled", &enabled, &enabled_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (enabled_present) {
+        err = app_settings_set_rtsp_enabled(enabled);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    }
+
+    int port_value = 0;
+    bool port_present = false;
+    err = json_read_int(body, "port", &port_value, &port_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (port_present) {
+        if (port_value < 1 || port_value > 65535) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_port");
+        }
+        err = app_settings_set_rtsp_port((uint16_t)port_value);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    }
+    cJSON_Delete(body);
+
+    app_device_settings_t dev = {0};
+    app_settings_get_device(&dev);
+    if (dev.rtsp_enabled) {
+        err = rtsp_audio_start(dev.rtsp_port);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "rtsp_audio_start: %s", esp_err_to_name(err));
+        }
+    } else {
+        (void)rtsp_audio_stop();
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "rtsp_enabled", dev.rtsp_enabled);
+    cJSON_AddNumberToObject(root, "rtsp_port", dev.rtsp_port);
+    cJSON_AddBoolToObject(root, "rtsp_listening", rtsp_audio_is_listening());
+    cJSON_AddBoolToObject(root, "rtsp_playing", rtsp_audio_is_playing());
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 // --- Registration ---
 
 typedef struct {
@@ -1895,6 +1970,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/tcp",       HTTP_POST, h_post_tcp       },
     { "/api/net-audio", HTTP_POST, h_post_net_audio },
     { "/api/net-audio/diagnostics", HTTP_GET, h_get_net_audio_diag },
+    { "/api/rtsp",      HTTP_POST, h_post_rtsp      },
     { "/api/ota",       HTTP_POST, h_post_ota      },
     { "/api/reboot",    HTTP_POST, h_post_reboot   },
     { "/api/version",   HTTP_GET,  h_get_version   },

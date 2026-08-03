@@ -31,6 +31,7 @@ typedef struct {
 #define APP_TCP_PORT_DEFAULT 7373
 #define APP_NET_AUDIO_HOST_MAX 64
 #define APP_NET_AUDIO_PORT_DEFAULT 5004
+#define APP_RTSP_PORT_DEFAULT 8554
 #define APP_DIGITAL_AUDIO_GAIN_DB_DEFAULT AUDIO_DIGITAL_GAIN_DB_DEFAULT
 #define APP_DIGITAL_AUDIO_GAIN_DB_MAX AUDIO_DIGITAL_GAIN_DB_MAX
 
@@ -43,6 +44,8 @@ typedef struct {
     bool    net_audio_enabled;  // RTP/UDP audio; default false
     char    net_audio_host[APP_NET_AUDIO_HOST_MAX]; // receiver IP/host; empty = off
     uint16_t net_audio_port;   // RTP target port; default 5004
+    bool    rtsp_enabled;      // Minimal RTSP session control for net_audio; default false
+    uint16_t rtsp_port;        // RTSP listen port; default 8554
     uint8_t digital_audio_gain_db; // USB UAC digital gain; default +3 dB
 } app_device_settings_t;
 
@@ -89,6 +92,8 @@ esp_err_t app_settings_set_tcp_port(uint16_t port);
 esp_err_t app_settings_set_net_audio_enabled(bool enabled);
 esp_err_t app_settings_set_net_audio_host(const char *host);
 esp_err_t app_settings_set_net_audio_port(uint16_t port);
+esp_err_t app_settings_set_rtsp_enabled(bool enabled);
+esp_err_t app_settings_set_rtsp_port(uint16_t port);
 esp_err_t app_settings_set_digital_audio_gain_db(uint8_t gain_db);
 esp_err_t app_settings_set_auto_squelch(bool on);
 esp_err_t app_settings_set_squelch(int16_t threshold_db);

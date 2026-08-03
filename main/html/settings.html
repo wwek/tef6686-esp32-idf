@@ -157,14 +157,15 @@
 <button class="secondary compact" id="applyTcpPortBtn" data-i18n="settings_apply" disabled>Apply</button>
 </div>
 <div class="device-panel-title" data-i18n="settings_net_audio">Network Audio (RTP)</div>
+<div class="section-copy" data-i18n="settings_net_audio_note">Fixed RTP/UDP push destination. Saved here and kept even when RTSP temporarily redirects the same single stream. Not a second parallel stream.</div>
 <div class="toggle-stack">
-<label class="toggle-label"><input id="netAudioToggle" type="checkbox" disabled> <span data-i18n="settings_net_audio_toggle">Enable RTP/UDP audio</span></label>
+<label class="toggle-label"><input id="netAudioToggle" type="checkbox" disabled> <span data-i18n="settings_net_audio_toggle">Enable fixed RTP/UDP push</span></label>
 </div>
 <div class="setting-line">
 <label class="field"><span data-i18n="settings_net_audio_host">Receiver host</span><input id="netAudioHost" type="text" placeholder="e.g. 192.168.1.10" disabled></label>
 </div>
 <div class="setting-line">
-<label class="field"><span data-i18n="settings_net_audio_port">Port</span><input id="netAudioPort" type="number" min="1" max="65535" placeholder="5004" disabled></label>
+<label class="field"><span data-i18n="settings_net_audio_port">RTP port</span><input id="netAudioPort" type="number" min="1" max="65535" placeholder="5004" disabled></label>
 <button class="secondary compact" id="applyNetAudioBtn" data-i18n="settings_apply" disabled>Apply</button>
 </div>
 <div class="setting-line">
@@ -172,6 +173,16 @@
 <span class="stat" id="netAudioToneState" style="font-size:.78rem;color:var(--muted)"></span>
 </div>
 <div class="stat" id="netAudioDiag" style="font-size:.78rem;color:var(--muted)">--</div>
+<div class="device-panel-title" data-i18n="settings_rtsp">RTSP (session control)</div>
+<div class="section-copy" data-i18n="settings_rtsp_note">TCP control only (default :8554). PLAY redirects the same RTP sender to the client; TEARDOWN stops push. Does not rewrite the fixed host/port above. Prefer one mode at a time.</div>
+<div class="toggle-stack">
+<label class="toggle-label"><input id="rtspToggle" type="checkbox" disabled> <span data-i18n="settings_rtsp_toggle">Enable RTSP server</span></label>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_rtsp_port">RTSP port (TCP)</span><input id="rtspPort" type="number" min="1" max="65535" placeholder="8554" disabled></label>
+<button class="secondary compact" id="applyRtspBtn" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="stat" id="rtspDiag" style="font-size:.78rem;color:var(--muted)">--</div>
 </div>
 </div>
 <div class="actions device-actions">
@@ -326,6 +337,14 @@ naPort.disabled=false;
 document.getElementById('applyNetAudioBtn').disabled=false;
 document.getElementById('netAudioTestToneBtn').disabled=!d.net_audio_running;
 text('netAudioDiag', d.net_audio_running?tr('status_running'):'--');
+const rtspToggle=document.getElementById('rtspToggle');
+rtspToggle.checked=!!d.rtsp_enabled;
+rtspToggle.disabled=false;
+const rtspPort=document.getElementById('rtspPort');
+rtspPort.value=String(d.rtsp_port??8554);
+rtspPort.disabled=false;
+document.getElementById('applyRtspBtn').disabled=false;
+text('rtspDiag', d.rtsp_listening?(d.rtsp_playing?tr('settings_rtsp_playing'):tr('settings_rtsp_listening')):'--');
 }
 function renderAudioEnhancer(){
 const known=currentAudioEnhancerEnabled!==null;
@@ -676,6 +695,40 @@ handleAuthError(e,'deviceMsg');
 hostInput.disabled=false;portInput.disabled=false;btn.disabled=false;
 }
 }
+async function setRtspEnabled(enabled){
+const toggle=document.getElementById('rtspToggle');
+toggle.disabled=true;
+msg('deviceMsg',tr('settings_rtsp_saving'),'warn');
+try{
+const d=await apiPost('/api/rtsp',{enabled:enabled},true);
+toggle.checked=!!d.rtsp_enabled;
+text('rtspDiag', d.rtsp_listening?(d.rtsp_playing?tr('settings_rtsp_playing'):tr('settings_rtsp_listening')):'--');
+msg('deviceMsg',tr('settings_rtsp_applied'),'ok');
+}catch(e){
+toggle.checked=!enabled;
+handleAuthError(e,'deviceMsg');
+}finally{
+toggle.disabled=false;
+}
+}
+async function applyRtsp(){
+const input=document.getElementById('rtspPort');
+const btn=document.getElementById('applyRtspBtn');
+const port=parseInt(input.value,10);
+if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');return;}
+input.disabled=true;btn.disabled=true;
+msg('deviceMsg',tr('settings_rtsp_saving'),'warn');
+try{
+const d=await apiPost('/api/rtsp',{port:port},true);
+input.value=String(d.rtsp_port??port);
+text('rtspDiag', d.rtsp_listening?(d.rtsp_playing?tr('settings_rtsp_playing'):tr('settings_rtsp_listening')):'--');
+msg('deviceMsg',tr('settings_rtsp_applied'),'ok');
+}catch(e){
+handleAuthError(e,'deviceMsg');
+}finally{
+input.disabled=false;btn.disabled=false;
+}
+}
 let toneTimer=null;
 async function toggleTestTone(){
 const btn=document.getElementById('netAudioTestToneBtn');
@@ -720,6 +773,8 @@ document.getElementById('applyTcpPortBtn').addEventListener('click',applyTcpPort
 document.getElementById('netAudioToggle').addEventListener('change',e=>setNetAudioEnabled(e.target.checked));
 document.getElementById('applyNetAudioBtn').addEventListener('click',applyNetAudio);
 document.getElementById('netAudioTestToneBtn').addEventListener('click',toggleTestTone);
+document.getElementById('rtspToggle').addEventListener('change',e=>setRtspEnabled(e.target.checked));
+document.getElementById('applyRtspBtn').addEventListener('click',applyRtsp);
 if(window.I18N){
 I18N.init('settings_title');
 document.addEventListener('i18nchange',()=>{
