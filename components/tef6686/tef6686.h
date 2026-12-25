@@ -1,6 +1,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include "tef6686_patch.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -92,8 +93,23 @@ typedef struct {
 
 esp_err_t tef6686_init(const tef_config_t *config);
 tef_version_t tef6686_get_patch_version(void);
+tef_version_t tef6686_get_chip_version(void);
+tef_patch_variant_t tef6686_get_patch_variant(void);
+esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast);
 esp_err_t tef6686_set_power(bool on);
 esp_err_t tef6686_get_op_status(uint8_t *bootstatus);
+
+// --- DSP data-memory access ---
+
+// Write/read a 16-bit word in TEF DSP data memory (0xFA 0x02 / 0xFA 0x82).
+// All primitives hold the existing I2C mutex for the whole transaction.
+esp_err_t tef6686_write_memory(uint16_t addr, uint16_t value);
+esp_err_t tef6686_read_memory(uint16_t addr, uint16_t *value);
+// No-delay read for high-rate decoder polling (Phase 2+).
+esp_err_t tef6686_read_memory_now(uint16_t addr, uint16_t *value);
+// Read 4 consecutive words via 0xFA 0x81. V205 uses sub-command 0x00 and the
+// vector prepared at X[1923]; V102 uses sub-command 0x10 (base patch entry 15).
+esp_err_t tef6686_read_memory_block4(uint16_t addr, uint16_t *values);
 
 // --- Tuning ---
 

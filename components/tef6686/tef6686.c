@@ -8,9 +8,7 @@
 #include <stdarg.h>
 #include <string.h>
 
-// Include firmware patches
-#include "tef6686_patch_v102.h"
-#include "tef6686_patch_v205.h"
+#include "tef6686_patch.h"
 
 static const char *TAG = "tef6686";
 
@@ -103,6 +101,7 @@ static SemaphoreHandle_t s_i2c_mutex;
 static tef_band_t s_current_band = TEF_BAND_FM;
 static uint32_t s_current_freq = 87500;
 static tef_version_t s_patch_version = TEF_VERSION_AUTO;
+static tef_patch_variant_t s_patch_variant = TEF_PATCH_NORMAL;
 static bool s_mpx_mode;
 
 static const char *band_names[] = {"FM", "LW", "MW", "SW"};
@@ -209,96 +208,16 @@ static esp_err_t tef_read_cmd(uint8_t module, uint8_t cmd, uint16_t *data, int n
 
 // --- Initialization helpers ---
 
-static esp_err_t tef_reset(void)
+static esp_err_t tef_patch_transport_write(void *ctx, const uint8_t *data, uint16_t len)
 {
-    uint8_t buf[5] = {0x1e, 0x5a, 0x01, 0x5a, 0x5a};
-    return tef_write_raw(buf, sizeof(buf));
+    (void)ctx;
+    return tef_write_raw(data, len);
 }
 
-static esp_err_t tef_patch_load(const uint8_t *patch, uint16_t size)
+static void tef_patch_transport_delay(void *ctx, uint32_t ms)
 {
-    uint8_t buf[25];
-    buf[0] = 0x1b;
-
-    while (size > 0) {
-        uint16_t chunk = (size > 24) ? 24 : size;
-        size -= chunk;
-        memcpy(&buf[1], patch, chunk);
-        esp_err_t err = tef_write_raw(buf, chunk + 1);
-        if (err != ESP_OK) {
-            return err;
-        }
-        patch += chunk;
-    }
-
-    return ESP_OK;
-}
-
-static esp_err_t tef_load_patch(tef_version_t version)
-{
-    const uint8_t *patch_data = NULL;
-    size_t patch_size = 0;
-    const uint8_t *lut_data = NULL;
-    size_t lut_size = 0;
-    esp_err_t err = tef_reset();
-    if (err != ESP_OK) {
-        return err;
-    }
-    vTaskDelay(pdMS_TO_TICKS(100));
-
-    // Enter patch mode
-    uint8_t buf[3] = {0x1c, 0x00, 0x00};
-    err = tef_write_raw(buf, sizeof(buf));
-    if (err != ESP_OK) {
-        return err;
-    }
-    vTaskDelay(pdMS_TO_TICKS(100));
-
-    buf[2] = 0x74;
-    err = tef_write_raw(buf, sizeof(buf));
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    if (version == TEF_VERSION_V102) {
-        patch_data = pPatchBytes102;
-        patch_size = PatchSize102;
-        lut_data = pLutBytes102;
-        lut_size = LutSize102;
-    } else if (version == TEF_VERSION_V205) {
-        patch_data = pPatchBytes205;
-        patch_size = PatchSize205;
-        lut_data = pLutBytes205;
-        lut_size = LutSize205;
-    } else {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    err = tef_patch_load(patch_data, patch_size);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    buf[2] = 0x00;
-    err = tef_write_raw(buf, sizeof(buf));
-    if (err != ESP_OK) {
-        return err;
-    }
-    vTaskDelay(pdMS_TO_TICKS(100));
-
-    buf[2] = 0x75;
-    err = tef_write_raw(buf, sizeof(buf));
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    err = tef_patch_load(lut_data, lut_size);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    buf[2] = 0x00;
-    return tef_write_raw(buf, sizeof(buf));
+    (void)ctx;
+    vTaskDelay(pdMS_TO_TICKS(ms));
 }
 
 static esp_err_t tef_init_clock(uint8_t xtal_type)
@@ -312,6 +231,57 @@ static esp_err_t tef_init_clock(uint8_t xtal_type)
         return err;
     }
     vTaskDelay(pdMS_TO_TICKS(50));
+
+    // Unlock data-memory writes only in this state, then load the verified
+    // upstream start values before configuring the clock. Tuner_Enable_All()
+    // is intentionally NOT called here.
+    if (s_patch_version == TEF_VERSION_V102) {
+        static const uint8_t unlock102[] = {0x40, 0x02, 0x01, 0x78, 0xE7, 0x88, 0x73};
+        err = tef_write_raw(unlock102, sizeof(unlock102));
+        if (err != ESP_OK) {
+            return err;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+        for (size_t i = 0; i < startValues102Count; i++) {
+            err = tef6686_write_memory(startValues102[i].address, startValues102[i].value);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "V102 start value %u (0x%04X) write failed: %s",
+                         (unsigned)i, startValues102[i].address, esp_err_to_name(err));
+                return err;
+            }
+        }
+
+        err = tef_write_raw(unlock102, sizeof(unlock102));
+        if (err != ESP_OK) {
+            return err;
+        }
+        static const uint8_t getset102[] = {0x40, 0x02, 0x01, 0x8B, 0x9D, 0xF1, 0xCE};
+        err = tef_write_raw(getset102, sizeof(getset102));
+        if (err != ESP_OK) {
+            return err;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    } else if (s_patch_version == TEF_VERSION_V205) {
+        static const uint8_t unlock205[] = {0x40, 0x02, 0x01, 0x57, 0xB2, 0x2B, 0xD9};
+        static const uint8_t block205[] = {0x40, 0x02, 0x01, 0x36, 0xC9, 0xAF, 0x64};
+        err = tef_write_raw(unlock205, sizeof(unlock205));
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_write_raw(block205, sizeof(block205));
+        if (err != ESP_OK) {
+            return err;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+        for (size_t i = 0; i < startValues205Count; i++) {
+            err = tef6686_write_memory((uint16_t)(0x178D + i), startValues205[i]);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "V205 start value %u (0x%04X) write failed: %s",
+                         (unsigned)i, (uint16_t)(0x178D + i), esp_err_to_name(err));
+                return err;
+            }
+        }
+    }
 
     // Set clock
     const uint8_t *clock_data;
@@ -477,12 +447,12 @@ esp_err_t tef6686_init(const tef_config_t *config)
         return ESP_ERR_INVALID_ARG;
     }
 
-    err = tef_load_patch(patch_version);
+    s_patch_version = patch_version;
+    err = tef6686_patch_load(TEF_PATCH_NORMAL, false);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Patch load failed: %s", esp_err_to_name(err));
         return err;
     }
-    s_patch_version = patch_version;
 
     err = tef_init_clock(config->xtal_type);
     if (err != ESP_OK) {
@@ -517,6 +487,137 @@ esp_err_t tef6686_init(const tef_config_t *config)
 tef_version_t tef6686_get_patch_version(void)
 {
     return s_patch_version;
+}
+
+tef_version_t tef6686_get_chip_version(void)
+{
+    return s_patch_version;
+}
+
+tef_patch_variant_t tef6686_get_patch_variant(void)
+{
+    return s_patch_variant;
+}
+
+esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
+{
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    tef_patch_transport_t transport = {
+        .ctx = NULL,
+        .write = tef_patch_transport_write,
+        .delay_ms = tef_patch_transport_delay,
+    };
+    tef_i2c_lock();
+    esp_err_t err = tef_patch_send((uint16_t)s_patch_version, variant, fast, &transport);
+    tef_i2c_unlock();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Patch load failed: version=V%d variant=0x%X fast=%d err=%s",
+                 s_patch_version, (unsigned)variant, fast ? 1 : 0, esp_err_to_name(err));
+        return err;
+    }
+    s_patch_variant = variant;
+    return ESP_OK;
+}
+
+// --- DSP data-memory access ---
+
+esp_err_t tef6686_write_memory(uint16_t addr, uint16_t value)
+{
+    uint8_t cmd[9] = {
+        0xFA, 0x02, 0x01, 0x00, 0x00,
+        (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
+        (uint8_t)(value >> 8), (uint8_t)(value & 0xFF),
+    };
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), pdMS_TO_TICKS(100));
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    tef_i2c_unlock();
+    return err;
+}
+
+esp_err_t tef6686_read_memory(uint16_t addr, uint16_t *value)
+{
+    if (!value) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t cmd[7] = {
+        0xFA, 0x82, 0x01, 0x00, 0x00,
+        (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
+    };
+    uint8_t answer[2] = {0};
+
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), pdMS_TO_TICKS(100));
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(2));
+        err = i2c_master_receive(s_dev, answer, sizeof(answer), pdMS_TO_TICKS(100));
+    }
+    tef_i2c_unlock();
+    if (err != ESP_OK) {
+        return err;
+    }
+    *value = (uint16_t)((answer[0] << 8) | answer[1]);
+    return ESP_OK;
+}
+
+esp_err_t tef6686_read_memory_now(uint16_t addr, uint16_t *value)
+{
+    if (!value) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t cmd[7] = {
+        0xFA, 0x82, 0x01, 0x00, 0x00,
+        (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
+    };
+    uint8_t answer[2] = {0};
+
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), pdMS_TO_TICKS(100));
+    if (err == ESP_OK) {
+        err = i2c_master_receive(s_dev, answer, sizeof(answer), pdMS_TO_TICKS(100));
+    }
+    tef_i2c_unlock();
+    if (err != ESP_OK) {
+        return err;
+    }
+    *value = (uint16_t)((answer[0] << 8) | answer[1]);
+    return ESP_OK;
+}
+
+esp_err_t tef6686_read_memory_block4(uint16_t addr, uint16_t *values)
+{
+    if (!values) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const uint8_t sub = (s_patch_version == TEF_VERSION_V102) ? 0x10 : 0x00;
+    uint8_t cmd[7] = {
+        0xFA, 0x81, 0x01, 0x00, sub,
+        (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
+    };
+    uint8_t answer[8] = {0};
+
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), pdMS_TO_TICKS(100));
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(2));
+        err = i2c_master_receive(s_dev, answer, sizeof(answer), pdMS_TO_TICKS(100));
+    }
+    tef_i2c_unlock();
+    if (err != ESP_OK) {
+        return err;
+    }
+    for (int i = 0; i < 4; i++) {
+        values[i] = (uint16_t)((answer[i * 2] << 8) | answer[i * 2 + 1]);
+    }
+    return ESP_OK;
 }
 
 esp_err_t tef6686_set_power(bool on)
