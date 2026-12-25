@@ -53,6 +53,7 @@
 | `WC` | 本项目扩展 | 清除 STA 凭据并回到 AP 恢复路径 |
 | `OI` / `OE` / `OH` / `OP` / `OT` | 本项目扩展 | 网络音频（固定 RTP 推送）查询、开关、host/port、测试音 |
 | `RI` / `RE,<0\|1>` / `RP,<port>` | 本项目扩展 | 极简 RTSP 查询、开关、监听端口；`PLAY` 后推现有 `RTP L16` |
+| `@...` | 本项目扩展 | Phase 2C 扩展命名空间；握手前后均可使用，详见“`@` 扩展协议”章节 |
 
 未识别的握手前命令会被忽略，不会自动进入 XDR 会话。
 
@@ -109,6 +110,44 @@
 | `V?` | 本项目扩展 | 查询固件版本、commit、branch、build date、xtal、chip patch |
 | `VQ` | 本项目扩展 | 查询 TEF 调试快照 |
 
+## `@` 扩展协议（Phase 2C）
+
+所有 Phase 2C 新能力都收在 `@` 前缀命名空间内，握手前后均可使用。旧 XDR/FMDX 客户端
+不会发送 `@` 行，因此不会触发任何新响应或推送；固件也**只向显式开启解码流的会话**推送
+`@DEC`，未发送过 `@` 命令的旧客户端不会收到任何 `@` 帧。
+
+| 命令 | 说明 | 成功回显 | 失败 |
+| --- | --- | --- | --- |
+| `@CAP` | 查询能力：`chip_version`、`air`、`ssb`、`sam`、`nfm`、`polar`、`am_filters=14`、`fm_own_filters=5`、`decoder=1`、`iq_supported=0` | `@CAP,key=value,...` | — |
+| `@MODE,<wfm\|am\|usb\|lsb\|cw\|rtty\|psk\|sam\|nfm>` | 切换解调模式并按需重调当前频率 | `@MODE,<mode>` | `@ERR,mode` / `@ERR,range` / `@ERR,state` |
+| `@BAND,<FM\|LW\|MW\|SW\|OIRT\|AIR>` | 切换波段（LW/MW/SW 回到 AM 解调，FM/OIRT 回到 WFM） | `@BAND,<band>,<hz>` | `@ERR,band` / `@ERR,state` |
+| `@TUNE,<hz>` | Hz 精度调谐；范围 AM `5k..32.766M`、FM `46M..327.1M`、AIR `108M..327.1M`（按当前解调/波段校验） | `@TUNE,<hz>` | `@ERR,range` / `@ERR,state` |
+| `@FILTER,<am:1..14\|fm:28,32,36,42,48>` | 选择 14 档自定义 AM 滤波器或 5 档自定义 FM 滤波器（也接受 `@FILTER,am,7` 形式） | `@FILTER,am:<n>` / `@FILTER,fm:<khz>` | `@ERR,range` / `@ERR,arg` |
+| `@BW,<hz>` | 扩展带宽：AM 侧匹配 14 档滤波宽度；FM 侧接受 `28000/32000/36000/42000/48000` 或 stock `56000..311000` Hz | `@BW,<hz>` | `@ERR,range` |
+| `@STEP,<hz>` | 细步进偏好：FM/OIRT `1000`、AIR `8330`/`8333`、SSB/CW/RTTY/PSK `10`/`100` | `@STEP,<hz>` | `@ERR,range` |
+| `@MUTE_TUNE,<0\|1>` | 无静音调谐开关：`1` 开启（驱动 `mute_while_tuning=false`），`0` 恢复旧静音调谐行为（默认 `0`） | `@MUTE_TUNE,<0\|1>` | `@ERR,arg` |
+| `@SSB_AGC,<slow\|fast>` | SSB AGC 速度 | `@SSB_AGC,<slow\|fast>` | `@ERR,arg` |
+| `@SAM_SIDE,<both\|usb\|lsb>` | SAM 边带模式 | `@SAM_SIDE,<both\|usb\|lsb>` | `@ERR,arg` |
+| `@POLAR,<0\|1\|mono>` | OIRT 极化立体声：`0` 关、`1` 立体声、`mono` 单声道（仅 WFM FM/OIRT；V102 受 ≤74 MHz 限制） | `@POLAR,<0\|1\|mono>` | `@ERR,arg` / `@ERR,mode` / `@ERR,unsupported` |
+| `@DECODER,<off\|cw\|rtty\|psk>[,<rtty_mode 0..2>,<reverse 0\|1>,<pitch_hz>]` | 启用/配置无头解码器；仅当显式启用且当前解调匹配时启动独立采样任务，切台/切模式/关闭/断连时停止并 reset | `@DECODER,<mode>[,<rtty_mode>,<reverse>,<pitch_hz>]` | `@ERR,arg` / `@ERR,state` |
+
+错误统一为 `@ERR,<code>`，当前 `code` 包括 `range`、`arg`、`mode`、`band`、`state`、`unsupported`、`nomem`、`timeout`、`failed`、`unknown`。
+
+### 解码推送帧
+
+| 帧 | 说明 |
+| --- | --- |
+| `@DEC,<mode>,<text>` | 仅在会话显式执行过 `@DECODER,<cw\|rtty\|psk>` 后按行推送；`mode` 为 `cw`/`rtty`/`psk`。断开或 `@DECODER,off` 后停止 |
+
+### 状态推送兼容红线
+
+- 旧 `S/P/R/U/C0` 帧格式、节拍和触发条件保持不变。
+- 未发送 `@` 的客户端不会收到 `@CAP`/`@DEC` 或任何其他 `@` 前缀帧。
+- 旧 XDR 命令 switch 未新增/修改任何 case；`@` 行在进入旧命令 switch 前单独分发。
+- 握手前 `@` 命令由 `xdr_usb` 的 pre-handshake 路径处理，旧管理命令（`VI/AI/.../RP`）行为不变。
+- 旧 NVS `tuner_cfg/settings` v1 blob 结构未改动；V3 偏好保存在独立的 `tuner_ext/ext` v1 blob 中，缺键或版本不符回落安全默认且不擦除旧配置。
+- 旧 HTTP `/api/state` 字段名/类型/单位/语义不变，仅追加 `demod`、`ext_band`、`am_filter`、`fm_custom_bw_khz`、`mute_while_tuning`、`decoder`、`decoder_text`、`capabilities`；新增 `/api/tuner-ext` GET/POST（缺省字段保持现值）。
+
 ## 状态推送帧
 
 状态推送并不完全来自 `.local/FM-DX-Tuner` 原始代码结构，但主帧类型保持兼容。
@@ -140,6 +179,8 @@
 - `Sf`
 - `V?`
 - `VQ`
+- `@CAP` / `@MODE` / `@BAND` / `@TUNE` / `@FILTER` / `@BW` / `@STEP`
+- `@MUTE_TUNE` / `@SSB_AGC` / `@SAM_SIDE` / `@POLAR` / `@DECODER` / `@DEC`
 
 ### 当前未补齐的原始语义
 

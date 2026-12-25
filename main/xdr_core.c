@@ -16,12 +16,14 @@
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
+#include "version.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <ctype.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
@@ -98,6 +100,8 @@ static xdr_runtime_t s_xdr_runtime = {
 static xdr_scan_state_t s_scan_state;
 static uint32_t s_next_session_id = 1;
 static tef_band_t s_last_am_band = TEF_BAND_MW;
+static bool s_ext_pre_decoder_stream;
+static uint32_t s_ext_decoder_owner_session;
 
 // ---- TX helpers ------------------------------------------------------
 // A single TX mutex serializes all outbound writes across every transport
@@ -633,6 +637,627 @@ static void xdr_scan_task(void *arg)
 
     scan_finish();
     vTaskDelete(NULL);
+}
+
+// ---- Phase 2C @ extension namespace ---------------------------------
+
+typedef struct {
+    xdr_client_t *client;
+    xdr_ext_tx_fn tx;
+    void *ctx;
+} xdr_ext_ctx_t;
+
+static void ext_tx_raw(xdr_ext_ctx_t *e, const char *buf)
+{
+    if (e && e->tx && buf) {
+        e->tx(e->ctx, buf);
+    }
+}
+
+static void ext_printf(xdr_ext_ctx_t *e, const char *fmt, ...)
+{
+    char buf[320];
+    va_list args;
+    va_start(args, fmt);
+    int len = vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    if (len <= 0) {
+        return;
+    }
+    if (len >= (int)sizeof(buf)) {
+        len = (int)sizeof(buf) - 1;
+        buf[len - 1] = '\n';
+        buf[len] = '\0';
+    }
+    ext_tx_raw(e, buf);
+}
+
+static void ext_send_error(xdr_ext_ctx_t *e, const char *code)
+{
+    ext_printf(e, "@ERR,%s\n", code ? code : "unknown");
+}
+
+static void ext_send_esp_error(xdr_ext_ctx_t *e, esp_err_t err)
+{
+    const char *code = "failed";
+    if (err == ESP_ERR_INVALID_ARG) code = "range";
+    else if (err == ESP_ERR_INVALID_STATE) code = "state";
+    else if (err == ESP_ERR_NOT_SUPPORTED) code = "unsupported";
+    else if (err == ESP_ERR_NO_MEM) code = "nomem";
+    else if (err == ESP_ERR_TIMEOUT) code = "timeout";
+    ext_send_error(e, code);
+}
+
+static bool ext_parse_u32(const char *text, uint32_t max_value, uint32_t *out)
+{
+    if (!text || !text[0] || !out) {
+        return false;
+    }
+    uint64_t value = 0;
+    for (const char *p = text; *p; p++) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        value = value * 10U + (uint64_t)(*p - '0');
+        if (value > max_value) {
+            return false;
+        }
+    }
+    *out = (uint32_t)value;
+    return true;
+}
+
+static int ext_split_tokens(char *buf, char **tokens, int max_tokens)
+{
+    int count = 0;
+    char *p = buf;
+    while (count < max_tokens) {
+        tokens[count++] = p;
+        char *comma = strchr(p, ',');
+        if (!comma) {
+            break;
+        }
+        *comma = '\0';
+        p = comma + 1;
+    }
+    // Any leftover comma means extra tokens; reject in callers via count==max.
+    if (count == max_tokens) {
+        char *comma = strchr(tokens[count - 1], ',');
+        if (comma) {
+            return -1;
+        }
+    }
+    return count;
+}
+
+static bool ext_mode_from_atom(const char *atom, cw_decoder_mode_t *out)
+{
+    if (!atom || !out) return false;
+    if (strcasecmp(atom, "off") == 0) { *out = CW_DECODER_MODE_OFF; return true; }
+    if (strcasecmp(atom, "cw") == 0) { *out = CW_DECODER_MODE_CW; return true; }
+    if (strcasecmp(atom, "rtty") == 0) { *out = CW_DECODER_MODE_RTTY; return true; }
+    if (strcasecmp(atom, "psk") == 0 || strcasecmp(atom, "psk31") == 0) {
+        *out = CW_DECODER_MODE_PSK31;
+        return true;
+    }
+    return false;
+}
+
+static void ext_decode_set_stream_state(xdr_ext_ctx_t *e, cw_decoder_mode_t mode)
+{
+    xdr_client_t *c = e->client;
+    if (mode == CW_DECODER_MODE_OFF) {
+        if (c) {
+            c->ext_decoder_stream = false;
+            c->ext_decoder_cursor = tuner_controller_decoder_line_seq();
+        }
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        if (c) {
+            if (s_ext_decoder_owner_session == c->session_id) {
+                s_ext_decoder_owner_session = 0;
+            }
+        } else {
+            s_ext_pre_decoder_stream = false;
+            if (s_ext_decoder_owner_session == 0) {
+                // No session owner; nothing else to clear.
+            }
+        }
+        xSemaphoreGive(s_state_mutex);
+        return;
+    }
+
+    uint32_t cursor = tuner_controller_decoder_line_seq();
+    if (c) {
+        c->ext_enabled = true;
+        c->ext_decoder_stream = true;
+        c->ext_decoder_cursor = cursor;
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_ext_decoder_owner_session = c->session_id;
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_ext_pre_decoder_stream = true;
+        s_ext_decoder_owner_session = 0;
+        xSemaphoreGive(s_state_mutex);
+    }
+}
+
+static void ext_handle_cap(xdr_ext_ctx_t *e)
+{
+    tef_capabilities_t caps = {0};
+    (void)tef6686_get_capabilities(&caps);
+    ext_printf(e,
+               "@CAP,version=%s,chip_version=%u,air=%d,ssb=%d,sam=%d,nfm=%d,polar=%d,"
+               "am_filters=%u,fm_own_filters=%u,decoder=1,iq_supported=0\n",
+               FIRMWARE_VERSION,
+               (unsigned)caps.patch_version,
+               caps.supports_air_band ? 1 : 0,
+               caps.supports_ssb ? 1 : 0,
+               caps.supports_sam ? 1 : 0,
+               caps.supports_nfm ? 1 : 0,
+               caps.supports_polar_stereo ? 1 : 0,
+               (unsigned)caps.am_filter_count,
+               (unsigned)caps.fm_filter_custom_count);
+}
+
+static void ext_handle_mode(xdr_ext_ctx_t *e, const char *arg)
+{
+    tef_demod_t demod;
+    if (!tuner_demod_from_name(arg, &demod)) {
+        ext_send_error(e, "mode");
+        return;
+    }
+    esp_err_t err = app_settings_set_ext_demod(demod);
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    ext_printf(e, "@MODE,%s\n", tuner_demod_name(demod));
+}
+
+static void ext_handle_band(xdr_ext_ctx_t *e, const char *arg)
+{
+    tef_band_t band;
+    if (strcasecmp(arg, "FM") == 0) {
+        band = TEF_BAND_FM;
+    } else if (strcasecmp(arg, "LW") == 0) {
+        band = TEF_BAND_LW;
+    } else if (strcasecmp(arg, "MW") == 0 || strcasecmp(arg, "AM") == 0) {
+        band = TEF_BAND_MW;
+    } else if (strcasecmp(arg, "SW") == 0) {
+        band = TEF_BAND_SW;
+    } else if (strcasecmp(arg, "OIRT") == 0) {
+        band = TEF_BAND_OIRT;
+    } else if (strcasecmp(arg, "AIR") == 0) {
+        band = TEF_BAND_AIR;
+    } else {
+        ext_send_error(e, "band");
+        return;
+    }
+
+    uint32_t applied_hz = 0;
+    esp_err_t err = app_settings_switch_band_ext(band, &applied_hz);
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    tuner_state_t state = tuner_controller_get_state();
+    if (band_mode_is_am(state.active_band)) {
+        s_last_am_band = state.active_band;
+    }
+    ext_printf(e, "@BAND,%s,%" PRIu32 "\n", tef_band_name(band), applied_hz);
+}
+
+static void ext_handle_tune(xdr_ext_ctx_t *e, const char *arg)
+{
+    uint32_t freq_hz = 0;
+    if (!ext_parse_u32(arg, UINT32_MAX, &freq_hz)) {
+        ext_send_error(e, "range");
+        return;
+    }
+    tuner_ext_state_t ext_state;
+    tuner_controller_get_ext_state(&ext_state);
+    tef_demod_t demod = ext_state.settings.demod;
+    esp_err_t err = app_settings_tune_ext(freq_hz, demod);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_INVALID_ARG) {
+            ext_send_error(e, "range");
+        } else {
+            ext_send_esp_error(e, err);
+        }
+        return;
+    }
+    tuner_state_t state = tuner_controller_get_state();
+    if (band_mode_is_am(state.active_band)) {
+        s_last_am_band = state.active_band;
+    }
+    ext_printf(e, "@TUNE,%" PRIu32 "\n", freq_hz);
+}
+
+static void ext_handle_filter(xdr_ext_ctx_t *e, char **tokens, int count)
+{
+    if (count < 2) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    const char *kind = tokens[1];
+    const char *value_text = NULL;
+    char kind_buf[8];
+    if (strncasecmp(kind, "am:", 3) == 0 || strncasecmp(kind, "fm:", 3) == 0) {
+        size_t n = 2;
+        if (n >= sizeof(kind_buf)) n = sizeof(kind_buf) - 1;
+        memcpy(kind_buf, kind, n);
+        kind_buf[n] = '\0';
+        value_text = kind + 3;
+        kind = kind_buf;
+    } else if (count >= 3) {
+        value_text = tokens[2];
+    } else {
+        ext_send_error(e, "arg");
+        return;
+    }
+    uint32_t value = 0;
+    if (!ext_parse_u32(value_text, 1000, &value)) {
+        ext_send_error(e, "range");
+        return;
+    }
+    if (strcasecmp(kind, "am") == 0) {
+        if (value < 1 || value > TEF6686_AM_FILTER_COUNT) {
+            ext_send_error(e, "range");
+            return;
+        }
+        esp_err_t err = app_settings_set_ext_am_filter((uint8_t)value);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@FILTER,am:%" PRIu32 "\n", value);
+        return;
+    }
+    if (strcasecmp(kind, "fm") == 0) {
+        if (value != 28 && value != 32 && value != 36 && value != 42 && value != 48) {
+            ext_send_error(e, "range");
+            return;
+        }
+        esp_err_t err = app_settings_set_ext_fm_custom_bw((uint16_t)value);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@FILTER,fm:%" PRIu32 "\n", value);
+        return;
+    }
+    ext_send_error(e, "arg");
+}
+
+static void ext_handle_bw(xdr_ext_ctx_t *e, const char *arg)
+{
+    uint32_t hz = 0;
+    if (!ext_parse_u32(arg, UINT32_MAX, &hz) || hz == 0) {
+        ext_send_error(e, "range");
+        return;
+    }
+    tuner_ext_state_t ext_state;
+    tuner_controller_get_ext_state(&ext_state);
+    tef_demod_t demod = ext_state.settings.demod;
+    esp_err_t err;
+    if (demod == TEF_DEMOD_WFM) {
+        if (hz == 28000 || hz == 32000 || hz == 36000 || hz == 42000 || hz == 48000) {
+            err = app_settings_set_ext_fm_custom_bw((uint16_t)(hz / 1000U));
+        } else if (hz >= 56000 && hz <= 311000 && (hz % 1000U) == 0) {
+            err = app_settings_set_bandwidth_fm((uint16_t)(hz / 1000U));
+        } else {
+            ext_send_error(e, "range");
+            return;
+        }
+    } else {
+        uint8_t matched = 0;
+        for (uint8_t choice = 1; choice <= TEF6686_AM_FILTER_COUNT; choice++) {
+            uint16_t width_0_1khz = tef6686_get_am_filter_width(choice);
+            if ((uint32_t)width_0_1khz * 100U == hz) {
+                matched = choice;
+                break;
+            }
+        }
+        if (matched == 0) {
+            ext_send_error(e, "range");
+            return;
+        }
+        err = app_settings_set_ext_am_filter(matched);
+    }
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    ext_printf(e, "@BW,%" PRIu32 "\n", hz);
+}
+
+static void ext_handle_step(xdr_ext_ctx_t *e, const char *arg)
+{
+    uint32_t hz = 0;
+    if (!ext_parse_u32(arg, 1000000, &hz)) {
+        ext_send_error(e, "range");
+        return;
+    }
+    esp_err_t err = app_settings_set_ext_step_hz(hz);
+    if (err == ESP_ERR_INVALID_ARG) {
+        ext_send_error(e, "range");
+        return;
+    }
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    ext_printf(e, "@STEP,%" PRIu32 "\n", hz);
+}
+
+static void ext_handle_mute_tune(xdr_ext_ctx_t *e, const char *arg)
+{
+    if (!arg || (strcmp(arg, "0") != 0 && strcmp(arg, "1") != 0)) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    bool no_mute = (arg[0] == '1');
+    esp_err_t err = app_settings_set_ext_no_mute_tuning(no_mute);
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    ext_printf(e, "@MUTE_TUNE,%d\n", no_mute ? 1 : 0);
+}
+
+static void ext_handle_ssb_agc(xdr_ext_ctx_t *e, const char *arg)
+{
+    if (!arg) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    bool fast;
+    if (strcasecmp(arg, "fast") == 0) {
+        fast = true;
+    } else if (strcasecmp(arg, "slow") == 0) {
+        fast = false;
+    } else {
+        ext_send_error(e, "arg");
+        return;
+    }
+    esp_err_t err = app_settings_set_ext_ssb_agc_fast(fast);
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    ext_printf(e, "@SSB_AGC,%s\n", fast ? "fast" : "slow");
+}
+
+static void ext_handle_sam_side(xdr_ext_ctx_t *e, const char *arg)
+{
+    if (!arg) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    uint8_t side;
+    if (strcasecmp(arg, "both") == 0) side = 0;
+    else if (strcasecmp(arg, "usb") == 0) side = 1;
+    else if (strcasecmp(arg, "lsb") == 0) side = 2;
+    else {
+        ext_send_error(e, "arg");
+        return;
+    }
+    esp_err_t err = app_settings_set_ext_sam_side(side);
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    ext_printf(e, "@SAM_SIDE,%s\n", side == 0 ? "both" : side == 1 ? "usb" : "lsb");
+}
+
+static void ext_handle_polar(xdr_ext_ctx_t *e, const char *arg)
+{
+    if (!arg) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    uint8_t mode;
+    if (strcmp(arg, "0") == 0 || strcasecmp(arg, "off") == 0) mode = 0;
+    else if (strcmp(arg, "1") == 0 || strcasecmp(arg, "stereo") == 0) mode = 1;
+    else if (strcasecmp(arg, "mono") == 0 || strcmp(arg, "2") == 0) mode = 2;
+    else {
+        ext_send_error(e, "arg");
+        return;
+    }
+    esp_err_t err = app_settings_set_ext_polar_mode(mode);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_INVALID_STATE) {
+            ext_send_error(e, "mode");
+        } else {
+            ext_send_esp_error(e, err);
+        }
+        return;
+    }
+    ext_printf(e, "@POLAR,%s\n", mode == 0 ? "0" : mode == 1 ? "1" : "mono");
+}
+
+static void ext_handle_decoder(xdr_ext_ctx_t *e, char **tokens, int count)
+{
+    if (count < 2) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    cw_decoder_mode_t mode;
+    if (!ext_mode_from_atom(tokens[1], &mode)) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    if (mode == CW_DECODER_MODE_OFF) {
+        esp_err_t err = tuner_controller_set_decoder(CW_DECODER_MODE_OFF, 0, false, 700);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_decode_set_stream_state(e, CW_DECODER_MODE_OFF);
+        ext_printf(e, "@DECODER,off\n");
+        return;
+    }
+
+    tuner_ext_state_t ext_state;
+    tuner_controller_get_ext_state(&ext_state);
+    uint32_t rtty_mode = ext_state.decoder_rtty_mode;
+    uint32_t reverse = ext_state.decoder_reverse ? 1U : 0U;
+    uint32_t pitch_hz = ext_state.decoder_pitch_hz ? ext_state.decoder_pitch_hz : 700U;
+    if (count > 2) {
+        if (!ext_parse_u32(tokens[2], 2, &rtty_mode)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+    }
+    if (count > 3) {
+        if (!ext_parse_u32(tokens[3], 1, &reverse)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+    }
+    if (count > 4) {
+        if (!ext_parse_u32(tokens[4], 5000, &pitch_hz) || pitch_hz < 50) {
+            ext_send_error(e, "arg");
+            return;
+        }
+    }
+    esp_err_t err = tuner_controller_set_decoder(mode, (uint8_t)rtty_mode,
+                                                 reverse != 0, pitch_hz);
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    ext_decode_set_stream_state(e, mode);
+    ext_printf(e, "@DECODER,%s,%" PRIu32 ",%" PRIu32 ",%" PRIu32 "\n",
+               tuner_decoder_mode_name(mode), rtty_mode, reverse, pitch_hz);
+}
+
+static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
+{
+    if (e->client) {
+        e->client->ext_enabled = true;
+    }
+    char local[256];
+    strncpy(local, line ? line : "", sizeof(local) - 1U);
+    local[sizeof(local) - 1U] = '\0';
+    char *tokens[6] = {0};
+    int count = ext_split_tokens(local, tokens, 6);
+    if (count <= 0 || !tokens[0][0]) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    const char *cmd = tokens[0];
+    const char *arg = count >= 2 ? tokens[1] : NULL;
+
+    if (strcasecmp(cmd, "@CAP") == 0) {
+        ext_handle_cap(e);
+    } else if (strcasecmp(cmd, "@MODE") == 0) {
+        if (!arg) ext_send_error(e, "arg");
+        else ext_handle_mode(e, arg);
+    } else if (strcasecmp(cmd, "@BAND") == 0) {
+        if (!arg) ext_send_error(e, "arg");
+        else ext_handle_band(e, arg);
+    } else if (strcasecmp(cmd, "@TUNE") == 0) {
+        if (!arg) ext_send_error(e, "range");
+        else ext_handle_tune(e, arg);
+    } else if (strcasecmp(cmd, "@FILTER") == 0) {
+        ext_handle_filter(e, tokens, count);
+    } else if (strcasecmp(cmd, "@BW") == 0) {
+        if (!arg) ext_send_error(e, "range");
+        else ext_handle_bw(e, arg);
+    } else if (strcasecmp(cmd, "@STEP") == 0) {
+        if (!arg) ext_send_error(e, "range");
+        else ext_handle_step(e, arg);
+    } else if (strcasecmp(cmd, "@MUTE_TUNE") == 0) {
+        ext_handle_mute_tune(e, arg);
+    } else if (strcasecmp(cmd, "@SSB_AGC") == 0) {
+        ext_handle_ssb_agc(e, arg);
+    } else if (strcasecmp(cmd, "@SAM_SIDE") == 0) {
+        ext_handle_sam_side(e, arg);
+    } else if (strcasecmp(cmd, "@POLAR") == 0) {
+        ext_handle_polar(e, arg);
+    } else if (strcasecmp(cmd, "@DECODER") == 0) {
+        ext_handle_decoder(e, tokens, count);
+    } else {
+        ext_send_error(e, "unknown");
+    }
+}
+
+static void session_ext_tx(void *ctx, const char *buf)
+{
+    xdr_client_t *c = (xdr_client_t *)ctx;
+    (void)xdr_client_tx_str(c, buf);
+}
+
+bool xdr_core_ext_handle_session_line(xdr_client_t *c, const char *line)
+{
+    if (!c || !line || line[0] != '@') {
+        return false;
+    }
+    xdr_ext_ctx_t e = {
+        .client = c,
+        .tx = session_ext_tx,
+        .ctx = c,
+    };
+    ext_handle_line(&e, line);
+    return true;
+}
+
+bool xdr_core_ext_handle_pre_handshake_line(const char *line, xdr_ext_tx_fn tx, void *ctx)
+{
+    if (!line || line[0] != '@') {
+        return false;
+    }
+    xdr_ext_ctx_t e = {
+        .client = NULL,
+        .tx = tx,
+        .ctx = ctx,
+    };
+    ext_handle_line(&e, line);
+    return true;
+}
+
+static void push_decoder_lines(xdr_client_t *c)
+{
+    if (!c || !c->ext_decoder_stream) {
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        char line[CW_DECODER_LINE_MAX];
+        cw_decoder_mode_t mode = CW_DECODER_MODE_OFF;
+        if (!tuner_controller_decoder_poll_line(&c->ext_decoder_cursor, line,
+                                                sizeof(line), &mode)) {
+            break;
+        }
+        char buf[CW_DECODER_LINE_MAX + 32];
+        int len = snprintf(buf, sizeof(buf), "@DEC,%s,%s\n",
+                           tuner_decoder_mode_name(mode), line);
+        if (len > 0 && len < (int)sizeof(buf)) {
+            (void)xdr_client_tx_drop(c, buf, (size_t)len);
+        }
+    }
+}
+
+static void ext_stop_decoder_stream_for_client(xdr_client_t *c)
+{
+    if (!c) {
+        return;
+    }
+    bool stop_decoder = false;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    if (c->ext_decoder_stream && s_ext_decoder_owner_session == c->session_id) {
+        s_ext_decoder_owner_session = 0;
+        stop_decoder = true;
+    } else if (s_ext_decoder_owner_session == c->session_id) {
+        s_ext_decoder_owner_session = 0;
+    }
+    c->ext_decoder_stream = false;
+    c->ext_decoder_cursor = 0;
+    xSemaphoreGive(s_state_mutex);
+    if (stop_decoder) {
+        (void)tuner_controller_set_decoder(CW_DECODER_MODE_OFF, 0, false, 700);
+    }
 }
 
 // ---- Command dispatcher ---------------------------------------------
@@ -1239,7 +1864,14 @@ void xdr_core_handle_line(xdr_client_t *c, const char *line)
         cancel_async_operations_silent(c);
         return;
     }
+    if (line[0] == '@') {
+        (void)xdr_core_ext_handle_session_line(c, line);
+        return;
+    }
     handle_xdr_command(c, line);
+    if (c && !c->active && c->ext_decoder_stream) {
+        ext_stop_decoder_stream_for_client(c);
+    }
 }
 
 void xdr_core_drive(xdr_client_t *c, uint32_t *last_push_ms)
@@ -1291,6 +1923,9 @@ void xdr_core_drive(xdr_client_t *c, uint32_t *last_push_ms)
             if (last_push_ms) *last_push_ms = now_ms;
             xdr_core_push_status(c);
         }
+        if (c->ext_decoder_stream) {
+            push_decoder_lines(c);
+        }
     }
 }
 
@@ -1304,6 +1939,22 @@ void xdr_core_on_attach(xdr_client_t *c)
     (void)xdr_client_tx_str(c, "OK\n");
     send_xdr_tune_state_client(c);
     send_xdr_b_state_client(c);
+
+    bool pre_stream = false;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    if (s_ext_pre_decoder_stream) {
+        s_ext_pre_decoder_stream = false;
+        s_ext_decoder_owner_session = c->session_id;
+        pre_stream = true;
+    }
+    xSemaphoreGive(s_state_mutex);
+    if (pre_stream) {
+        c->ext_enabled = true;
+        c->ext_decoder_stream = true;
+        c->ext_decoder_cursor = tuner_controller_decoder_line_seq();
+    } else {
+        c->ext_decoder_cursor = tuner_controller_decoder_line_seq();
+    }
 }
 
 void xdr_core_on_detach(xdr_client_t *c)
@@ -1316,6 +1967,7 @@ void xdr_core_on_detach(xdr_client_t *c)
     }
     xSemaphoreGive(s_state_mutex);
 
+    ext_stop_decoder_stream_for_client(c);
     c->active = false;
     c->last_pi = 0;
     c->last_rds_b = 0;
@@ -1323,6 +1975,9 @@ void xdr_core_on_detach(xdr_client_t *c)
     c->last_rds_d = 0;
     c->last_rds_err = 0;
     c->last_seeking = false;
+    c->ext_enabled = false;
+    c->ext_decoder_stream = false;
+    c->ext_decoder_cursor = 0;
 }
 
 void xdr_core_push_status(xdr_client_t *c)

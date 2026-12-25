@@ -20,6 +20,9 @@ typedef struct xdr_client {
     uint16_t last_rds_d;
     uint8_t  last_rds_err;
     bool     last_seeking;
+    bool     ext_enabled;
+    bool     ext_decoder_stream;
+    uint32_t ext_decoder_cursor;
     const xdr_transport_t *transport;
     bool (*tx)(struct xdr_client *self, const char *buf, size_t len, bool drop_on_overflow);
 } xdr_client_t;
@@ -55,3 +58,10 @@ bool xdr_client_tx(xdr_client_t *c, const char *buf, size_t len);
 bool xdr_client_tx_drop(xdr_client_t *c, const char *buf, size_t len);
 bool xdr_client_tx_str(xdr_client_t *c, const char *str);
 bool xdr_client_tx_str_drop(xdr_client_t *c, const char *str);
+
+// Phase 2C @-prefixed extension namespace. Returns true when the line was
+// consumed. Pre-handshake variant is called by xdr_usb before the 'x' session
+// handshake; session variant is routed from xdr_core_handle_line.
+typedef void (*xdr_ext_tx_fn)(void *ctx, const char *buf);
+bool xdr_core_ext_handle_session_line(xdr_client_t *c, const char *line);
+bool xdr_core_ext_handle_pre_handshake_line(const char *line, xdr_ext_tx_fn tx, void *ctx);
