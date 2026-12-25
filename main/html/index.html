@@ -399,12 +399,12 @@ document.getElementById('conn').className='dot'+(on?' on':'');
 text('conntext',tr(on?'status_connected':'status_disconnected'));
 updateWorkBadge();
 }
-function fmtFreq(f,b){
+function fmtFreq(f,b,d){
 if(!f||f<=0)return'--';
-if(b==='AIR'){
+if(b==='AIR'&&d!=='nfm'&&d!=='wfm'&&(d==='am'||currentStepHz===8330)){
 const r=f%25000,x=f-r;
-if(r>=7950&&r<=8400)return((x+8330)/1e6).toFixed(4);
-if(r>=15950&&r<=17050)return((x+16670)/1e6).toFixed(4);
+if(r===8000||r===8300||r===8330)return((x+8330)/1e6).toFixed(4);
+if(r===16000||r===16670||r===16700||r===17000)return((x+16670)/1e6).toFixed(4);
 }
 if(b==='FM'||b==='OIRT'||b==='AIR'){const m=f/1e6;return f%10000===0?m.toFixed(2):f%1000===0?m.toFixed(3):m.toFixed(5).replace(/0+$/,'');}
 return f%1000===0?String(Math.round(f/1000)):(f/1000).toFixed(2);
@@ -438,7 +438,7 @@ function updateFreqDisplay(){
 const freqEl=document.getElementById('freq');
 const num=document.getElementById('freqNum');
 const unit=document.getElementById('freqUnit');
-const shown=fmtFreq(effectiveFreqHz(),currentBand);
+const shown=fmtFreq(effectiveFreqHz(),currentBand,currentDemod);
 if(num)num.textContent=shown;
 if(unit)unit.textContent=unitFor(currentBand);
 if(freqEl){freqEl.classList.toggle('empty',shown==='--');freqEl.classList.toggle('freq-compact',shown!=='--'&&shown.length>6);}
@@ -577,7 +577,10 @@ function stepsForBandMode(b,d){
 const f=d==='usb'||d==='lsb'||d==='cw'||d==='rtty'||d==='psk',c=d==='cw'||d==='rtty'||d==='psk';
 if(b==='FM'||b==='OIRT')return{list:[100000,50000,10000,1000],def:50000};
 if(b==='AIR')return d==='nfm'||d==='wfm'?{list:[25000,12500,1000,100],def:d==='nfm'?12500:25000}:{list:[25000,8330,1000,100],def:8330};
-if(b==='SW')return{list:[5000,1000,100,10],def:f?(c?10:100):5000};
+if(b==='SW'){
+if(d==='am')return{list:[5000,1000],def:5000};
+return{list:[5000,1000,100,10],def:d==='sam'?1000:f?(c?10:100):5000};
+}
 if(f)return{list:[1000,100,10],def:c?10:100};
 return{list:[9000,10000,1000],def:9000};
 }
@@ -588,10 +591,13 @@ return n===8333?8330:n;
 function renderStepRuler(b,d){
 const r=P('stepRuler'),c=stepsForBandMode(b,d),k=b+':'+d,ex=normExtStep(currentExt&&currentExt.step_hz);
 if(k!==stepKey||lastBackendStepHz!==ex){
-const same=k===stepKey;
+const same=k===stepKey,prev=currentStepHz;
 stepKey=k;lastBackendStepHz=ex;
 if(ex>0&&c.list.indexOf(ex)>=0)currentStepHz=ex;
-else if(!same||c.list.indexOf(currentStepHz)<0)currentStepHz=c.def;
+else if(same&&c.list.indexOf(prev)>=0)currentStepHz=prev;
+else if(!same&&prev>=1000&&c.list.indexOf(prev)>=0)currentStepHz=prev;
+else if(d==='am'&&prev<1000&&c.list.indexOf(1000)>=0)currentStepHz=1000;
+else currentStepHz=c.def;
 r.textContent='';
 for(const s of c.list){const b=document.createElement('button');b.type='button';b.className='mode-btn step-mark';b.dataset.step=s;b.textContent=s===8330?'8.33k':s===12500?'12.5k':s>=1000?s/1000+'k':s;r.appendChild(b);}
 }
@@ -604,13 +610,10 @@ if(stepHz===8330&&band==='AIR')return 8330;
 if((stepHz===10||stepHz===100)&&fine)return stepHz;
 return 0;
 }
-function alignFreqHz(hz,band,demod){
+function air8330Value(h){const r=h%25000;return Math.abs(r-8330)<=40||Math.abs(r-16670)<=40;}
+function alignFreqHz(hz,band,demod,snap){
 if(band==='AIR'){
-const rem=hz%25000,base=hz-rem;
-if(demod==='am'||demod==='sam'){
-if(rem>=7950&&rem<=8400)return base+8330;
-if(rem>=15950&&rem<=17050)return base+16670;
-}
+if((demod==='am'||demod==='sam')&&snap!==false&&air8330Value(hz)){const r=hz%25000;return hz-r+(r<12500?8330:16670);}
 return Math.round(hz/10)*10;
 }
 if(demod==='wfm'||(demod==='am'&&band!=='AIR'))return Math.round(hz/1000)*1000;
@@ -629,7 +632,7 @@ const blk=Math.floor(clamped/3),rem=clamped%3;
 return 108000000+blk*25000+(rem===1?8330:rem===2?16670:0);
 }
 if(band==='AIR'&&stepHz===12500)return Math.round((curHz+deltaSteps*stepHz)/12500)*12500;
-return alignFreqHz(curHz+deltaSteps*stepHz,band,demod);
+return alignFreqHz(curHz+deltaSteps*stepHz,band,demod,stepHz===8330||stepHz===8333);
 }
 function scheduleTuneHz(hz,immediate){
 if(lastV3RawMode!=='off'){
@@ -637,7 +640,8 @@ setMsgKey('tuneMsg','tune_raw_blocked',null,'warn');
 return;
 }
 if(!Number.isFinite(hz))return;
-hz=alignFreqHz(Math.round(hz),currentBand,currentDemod);
+const h=Math.round(hz),snap=currentStepHz===8330||currentStepHz===8333||(immediate&&air8330Value(h));
+hz=alignFreqHz(h,currentBand,currentDemod,snap);
 if(!bandRangeOkHz(currentBand,hz)){
 setMsgKey('tuneMsg','tune_bad_input',{band:currentBand},'err');
 return;
@@ -757,7 +761,7 @@ const hz=effectiveFreqHz();
 if(freqEditing||!hz)return;
 const wrap=document.getElementById('freq'),input=document.getElementById('freqInput');
 if(!wrap||!input)return;
-input.value=fmtFreq(hz,currentBand);
+input.value=fmtFreq(hz,currentBand,currentDemod);
 wrap.classList.add('editing');input.classList.remove('hidden');freqEditing=true;
 input.focus();input.select();
 }
@@ -1496,8 +1500,9 @@ updateWorkBadge();
 async function refreshExt(){
 try{const r=await fetch('/api/tuner-ext');if(r.ok){applyExtState(await r.json());updateV3UI();}}catch(_e){}
 }
-function v3Post(body,okKey){
+function v3Post(body,okKey,onFail){
 if(!window.AuthBar||!AuthBar.getToken()){
+if(onFail)onFail();
 pendingV3Action=()=>v3Post(body,okKey);
 if(window.AuthBar)AuthBar.showLogin(window.location.href,tr('v3_login_required'));
 setMsgKey('v3Msg','v3_login_required',null,'warn');
@@ -1512,6 +1517,7 @@ updateV3UI();
 poll();
 })
 .catch(e=>{
+if(onFail)onFail();
 if(AuthBar.handleAuthError(e))return;
 setMsgKey('v3Msg','v3_error',{error:apiErr(e.message)},'err');
 })
@@ -1632,7 +1638,7 @@ const bindChange=(id,fn)=>{const el=document.getElementById(id);if(el)el.addEven
 bindChange('amFilter',e=>v3Post({am_filter:Number(e.target.value)},'v3_saved'));
 bindChange('fmCustomBw',e=>v3Post({fm_custom_bw_khz:Number(e.target.value)},'v3_saved'));
 P('modeContextCard').addEventListener('click',e=>{
-const i=e.target.id,x=currentExt||(currentExt={});let k;
+const i=e.target.id,old=currentExt?{...currentExt}:null,x=currentExt||(currentExt={});let k;
 if(i==='ssbAgcBtn')x[k='ssb_agc_fast']=!x[k];
 else if(i==='samSideBtn')x[k='sam_side']=SV[(I(SV,String(x.sam_side||'both').toLowerCase())+1)%3];
 else if(i==='polarModeBtn')x[k='polar']=PV[(I(PV,String(x.polar===undefined?'0':x.polar))+1)%3];
@@ -1642,7 +1648,7 @@ else if(i==='decoderPitchBtn')x[k='decoder_pitch_hz']=KV[(I(KV,Number(x.decoder_
 else if(i==='decoderRttyBtn')x[k='decoder_rtty_mode']=TV[(I(TV,Number(x.decoder_rtty_mode)||0)+1)%3];
 else if(i==='decoderReverseBtn')x[k='decoder_reverse']=!x[k];
 else return;
-renderPills();v3Post({[k]:x[k]},'v3_saved');
+renderPills();v3Post({[k]:x[k]},'v3_saved',()=>{currentExt=old;renderPills();});
 });
 const decCopy=document.getElementById('decoderCopyBtn');
 if(decCopy)decCopy.addEventListener('click',()=>{

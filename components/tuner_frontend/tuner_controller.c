@@ -2238,6 +2238,8 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
         target_band = infer_am_band_from_freq(freq_hz / 1000U);
     }
 
+    bool air_follow_step_update = false;
+    uint32_t air_follow_step_hz = 0;
     if (!raw_active_on_entry && target_band == TEF_BAND_AIR) {
         tef_band_t previous_band;
         uint32_t previous_freq_hz;
@@ -2252,11 +2254,14 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
                 if (now_civil) {
                     demod = TEF_DEMOD_AM;
                     freq_hz = air_align_8330_hz(freq_hz);
+                    air_follow_step_hz = 8330U;
                 } else {
                     demod = TEF_DEMOD_NFM;
                     freq_hz = air_align_12500_hz(freq_hz,
                                                  freq_hz >= previous_freq_hz);
+                    air_follow_step_hz = 0U;
                 }
+                air_follow_step_update = true;
                 if (!ext_freq_in_range(freq_hz, demod)) {
                     return ESP_ERR_INVALID_ARG;
                 }
@@ -2301,6 +2306,9 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_ext_settings.demod = demod;
+    if (air_follow_step_update) {
+        s_ext_settings.step_hz = air_follow_step_hz;
+    }
     s_ext_freq_hz = freq_hz;
     record_band_freq_hz_locked(live_band, freq_hz);
     xSemaphoreGive(s_state_mutex);
