@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio_fanout.h"
 #include "esp_err.h"
 #include <stdint.h>
 #include <stdbool.h>
@@ -70,3 +71,15 @@ typedef void (*audio_data_cb_t)(const uint8_t *data, size_t len, void *ctx);
 
 void audio_register_data_cb(audio_data_cb_t cb, void *ctx);
 void audio_unregister_data_cb(audio_data_cb_t cb);
+
+typedef struct {
+    bool available;
+    audio_fanout_stats_t stats;
+    audio_fanout_consumer_stats_t consumers[AUDIO_FANOUT_MAX_CONSUMERS];
+} audio_fanout_snapshot_t;
+
+// Shared 48 kHz stereo PCM16 fanout bus fed from the accepted USB PCM path.
+// Returns NULL when the fanout ring could not be allocated; USB UAC/RTSP keep
+// working in that case.
+audio_fanout_t *audio_fanout_get_bus(void);
+bool audio_fanout_get_stats_snapshot(audio_fanout_snapshot_t *out);

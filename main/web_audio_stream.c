@@ -1,0 +1,741 @@
+#include "web_audio_stream.h"
+
+#include "audio.h"
+#include "audio_fanout.h"
+#include "auth_manager.h"
+#include "ima_adpcm.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include <lwip/sockets.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/time.h>
+
+#if !CONFIG_HTTPD_WS_SUPPORT
+esp_err_t web_audio_stream_init(void)
+{
+    return ESP_OK;
+}
+
+esp_err_t web_audio_stream_handler(httpd_req_t *req)
+{
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_status(req, "503 Service Unavailable");
+    (void)httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"websocket_disabled\"}");
+    return ESP_OK;
+}
+
+void web_audio_stream_get_diagnostics(web_audio_diag_t *out)
+{
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+}
+
+void web_audio_stream_stop_all(void)
+{
+}
+#else
+static const char *TAG = "web_audio";
+
+#define WEB_AUDIO_CHUNK_BYTES \
+    (WEB_AUDIO_PCM_CHUNK_FRAMES * AUDIO_FANOUT_FRAME_BYTES)
+#define WEB_AUDIO_ADPCM_MAX_PAYLOAD \
+    (IMA_ADPCM_HEADER_BYTES + WEB_AUDIO_PCM_CHUNK_FRAMES)
+#define WEB_AUDIO_PACKET_BUF_BYTES \
+    (WEB_AUDIO_PACKET_HEADER_BYTES + WEB_AUDIO_CHUNK_BYTES)
+#define WEB_AUDIO_UNUSED_CONSUMER (-1)
+#define WEB_AUDIO_TASK_PRIO 2
+#define WEB_AUDIO_TASK_STACK 4096
+#define WEB_AUDIO_CHUNK_WAIT_MS 15
+#define WEB_AUDIO_FD_CHECK_INTERVAL_MS 500
+#define WEB_AUDIO_SEND_TIMEOUT_S 1
+
+typedef struct {
+    bool used;
+    int consumer_id;
+    web_audio_codec_t codec;
+    int fd;
+    httpd_handle_t hd;
+    TaskHandle_t task;
+    SemaphoreHandle_t send_done;
+    httpd_ws_frame_t send_frame;
+    esp_err_t send_work_err;
+    uint8_t *read_buf;
+    uint8_t *packet_buf;
+    ima_adpcm_encoder_t encoder;
+    volatile bool start_gate;
+    volatile bool stop_requested;
+    uint16_t seq;
+    uint64_t frames_sent;
+    uint64_t bytes_sent;
+    uint32_t send_errors;
+} web_audio_slot_t;
+
+static SemaphoreHandle_t s_lock;
+static bool s_initialized;
+static web_audio_slot_t s_slots[WEB_AUDIO_MAX_CLIENTS];
+static uint32_t s_total_clients_served;
+static uint32_t s_rejected_capacity;
+static uint32_t s_rejected_auth;
+
+static void *web_audio_alloc_psram(size_t size)
+{
+    void *ptr = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ptr == NULL) {
+        ESP_LOGW(TAG, "PSRAM alloc of %u bytes failed, falling back to internal RAM",
+                 (unsigned)size);
+        ptr = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    return ptr;
+}
+
+static const char *codec_name(web_audio_codec_t codec)
+{
+    return codec == WEB_AUDIO_CODEC_ADPCM ? "adpcm" : "pcm";
+}
+
+static bool parse_codec(const char *fmt, web_audio_codec_t *out)
+{
+    if (fmt == NULL || fmt[0] == '\0' || strcasecmp(fmt, "pcm") == 0) {
+        *out = WEB_AUDIO_CODEC_PCM;
+        return true;
+    }
+    if (strcasecmp(fmt, "adpcm") == 0) {
+        *out = WEB_AUDIO_CODEC_ADPCM;
+        return true;
+    }
+    return false;
+}
+
+static bool request_authorized(httpd_req_t *req, const char *query_token)
+{
+    if (query_token != NULL && query_token[0] != '\0' &&
+        auth_manager_verify_token(query_token)) {
+        return true;
+    }
+    char header[96] = {0};
+    if (httpd_req_get_hdr_value_str(req, "Authorization", header, sizeof(header)) == ESP_OK) {
+        const char prefix[] = "Bearer ";
+        if (strncmp(header, prefix, strlen(prefix)) == 0 &&
+            auth_manager_verify_token(header + strlen(prefix))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void plain_http_error(httpd_req_t *req, const char *status, const char *error)
+{
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_status(req, status);
+    char body[96];
+    snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}", error);
+    (void)httpd_resp_sendstr(req, body);
+}
+
+static void reject_after_upgrade(httpd_req_t *req, uint16_t close_code)
+{
+    int fd = httpd_req_to_sockfd(req);
+    uint8_t payload[2] = {
+        (uint8_t)((close_code >> 8) & 0xFFU),
+        (uint8_t)(close_code & 0xFFU),
+    };
+    httpd_ws_frame_t frame = {
+        .final = true,
+        .fragmented = false,
+        .type = HTTPD_WS_TYPE_CLOSE,
+        .payload = payload,
+        .len = sizeof(payload),
+    };
+    (void)httpd_ws_send_frame(req, &frame);
+    if (httpd_sess_trigger_close(req->handle, fd) != ESP_OK) {
+        ESP_LOGW(TAG, "failed to queue close for rejected ws fd=%d", fd);
+    }
+}
+
+static void slot_cleanup(web_audio_slot_t *slot)
+{
+    uint8_t *read_buf = NULL;
+    uint8_t *packet_buf = NULL;
+    SemaphoreHandle_t send_done = NULL;
+    audio_fanout_t *bus = audio_fanout_get_bus();
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+    if (bus != NULL && slot->consumer_id != WEB_AUDIO_UNUSED_CONSUMER) {
+        (void)audio_fanout_unregister(bus, slot->consumer_id);
+    }
+    read_buf = slot->read_buf;
+    packet_buf = slot->packet_buf;
+    send_done = slot->send_done;
+    memset(slot, 0, sizeof(*slot));
+    slot->consumer_id = WEB_AUDIO_UNUSED_CONSUMER;
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
+    if (send_done != NULL) {
+        vSemaphoreDelete(send_done);
+    }
+    if (read_buf != NULL) {
+        heap_caps_free(read_buf);
+    }
+    if (packet_buf != NULL) {
+        heap_caps_free(packet_buf);
+    }
+}
+
+// Executed on the httpd task so all socket table access and control-frame
+// handling stay serialized with the server loop.
+static void web_audio_send_work(void *arg)
+{
+    web_audio_slot_t *slot = (web_audio_slot_t *)arg;
+    slot->send_work_err = httpd_ws_send_frame_async(slot->hd, slot->fd,
+                                                    &slot->send_frame);
+    if (slot->send_work_err != ESP_OK) {
+        // Runs on the httpd task, so session lookup is serialized with httpd.
+        (void)httpd_sess_trigger_close(slot->hd, slot->fd);
+    }
+    xSemaphoreGive(slot->send_done);
+}
+
+static esp_err_t slot_send_chunk(web_audio_slot_t *slot, const uint8_t *pcm,
+                                 size_t pcm_len, bool is_raw)
+{
+    if (pcm_len < AUDIO_FANOUT_FRAME_BYTES) {
+        return ESP_OK;
+    }
+    size_t payload_len = 0;
+    if (slot->codec == WEB_AUDIO_CODEC_ADPCM) {
+        size_t frames = pcm_len / AUDIO_FANOUT_FRAME_BYTES;
+        int encoded = ima_adpcm_encode_block(&slot->encoder,
+                                             (const int16_t *)pcm, frames,
+                                             slot->packet_buf + WEB_AUDIO_PACKET_HEADER_BYTES,
+                                             WEB_AUDIO_PACKET_BUF_BYTES -
+                                                 WEB_AUDIO_PACKET_HEADER_BYTES);
+        if (encoded < 0) {
+            ESP_LOGE(TAG, "ADPCM encode failed: %d", encoded);
+            return ESP_FAIL;
+        }
+        payload_len = (size_t)encoded;
+    } else {
+        memcpy(slot->packet_buf + WEB_AUDIO_PACKET_HEADER_BYTES, pcm, pcm_len);
+        payload_len = pcm_len;
+    }
+
+    uint16_t seq;
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+    seq = slot->seq++;
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
+
+    uint8_t *packet = slot->packet_buf;
+    packet[0] = WEB_AUDIO_PACKET_MAGIC;
+    packet[1] = (uint8_t)(slot->codec == WEB_AUDIO_CODEC_ADPCM ? 0x01U : 0x00U);
+    packet[2] = (uint8_t)(seq & 0xFFU);
+    packet[3] = (uint8_t)((seq >> 8) & 0xFFU);
+    packet[4] = is_raw ? 1U : 0U;
+    packet[5] = 0U;
+    packet[6] = (uint8_t)(payload_len & 0xFFU);
+    packet[7] = (uint8_t)((payload_len >> 8) & 0xFFU);
+
+    slot->send_frame.final = true;
+    slot->send_frame.fragmented = false;
+    slot->send_frame.type = HTTPD_WS_TYPE_BINARY;
+    slot->send_frame.payload = packet;
+    slot->send_frame.len = WEB_AUDIO_PACKET_HEADER_BYTES + payload_len;
+    slot->send_work_err = ESP_FAIL;
+    esp_err_t err = httpd_queue_work(slot->hd, web_audio_send_work, slot);
+    if (err == ESP_OK) {
+        if (xSemaphoreTake(slot->send_done, portMAX_DELAY) != pdTRUE) {
+            err = ESP_ERR_TIMEOUT;
+        } else {
+            err = slot->send_work_err;
+        }
+    }
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+    if (err == ESP_OK) {
+        slot->frames_sent += pcm_len / AUDIO_FANOUT_FRAME_BYTES;
+        slot->bytes_sent += slot->send_frame.len;
+    } else {
+        slot->send_errors++;
+    }
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
+    return err;
+}
+
+static void web_audio_task(void *arg)
+{
+    web_audio_slot_t *slot = (web_audio_slot_t *)arg;
+    while (!__atomic_load_n(&slot->start_gate, __ATOMIC_ACQUIRE)) {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    ESP_LOGI(TAG, "stream task started: slot=%d codec=%s fd=%d",
+             (int)(slot - s_slots), codec_name(slot->codec), slot->fd);
+
+    size_t filled = 0;
+    bool chunk_raw = false;
+    TickType_t fill_start = 0;
+    TickType_t last_fd_check = xTaskGetTickCount();
+    bool stop = __atomic_load_n(&slot->stop_requested, __ATOMIC_ACQUIRE);
+
+    while (!stop) {
+        if (__atomic_load_n(&slot->stop_requested, __ATOMIC_ACQUIRE)) {
+            stop = true;
+            break;
+        }
+        audio_fanout_t *bus = audio_fanout_get_bus();
+        if (bus == NULL || slot->consumer_id == WEB_AUDIO_UNUSED_CONSUMER) {
+            break;
+        }
+
+        if (filled == 0) {
+            size_t n = audio_fanout_read(bus, slot->consumer_id,
+                                         slot->read_buf, WEB_AUDIO_CHUNK_BYTES,
+                                         &chunk_raw);
+            if (n == 0) {
+                TickType_t now = xTaskGetTickCount();
+                if (now - last_fd_check >= pdMS_TO_TICKS(WEB_AUDIO_FD_CHECK_INTERVAL_MS)) {
+                    last_fd_check = now;
+                    if (httpd_ws_get_fd_info(slot->hd, slot->fd) !=
+                        HTTPD_WS_CLIENT_WEBSOCKET) {
+                        stop = true;
+                        break;
+                    }
+                }
+                vTaskDelay(pdMS_TO_TICKS(2));
+                continue;
+            }
+            filled = n;
+            fill_start = xTaskGetTickCount();
+        }
+
+        bool flushed = false;
+        while (filled < WEB_AUDIO_CHUNK_BYTES && !stop) {
+            if (__atomic_load_n(&slot->stop_requested, __ATOMIC_ACQUIRE)) {
+                stop = true;
+                break;
+            }
+            bool next_raw = false;
+            size_t n = audio_fanout_read(bus, slot->consumer_id,
+                                         slot->read_buf + filled,
+                                         WEB_AUDIO_CHUNK_BYTES - filled,
+                                         &next_raw);
+            if (n == 0) {
+                if (xTaskGetTickCount() - fill_start >=
+                    pdMS_TO_TICKS(WEB_AUDIO_CHUNK_WAIT_MS)) {
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(1));
+                continue;
+            }
+            if (next_raw != chunk_raw) {
+                // A raw-flag transition ends the current packet; send both the
+                // old chunk and the new-flag chunk without mixing flags.
+                size_t old_filled = filled;
+                if (slot_send_chunk(slot, slot->read_buf, old_filled, chunk_raw) != ESP_OK) {
+                    stop = true;
+                    break;
+                }
+                if (slot_send_chunk(slot, slot->read_buf + old_filled, n, next_raw) != ESP_OK) {
+                    stop = true;
+                    break;
+                }
+                filled = 0;
+                flushed = true;
+                break;
+            }
+            filled += n;
+        }
+        if (stop) {
+            break;
+        }
+        if (!flushed && filled > 0) {
+            if (slot_send_chunk(slot, slot->read_buf, filled, chunk_raw) != ESP_OK) {
+                stop = true;
+                break;
+            }
+            filled = 0;
+        }
+    }
+
+    int fd = slot->fd;
+    int slot_idx = (int)(slot - s_slots);
+    slot_cleanup(slot);
+    ESP_LOGI(TAG, "stream task stopped: slot=%d fd=%d", slot_idx, fd);
+    vTaskDelete(NULL);
+}
+
+static void reset_query_state(void)
+{
+    memset(s_slots, 0, sizeof(s_slots));
+    for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+        s_slots[i].consumer_id = WEB_AUDIO_UNUSED_CONSUMER;
+    }
+}
+
+esp_err_t web_audio_stream_init(void)
+{
+    if (s_lock == NULL) {
+        s_lock = xSemaphoreCreateMutex();
+        if (s_lock == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!s_initialized) {
+        reset_query_state();
+        s_total_clients_served = 0;
+        s_rejected_capacity = 0;
+        s_rejected_auth = 0;
+        s_initialized = true;
+    }
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
+}
+
+static esp_err_t start_stream_client(httpd_req_t *req, web_audio_codec_t codec)
+{
+    if (s_lock == NULL) {
+        esp_err_t init_err = web_audio_stream_init();
+        if (init_err != ESP_OK) {
+            return init_err;
+        }
+    }
+    audio_fanout_t *bus = audio_fanout_get_bus();
+    if (bus == NULL) {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    web_audio_slot_t *slot = NULL;
+    int consumer_id = WEB_AUDIO_UNUSED_CONSUMER;
+    uint8_t *read_buf = NULL;
+    uint8_t *packet_buf = NULL;
+    bool capacity_full = false;
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+        if (!s_slots[i].used) {
+            slot = &s_slots[i];
+            break;
+        }
+    }
+    if (slot == NULL) {
+        capacity_full = true;
+        s_rejected_capacity++;
+    } else {
+        char consumer_name[AUDIO_FANOUT_NAME_MAX];
+        snprintf(consumer_name, sizeof(consumer_name), "web%u-%s",
+                 (unsigned)(slot - s_slots) + 1U, codec_name(codec));
+        consumer_id = audio_fanout_register(bus, consumer_name);
+        if (consumer_id < 0) {
+            capacity_full = true;
+            s_rejected_capacity++;
+            slot = NULL;
+        } else {
+            memset(slot, 0, sizeof(*slot));
+            slot->consumer_id = consumer_id;
+            slot->codec = codec;
+            slot->fd = httpd_req_to_sockfd(req);
+            slot->hd = req->handle;
+            slot->used = true;
+            s_total_clients_served++;
+        }
+    }
+    xSemaphoreGive(s_lock);
+
+    if (capacity_full) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (slot == NULL) {
+        return ESP_FAIL;
+    }
+
+    read_buf = (uint8_t *)web_audio_alloc_psram(WEB_AUDIO_CHUNK_BYTES);
+    packet_buf = (uint8_t *)web_audio_alloc_psram(WEB_AUDIO_PACKET_BUF_BYTES);
+    if (read_buf == NULL || packet_buf == NULL) {
+        if (read_buf != NULL) heap_caps_free(read_buf);
+        if (packet_buf != NULL) heap_caps_free(packet_buf);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        (void)audio_fanout_unregister(bus, slot->consumer_id);
+        memset(slot, 0, sizeof(*slot));
+        slot->consumer_id = WEB_AUDIO_UNUSED_CONSUMER;
+        xSemaphoreGive(s_lock);
+        return ESP_ERR_NO_MEM;
+    }
+
+    struct timeval send_timeout = {
+        .tv_sec = WEB_AUDIO_SEND_TIMEOUT_S,
+        .tv_usec = 0,
+    };
+    if (setsockopt(slot->fd, SOL_SOCKET, SO_SNDTIMEO,
+                   &send_timeout, sizeof(send_timeout)) != 0) {
+        ESP_LOGW(TAG, "set SO_SNDTIMEO failed for fd=%d", slot->fd);
+    }
+
+    SemaphoreHandle_t send_done = xSemaphoreCreateBinary();
+    if (send_done == NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        (void)audio_fanout_unregister(bus, slot->consumer_id);
+        memset(slot, 0, sizeof(*slot));
+        slot->consumer_id = WEB_AUDIO_UNUSED_CONSUMER;
+        xSemaphoreGive(s_lock);
+        heap_caps_free(read_buf);
+        heap_caps_free(packet_buf);
+        return ESP_ERR_NO_MEM;
+    }
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    slot->read_buf = read_buf;
+    slot->packet_buf = packet_buf;
+    slot->send_done = send_done;
+    ima_adpcm_encoder_init(&slot->encoder);
+    slot->seq = 0;
+    slot->frames_sent = 0;
+    slot->bytes_sent = 0;
+    slot->send_errors = 0;
+    slot->stop_requested = false;
+    slot->start_gate = false;
+    xSemaphoreGive(s_lock);
+
+    TaskHandle_t task = NULL;
+    BaseType_t ok = xTaskCreatePinnedToCore(
+        web_audio_task, "web_audio", WEB_AUDIO_TASK_STACK, slot,
+        WEB_AUDIO_TASK_PRIO, &task, 0);
+    if (ok != pdPASS) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        (void)audio_fanout_unregister(bus, slot->consumer_id);
+        memset(slot, 0, sizeof(*slot));
+        slot->consumer_id = WEB_AUDIO_UNUSED_CONSUMER;
+        xSemaphoreGive(s_lock);
+        vSemaphoreDelete(send_done);
+        heap_caps_free(read_buf);
+        heap_caps_free(packet_buf);
+        return ESP_ERR_NO_MEM;
+    }
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    slot->task = task;
+    __atomic_store_n(&slot->start_gate, true, __ATOMIC_RELEASE);
+    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "ws client accepted: slot=%d codec=%s fd=%d consumer=%d",
+             (int)(slot - s_slots), codec_name(codec), slot->fd, slot->consumer_id);
+    return ESP_OK;
+}
+
+esp_err_t web_audio_stream_handler(httpd_req_t *req)
+{
+    if (req->method != HTTP_GET) {
+        // Established stream frame. Control frames are delivered here because
+        // the URI is registered with handle_ws_control_frames; the sender task
+        // is the only writer on the socket so frames cannot interleave.
+        httpd_ws_frame_t frame = {0};
+        if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) {
+            return ESP_FAIL;
+        }
+        if (frame.len > 0) {
+            if (frame.len > 512) {
+                return ESP_FAIL;
+            }
+            uint8_t scratch[512];
+            frame.payload = scratch;
+            if (httpd_ws_recv_frame(req, &frame, frame.len) != ESP_OK) {
+                return ESP_FAIL;
+            }
+        }
+        if (frame.type == HTTPD_WS_TYPE_CLOSE) {
+            int fd = httpd_req_to_sockfd(req);
+            if (s_lock != NULL) {
+                xSemaphoreTake(s_lock, portMAX_DELAY);
+                for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+                    if (s_slots[i].used && s_slots[i].fd == fd) {
+                        __atomic_store_n(&s_slots[i].stop_requested, true,
+                                         __ATOMIC_RELEASE);
+                    }
+                }
+                xSemaphoreGive(s_lock);
+            }
+        }
+        return ESP_OK;
+    }
+
+    if (s_lock == NULL) {
+        (void)web_audio_stream_init();
+    }
+
+    char query[192] = {0};
+    bool has_query = httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK;
+    char fmt[16] = {0};
+    char query_token[AUTH_MANAGER_TOKEN_HEX_LEN + 1] = {0};
+    if (has_query) {
+        (void)httpd_query_key_value(query, "fmt", fmt, sizeof(fmt));
+        (void)httpd_query_key_value(query, "token", query_token, sizeof(query_token));
+    }
+
+    int fd = httpd_req_to_sockfd(req);
+    bool is_ws = httpd_ws_get_fd_info(req->handle, fd) == HTTPD_WS_CLIENT_WEBSOCKET;
+
+    if (!request_authorized(req, query_token)) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_rejected_auth++;
+        xSemaphoreGive(s_lock);
+        ESP_LOGW(TAG, "ws audio rejected: auth required fd=%d", fd);
+        if (is_ws) {
+            reject_after_upgrade(req, 1008);
+            return ESP_OK;
+        }
+        plain_http_error(req, "401 Unauthorized", "auth_required");
+        return ESP_OK;
+    }
+
+    web_audio_codec_t codec = WEB_AUDIO_CODEC_PCM;
+    if (!parse_codec(fmt, &codec)) {
+        ESP_LOGW(TAG, "ws audio rejected: invalid fmt=%s", fmt);
+        if (is_ws) {
+            reject_after_upgrade(req, 1008);
+            return ESP_OK;
+        }
+        plain_http_error(req, "400 Bad Request", "invalid_fmt");
+        return ESP_OK;
+    }
+
+    if (!is_ws) {
+        // A plain HTTP probe can report capacity/availability cleanly and gets
+        // a real HTTP status code without ever upgrading to WebSocket.
+        bool available = audio_fanout_get_bus() != NULL;
+        bool full = true;
+        if (s_lock != NULL) {
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            full = true;
+            for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+                if (!s_slots[i].used) {
+                    full = false;
+                    break;
+                }
+            }
+            if (full) {
+                s_rejected_capacity++;
+            }
+            xSemaphoreGive(s_lock);
+        }
+        if (!available) {
+            plain_http_error(req, "503 Service Unavailable", "audio_bus_unavailable");
+            return ESP_OK;
+        }
+        if (full) {
+            httpd_resp_set_hdr(req, "Retry-After", "2");
+            plain_http_error(req, "503 Service Unavailable", "too_many_streams");
+            return ESP_OK;
+        }
+        plain_http_error(req, "426 Upgrade Required", "websocket_upgrade_required");
+        return ESP_OK;
+    }
+
+    esp_err_t err = start_stream_client(req, codec);
+    if (err == ESP_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "ws audio rejected: fanout bus unavailable");
+        reject_after_upgrade(req, 1013);
+        return ESP_OK;
+    }
+    if (err == ESP_ERR_NO_MEM) {
+        ESP_LOGW(TAG, "ws audio rejected: capacity full or out of memory");
+        reject_after_upgrade(req, 1013);
+        return ESP_OK;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ws audio start failed: %s", esp_err_to_name(err));
+        reject_after_upgrade(req, 1011);
+        return ESP_OK;
+    }
+    return ESP_OK;
+}
+
+void web_audio_stream_get_diagnostics(web_audio_diag_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (s_lock == NULL) {
+        return;
+    }
+    audio_fanout_t *bus = audio_fanout_get_bus();
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    out->total_clients_served = s_total_clients_served;
+    out->rejected_capacity = s_rejected_capacity;
+    out->rejected_auth = s_rejected_auth;
+    for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+        web_audio_client_diag_t *diag = &out->clients[i];
+        web_audio_slot_t *slot = &s_slots[i];
+        diag->slot = (uint8_t)i;
+        if (!slot->used) {
+            continue;
+        }
+        diag->active = true;
+        out->active_count++;
+        snprintf(diag->codec, sizeof(diag->codec), "%s", codec_name(slot->codec));
+        diag->seq = slot->seq;
+        diag->frames_sent = slot->frames_sent;
+        diag->bytes_sent = slot->bytes_sent;
+        diag->send_errors = slot->send_errors;
+        if (bus != NULL && slot->consumer_id != WEB_AUDIO_UNUSED_CONSUMER) {
+            audio_fanout_consumer_stats_t cs;
+            if (audio_fanout_get_consumer_stats(bus, slot->consumer_id, &cs)) {
+                diag->read_frames = cs.read_frames;
+                diag->dropped_frames = cs.dropped_frames;
+                diag->overrun_events = cs.overrun_events;
+                diag->buffered_frames = cs.buffered_frames;
+            }
+        }
+    }
+    xSemaphoreGive(s_lock);
+}
+
+void web_audio_stream_stop_all(void)
+{
+    if (s_lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+        if (s_slots[i].used) {
+            __atomic_store_n(&s_slots[i].stop_requested, true, __ATOMIC_RELEASE);
+        }
+    }
+    xSemaphoreGive(s_lock);
+
+    int64_t deadline_us = esp_timer_get_time() + 5000000LL;
+    while (esp_timer_get_time() < deadline_us) {
+        bool any = false;
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+            if (s_slots[i].used) {
+                any = true;
+                break;
+            }
+        }
+        xSemaphoreGive(s_lock);
+        if (!any) {
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    ESP_LOGW(TAG, "timed out waiting for web audio stream tasks to stop");
+}
+#endif

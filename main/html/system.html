@@ -97,6 +97,27 @@ button{width:auto;margin-top:6px}
 <div class="kv"><span class="label" data-i18n="system_tef_xtal">TEF crystal</span><span class="value" id="tef_xtal">--</span></div>
 </section>
 
+<section class="card" id="nvsDiagCard">
+<div class="section-head"><h2 data-i18n="system_nvs_health">NVS Storage Health</h2><span class="pill info" id="nvsHealthPill">--</span></div>
+<div class="section-copy" data-i18n="system_nvs_health_note">Flash entries, wear counters, and pending debounced writes since boot.</div>
+<div class="kv"><span class="label" data-i18n="system_nvs_used">Used / total entries</span><span class="value" id="nvsUsed">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_free">Free space</span><span class="value" id="nvsFreePercent">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_commits">Commits this boot</span><span class="value" id="nvsCommits">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_skipped">Dedup skipped writes</span><span class="value" id="nvsSkipped">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_dirty">Pending debounced write</span><span class="value" id="nvsDirty">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_last_error">Last error</span><span class="value" id="nvsLastError">--</span></div>
+</section>
+
+<section class="card" id="fanoutDiagCard">
+<div class="section-head"><h2 data-i18n="system_fanout">Audio Fanout</h2><span class="pill info" id="fanoutActivePill">--</span></div>
+<div class="section-copy" data-i18n="system_fanout_note">Shared PCM bus consumers and browser stream tasks.</div>
+<div class="kv"><span class="label" data-i18n="system_fanout_clients">Browser streams</span><span class="value" id="fanoutClients">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_fanout_codec">Codec</span><span class="value" id="fanoutCodec">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_fanout_ring">Ring / written frames</span><span class="value" id="fanoutRing">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_fanout_rejected">Rejected capacity / auth</span><span class="value" id="fanoutRejected">--</span></div>
+<div id="fanoutConsumers" class="diag-list"></div>
+</section>
+
 <section class="card" id="otaBox">
 <div class="section-head"><h2 data-i18n="system_ota_upgrade">OTA Upgrade</h2><span class="pill" data-i18n="system_action_admin">Action</span></div>
 <div class="section-copy" data-i18n="system_ota_note">Upload an app image, then reboot into the upgraded slot.</div>
@@ -149,6 +170,9 @@ const busyButtons={};
 let uptimeBaseSeconds=null;
 let uptimeBaseMillis=0;
 let uptimeTimer=null;
+let currentNvsHealth=null;
+let currentFanout=null;
+let diagTimer=null;
 
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
 function authToken(){return AuthBar.getToken()}
@@ -207,11 +231,15 @@ btn.textContent=on?tr('system_ota_uploading'):tr('system_ota_upload');
 function onLogin(){
 loadSystem();
 loadAuthStatus();
+startDiagnostics();
 }
 function onLogout(message){
 setOtaBusy(false);
 setBusy('systemRebootBtn',false);
 setBusy('changePasswordBtn',false);
+stopDiagnostics();
+currentNvsHealth=null;
+currentFanout=null;
 }
 function apiPost(path,data,auth){return AuthBar.apiPost(path,data,auth)}
 function handleAuthError(e,setter){
@@ -320,6 +348,118 @@ setText('wifi_ap_ssid',data.wifi_ap_active&&data.wifi_ap_ssid?data.wifi_ap_ssid:
 function renderAuthStatus(){
 if(!currentAuthStatus)return;
 setText('adminPasswordState',tr(currentAuthStatus.default_password_active?'system_default_password_active':'system_user_password_active'));
+}
+
+function renderNvsHealth(d){
+if(!d)return;
+setText('nvsUsed',String(d.used_entries)+' / '+String(d.total_entries));
+setText('nvsFreePercent',String(d.free_percent)+'%');
+const freeEl=document.getElementById('nvsFreePercent');
+if(freeEl)freeEl.className='value'+(d.health_ok?'':' bad-text');
+setText('nvsCommits',String(d.commit_count));
+setText('nvsSkipped',String(d.skipped_unchanged_count));
+setText('nvsDirty',formatYesNo(d.dirty));
+const lastErr=Number(d.last_error_code)===0?tr('system_nvs_none'):((d.last_error||'ERR')+' ('+String(d.last_error_code)+')');
+setText('nvsLastError',lastErr);
+const pill=document.getElementById('nvsHealthPill');
+if(pill){
+if(d.health_ok){pill.textContent=tr('system_nvs_ok');pill.className='pill good';}
+else{pill.textContent=tr('system_nvs_warn');pill.className='pill bad';}
+}
+}
+
+function clearNode(node){while(node&&node.firstChild)node.removeChild(node.firstChild)}
+function appendDiagRow(list,name,stats){
+const row=document.createElement('div');
+row.className='diag-row';
+const nameEl=document.createElement('div');
+nameEl.className='diag-name';
+nameEl.textContent=name;
+const statsEl=document.createElement('div');
+statsEl.className='diag-stats';
+statsEl.textContent=stats;
+row.appendChild(nameEl);
+row.appendChild(statsEl);
+list.appendChild(row);
+}
+
+function renderFanout(d){
+if(!d)return;
+const pill=document.getElementById('fanoutActivePill');
+const active=Number(d.active_clients)||0;
+if(pill){
+if(!d.available){pill.textContent=tr('system_fanout_unavailable');pill.className='pill bad';}
+else{pill.textContent=String(active)+' / 2';pill.className='pill '+(active>0?'good':'info');}
+}
+setText('fanoutClients',String(active)+' / 2');
+setText('fanoutCodec',d.codec||'none');
+setText('fanoutRing',formatBytes(d.ring_bytes)+' / '+String(d.written_frames||0));
+setText('fanoutRejected',String(d.rejected_capacity||0)+' / '+String(d.rejected_auth||0));
+const list=document.getElementById('fanoutConsumers');
+if(!list)return;
+clearNode(list);
+let rows=0;
+if(!d.available){
+const empty=document.createElement('div');
+empty.className='diag-empty';
+empty.textContent=tr('system_fanout_unavailable');
+list.appendChild(empty);
+rows++;
+}
+const consumers=Array.isArray(d.consumers)?d.consumers:[];
+consumers.forEach(c=>{
+appendDiagRow(list,c.name||'consumer',tr('system_fanout_consumer_line',{
+read:c.read_frames||0,drop:c.dropped_frames||0,overrun:c.overrun_events||0,buf:c.buffered_frames||0
+}));
+rows++;
+});
+const clients=Array.isArray(d.clients)?d.clients:[];
+clients.forEach(c=>{
+if(!c.active)return;
+appendDiagRow(list,'web client '+(Number(c.slot)+1),tr('system_fanout_client_line',{
+slot:Number(c.slot)+1,codec:c.codec||'--',seq:c.seq||0,frames:c.frames_sent||0,err:c.send_errors||0
+}));
+rows++;
+});
+if(rows===0){
+const empty=document.createElement('div');
+empty.className='diag-empty';
+empty.textContent=tr('system_fanout_no_clients');
+list.appendChild(empty);
+}
+}
+
+async function loadDiagnostics(){
+if(!authToken())return;
+const headers={Authorization:'Bearer '+authToken()};
+try{
+const results=await Promise.all([
+fetch('/api/nvs-health',{headers:headers}),
+fetch('/api/audio-fanout',{headers:headers})
+]);
+if(results[0].status===401||results[1].status===401){
+clearAuthSession(tr('system_login_again'));
+return;
+}
+if(results[0].ok){
+currentNvsHealth=await results[0].json();
+renderNvsHealth(currentNvsHealth);
+}
+if(results[1].ok){
+currentFanout=await results[1].json();
+renderFanout(currentFanout);
+}
+}catch(_e){}
+}
+function startDiagnostics(){
+if(diagTimer)return;
+loadDiagnostics();
+diagTimer=setInterval(loadDiagnostics,3000);
+}
+function stopDiagnostics(){
+if(!diagTimer)return;
+clearInterval(diagTimer);
+diagTimer=null;
 }
 
 async function loadSystem(){
@@ -484,6 +624,8 @@ I18N.init('system_title');
 document.addEventListener('i18nchange',()=>{
 if(currentSystemState)renderSystem(currentSystemState);
 renderAuthStatus();
+if(currentNvsHealth)renderNvsHealth(currentNvsHealth);
+if(currentFanout)renderFanout(currentFanout);
 setMessage(otaMessage.key,otaMessage.vars,otaMessage.kind);
 setSystemRebootMessage(rebootMessage.key,rebootMessage.vars,rebootMessage.kind);
 setOtaBusy(otaUploadBusy);
@@ -496,8 +638,8 @@ document.getElementById('otaRebootBtn').addEventListener('click',rebootDevice);
 document.getElementById('systemRebootBtn').addEventListener('click',rebootSystem);
 document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
 document.addEventListener('visibilitychange',()=>{
-if(document.hidden)stopUptime();
-else startUptime();
+if(document.hidden){stopUptime();stopDiagnostics();}
+else{startUptime();if(authToken())startDiagnostics();}
 });
 if(window.AuthBar)AuthBar.init({
 requiresAuth:true,
@@ -507,6 +649,7 @@ onLogout
 if(AuthBar.isLoggedIn()){
 loadSystem();
 loadAuthStatus();
+startDiagnostics();
 }
 </script>
 </body>

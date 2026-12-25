@@ -56,9 +56,9 @@ PCM1808 ADC (I2S slave, 48kHz/32bit/stereo)
 
 The core design principle is that **no task blocks another task's critical path**:
 
-1. `audio_task` runs at the highest application priority (6). It reads I2S, writes to the USB ring buffer, and dispatches data to registered consumers — all non-blocking.
-2. Web audio is intentionally not implemented. The firmware does not register `/api/audio`, does not create a WebSocket sender task, and does not attach a web audio consumer callback.
-3. httpd worker threads are never involved in USB audio streaming.
+1. `audio_task` runs at the highest application priority (6). It reads I2S, writes to the USB ring buffer, feeds the shared PCM fanout bus with a non-blocking write, and dispatches data to registered consumers — all non-blocking.
+2. Web audio is an optional fanout consumer, not part of the audio producer path: `/ws/audio` (WebSocket binary frames, session-token authenticated, max 2 concurrent clients) starts a low-priority Core 0 sender task per client that drains its own fanout cursor. The sender supports lossless `?fmt=pcm` (packet header + 48 kHz S16LE stereo) and `?fmt=adpcm` (10 ms IMA-ADPCM blocks, ~396.8 kbps). Network stalls or disconnects only unregister that consumer; they never block I2S, USB UAC, or RTP/RTSP.
+3. httpd request handlers and Web audio sender tasks are never involved in USB audio streaming; WS sends are queued onto the httpd task with bounded socket send timeouts.
 
 ### 3.3 Why Not Reference Counting
 
@@ -173,10 +173,23 @@ This ensures the I2S reader never blocks, and data loss is graceful (oldest drop
 
 ## 5. Web Audio Boundary
 
-The ESP32 web server does not carry audio. Audio is exposed through USB UAC only.
-The embedded Web UI is a read-only status page using low-rate REST polling.
+The primary audio path remains USB UAC2; the Web UI is an optional, bounded
+secondary listener:
 
-This keeps the Wi-Fi and HTTP paths out of the audio critical path and avoids long-lived browser audio sockets competing with USB CDC and tuner control.
+- `/ws/audio?fmt=pcm|adpcm&token=<session token>` uses WebSocket binary frames
+  with an 8-byte packet header (magic `0x54`, flags, seq, raw_iq, payload_len).
+  PCM frames are lossless 16-bit stereo, including RAW IQ/DISC passthrough.
+- At most 2 browser clients may stream at once; excess or unauthenticated
+  requests are rejected (`503` / WS close 1013 and `401` / WS close 1008).
+- ADPCM encoding runs in each client's Core 0 low-priority task using
+  `ima_adpcm_encode_block()`, never inside `audio_task`. The browser decodes
+  blocks statelessly inside an AudioWorklet (with ScriptProcessor fallback and
+  a ~120 ms jitter buffer); IQ/DISC streams apply a local 25% audition gain cap.
+- `/api/audio-fanout` reports per-consumer `read_frames` / `dropped_frames` /
+  `overrun_events` / `buffered_frames`, active client count and codec.
+
+The USB UAC and RTP/RTSP consumers keep their independent paths and are not
+affected when the Wi-Fi/HTTP side is disabled or slow.
 
 ## 6. WiFi Configuration
 
@@ -219,6 +232,7 @@ CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 # HTTP Server
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_HTTPD_MAX_URI_LEN=256
+CONFIG_HTTPD_WS_SUPPORT=y
 
 # CPU frequency (optional, increase from 160 to 240 for headroom)
 # CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240=y

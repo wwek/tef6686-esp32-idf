@@ -34,6 +34,7 @@ idf_component_register(
         "usb_descriptors.c"
         "wifi_manager.c"
         "web_server.c"
+        "web_audio_stream.c"
         "xdr_core.c"
         "xdr_usb.c"
         "xdr_ble.c"

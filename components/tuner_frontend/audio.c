@@ -51,6 +51,9 @@ static volatile bool s_usb_streaming;
 static volatile bool s_usb_tx_ready;
 // Atomically updated raw IQ passthrough flag (experimental, default off).
 static bool s_raw_iq;
+// Shared PCM16 fanout bus (session-only, allocated once, ring in PSRAM).
+static audio_fanout_t *s_fanout;
+static bool s_fanout_init_attempted;
 // Set by other tasks to request a pipeline flush; consumed by audio_task_fn.
 static bool s_flush_pending;
 static portMUX_TYPE s_diag_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -123,6 +126,32 @@ bool audio_is_raw_passthrough(void)
 void audio_flush_pipeline(void)
 {
     __atomic_store_n(&s_flush_pending, true, __ATOMIC_RELEASE);
+}
+
+audio_fanout_t *audio_fanout_get_bus(void)
+{
+    return s_fanout;
+}
+
+bool audio_fanout_get_stats_snapshot(audio_fanout_snapshot_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    audio_fanout_t *bus = s_fanout;
+    if (bus == NULL) {
+        return false;
+    }
+    out->available = true;
+    if (!audio_fanout_get_stats(bus, &out->stats)) {
+        out->available = false;
+        return false;
+    }
+    for (size_t i = 0; i < AUDIO_FANOUT_MAX_CONSUMERS; i++) {
+        (void)audio_fanout_get_consumer_stats(bus, (int)i, &out->consumers[i]);
+    }
+    return true;
 }
 
 static void audio_diag_record_loop(uint32_t duration_us)
@@ -607,6 +636,19 @@ esp_err_t audio_init(const audio_config_t *config)
     memset(s_mute, 0, sizeof(s_mute));
     memset(s_volume, 0, sizeof(s_volume));
     audio_enhancer_init(config->sample_rate);
+    if (!s_fanout_init_attempted) {
+        s_fanout_init_attempted = true;
+        audio_fanout_config_t fanout_cfg = {.ring_bytes = 0};
+        s_fanout = audio_fanout_create(&fanout_cfg);
+        if (s_fanout != NULL) {
+            audio_fanout_stats_t fanout_stats = {0};
+            (void)audio_fanout_get_stats(s_fanout, &fanout_stats);
+            ESP_LOGI(TAG, "audio fanout ready: ring=%u bytes (PSRAM preferred)",
+                     (unsigned)fanout_stats.ring_bytes);
+        } else {
+            ESP_LOGW(TAG, "audio fanout unavailable; USB UAC and callbacks keep running");
+        }
+    }
 #if CFG_TUD_AUDIO
     audio_buffer_reset();
 #endif
@@ -697,6 +739,9 @@ static void audio_task_fn(void *arg)
 #endif
             audio_usb_state_reset();
             s_usb_tx_ready = false;
+            // Drop stale PCM and reset web fanout cursors so mode switches do
+            // not replay pre-switch audio into browser streams.
+            audio_fanout_reset(s_fanout);
         }
         int64_t loop_start_us = esp_timer_get_time();
         size_t bytes_read = 0;
@@ -716,6 +761,11 @@ static void audio_task_fn(void *arg)
                     int64_t dsp_start_us = esp_timer_get_time();
                     audio_enhancer_process_i16(usb_buf, usb_len);
                     audio_diag_record_dsp((uint32_t)(esp_timer_get_time() - dsp_start_us));
+                }
+                // Non-blocking fanout feed of the exact 16-bit PCM going to USB.
+                // Raw IQ/DISC frames stay bit-exact and are flagged raw in the ring.
+                if (s_usb_bits_per_sample == 16 && s_fanout != NULL && usb_len > 0) {
+                    (void)audio_fanout_write(s_fanout, usb_buf, usb_len, audio_is_raw_iq());
                 }
                 (void)audio_buffer_push_frame(usb_buf, usb_len);
             }

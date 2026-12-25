@@ -8,6 +8,7 @@
 #include "rtsp_audio.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
+#include "web_audio_stream.h"
 #include "wifi_manager.h"
 #include "version.h"
 #include "esp_chip_info.h"
@@ -128,6 +129,11 @@ static void reboot_task(void *arg)
 {
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(750));
+    esp_err_t flush_err = app_settings_flush_pending();
+    if (flush_err != ESP_OK) {
+        ESP_LOGE(TAG, "pre-reboot settings flush failed: %s (continuing reboot)",
+                 esp_err_to_name(flush_err));
+    }
     ESP_LOGW(TAG, "reboot requested from web admin");
     esp_restart();
 }
@@ -1584,6 +1590,13 @@ static esp_err_t h_post_reboot(httpd_req_t *req)
         return err;
     }
 
+    // Flush any debounced settings write before allowing the device to reboot.
+    err = app_settings_flush_pending();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "reboot rejected: settings flush failed: %s", esp_err_to_name(err));
+        return send_json_error(req, "500 Internal Server Error", "nvs_flush_failed");
+    }
+
     s_reboot_pending = true;
     BaseType_t task_ok = xTaskCreate(reboot_task, "web_reboot", 2048, NULL, 5, NULL);
     if (task_ok != pdPASS) {
@@ -1623,6 +1636,13 @@ static esp_err_t h_post_ota(httpd_req_t *req)
                  update->label,
                  (unsigned)update->size);
         return send_json_error(req, "413 Payload Too Large", "invalid_size");
+    }
+
+    // Persist debounced settings before touching the OTA partition.
+    err = app_settings_flush_pending();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "OTA rejected: settings flush failed: %s", esp_err_to_name(err));
+        return send_json_error(req, "500 Internal Server Error", "nvs_flush_failed");
     }
 
     char buffer[OTA_RECV_BUFFER_SIZE];
@@ -1701,6 +1721,10 @@ static esp_err_t h_post_ota(httpd_req_t *req)
              "OTA upload installed %u bytes to %s; reboot required",
              (unsigned)received,
              update->label);
+    err = app_settings_flush_pending();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "post-OTA settings flush failed: %s", esp_err_to_name(err));
+    }
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
@@ -1926,6 +1950,8 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     tuner_disc_profile_t disc_profile = TUNER_DISC_PROFILE_OFF;
     bool has_iq_bw = false;
     int iq_bw = 12;
+    bool has_iq_offset = false;
+    int iq_offset = 12000;
 
     const char *str_value = NULL;
     bool present = false;
@@ -2127,6 +2153,21 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         iq_bw = int_value;
         has_iq_bw = true;
     }
+
+    err = json_read_int(body, "iq_offset_hz", &int_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (int_value != 0 && int_value != 6000 &&
+            int_value != 8000 && int_value != 12000) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        iq_offset = int_value;
+        has_iq_offset = true;
+    }
     cJSON_Delete(body);
 
     // Exiting raw mode must happen before applying normal tuner fields, which
@@ -2201,7 +2242,27 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
                 state.active_band != TEF_BAND_SW) {
                 return send_json_error(req, "400 Bad Request", "iq_am_band_only");
             }
-            err = tuner_controller_enter_iq_preferred(has_iq_bw ? (uint8_t)iq_bw : 0);
+            if (has_iq_offset) {
+                tef_iq_mode_t iq_mode = TEF_IQ_LOWIF12;
+                int32_t offset_hz = TEF6686_IQ_LOWIF12_OFFSET_HZ;
+                if (iq_offset == 0) {
+                    iq_mode = TEF_IQ_ZERO_IF;
+                    offset_hz = 0;
+                } else if (iq_offset == 6000 || iq_offset == 8000) {
+                    iq_mode = TEF_IQ_STEREO_OFFSET;
+                    offset_hz = iq_offset;
+                }
+                tuner_ext_state_t ext_now = {0};
+                tuner_controller_get_ext_state(&ext_now);
+                if (!ext_now.iq_active && ext_now.settings.demod != TEF_DEMOD_AM) {
+                    err = tuner_controller_set_demod(TEF_DEMOD_AM);
+                    if (err != ESP_OK) goto apply_failed;
+                }
+                err = tuner_controller_set_iq_mode_bw(
+                    iq_mode, offset_hz, 0, has_iq_bw ? (uint8_t)iq_bw : 0);
+            } else {
+                err = tuner_controller_enter_iq_preferred(has_iq_bw ? (uint8_t)iq_bw : 0);
+            }
         } else {
             tuner_disc_profile_t target = disc_profile;
             if (!has_disc_profile || target == TUNER_DISC_PROFILE_OFF) {
@@ -2481,45 +2542,193 @@ static esp_err_t h_post_rtsp(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t h_get_nvs_health(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    app_nvs_health_t health;
+    memset(&health, 0, sizeof(health));
+    esp_err_t health_err = app_settings_get_nvs_health(&health);
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_json_response(req, NULL);
+    }
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddNumberToObject(root, "used_entries", (double)health.used_entries);
+    cJSON_AddNumberToObject(root, "free_entries", (double)health.free_entries);
+    cJSON_AddNumberToObject(root, "available_entries", (double)health.available_entries);
+    cJSON_AddNumberToObject(root, "total_entries", (double)health.total_entries);
+    cJSON_AddNumberToObject(root, "namespace_count", (double)health.namespace_count);
+    cJSON_AddNumberToObject(root, "commit_count", (double)health.commit_count);
+    cJSON_AddNumberToObject(root, "skipped_unchanged_count",
+                            (double)health.skipped_unchanged_count);
+    cJSON_AddNumberToObject(root, "last_error_code", (double)health.last_error);
+    cJSON_AddStringToObject(root, "last_error", esp_err_to_name(health.last_error));
+    cJSON_AddBoolToObject(root, "dirty", health.dirty);
+    cJSON_AddBoolToObject(root, "health_ok", health.health_ok);
+    cJSON_AddNumberToObject(root, "free_percent", health.free_percent);
+    cJSON_AddNumberToObject(root, "free_warn_percent", APP_NVS_HEALTH_FREE_WARN_PERCENT);
+    cJSON_AddStringToObject(root, "stats_error", esp_err_to_name(health_err));
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static const char *web_audio_active_codec_name(const web_audio_diag_t *diag)
+{
+    bool has_pcm = false;
+    bool has_adpcm = false;
+    for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+        if (!diag->clients[i].active) {
+            continue;
+        }
+        if (strcmp(diag->clients[i].codec, "adpcm") == 0) {
+            has_adpcm = true;
+        } else {
+            has_pcm = true;
+        }
+    }
+    if (has_pcm && has_adpcm) {
+        return "mixed";
+    }
+    if (has_adpcm) {
+        return "adpcm";
+    }
+    if (has_pcm) {
+        return "pcm";
+    }
+    return "none";
+}
+
+static esp_err_t h_get_audio_fanout(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    audio_fanout_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    bool bus_ok = audio_fanout_get_stats_snapshot(&snap);
+    web_audio_diag_t diag;
+    web_audio_stream_get_diagnostics(&diag);
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_json_response(req, NULL);
+    }
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "available", bus_ok && snap.available);
+    cJSON_AddNumberToObject(root, "ring_bytes", (double)snap.stats.ring_bytes);
+    cJSON_AddNumberToObject(root, "written_frames", (double)snap.stats.written_frames);
+    cJSON_AddNumberToObject(root, "buffered_frames", (double)snap.stats.buffered_frames);
+    cJSON_AddNumberToObject(root, "active_consumers", (double)snap.stats.active_consumers);
+    cJSON_AddNumberToObject(root, "active_clients", diag.active_count);
+    cJSON_AddStringToObject(root, "codec", web_audio_active_codec_name(&diag));
+    cJSON_AddNumberToObject(root, "total_clients_served", diag.total_clients_served);
+    cJSON_AddNumberToObject(root, "rejected_capacity", diag.rejected_capacity);
+    cJSON_AddNumberToObject(root, "rejected_auth", diag.rejected_auth);
+
+    cJSON *consumers = cJSON_CreateArray();
+    cJSON *clients = cJSON_CreateArray();
+    if (consumers == NULL || clients == NULL) {
+        cJSON_Delete(consumers);
+        cJSON_Delete(clients);
+        cJSON_Delete(root);
+        return send_json_response(req, NULL);
+    }
+    if (bus_ok && snap.available) {
+        for (size_t i = 0; i < AUDIO_FANOUT_MAX_CONSUMERS; i++) {
+            const audio_fanout_consumer_stats_t *cs = &snap.consumers[i];
+            if (!cs->active) {
+                continue;
+            }
+            cJSON *item = cJSON_CreateObject();
+            if (item == NULL) {
+                continue;
+            }
+            cJSON_AddNumberToObject(item, "id", (double)i);
+            cJSON_AddStringToObject(item, "name", cs->name);
+            cJSON_AddNumberToObject(item, "read_frames", (double)cs->read_frames);
+            cJSON_AddNumberToObject(item, "dropped_frames", (double)cs->dropped_frames);
+            cJSON_AddNumberToObject(item, "overrun_events", (double)cs->overrun_events);
+            cJSON_AddNumberToObject(item, "buffered_frames", (double)cs->buffered_frames);
+            cJSON_AddItemToArray(consumers, item);
+        }
+    }
+    for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+        const web_audio_client_diag_t *client = &diag.clients[i];
+        cJSON *item = cJSON_CreateObject();
+        if (item == NULL) {
+            continue;
+        }
+        cJSON_AddBoolToObject(item, "active", client->active);
+        cJSON_AddNumberToObject(item, "slot", client->slot);
+        cJSON_AddStringToObject(item, "codec", client->codec);
+        cJSON_AddNumberToObject(item, "seq", client->seq);
+        cJSON_AddNumberToObject(item, "frames_sent", (double)client->frames_sent);
+        cJSON_AddNumberToObject(item, "bytes_sent", (double)client->bytes_sent);
+        cJSON_AddNumberToObject(item, "send_errors", client->send_errors);
+        cJSON_AddNumberToObject(item, "read_frames", (double)client->read_frames);
+        cJSON_AddNumberToObject(item, "dropped_frames", (double)client->dropped_frames);
+        cJSON_AddNumberToObject(item, "overrun_events", (double)client->overrun_events);
+        cJSON_AddNumberToObject(item, "buffered_frames", (double)client->buffered_frames);
+        cJSON_AddItemToArray(clients, item);
+    }
+    cJSON_AddItemToObject(root, "consumers", consumers);
+    cJSON_AddItemToObject(root, "clients", clients);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 // --- Registration ---
 
 typedef struct {
     const char  *uri;
     httpd_method_t method;
     esp_err_t   (*handler)(httpd_req_t *req);
+    bool        is_websocket;
 } uri_entry_t;
 
 static const uri_entry_t s_uris[] = {
-    { "/",              HTTP_GET,  h_index        },
-    { "/common.css*",   HTTP_GET,  h_common_css   },
-    { "/common.js*",    HTTP_GET,  h_common_js    },
-    { "/settings",      HTTP_GET,  h_settings_page },
-    { "/system",        HTTP_GET,  h_system_page   },
-    { "/api/wifi",      HTTP_GET,  h_get_wifi      },
-    { "/api/wifi",      HTTP_POST, h_post_wifi     },
-    { "/api/system",    HTTP_GET,  h_get_system    },
-    { "/api/state",     HTTP_GET,  h_get_state     },
-    { "/api/tuner-ext", HTTP_GET,  h_get_tuner_ext },
-    { "/api/tuner-ext", HTTP_POST, h_post_tuner_ext },
-    { "/api/tuner-settings",  HTTP_GET,  h_get_tuner_settings  },
-    { "/api/tuner-settings",  HTTP_POST, h_post_tuner_settings },
-    { "/api/device-settings", HTTP_GET,  h_get_device_settings  },
-    { "/api/device-settings", HTTP_POST, h_post_device_settings },
-    { "/api/auth/status", HTTP_GET, h_get_auth_status },
-    { "/api/auth/login", HTTP_POST, h_post_auth_login },
-    { "/api/auth/password", HTTP_POST, h_post_auth_password },
-    { "/api/audio-profile", HTTP_POST, h_post_audio_profile },
-    { "/api/tef-config", HTTP_POST, h_post_tef_config },
-    { "/api/audio-enhancer", HTTP_POST, h_post_audio_enhancer },
-    { "/api/ble",       HTTP_POST, h_post_ble       },
-    { "/api/tcp",       HTTP_POST, h_post_tcp       },
-    { "/api/net-audio", HTTP_POST, h_post_net_audio },
-    { "/api/net-audio/diagnostics", HTTP_GET, h_get_net_audio_diag },
-    { "/api/rtsp",      HTTP_POST, h_post_rtsp      },
-    { "/api/ota",       HTTP_POST, h_post_ota      },
-    { "/api/reboot",    HTTP_POST, h_post_reboot   },
-    { "/api/version",   HTTP_GET,  h_get_version   },
-    { "/*",             HTTP_OPTIONS, h_options     },
+    { "/",              HTTP_GET,  h_index        , false },
+    { "/common.css*",   HTTP_GET,  h_common_css   , false },
+    { "/common.js*",    HTTP_GET,  h_common_js    , false },
+    { "/settings",      HTTP_GET,  h_settings_page , false },
+    { "/system",        HTTP_GET,  h_system_page   , false },
+    { "/api/wifi",      HTTP_GET,  h_get_wifi      , false },
+    { "/api/wifi",      HTTP_POST, h_post_wifi     , false },
+    { "/api/system",    HTTP_GET,  h_get_system    , false },
+    { "/api/state",     HTTP_GET,  h_get_state     , false },
+    { "/api/tuner-ext", HTTP_GET,  h_get_tuner_ext , false },
+    { "/api/tuner-ext", HTTP_POST, h_post_tuner_ext , false },
+    { "/api/tuner-settings",  HTTP_GET,  h_get_tuner_settings  , false },
+    { "/api/tuner-settings",  HTTP_POST, h_post_tuner_settings , false },
+    { "/api/device-settings", HTTP_GET,  h_get_device_settings  , false },
+    { "/api/device-settings", HTTP_POST, h_post_device_settings , false },
+    { "/api/auth/status", HTTP_GET, h_get_auth_status , false },
+    { "/api/auth/login", HTTP_POST, h_post_auth_login , false },
+    { "/api/auth/password", HTTP_POST, h_post_auth_password , false },
+    { "/api/audio-profile", HTTP_POST, h_post_audio_profile , false },
+    { "/api/tef-config", HTTP_POST, h_post_tef_config , false },
+    { "/api/audio-enhancer", HTTP_POST, h_post_audio_enhancer , false },
+    { "/api/ble",       HTTP_POST, h_post_ble       , false },
+    { "/api/tcp",       HTTP_POST, h_post_tcp       , false },
+    { "/api/net-audio", HTTP_POST, h_post_net_audio , false },
+    { "/api/net-audio/diagnostics", HTTP_GET, h_get_net_audio_diag , false },
+    { "/api/rtsp",      HTTP_POST, h_post_rtsp      , false },
+    { "/ws/audio",      HTTP_GET,  web_audio_stream_handler, true },
+    { "/api/nvs-health",  HTTP_GET, h_get_nvs_health  , false },
+    { "/api/audio-fanout", HTTP_GET, h_get_audio_fanout , false },
+    { "/api/ota",       HTTP_POST, h_post_ota      , false },
+    { "/api/reboot",    HTTP_POST, h_post_reboot   , false },
+    { "/api/version",   HTTP_GET,  h_get_version   , false },
+    { "/*",             HTTP_OPTIONS, h_options     , false },
 };
 
 #define NUM_URIS (sizeof(s_uris) / sizeof(s_uris[0]))
@@ -2551,6 +2760,11 @@ esp_err_t web_server_start(void)
              config.lru_purge_enable ? 1 : 0,
              (unsigned)config.stack_size);
 
+    esp_err_t audio_init_err = web_audio_stream_init();
+    if (audio_init_err != ESP_OK) {
+        ESP_LOGE(TAG, "web audio stream init failed: %s", esp_err_to_name(audio_init_err));
+    }
+
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start failed: %s", esp_err_to_name(err));
@@ -2563,6 +2777,11 @@ esp_err_t web_server_start(void)
             .method   = s_uris[i].method,
             .handler  = s_uris[i].handler,
             .user_ctx = NULL,
+#if CONFIG_HTTPD_WS_SUPPORT
+            .is_websocket = s_uris[i].is_websocket,
+            .handle_ws_control_frames = s_uris[i].is_websocket,
+            .supported_subprotocol = NULL,
+#endif
         };
         err = httpd_register_uri_handler(s_server, &uri);
         if (err != ESP_OK) {
@@ -2581,6 +2800,9 @@ void web_server_stop(void)
 {
     if (!s_server) return;
 
+    // Stop audio sender tasks before stopping httpd so they never touch a
+    // torn-down httpd handle or socket table.
+    web_audio_stream_stop_all();
     httpd_stop(s_server);
     s_server = NULL;
     ESP_LOGI(TAG, "web server stopped");

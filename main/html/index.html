@@ -143,11 +143,196 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:9px;align-items:star
 <div class="stat"><div class="label" data-i18n="status_uptime">Uptime</div><div class="value" id="uptime">--</div></div>
 </div>
 </section>
+
+<section class="card span-all" id="audioCard">
+<div class="section-head">
+<h2 data-i18n="audio_title">Web Audio Stream</h2>
+<span class="pill info" id="audioBadge" data-i18n="audio_status_stopped">Stopped</span>
+</div>
+<div class="section-copy" data-i18n="audio_note">Browser playback receives the shared PCM fanout. Volume is applied locally only and never writes NVS.</div>
+<div class="audio-grid">
+<div class="audio-controls">
+<div class="audio-buttons">
+<button id="audioPlayBtn" type="button" data-i18n="audio_play">Play</button>
+<button id="audioStopBtn" type="button" class="secondary" data-i18n="audio_stop" disabled>Stop</button>
+</div>
+<label class="field"><span data-i18n="audio_format">Format</span>
+<select id="audioFmt">
+<option value="pcm" data-i18n="audio_fmt_pcm">PCM lossless (48k)</option>
+<option value="adpcm" data-i18n="audio_fmt_adpcm">ADPCM low-bitrate (397k)</option>
+</select>
+</label>
+<label class="field"><span data-i18n="audio_volume">Volume (local)</span>
+<span class="audio-vol-row"><input id="audioVol" type="range" min="0" max="100" step="1" value="70"><span id="audioVolValue" class="value mono">70%</span></span>
+</label>
+</div>
+<div class="audio-visual">
+<canvas class="audio-wave" id="audioWave" width="640" height="92"></canvas>
+<div class="audio-meta">
+<span><span data-i18n="audio_rate">Bitrate</span> <b id="audioRate">--</b></span>
+<span><span data-i18n="audio_buffer">Buffer</span> <b id="audioBuf">--</b></span>
+<span><span data-i18n="audio_drops">Drops</span> <b id="audioDrops">0</b></span>
+<span class="pill bad hidden" id="audioRawBadge" data-i18n="audio_raw_badge">RAW IQ/DISC</span>
+</div>
+</div>
+</div>
+<div class="msg" id="audioMsg" aria-live="polite"></div>
+</section>
+
+<section class="card span-all" id="v3Card">
+<div class="section-head">
+<h2 data-i18n="v3_title">V3 Modes &amp; Decoder</h2>
+<span class="pill info" id="v3Current">--</span>
+</div>
+<div class="section-copy" data-i18n="v3_note">Session-only DISC/IQ raw modes; normal demod modes restore ordinary tuning.</div>
+<div class="mode-buttons" id="modeButtons">
+<button class="mode-btn" type="button" data-mode="wfm">WFM</button>
+<button class="mode-btn" type="button" data-mode="nfm">NFM</button>
+<button class="mode-btn" type="button" data-mode="am">AM</button>
+<button class="mode-btn" type="button" data-mode="sam">SAM</button>
+<button class="mode-btn" type="button" data-mode="usb">USB</button>
+<button class="mode-btn" type="button" data-mode="lsb">LSB</button>
+<button class="mode-btn" type="button" data-mode="cw">CW</button>
+<button class="mode-btn" type="button" data-mode="rtty">RTTY</button>
+<button class="mode-btn" type="button" data-mode="psk">PSK31</button>
+<button class="mode-btn" type="button" data-mode="disc">DISC</button>
+<button class="mode-btn" type="button" data-mode="iq">IQ</button>
+</div>
+<div class="mode-options">
+<label class="field"><span data-i18n="v3_disc_profile">DISC profile</span>
+<select id="discProfile">
+<option value="auto">auto</option>
+<option value="nfm12">nfm12</option>
+<option value="nfm17">nfm17</option>
+<option value="fm28">fm28</option>
+<option value="fm32">fm32</option>
+<option value="fm36">fm36</option>
+<option value="fm42">fm42</option>
+<option value="fm48">fm48</option>
+</select>
+</label>
+<label class="field"><span data-i18n="v3_iq_bw">IQ bandwidth</span>
+<select id="iqBw">
+<option value="12">12 kHz</option>
+<option value="17">17 kHz</option>
+</select>
+</label>
+<label class="field"><span data-i18n="v3_iq_offset">IQ offset</span>
+<select id="iqOffset">
+<option value="12000">12 kHz (low-IF)</option>
+<option value="8000">8 kHz (stereo draft)</option>
+<option value="6000">6 kHz (stereo draft)</option>
+<option value="0">0 Hz (zero-IF draft)</option>
+</select>
+</label>
+</div>
+<div class="decoder-head"><span data-i18n="v3_decoder_text">Decoder text</span><span id="decoderMode" class="value mono">--</span></div>
+<pre id="decoderText" class="decoder-box"></pre>
+<div class="msg" id="v3Msg" aria-live="polite"></div>
+</section>
 </main>
 
 <div class="footer" data-i18n="status_footer">Settings are available from the dedicated Web Admin page.</div>
 </div>
 
+<script id="tefWorkletSource" type="text/plain">
+class TefAudioProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.maxFrames = Math.round(sampleRate * 2);
+    this.left = new Float32Array(this.maxFrames);
+    this.right = new Float32Array(this.maxFrames);
+    this.read = 0; this.write = 0; this.count = 0;
+    this.targetFrames = Math.round(sampleRate * 0.12);
+    this.trimThresholdFrames = Math.round(sampleRate * 0.2);
+    this.underruns = 0; this.droppedFrames = 0;
+    this.started = false; this.raw = false;
+    this.reportFrames = 0;
+    this.port.onmessage = (e) => this.onMessage(e.data || {});
+  }
+  onMessage(m) {
+    if (m.type === 'reset') {
+      this.read = 0; this.write = 0; this.count = 0;
+      this.underruns = 0; this.droppedFrames = 0;
+      this.started = false; this.raw = false;
+      return;
+    }
+    if (m.type !== 'samples' || !m.samples) return;
+    const inter = m.samples;
+    const n = inter.length >> 1;
+    if (n <= 0 || n > this.maxFrames) return;
+    this.raw = !!m.raw;
+    if (this.count + n > this.maxFrames) {
+      const drop = this.count + n - this.maxFrames;
+      this.read = (this.read + drop) % this.maxFrames;
+      this.count -= drop;
+      this.droppedFrames += drop;
+    }
+    for (let i = 0; i < n; i++) {
+      const idx = (this.write + i) % this.maxFrames;
+      this.left[idx] = inter[i * 2];
+      this.right[idx] = inter[i * 2 + 1];
+    }
+    this.write = (this.write + n) % this.maxFrames;
+    this.count += n;
+    if (this.count > this.trimThresholdFrames) {
+      const trim = this.count - this.targetFrames;
+      if (trim > 0) {
+        this.read = (this.read + trim) % this.maxFrames;
+        this.count -= trim;
+        this.droppedFrames += trim;
+      }
+    }
+  }
+  process(inputs, outputs) {
+    const out = outputs[0];
+    if (!out || out.length === 0) return true;
+    const l = out[0];
+    const r = out.length > 1 ? out[1] : out[0];
+    const n = l.length;
+    if (!this.started) {
+      if (this.count >= this.targetFrames) {
+        this.started = true;
+      } else {
+        l.fill(0); if (r !== l) r.fill(0);
+        this.report(n);
+        return true;
+      }
+    }
+    let under = 0;
+    for (let i = 0; i < n; i++) {
+      if (this.count > 0) {
+        const idx = this.read;
+        l[i] = this.left[idx];
+        r[i] = this.right[idx];
+        this.read = (this.read + 1) % this.maxFrames;
+        this.count--;
+      } else {
+        l[i] = 0; r[i] = 0; under++;
+      }
+    }
+    if (under > 0) this.underruns++;
+    this.report(n);
+    return true;
+  }
+  report(n) {
+    this.reportFrames += n;
+    if (this.reportFrames < Math.round(sampleRate / 5)) return;
+    this.reportFrames = 0;
+    this.port.postMessage({
+      type: 'stats',
+      bufferedFrames: this.count,
+      bufferedMs: Math.round(this.count * 1000 / sampleRate),
+      underruns: this.underruns,
+      droppedFrames: this.droppedFrames,
+      raw: this.raw,
+      started: this.started,
+      targetMs: Math.round(this.targetFrames * 1000 / sampleRate)
+    });
+  }
+}
+registerProcessor('tef-audio-processor', TefAudioProcessor);
+</script>
 <script src="/common.js?v=__ASSET_VERSION__"></script>
 <script>
 let currentBand='FM';
@@ -291,6 +476,7 @@ setConn(true);
 updateStatus(d.status);
 updateQuality(d.quality);
 updateRds(d.rds);
+updateV3State(d);
 })
 .catch(()=>setConn(false))
 .finally(()=>{polling=false});
@@ -298,13 +484,529 @@ updateRds(d.rds);
 function startPoll(){
 if(pollTimer)return;
 poll();
-pollTimer=setInterval(poll,3000);
+pollTimer=setInterval(poll,2000);
 }
 function stopPoll(){
 if(!pollTimer)return;
 clearInterval(pollTimer);
 pollTimer=null;
 }
+
+// --- Web Audio player ---
+const IMA_STEP=[7,8,9,10,11,12,13,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+const IMA_INDEX=[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
+const RAW_SAFETY_GAIN=0.25;
+let audioWs=null,audioCtx=null,audioGain=null,audioNode=null,audioScriptNode=null,audioWorkletUrl=null;
+let audioPlaying=false,audioConnecting=false,audioUsingWorklet=false,audioRawActive=false;
+let audioSeqExpected=null,audioSeqGapFrames=0,audioByteLog=[],audioLastKbps=0;
+let audioWorkletDrops=0,audioFallback=null,waveSamples=new Float32Array(512);
+let pendingAudioPlay=false,pendingV3Action=null,lastV3RawMode='off';
+let audioUiFrame=0;
+
+function setAudioMsg(value,kind){
+const el=document.getElementById('audioMsg');
+if(!el)return;
+el.textContent=value||'';
+el.className='msg'+(kind?' '+kind:'');
+}
+function setV3Msg(value,kind){
+const el=document.getElementById('v3Msg');
+if(!el)return;
+el.textContent=value||'';
+el.className='msg'+(kind?' '+kind:'');
+}
+function setAudioBadge(key,kind){
+const el=document.getElementById('audioBadge');
+if(!el)return;
+el.setAttribute('data-i18n',key);
+el.textContent=tr(key);
+el.className='pill'+(kind?' '+kind:'');
+}
+function updateAudioButtons(){
+const playBtn=document.getElementById('audioPlayBtn');
+const stopBtn=document.getElementById('audioStopBtn');
+const fmtSel=document.getElementById('audioFmt');
+const busy=audioPlaying||audioConnecting;
+if(playBtn)playBtn.disabled=busy;
+if(stopBtn)stopBtn.disabled=!busy;
+if(fmtSel)fmtSel.disabled=busy;
+}
+function updateAudioGain(){
+const slider=document.getElementById('audioVol');
+const label=document.getElementById('audioVolValue');
+if(!slider)return;
+const vol=Math.max(0,Math.min(100,Number(slider.value)||0));
+if(label)label.textContent=vol+'%';
+if(audioGain&&audioCtx){
+const safe=audioRawActive?RAW_SAFETY_GAIN:1;
+const target=(vol/100)*safe;
+try{audioGain.gain.setTargetAtTime(target,audioCtx.currentTime,0.02)}catch(_e){audioGain.gain.value=target}
+}
+}
+function updateAudioStatusLine(){
+const rate=document.getElementById('audioRate');
+const buf=document.getElementById('audioBuf');
+const drops=document.getElementById('audioDrops');
+const rawBadge=document.getElementById('audioRawBadge');
+if(rate)rate.textContent=audioPlaying?(Math.round(audioLastKbps)+' kbps'):'--';
+if(buf)buf.textContent=(audioPlaying&&audioBufferMs!==null)?(Math.round(audioBufferMs)+' ms'):'--';
+const totalDrops=audioSeqGapFrames+audioWorkletDrops;
+if(drops)drops.textContent=String(Math.max(0,Math.round(totalDrops)));
+if(rawBadge)rawBadge.classList.toggle('hidden',!audioRawActive);
+}
+let audioBufferMs=null;
+function decodeImaNibble(st,ch,nib){
+const step=IMA_STEP[st.index[ch]];
+let delta=step>>3;
+if(nib&4)delta+=step;
+if(nib&2)delta+=step>>1;
+if(nib&1)delta+=step>>2;
+let pred=st.pred[ch]+((nib&8)?-delta:delta);
+if(pred>32767)pred=32767;else if(pred<-32768)pred=-32768;
+st.pred[ch]=pred;
+let idx=st.index[ch]+IMA_INDEX[nib&0x0f];
+if(idx<0)idx=0;else if(idx>88)idx=88;
+st.index[ch]=idx;
+return pred;
+}
+function decodeImaBlock(u8){
+if(u8.length<16||u8[0]!==0x49||u8[1]!==0x41||u8[2]!==0x44||u8[3]!==0x50||u8[4]!==1)return null;
+const frames=u8[6]|(u8[7]<<8);
+if(!frames||u8.length<16+frames)return null;
+const idxL=u8[10]>88?88:u8[10];
+const idxR=u8[14]>88?88:u8[14];
+const st={
+pred:[(u8[8]|(u8[9]<<8))<<16>>16,(u8[12]|(u8[13]<<8))<<16>>16],
+index:[idxL,idxR]
+};
+const out=new Float32Array(frames*2);
+for(let i=0;i<frames;i++){
+const b=u8[16+i];
+out[i*2]=decodeImaNibble(st,0,b&0x0f)/32768;
+out[i*2+1]=decodeImaNibble(st,1,(b>>4)&0x0f)/32768;
+}
+return out;
+}
+function decodeAudioPacket(buffer){
+if(!buffer||buffer.byteLength<8)return null;
+const u8=new Uint8Array(buffer);
+if(u8[0]!==0x54)return null;
+const adpcm=!!(u8[1]&1);
+const seq=u8[2]|(u8[3]<<8);
+const raw=u8[4]!==0;
+let len=u8[6]|(u8[7]<<8);
+if(8+len>u8.length)len=u8.length-8;
+const payload=u8.subarray(8,8+len);
+let samples=null;
+if(adpcm){
+samples=decodeImaBlock(payload);
+if(!samples)return null;
+}else{
+const frames=Math.floor(len/4);
+if(frames<=0)return null;
+const view=new DataView(buffer,8,frames*4);
+samples=new Float32Array(frames*2);
+for(let i=0;i<frames;i++){
+samples[i*2]=view.getInt16(i*4,true)/32768;
+samples[i*2+1]=view.getInt16(i*4+2,true)/32768;
+}
+}
+return {seq:seq,raw:raw,samples:samples,frames:samples.length>>1};
+}
+function updateWaveFromSamples(samples){
+const total=samples.length>>1;
+if(total<=0)return;
+for(let i=0;i<waveSamples.length;i++){
+const idx=Math.floor(i*(total-1)/(waveSamples.length-1));
+waveSamples[i]=samples[idx*2];
+}
+}
+function drawAudioWave(){
+const canvas=document.getElementById('audioWave');
+if(!canvas)return;
+const ctx=canvas.getContext('2d');
+if(!ctx)return;
+const w=canvas.width,h=canvas.height;
+ctx.clearRect(0,0,w,h);
+ctx.fillStyle='#0b0d0f';
+ctx.fillRect(0,0,w,h);
+ctx.strokeStyle='#262b31';
+ctx.lineWidth=1;
+ctx.beginPath();
+ctx.moveTo(0,h/2);
+ctx.lineTo(w,h/2);
+ctx.stroke();
+if(!audioPlaying)return;
+ctx.strokeStyle=audioRawActive?'#e74c3c':'#3ad29f';
+ctx.lineWidth=1.5;
+ctx.beginPath();
+for(let i=0;i<waveSamples.length;i++){
+const x=i/(waveSamples.length-1)*w;
+const v=Math.max(-1,Math.min(1,waveSamples[i]));
+const y=h/2-v*(h/2-4);
+if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+}
+ctx.stroke();
+}
+function audioLoop(){
+if(!audioPlaying)return;
+drawAudioWave();
+audioUiFrame=requestAnimationFrame(audioLoop);
+}
+function onPlayerStats(stats){
+audioWorkletDrops=Number(stats.droppedFrames)||0;
+audioBufferMs=Number.isFinite(stats.bufferedMs)?stats.bufferedMs:null;
+if(stats.raw&&!audioRawActive){
+audioRawActive=true;
+updateAudioGain();
+setAudioMsg(tr('audio_raw_warning'),'warn');
+}
+updateAudioStatusLine();
+}
+function initFallbackPlayer(){
+const sr=audioCtx?audioCtx.sampleRate:48000;
+const maxFrames=Math.round(sr*2);
+audioFallback={
+left:new Float32Array(maxFrames),right:new Float32Array(maxFrames),
+read:0,write:0,count:0,maxFrames:maxFrames,
+targetFrames:Math.round(sr*0.12),trimThresholdFrames:Math.round(sr*0.2),
+underruns:0,droppedFrames:0,started:false,lastReport:performance.now()
+};
+}
+function fallbackPush(samples,raw){
+if(!audioFallback)initFallbackPlayer();
+const fb=audioFallback;
+const n=samples.length>>1;
+if(n<=0||n>fb.maxFrames)return;
+if(fb.count+n>fb.maxFrames){
+const drop=fb.count+n-fb.maxFrames;
+fb.read=(fb.read+drop)%fb.maxFrames;
+fb.count-=drop;
+fb.droppedFrames+=drop;
+}
+for(let i=0;i<n;i++){
+const idx=(fb.write+i)%fb.maxFrames;
+fb.left[idx]=samples[i*2];
+fb.right[idx]=samples[i*2+1];
+}
+fb.write=(fb.write+n)%fb.maxFrames;
+fb.count+=n;
+if(fb.count>fb.trimThresholdFrames){
+const trim=fb.count-fb.targetFrames;
+if(trim>0){
+fb.read=(fb.read+trim)%fb.maxFrames;
+fb.count-=trim;
+fb.droppedFrames+=trim;
+}
+}
+if(raw&&!audioRawActive){
+audioRawActive=true;
+updateAudioGain();
+setAudioMsg(tr('audio_raw_warning'),'warn');
+}
+}
+function fallbackProcess(l,r){
+const fb=audioFallback;
+if(!fb)return;
+const n=l.length;
+if(!fb.started){
+if(fb.count>=fb.targetFrames)fb.started=true;
+else{l.fill(0);if(r!==l)r.fill(0);return;}
+}
+let under=0;
+for(let i=0;i<n;i++){
+if(fb.count>0){
+const idx=fb.read;
+l[i]=fb.left[idx];
+r[i]=fb.right[idx];
+fb.read=(fb.read+1)%fb.maxFrames;
+fb.count--;
+}else{
+l[i]=0;r[i]=0;under++;
+}
+}
+if(under>0)fb.underruns++;
+const now=performance.now();
+if(now-fb.lastReport>=250){
+fb.lastReport=now;
+audioWorkletDrops=fb.droppedFrames;
+audioBufferMs=Math.round(fb.count*1000/(audioCtx?audioCtx.sampleRate:48000));
+updateAudioStatusLine();
+}
+}
+async function ensureAudioGraph(){
+if(audioCtx)return;
+const Ctor=window.AudioContext||window.webkitAudioContext;
+if(!Ctor)throw new Error('no_audio_context');
+try{audioCtx=new Ctor({sampleRate:48000,latencyHint:'interactive'})}
+catch(_e){audioCtx=new Ctor()}
+if(audioCtx.state==='suspended')await audioCtx.resume();
+audioGain=audioCtx.createGain();
+audioGain.gain.value=0;
+audioGain.connect(audioCtx.destination);
+const source=document.getElementById('tefWorkletSource');
+if(audioCtx.audioWorklet&&source&&window.AudioWorkletNode&&window.Blob&&URL.createObjectURL){
+try{
+if(!audioWorkletUrl)audioWorkletUrl=URL.createObjectURL(new Blob([source.textContent],{type:'application/javascript'}));
+await audioCtx.audioWorklet.addModule(audioWorkletUrl);
+audioNode=new AudioWorkletNode(audioCtx,'tef-audio-processor',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
+audioNode.port.onmessage=(e)=>{
+const m=e.data||{};
+if(m.type==='stats')onPlayerStats(m);
+};
+audioNode.connect(audioGain);
+audioUsingWorklet=true;
+updateAudioGain();
+return;
+}catch(_err){
+audioUsingWorklet=false;
+if(audioNode){try{audioNode.disconnect()}catch(_e2){}audioNode=null;}
+}
+}
+audioUsingWorklet=false;
+initFallbackPlayer();
+audioScriptNode=audioCtx.createScriptProcessor(1024,1,2);
+audioScriptNode.onaudioprocess=(ev)=>{
+const out=ev.outputBuffer;
+const l=out.getChannelData(0);
+const r=out.numberOfChannels>1?out.getChannelData(1):l;
+fallbackProcess(l,r);
+};
+audioScriptNode.connect(audioGain);
+setAudioMsg(tr('audio_worklet_fallback'),'warn');
+updateAudioGain();
+}
+function feedPlayer(samples,raw){
+if(audioUsingWorklet&&audioNode){
+audioNode.port.postMessage({type:'samples',samples:samples,raw:raw},[samples.buffer]);
+}else if(audioScriptNode){
+fallbackPush(samples,raw);
+}
+}
+function cleanupAudio(){
+if(audioWs){
+audioWs.onopen=null;audioWs.onmessage=null;audioWs.onerror=null;audioWs.onclose=null;
+try{audioWs.close()}catch(_e){}
+audioWs=null;
+}
+if(audioNode){
+try{audioNode.port.postMessage({type:'reset'})}catch(_e2){}
+try{audioNode.disconnect()}catch(_e3){}
+audioNode=null;
+}
+if(audioScriptNode){
+audioScriptNode.onaudioprocess=null;
+try{audioScriptNode.disconnect()}catch(_e4){}
+audioScriptNode=null;
+}
+if(audioGain){try{audioGain.disconnect()}catch(_e5){}audioGain=null;}
+if(audioCtx){try{audioCtx.close().catch(()=>{})}catch(_e6){}audioCtx=null;}
+if(audioWorkletUrl){try{URL.revokeObjectURL(audioWorkletUrl)}catch(_e7){}audioWorkletUrl=null;}
+audioFallback=null;
+audioSeqExpected=null;
+audioSeqGapFrames=0;
+audioByteLog=[];
+audioLastKbps=0;
+audioWorkletDrops=0;
+audioBufferMs=null;
+audioRawActive=false;
+waveSamples.fill(0);
+}
+function stopAudio(clearMessage){
+audioPlaying=false;
+audioConnecting=false;
+cleanupAudio();
+updateAudioButtons();
+updateAudioStatusLine();
+drawAudioWave();
+if(clearMessage!==false){
+setAudioMsg('','');
+setAudioBadge('audio_status_stopped','info');
+}
+}
+async function startAudio(){
+if(audioPlaying||audioConnecting)return;
+if(!window.AuthBar||!AuthBar.getToken()){
+pendingAudioPlay=true;
+if(window.AuthBar)AuthBar.showLogin(window.location.href,tr('audio_no_auth'));
+setAudioMsg(tr('audio_no_auth'),'warn');
+return;
+}
+const fmt=(document.getElementById('audioFmt')||{}).value||'pcm';
+audioConnecting=true;
+updateAudioButtons();
+setAudioBadge('audio_status_connecting','info');
+setAudioMsg(tr('audio_status_connecting'),'warn');
+cleanupAudio();
+try{
+await ensureAudioGraph();
+const proto=window.location.protocol==='https:'?'wss:':'ws:';
+const url=proto+'//'+window.location.host+'/ws/audio?fmt='+encodeURIComponent(fmt)+'&token='+encodeURIComponent(AuthBar.getToken());
+const ws=new WebSocket(url);
+ws.binaryType='arraybuffer';
+audioWs=ws;
+ws.onopen=()=>{
+if(audioWs!==ws)return;
+audioConnecting=false;
+audioPlaying=true;
+setAudioBadge('audio_status_playing','good');
+setAudioMsg(tr('audio_connected'),'ok');
+updateAudioButtons();
+updateAudioGain();
+updateAudioStatusLine();
+audioUiFrame=requestAnimationFrame(audioLoop);
+};
+ws.onmessage=(ev)=>{
+if(audioWs!==ws)return;
+const data=ev.data;
+if(!(data instanceof ArrayBuffer))return;
+const pkt=decodeAudioPacket(data);
+if(!pkt)return;
+if(audioSeqExpected!==null){
+const gap=(pkt.seq-audioSeqExpected)&0xffff;
+if(gap>0&&gap<64)audioSeqGapFrames+=gap*480;
+}
+audioSeqExpected=(pkt.seq+1)&0xffff;
+const now=performance.now();
+audioByteLog.push([now,data.byteLength]);
+while(audioByteLog.length&&now-audioByteLog[0][0]>1000)audioByteLog.shift();
+let bytes=0;
+for(let i=0;i<audioByteLog.length;i++)bytes+=audioByteLog[i][1];
+audioLastKbps=bytes*8/1000;
+if(pkt.raw!==audioRawActive){
+audioRawActive=pkt.raw;
+updateAudioGain();
+if(audioRawActive)setAudioMsg(tr('audio_raw_warning'),'warn');
+else setAudioMsg(tr('audio_connected'),'ok');
+}
+updateWaveFromSamples(pkt.samples);
+updateAudioStatusLine();
+feedPlayer(pkt.samples,pkt.raw);
+};
+ws.onerror=()=>{};
+ws.onclose=(ev)=>{
+if(audioWs!==ws)return;
+const code=ev.code;
+audioPlaying=false;
+audioConnecting=false;
+cleanupAudio();
+updateAudioButtons();
+updateAudioStatusLine();
+drawAudioWave();
+setAudioBadge('audio_status_error','bad');
+const key=code===1008?'audio_closed_auth':code===1013?'audio_closed_capacity':'audio_closed_generic';
+setAudioMsg(tr(key),code===1008||code===1013?'err':'warn');
+};
+}catch(err){
+stopAudio(false);
+setAudioBadge('audio_status_error','bad');
+setAudioMsg(tr('audio_error',{error:(err&&err.message)||'unknown'}),'err');
+}
+}
+
+// --- V3 mode controls ---
+let decoderTextShown='';
+function renderDecoderText(value){
+const box=document.getElementById('decoderText');
+if(!box)return;
+const text=value||'';
+if(box.textContent===text)return;
+const atBottom=box.scrollTop+box.clientHeight>=box.scrollHeight-8;
+box.textContent=text;
+if(atBottom||!decoderTextShown)box.scrollTop=box.scrollHeight;
+decoderTextShown=text;
+}
+function updateV3State(d){
+if(!d)return;
+lastV3RawMode=d.raw_mode||'off';
+let mode=lastV3RawMode==='disc'?'disc':lastV3RawMode==='iq'?'iq':String(d.demod||'wfm').toLowerCase();
+document.querySelectorAll('.mode-btn').forEach(btn=>{
+const m=btn.getAttribute('data-mode');
+const active=m===mode;
+btn.classList.toggle('active',active);
+btn.classList.toggle('raw-active',active&&(m==='disc'||m==='iq'));
+});
+let label=mode.toUpperCase();
+if(mode==='disc'&&d.disc_profile)label+=' / '+d.disc_profile;
+if(mode==='iq'){
+const bw=d.iq_bw_khz||12;
+const off=Number.isFinite(d.iq_offset_hz)?d.iq_offset_hz:12000;
+label+=' / '+bw+' kHz / '+off+' Hz';
+}
+const cur=document.getElementById('v3Current');
+if(cur)cur.textContent=label;
+const discSel=document.getElementById('discProfile');
+if(discSel&&document.activeElement!==discSel&&d.disc_profile&&d.disc_profile!=='off')discSel.value=d.disc_profile;
+const bwSel=document.getElementById('iqBw');
+if(bwSel&&document.activeElement!==bwSel&&d.iq_bw_khz)bwSel.value=String(d.iq_bw_khz);
+const offSel=document.getElementById('iqOffset');
+if(offSel&&document.activeElement!==offSel&&lastV3RawMode==='iq'&&Number.isFinite(d.iq_offset_hz))offSel.value=String(d.iq_offset_hz);
+const dec=document.getElementById('decoderMode');
+if(dec)dec.textContent=d.decoder||'off';
+renderDecoderText(d.decoder_text||'');
+}
+function v3Post(body,okKey){
+if(!window.AuthBar||!AuthBar.getToken()){
+pendingV3Action=()=>v3Post(body,okKey);
+if(window.AuthBar)AuthBar.showLogin(window.location.href,tr('v3_login_required'));
+setV3Msg(tr('v3_login_required'),'warn');
+return;
+}
+AuthBar.apiPost('/api/tuner-ext',body,true)
+.then(()=>{
+setV3Msg(tr(okKey),'ok');
+poll();
+})
+.catch(e=>{
+if(AuthBar.handleAuthError(e))return;
+setV3Msg(tr('v3_error',{error:e.message}),'err');
+});
+}
+function onModeClick(mode){
+if(mode==='disc'){
+const profile=(document.getElementById('discProfile')||{}).value||'auto';
+v3Post({raw_mode:'disc',disc_profile:profile},'v3_disc_set');
+return;
+}
+if(mode==='iq'){
+const bw=Number((document.getElementById('iqBw')||{}).value||12);
+const offset=Number((document.getElementById('iqOffset')||{}).value||12000);
+v3Post({raw_mode:'iq',iq_bw_khz:bw,iq_offset_hz:offset},'v3_iq_set');
+return;
+}
+const body={raw_mode:'off',demod:mode};
+body.decoder=(mode==='cw'||mode==='rtty'||mode==='psk')?mode:'off';
+v3Post(body,'v3_mode_set');
+}
+document.querySelectorAll('.mode-btn').forEach(btn=>{
+btn.addEventListener('click',()=>onModeClick(btn.getAttribute('data-mode')));
+});
+const discProfileEl=document.getElementById('discProfile');
+if(discProfileEl)discProfileEl.addEventListener('change',()=>{
+if(lastV3RawMode==='disc')v3Post({disc_profile:discProfileEl.value},'v3_disc_set');
+});
+const iqBwEl=document.getElementById('iqBw');
+const iqOffsetEl=document.getElementById('iqOffset');
+function onIqPrefChange(){
+if(lastV3RawMode!=='iq')return;
+const bw=Number(iqBwEl.value);
+const offset=Number(iqOffsetEl.value);
+v3Post({raw_mode:'iq',iq_bw_khz:bw,iq_offset_hz:offset},'v3_iq_set');
+}
+if(iqBwEl)iqBwEl.addEventListener('change',onIqPrefChange);
+if(iqOffsetEl)iqOffsetEl.addEventListener('change',onIqPrefChange);
+const audioPlayBtn=document.getElementById('audioPlayBtn');
+const audioStopBtn=document.getElementById('audioStopBtn');
+const audioVolEl=document.getElementById('audioVol');
+const audioFmtEl=document.getElementById('audioFmt');
+if(audioPlayBtn)audioPlayBtn.addEventListener('click',startAudio);
+if(audioStopBtn)audioStopBtn.addEventListener('click',()=>stopAudio(true));
+if(audioVolEl)audioVolEl.addEventListener('input',updateAudioGain);
+if(audioFmtEl)audioFmtEl.addEventListener('change',()=>{updateAudioStatusLine()});
+window.addEventListener('beforeunload',()=>{if(audioWs||audioCtx)cleanupAudio()});
+updateAudioButtons();
+updateAudioStatusLine();
+drawAudioWave();
 
 getJson('/api/version',d=>{
 text('fw',d.version||'--');
@@ -322,12 +1024,23 @@ startPoll();
 startUptime();
 }
 });
-if(window.AuthBar)AuthBar.init({});
+if(window.AuthBar)AuthBar.init({
+onLogin(){
+if(pendingAudioPlay){pendingAudioPlay=false;startAudio();}
+if(pendingV3Action){const fn=pendingV3Action;pendingV3Action=null;fn();}
+poll();
+}
+});
 if(window.I18N){
 I18N.init('status_title');
 document.addEventListener('i18nchange',()=>{
 if(currentStatus)updateStatus(currentStatus);
 if(currentQuality)updateQuality(currentQuality);
+const badge=document.getElementById('audioBadge');
+if(badge){const key=badge.getAttribute('data-i18n');if(key)badge.textContent=tr(key);}
+const rawBadge=document.getElementById('audioRawBadge');
+if(rawBadge)rawBadge.textContent=tr('audio_raw_badge');
+updateAudioStatusLine();
 });
 }
 startPoll();
