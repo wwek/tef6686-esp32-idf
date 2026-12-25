@@ -2,6 +2,7 @@
 
 #include "esp_err.h"
 #include "tef6686_patch.h"
+#include "tef6686_iq_patch.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -58,7 +59,7 @@ typedef struct {
     uint32_t polar_stereo_max_khz;
     bool supports_rds2;
     bool rds2_mutex_with_polar;
-    bool supports_iq; // Reserved for Phase 3; always false here.
+    bool supports_iq; // Mirrors tef6686_iq_get_caps() for the detected patch version.
     uint8_t am_filter_count;
     uint8_t am_filter_stock_count;
     uint8_t fm_filter_custom_count;
@@ -263,6 +264,35 @@ esp_err_t tef6686_set_softmute_am(bool on);
 esp_err_t tef6686_set_am_noise_blanker(uint16_t start);
 esp_err_t tef6686_set_am_cochannel(uint16_t start, uint8_t level);
 esp_err_t tef6686_set_am_attenuation(uint16_t start);
+
+// --- Experimental IQ over soundcard (Phase 3) ---
+
+typedef struct {
+    bool active;
+    tef_iq_mode_t mode;
+    int32_t offset_hz;
+    uint8_t am_filter_choice; // 0 = default 12 kHz row (choice 13)
+    int32_t shift;            // 16-bit phase units per sample at the 40,612 Hz detector rate
+    // True when the active mode relies on the DRAFT Q-phase overlay that has
+    // not been verified on silicon (V205 stereo_offset / zero_if).
+    bool draft;
+} tef_iq_status_t;
+
+// Enter the exclusive PATCH_IQ image for the current AM/LW/MW/SW frequency.
+// Validates chip capability, fast-reloads the IQ image, disables TEF audio
+// post-processing, sets 0 dB/unmuted, loads the 12 kHz (or requested custom)
+// AM filter, writes the detector LUT entry, configures the phase shift and
+// routes audio pointers. Any failure rolls back to TEF_PATCH_NORMAL and
+// returns the specific error. Stereo modes on V205 are experimental/draft.
+// Does not persist anything to NVS.
+esp_err_t tef6686_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t am_filter_choice);
+// Leave IQ: restore default audio pointers and reload TEF_PATCH_NORMAL.
+esp_err_t tef6686_iq_exit(void);
+// Report current IQ state (mode/offset/shift/draft marker).
+esp_err_t tef6686_iq_get_status(tef_iq_status_t *out);
+// Re-assert the IQ stereo audio source pointers if firmware overwrote them.
+// No-op for lowif12, off, or unsupported chips.
+esp_err_t tef6686_iq_poll_ptrs(void);
 
 // --- Raw post-processing controls (Phase 3 IQ bypass helpers) ---
 

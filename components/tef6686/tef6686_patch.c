@@ -1,6 +1,7 @@
 #include "tef6686_patch.h"
 #include "tef6686_patch_v102.h"
 #include "tef6686_patch_v205.h"
+#include "tef6686_iq_patch.h"
 #include <string.h>
 
 // Base DSP patch layer ported from PE5PVB/TEF6686_ESP32 v3.0.0
@@ -589,18 +590,57 @@ static void tef_patch_add_layer(tef_patch_layer_t *layers, size_t *count, size_t
 // Mirrors the order of Tuner_Patch_Changes() in upstream Tuner_Interface.cpp.
 // Only tables for one image (patch or LUT) are collected so block writes keep
 // the same override precedence as the upstream loader.
-static size_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t variant,
-                                bool lut, tef_patch_layer_t *layers, size_t max)
+static esp_err_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t variant,
+                                   tef_iq_mode_t iq_mode, bool lut,
+                                   tef_patch_layer_t *layers, size_t max, size_t *out_count)
 {
     const bool demod = (variant & (TEF_PATCH_SSB | TEF_PATCH_NFM)) != 0;
     const bool air = (variant & TEF_PATCH_AIR) != 0;
     const bool polar = (variant & TEF_PATCH_POLAR) != 0;
+    const bool iq = (variant & TEF_PATCH_IQ) != 0;
     const size_t p_stride = sizeof(tef_patch_word_t);
     const size_t l_stride = sizeof(tef_lut_word_t);
     size_t n = 0;
+    *out_count = 0;
 
 #define ADD_PATCH(table) tef_patch_add_layer(layers, &n, max, (table), (table##Count), p_stride, 6)
 #define ADD_LUT(table)   tef_patch_add_layer(layers, &n, max, (table), (table##Count), l_stride, 2)
+
+    if (iq) {
+        // IQ is an exclusive image: base layer plus the ordered IQ layers.
+        // V205 stereo adds the DRAFT Q overlay on top of demod/ssb/scale.
+        tef_iq_patch_tables_t iq_tables;
+        esp_err_t err = tef6686_iq_get_patch_tables(chip_version, iq_mode, &iq_tables);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (chip_version == 205) {
+            if (lut) {
+                ADD_LUT(baseLut205);
+            } else {
+                ADD_PATCH(basePatch205);
+            }
+        } else {
+            if (lut) {
+                ADD_LUT(baseLut102);
+            } else {
+                ADD_PATCH(basePatch102);
+            }
+        }
+        if (lut) {
+            if (iq_tables.lut && iq_tables.lut_count > 0) {
+                tef_patch_add_layer(layers, &n, max, iq_tables.lut,
+                                    iq_tables.lut_count, l_stride, 2);
+            }
+        } else {
+            for (size_t i = 0; i < iq_tables.patch_layer_count; i++) {
+                tef_patch_add_layer(layers, &n, max, iq_tables.patch_layers[i],
+                                    iq_tables.patch_layer_counts[i], p_stride, 6);
+            }
+        }
+        *out_count = n;
+        return ESP_OK;
+    }
 
     if (chip_version == 205) {
         if (lut) {
@@ -614,7 +654,8 @@ static size_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t varia
             } else {
                 ADD_PATCH(polarPatch205);
             }
-            return n;
+            *out_count = n;
+            return ESP_OK;
         }
         if (air) {
             if (lut) {
@@ -624,7 +665,8 @@ static size_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t varia
             }
         }
         if (!air && !demod) {
-            return n;
+            *out_count = n;
+            return ESP_OK;
         }
         if (lut) {
             ADD_LUT(demodLut205);
@@ -632,7 +674,8 @@ static size_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t varia
             ADD_PATCH(demodPatch205);
         }
         if (lut) {
-            return n;
+            *out_count = n;
+            return ESP_OK;
         }
         ADD_PATCH(agcPatch205);
         ADD_PATCH(ssbPatch205);
@@ -655,7 +698,8 @@ static size_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t varia
             } else {
                 ADD_PATCH(polarPatch102);
             }
-            return n;
+            *out_count = n;
+            return ESP_OK;
         }
         if (air) {
             if (lut) {
@@ -665,7 +709,8 @@ static size_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t varia
             }
         }
         if (!air && !demod) {
-            return n;
+            *out_count = n;
+            return ESP_OK;
         }
         if (lut) {
             ADD_LUT(demodLut102);
@@ -680,7 +725,8 @@ static size_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t varia
             }
         }
         if (lut) {
-            return n;
+            *out_count = n;
+            return ESP_OK;
         }
         ADD_PATCH(agcPatch102);
         ADD_PATCH(ssbPatch102);
@@ -692,7 +738,8 @@ static size_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t varia
     }
 #undef ADD_PATCH
 #undef ADD_LUT
-    return n;
+    *out_count = n;
+    return ESP_OK;
 }
 
 esp_err_t tef_patch_variant_check(uint16_t chip_version, tef_patch_variant_t variant)
@@ -701,11 +748,17 @@ esp_err_t tef_patch_variant_check(uint16_t chip_version, tef_patch_variant_t var
         return ESP_ERR_INVALID_ARG;
     }
     unsigned bits = (unsigned)variant;
-    if (bits & (unsigned)TEF_PATCH_IQ) {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    if (bits & ~(unsigned)(TEF_PATCH_AIR | TEF_PATCH_SSB | TEF_PATCH_NFM | TEF_PATCH_POLAR)) {
+    if (bits & ~(unsigned)(TEF_PATCH_AIR | TEF_PATCH_SSB | TEF_PATCH_NFM |
+                           TEF_PATCH_POLAR | TEF_PATCH_IQ)) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (bits & (unsigned)TEF_PATCH_IQ) {
+        // IQ loads its own exclusive image and may not combine with any
+        // other variant bit.
+        if (bits != (unsigned)TEF_PATCH_IQ) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        return ESP_OK;
     }
     if ((bits & (unsigned)TEF_PATCH_POLAR) &&
         (bits & (unsigned)(TEF_PATCH_AIR | TEF_PATCH_SSB | TEF_PATCH_NFM))) {
@@ -774,8 +827,9 @@ static esp_err_t tef_patch_send_blocks(const uint8_t *factory, size_t factory_si
     return ESP_OK;
 }
 
-esp_err_t tef_patch_send(uint16_t chip_version, tef_patch_variant_t variant, bool fast,
-                         const tef_patch_transport_t *transport)
+static esp_err_t tef_patch_send_common(uint16_t chip_version, tef_patch_variant_t variant,
+                                       tef_iq_mode_t iq_mode, bool fast,
+                                       const tef_patch_transport_t *transport)
 {
     if (!transport || !transport->write || !transport->delay_ms) {
         return ESP_ERR_INVALID_ARG;
@@ -812,11 +866,19 @@ esp_err_t tef_patch_send(uint16_t chip_version, tef_patch_variant_t variant, boo
     }
 
     tef_patch_layer_t patch_layers[TEF_PATCH_MAX_LAYERS];
-    size_t patch_layer_count = tef_patch_collect(chip_version, variant, false,
-                                                 patch_layers, TEF_PATCH_MAX_LAYERS);
+    size_t patch_layer_count = 0;
+    err = tef_patch_collect(chip_version, variant, iq_mode, false, patch_layers,
+                            TEF_PATCH_MAX_LAYERS, &patch_layer_count);
+    if (err != ESP_OK) {
+        return err;
+    }
     tef_patch_layer_t lut_layers[TEF_PATCH_MAX_LAYERS];
-    size_t lut_layer_count = tef_patch_collect(chip_version, variant, true,
-                                               lut_layers, TEF_PATCH_MAX_LAYERS);
+    size_t lut_layer_count = 0;
+    err = tef_patch_collect(chip_version, variant, iq_mode, true, lut_layers,
+                            TEF_PATCH_MAX_LAYERS, &lut_layer_count);
+    if (err != ESP_OK) {
+        return err;
+    }
 
     err = tef_patch_validate_layers(patch_layers, patch_layer_count, patch_total_items);
     if (err != ESP_OK) {
@@ -875,4 +937,23 @@ esp_err_t tef_patch_send(uint16_t chip_version, tef_patch_variant_t variant, boo
 
     control[2] = 0x00;
     return transport->write(transport->ctx, control, sizeof(control));
+}
+
+esp_err_t tef_patch_send(uint16_t chip_version, tef_patch_variant_t variant, bool fast,
+                         const tef_patch_transport_t *transport)
+{
+    if (((unsigned)variant & (unsigned)TEF_PATCH_IQ) != 0) {
+        // IQ needs an explicit mode; callers must use tef_patch_send_iq().
+        return ESP_ERR_INVALID_ARG;
+    }
+    return tef_patch_send_common(chip_version, variant, TEF_IQ_OFF, fast, transport);
+}
+
+esp_err_t tef_patch_send_iq(uint16_t chip_version, tef_iq_mode_t mode, bool fast,
+                            const tef_patch_transport_t *transport)
+{
+    if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return tef_patch_send_common(chip_version, TEF_PATCH_IQ, mode, fast, transport);
 }

@@ -118,7 +118,7 @@
 
 | 命令 | 说明 | 成功回显 | 失败 |
 | --- | --- | --- | --- |
-| `@CAP` | 查询能力：`chip_version`、`air`、`ssb`、`sam`、`nfm`、`polar`、`am_filters=14`、`fm_own_filters=5`、`decoder=1`、`iq_supported=0` | `@CAP,key=value,...` | — |
+| `@CAP` | 查询能力：`chip_version`、`air`、`ssb`、`sam`、`nfm`、`polar`、`am_filters=14`、`fm_own_filters=5`、`decoder=1`、`iq_supported`、`iq_lowif12`、`iq_stereo_offset`、`iq_zero_if`、`iq_draft_q`、`iq_modes`、`iq_offset_choices` | `@CAP,key=value,...` | — |
 | `@MODE,<wfm\|am\|usb\|lsb\|cw\|rtty\|psk\|sam\|nfm>` | 切换解调模式并按需重调当前频率 | `@MODE,<mode>` | `@ERR,mode` / `@ERR,range` / `@ERR,state` |
 | `@BAND,<FM\|LW\|MW\|SW\|OIRT\|AIR>` | 切换波段（LW/MW/SW 回到 AM 解调，FM/OIRT 回到 WFM） | `@BAND,<band>,<hz>` | `@ERR,band` / `@ERR,state` |
 | `@TUNE,<hz>` | Hz 精度调谐；范围 AM `5k..32.766M`、FM `46M..327.1M`、AIR `108M..327.1M`（按当前解调/波段校验） | `@TUNE,<hz>` | `@ERR,range` / `@ERR,state` |
@@ -130,8 +130,21 @@
 | `@SAM_SIDE,<both\|usb\|lsb>` | SAM 边带模式 | `@SAM_SIDE,<both\|usb\|lsb>` | `@ERR,arg` |
 | `@POLAR,<0\|1\|mono>` | OIRT 极化立体声：`0` 关、`1` 立体声、`mono` 单声道（仅 WFM FM/OIRT；V102 受 ≤74 MHz 限制） | `@POLAR,<0\|1\|mono>` | `@ERR,arg` / `@ERR,mode` / `@ERR,unsupported` |
 | `@DECODER,<off\|cw\|rtty\|psk>[,<rtty_mode 0..2>,<reverse 0\|1>,<pitch_hz>]` | 启用/配置无头解码器；仅当显式启用且当前解调匹配时启动独立采样任务，切台/切模式/关闭/断连时停止并 reset | `@DECODER,<mode>[,<rtty_mode>,<reverse>,<pitch_hz>]` | `@ERR,arg` / `@ERR,state` |
+| `@IQ,off` | 退出实验 IQ 模式：重载 `TEF_PATCH_NORMAL`，恢复进入前保存的波段/频率/解调/滤波器/音量/静音/后处理，最后关闭 ESP32 raw passthrough | `@IQ,off,offset=0,experimental=0,draft=0` | `@ERR,state` / `@ERR,failed` |
+| `@IQ,lowif12` | 12 kHz 低中频实信号（L=R=IF）；V205/V102 均支持，默认 12 kHz 自定义 AM 滤波器；要求当前为普通 AM 解调且在 LW/MW/SW | `@IQ,lowif12,offset=12000,experimental=0,draft=0` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,state` |
+| `@IQ,offset,<hz>` | V205 DRAFT 立体声偏置 I/Q（L=I, R=Q）；`<hz>` 仅接受 `6000/8000/12000` | `@IQ,offset,offset=<hz>,experimental=1,draft=1` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,range` / `@ERR,state` |
+| `@IQ,iq0` | V205 DRAFT 零中频 I/Q（L=I, R=Q）；`tef-analog-adc` 模拟 profile 拒绝 | `@IQ,iq0,offset=0,experimental=1,draft=1` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,unsupported_profile` / `@ERR,state` |
 
-错误统一为 `@ERR,<code>`，当前 `code` 包括 `range`、`arg`、`mode`、`band`、`state`、`unsupported`、`nomem`、`timeout`、`failed`、`unknown`。
+错误统一为 `@ERR,<code>`，当前 `code` 包括 `range`、`arg`、`mode`、`band`、`state`、`busy`、`unsupported`、`unsupported_chip`、`unsupported_profile`、`nomem`、`timeout`、`failed`、`unknown`。
+
+### `@IQ` 能力与安全边界
+
+- `@CAP` 中 `iq_supported=1`、`iq_lowif12=1`；V205 另有 `iq_stereo_offset=1`、`iq_zero_if=1`、`iq_draft_q=1`、`iq_offset_choices=6000|8000|12000`；V102 立体声能力为 `0`，`iq_offset_choices=12000`。
+- V205 的 `stereo_offset` / `zero_if` 使用 `tef6686_iq_patch.c` 中标注 `DRAFT / UNVERIFIED_ON_SILICON` 的 Q 路相位 prelude 与输出单元替换，固件在 `@CAP`（`iq_draft_q`）和 `@IQ` 成功回显（`experimental=1,draft=1`）中均如实标记，不能视为已硅片验证。
+- IQ 默认关闭且**不写入任何 NVS 启动默认**；重启后固定 `iq_mode=off`。
+- 进入前拒绝：scan/seek 进行中返回 `@ERR,busy`；V102 请求立体声返回 `@ERR,unsupported_chip`；`tef-analog-adc` 请求 `@IQ,iq0` 返回 `@ERR,unsupported_profile`；当前非普通 AM 解调/非 LW/MW/SW 返回 `@ERR,state`。
+- IQ 激活期间拒绝其他 `@` 状态修改命令（返回 `@ERR,state`）、旧 `S` 扫描与 `C` seek（返回 `E_BUSY`）；先 `@IQ,off` 再执行普通调谐/扫描。
+- 进入失败自动重载 `TEF_PATCH_NORMAL` 并恢复保存状态；退出时最后关闭 raw IQ passthrough，恢复 `audio_enhancer`/音量/静音与旧 XDR/UAC 行为。
 
 ### 解码推送帧
 
@@ -146,7 +159,7 @@
 - 旧 XDR 命令 switch 未新增/修改任何 case；`@` 行在进入旧命令 switch 前单独分发。
 - 握手前 `@` 命令由 `xdr_usb` 的 pre-handshake 路径处理，旧管理命令（`VI/AI/.../RP`）行为不变。
 - 旧 NVS `tuner_cfg/settings` v1 blob 结构未改动；V3 偏好保存在独立的 `tuner_ext/ext` v1 blob 中，缺键或版本不符回落安全默认且不擦除旧配置。
-- 旧 HTTP `/api/state` 字段名/类型/单位/语义不变，仅追加 `demod`、`ext_band`、`am_filter`、`fm_custom_bw_khz`、`mute_while_tuning`、`decoder`、`decoder_text`、`capabilities`；新增 `/api/tuner-ext` GET/POST（缺省字段保持现值）。
+- 旧 HTTP `/api/state` 字段名/类型/单位/语义不变，仅追加 `demod`、`ext_band`、`am_filter`、`fm_custom_bw_khz`、`mute_while_tuning`、`decoder`、`decoder_text`、`iq_mode`、`iq_offset_hz`、`iq_audio_profile`、`capabilities`；`capabilities` 中 `iq_supported` 如实反映当前芯片（V102/V205 均支持 `lowif12`，V205 另含 `iq_stereo_offset`/`iq_zero_if`/`iq_draft_q`）；新增 `/api/tuner-ext` GET/POST（缺省字段保持现值）。
 
 ## 状态推送帧
 
@@ -180,7 +193,7 @@
 - `V?`
 - `VQ`
 - `@CAP` / `@MODE` / `@BAND` / `@TUNE` / `@FILTER` / `@BW` / `@STEP`
-- `@MUTE_TUNE` / `@SSB_AGC` / `@SAM_SIDE` / `@POLAR` / `@DECODER` / `@DEC`
+- `@MUTE_TUNE` / `@SSB_AGC` / `@SAM_SIDE` / `@POLAR` / `@DECODER` / `@DEC` / `@IQ`
 
 ### 当前未补齐的原始语义
 

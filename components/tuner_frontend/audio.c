@@ -49,6 +49,8 @@ static size_t s_usb_stage_len;
 static size_t s_usb_stage_offset;
 static volatile bool s_usb_streaming;
 static volatile bool s_usb_tx_ready;
+// Atomically updated raw IQ passthrough flag (experimental, default off).
+static bool s_raw_iq;
 static portMUX_TYPE s_diag_lock = portMUX_INITIALIZER_UNLOCKED;
 static audio_diagnostics_t s_diag = {
     .configured_core = CONFIG_AUDIO_TASK_CORE,
@@ -90,6 +92,20 @@ esp_err_t audio_set_digital_gain_db(uint8_t gain_db)
 uint8_t audio_get_digital_gain_db(void)
 {
     return s_digital_gain_db;
+}
+
+void audio_set_raw_iq(bool enabled)
+{
+    bool previous = __atomic_exchange_n(&s_raw_iq, enabled, __ATOMIC_RELEASE);
+    if (previous != enabled) {
+        ESP_LOGI(TAG, "Raw IQ passthrough %s (enhancer/gain/mute bypass)",
+                 enabled ? "enabled" : "disabled");
+    }
+}
+
+bool audio_is_raw_iq(void)
+{
+    return __atomic_load_n(&s_raw_iq, __ATOMIC_ACQUIRE);
 }
 
 static void audio_diag_record_loop(uint32_t duration_us)
@@ -398,6 +414,9 @@ static void audio_process_pcm_32(uint8_t *data, size_t len)
 
 static void audio_process_buffer(uint8_t *data, size_t len)
 {
+    if (audio_is_raw_iq()) {
+        return;
+    }
     if (s_usb_bits_per_sample == 32) {
         audio_process_pcm_32(data, len);
     } else if (s_usb_bits_per_sample == 24) {
@@ -665,7 +684,7 @@ static void audio_task_fn(void *arg)
 #if CFG_TUD_AUDIO
             size_t usb_len = 0;
             if (audio_convert_i2s_to_usb(buf, bytes_read, usb_buf, sizeof(usb_buf), &usb_len)) {
-                if (s_usb_bits_per_sample == 16) {
+                if (s_usb_bits_per_sample == 16 && !audio_is_raw_iq()) {
                     int64_t dsp_start_us = esp_timer_get_time();
                     audio_enhancer_process_i16(usb_buf, usb_len);
                     audio_diag_record_dsp((uint32_t)(esp_timer_get_time() - dsp_start_us));
@@ -768,7 +787,7 @@ static bool audio_get_feature_unit_request(uint8_t rhport, audio_control_request
 
     if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && request->bRequest == AUDIO_CS_REQ_CUR) {
         audio_control_cur_1_t cur_mute = {
-            .bCur = s_mute[channel] ? 1 : 0,
+            .bCur = (!audio_is_raw_iq() && s_mute[channel]) ? 1 : 0,
         };
         return tud_audio_buffer_and_schedule_control_xfer(
             rhport,
@@ -781,7 +800,7 @@ static bool audio_get_feature_unit_request(uint8_t rhport, audio_control_request
     if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME) {
         if (request->bRequest == AUDIO_CS_REQ_CUR) {
             audio_control_cur_2_t cur_volume = {
-                .bCur = tu_htole16((uint16_t)s_volume[channel]),
+                .bCur = tu_htole16(audio_is_raw_iq() ? 0 : (uint16_t)s_volume[channel]),
             };
             return tud_audio_buffer_and_schedule_control_xfer(
                 rhport,
@@ -824,7 +843,9 @@ static bool audio_set_feature_unit_request(audio_control_request_t const *reques
         if (request->wLength != sizeof(audio_control_cur_1_t)) {
             return false;
         }
-        s_mute[channel] = ((audio_control_cur_1_t const *)buf)->bCur != 0;
+        if (!audio_is_raw_iq()) {
+            s_mute[channel] = ((audio_control_cur_1_t const *)buf)->bCur != 0;
+        }
         return true;
     }
 
@@ -832,7 +853,9 @@ static bool audio_set_feature_unit_request(audio_control_request_t const *reques
         if (request->wLength != sizeof(audio_control_cur_2_t)) {
             return false;
         }
-        s_volume[channel] = ((audio_control_cur_2_t const *)buf)->bCur;
+        if (!audio_is_raw_iq()) {
+            s_volume[channel] = ((audio_control_cur_2_t const *)buf)->bCur;
+        }
         return true;
     }
 

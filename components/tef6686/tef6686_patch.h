@@ -22,7 +22,8 @@ typedef struct {
 } tef_memory_value_t;
 
 // Patch variants. NORMAL is the factory base layer, AIR/SSB/NFM share one
-// reloadable image, POLAR is a standalone image, and IQ is reserved for Phase 3.
+// reloadable image, POLAR is a standalone image, and IQ is the exclusive
+// experimental IQ image loaded through tef_patch_send_iq().
 typedef enum {
     TEF_PATCH_NORMAL = 0,
     TEF_PATCH_AIR = 1,
@@ -129,13 +130,15 @@ typedef struct {
     void (*delay_ms)(void *ctx, uint32_t ms);
 } tef_patch_transport_t;
 
-// Validate a variant before loading or switching modes. IQ is reserved and
-// reported as ESP_ERR_NOT_SUPPORTED until Phase 3 provides its tables.
+// Validate a variant before loading or switching modes. TEF_PATCH_IQ is
+// accepted only as an exclusive variant (no AIR/SSB/NFM/POLAR bits).
 esp_err_t tef_patch_variant_check(uint16_t chip_version, tef_patch_variant_t variant);
 
 // Merge the variant tables over the factory image in the exact order of the
 // upstream Tuner_Patch_Changes() function (zero-filling the extended region)
 // and send patch + LUT blocks. fast uses 120-byte blocks and 5 ms control
 // pauses; normal uses 24-byte blocks and 100 ms pauses.
+// TEF_PATCH_IQ is rejected here; use tef_patch_send_iq() so the IQ mode is
+// explicit.
 esp_err_t tef_patch_send(uint16_t chip_version, tef_patch_variant_t variant, bool fast,
                          const tef_patch_transport_t *transport);

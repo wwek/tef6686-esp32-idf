@@ -162,6 +162,14 @@ static bool s_mirrored;
 static uint8_t s_sam_side;
 static bool s_ssb_agc_fast;
 
+// Experimental IQ mode state. Never persisted; off after every boot.
+static bool s_iq_active;
+static tef_iq_mode_t s_iq_mode = TEF_IQ_OFF;
+static int32_t s_iq_offset_hz;
+static uint8_t s_iq_am_filter_choice;
+static int32_t s_iq_shift;
+static bool s_iq_draft;
+
 // Polar stereo decoder state.
 typedef struct {
     uint16_t state, buf, coef, tab, brows, trows, audio, sound;
@@ -821,6 +829,9 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (s_iq_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
     esp_err_t err = tef_patch_variant_check((uint16_t)s_patch_version, variant);
     if (err != ESP_OK) {
         return err;
@@ -883,6 +894,9 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
 esp_err_t tef6686_patch_mode(tef_patch_variant_t variant)
 {
     if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_iq_active) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = tef_patch_variant_check((uint16_t)s_patch_version, variant);
@@ -1097,6 +1111,9 @@ esp_err_t tef6686_get_op_status(uint8_t *bootstatus)
 
 esp_err_t tef6686_tune_fm(uint32_t freq_khz)
 {
+    if (s_iq_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (!s_mute_on_tune) {
         esp_err_t mute_err = tef_apply_tune_mute(true);
         if (mute_err != ESP_OK) {
@@ -1119,6 +1136,9 @@ esp_err_t tef6686_tune_fm(uint32_t freq_khz)
 
 esp_err_t tef6686_tune_am(uint32_t freq_khz)
 {
+    if (s_iq_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (!s_mute_on_tune) {
         esp_err_t mute_err = tef_apply_tune_mute(false);
         if (mute_err != ESP_OK) {
@@ -1374,6 +1394,9 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (s_iq_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (demod < TEF_DEMOD_WFM || demod > TEF_DEMOD_NFM) {
         ESP_LOGE(TAG, "Invalid demodulator: %d", (int)demod);
         return ESP_ERR_INVALID_ARG;
@@ -1513,6 +1536,9 @@ esp_err_t tef6686_set_fm_khz_offset(uint8_t khz)
         return ESP_ERR_INVALID_ARG;
     }
     if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_iq_active) {
         return ESP_ERR_INVALID_STATE;
     }
     return tef_set_fm_khz_internal(khz, true);
@@ -1955,7 +1981,12 @@ esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
     out->polar_stereo_max_khz = v102 ? TEF_FREQ_OIRT_MAX_KHZ : TEF_FREQ_FM_MAX_HZ / 1000U;
     out->supports_rds2 = v205;
     out->rds2_mutex_with_polar = valid;
-    out->supports_iq = false;
+    tef_iq_caps_t iq_caps;
+    if (valid && tef6686_iq_get_caps((uint16_t)s_patch_version, &iq_caps) == ESP_OK) {
+        out->supports_iq = iq_caps.supported_modes_mask != 0;
+    } else {
+        out->supports_iq = false;
+    }
     out->am_filter_count = TEF6686_AM_FILTER_COUNT;
     out->am_filter_stock_count = 4;
     out->fm_filter_custom_count = TEF6686_FM_FILTER_CUSTOM_COUNT;
@@ -2149,6 +2180,376 @@ esp_err_t tef6686_restore_audio_source_ptrs(void)
     const bool v102 = (s_patch_version == TEF_VERSION_V102);
     return tef6686_set_audio_source_ptrs(v102 ? 0x08F9 : 0x18AD,
                                          v102 ? 0x08FA : 0x18AE);
+}
+
+// --- Experimental IQ over soundcard (Phase 3) ---
+
+static esp_err_t tef_iq_patch_load_raw(tef_iq_mode_t mode, bool fast)
+{
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    tef_patch_transport_t transport = {
+        .ctx = NULL,
+        .write = tef_patch_transport_write,
+        .delay_ms = tef_patch_transport_delay,
+    };
+    tef_i2c_lock();
+    esp_err_t err = tef_patch_send_iq((uint16_t)s_patch_version, mode, fast, &transport);
+    tef_i2c_unlock();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "IQ patch load failed: version=V%d mode=%s fast=%d err=%s",
+                 s_patch_version, tef6686_iq_mode_name(mode), fast ? 1 : 0,
+                 esp_err_to_name(err));
+        return err;
+    }
+    s_patch_variant = TEF_PATCH_IQ;
+    s_patch_shared = false;
+    tef_own_filters_gone();
+    tef_polar_reset_state();
+    s_tuned_am = 0;
+    s_last_fine_tuned = 0;
+    s_station_fine = 0;
+    s_fine = 0;
+    s_fm_khz_valid = false;
+    s_sam_mode = false;
+    s_lower_side = false;
+    s_mirrored = false;
+    return ESP_OK;
+}
+
+static esp_err_t tef_iq_rollback_normal(void)
+{
+    esp_err_t err = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "IQ rollback fast NORMAL reload failed (%s), retrying slow",
+                 esp_err_to_name(err));
+        err = tef6686_patch_load(TEF_PATCH_NORMAL, false);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "IQ rollback NORMAL reload failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+static esp_err_t tef_iq_load_image(tef_iq_mode_t mode)
+{
+    esp_err_t err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, 1);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "IQ pre-mute failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    bool fast = true;
+    err = tef_iq_patch_load_raw(mode, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "IQ fast patch load failed, retrying slow: %s", esp_err_to_name(err));
+        fast = false;
+        err = tef_iq_patch_load_raw(mode, false);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    err = tef_init_clock(s_xtal_type, fast);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "IQ clock init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = tef6686_set_power(true);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "IQ power on failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    vTaskDelay(pdMS_TO_TICKS(fast ? 10 : 100));
+    err = tef_load_init_tab();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "IQ init table failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    if (s_i2s_output_rate != 0) {
+        err = tef6686_set_i2s_output(s_i2s_output_rate);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "IQ restore I2S output failed: %s", esp_err_to_name(err));
+            return err;
+        }
+    }
+    return ESP_OK;
+}
+
+// Enable the patched AM detector in the X[0EA0] LUT vector table while keeping
+// SSB AGC/NFM/tone/half entries off, mirroring upstream Tuner_Patch_Mode().
+static esp_err_t tef_iq_enable_detector(const tef_iq_cells_t *cells)
+{
+    const bool v102 = (cells->chip_version == 102);
+    const uint16_t entries[5][2] = {
+        {cells->lut_detector_entry, cells->lut_off},
+        {(uint16_t)(v102 ? 36 : 48), cells->lut_off},
+        {cells->lut_gain_entry, cells->lut_off},
+        {cells->lut_detector_entry, cells->lut_detector_on},
+        {(uint16_t)(v102 ? 61 : 27), cells->lut_off},
+    };
+    for (int i = 0; i < 5; i++) {
+        esp_err_t err = tef_write_memory_now((uint16_t)(cells->lut_base + entries[i][0]),
+                                             entries[i][1]);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "IQ detector LUT write failed: entry=%u addr=0x%04X err=%s",
+                     (unsigned)entries[i][0], cells->lut_base + entries[i][0],
+                     esp_err_to_name(err));
+            return err;
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t tef_iq_disable_postprocessing(void)
+{
+    esp_err_t err;
+
+    err = tef6686_set_softmute_fm(false);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_softmute_am(false);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_highcut_max_fm(0, 7000);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_highcut_min_fm(0, 7000);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_highcut_max_am(0, 7000);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_highcut_min_am(0, 7000);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_lowcut_max_fm(0, 100);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_lowcut_min_fm(0, 20);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_lowcut_max_am(0, 100);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_lowcut_min_am(0, 20);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_fm_noise_blanker(0);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_noise_blanker_am(0, 1000);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_noise_blanker_audio_am(0, 1000);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_am_cochannel(0, 0);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_deemphasis(0);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_raw_volume_db10(0);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_raw_mute(false);
+    if (err != ESP_OK) return err;
+    // Raw write so tracked MPX specials state survives for exit restore.
+    err = tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, 0);
+    if (err != ESP_OK) return err;
+    return ESP_OK;
+}
+
+static bool tef_iq_offset_choice_valid(const tef_iq_caps_t *caps, int32_t offset_hz)
+{
+    for (uint8_t i = 0; i < caps->offset_choice_count; i++) {
+        if (caps->offset_choices_hz[i] == offset_hz) {
+            return true;
+        }
+    }
+    return false;
+}
+
+esp_err_t tef6686_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t am_filter_choice)
+{
+    if (!s_initialized ||
+        (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_iq_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (am_filter_choice > TEF6686_AM_FILTER_COUNT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    tef_iq_caps_t caps;
+    esp_err_t err = tef6686_iq_get_caps((uint16_t)s_patch_version, &caps);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if ((caps.supported_modes_mask & TEF_IQ_MODE_BIT(mode)) == 0) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (mode == TEF_IQ_LOWIF12) {
+        if (offset_hz != TEF6686_IQ_LOWIF12_OFFSET_HZ) {
+            return ESP_ERR_INVALID_ARG;
+        }
+    } else if (mode == TEF_IQ_STEREO_OFFSET) {
+        if (!tef_iq_offset_choice_valid(&caps, offset_hz)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+    } else if (offset_hz != 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    // IQ reuses the AM detector; only LW/MW/SW (plain AM) is a valid entry.
+    if (s_current_band != TEF_BAND_LW && s_current_band != TEF_BAND_MW &&
+        s_current_band != TEF_BAND_SW) {
+        ESP_LOGE(TAG, "IQ requires an AM/LW/MW/SW band (current band=%s)",
+                 tef_band_name(s_current_band));
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    tef_iq_patch_tables_t tables;
+    err = tef6686_iq_get_patch_tables((uint16_t)s_patch_version, mode, &tables);
+    if (err != ESP_OK) {
+        return err;
+    }
+    tef_iq_cells_t cells;
+    err = tef6686_iq_get_state_cells((uint16_t)s_patch_version, &cells);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    const bool mirrored = ((uint64_t)s_current_freq * 1000ULL >= (uint64_t)TEF_RF_SPLIT_HZ);
+    const int32_t shift = tef6686_iq_calc_shift_for_offset_hz(offset_hz, TEF_SAMPLE_RATE,
+                                                              mirrored);
+    if (shift == TEF6686_IQ_PHASE_SHIFT_INVALID) {
+        ESP_LOGE(TAG, "IQ shift invalid: offset=%" PRId32 " Hz mirrored=%d",
+                 offset_hz, mirrored ? 1 : 0);
+        return ESP_ERR_INVALID_ARG;
+    }
+    const uint32_t saved_freq_khz = s_current_freq;
+
+    err = tef_iq_load_image(mode);
+    if (err != ESP_OK) {
+        (void)tef_iq_rollback_normal();
+        return err;
+    }
+
+    err = tef_iq_disable_postprocessing();
+    if (err == ESP_OK) {
+        err = tef_iq_enable_detector(&cells);
+    }
+    if (err == ESP_OK) {
+        const uint8_t filter_choice = am_filter_choice ? am_filter_choice
+                                                       : (uint8_t)13; // 12 kHz row
+        err = tef6686_set_am_filter(filter_choice);
+    }
+    if (err == ESP_OK) {
+        err = tef_set_shift(shift);
+    }
+    if (err == ESP_OK) {
+        err = tef_tune_to_am_common((uint16_t)saved_freq_khz);
+    }
+    if (err == ESP_OK) {
+        if (mode == TEF_IQ_LOWIF12) {
+            // Real low-IF uses the normal detector sound cell path.
+            err = tef6686_restore_audio_source_ptrs();
+        } else {
+            // Stereo IQ: L = I output cell, R = Q output cell.
+            err = tef6686_set_audio_source_ptrs(cells.iq_out_l, cells.iq_out_r);
+        }
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "IQ enter failed (mode=%s offset=%" PRId32 "), rolling back NORMAL: %s",
+                 tef6686_iq_mode_name(mode), offset_hz, esp_err_to_name(err));
+        (void)tef_iq_rollback_normal();
+        return err;
+    }
+
+    s_current_freq = saved_freq_khz;
+    s_mirrored = mirrored;
+    s_iq_active = true;
+    s_iq_mode = mode;
+    s_iq_offset_hz = offset_hz;
+    s_iq_am_filter_choice = am_filter_choice;
+    s_iq_shift = shift;
+    s_iq_draft = tables.draft;
+    ESP_LOGI(TAG, "IQ entered: mode=%s offset=%" PRId32 " Hz shift=%" PRId32
+             " filter=%u draft=%d (experimental)%s",
+             tef6686_iq_mode_name(mode), offset_hz, shift,
+             am_filter_choice ? (unsigned)am_filter_choice : 13U,
+             tables.draft ? 1 : 0,
+             tables.draft ? " [DRAFT/UNVERIFIED_ON_SILICON]" : "");
+    return ESP_OK;
+}
+
+esp_err_t tef6686_iq_exit(void)
+{
+    if (!s_iq_active) {
+        return ESP_OK;
+    }
+    // Clear first so patch reload is allowed and the event task stops reasserting pointers.
+    s_iq_active = false;
+    esp_err_t first_err = ESP_OK;
+    esp_err_t err = tef6686_restore_audio_source_ptrs();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "IQ audio pointer restore failed: %s", esp_err_to_name(err));
+        first_err = err;
+    }
+    err = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "IQ exit fast NORMAL reload failed (%s), retrying slow",
+                 esp_err_to_name(err));
+        err = tef6686_patch_load(TEF_PATCH_NORMAL, false);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "IQ exit NORMAL reload failed: %s", esp_err_to_name(err));
+        if (first_err == ESP_OK) {
+            first_err = err;
+        }
+    }
+    s_iq_mode = TEF_IQ_OFF;
+    s_iq_offset_hz = 0;
+    s_iq_am_filter_choice = 0;
+    s_iq_shift = 0;
+    s_iq_draft = false;
+    ESP_LOGI(TAG, "IQ exited: restored NORMAL patch (err=%s)", esp_err_to_name(first_err));
+    return first_err;
+}
+
+esp_err_t tef6686_iq_get_status(tef_iq_status_t *out)
+{
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    out->active = s_iq_active;
+    out->mode = s_iq_mode;
+    out->offset_hz = s_iq_offset_hz;
+    out->am_filter_choice = s_iq_am_filter_choice;
+    out->shift = s_iq_shift;
+    out->draft = s_iq_active && s_iq_draft;
+    return ESP_OK;
+}
+
+esp_err_t tef6686_iq_poll_ptrs(void)
+{
+    if (!s_iq_active) {
+        return ESP_OK;
+    }
+    if (s_iq_mode != TEF_IQ_STEREO_OFFSET && s_iq_mode != TEF_IQ_ZERO_IF) {
+        return ESP_OK;
+    }
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    tef_iq_cells_t cells;
+    esp_err_t err = tef6686_iq_get_state_cells((uint16_t)s_patch_version, &cells);
+    if (err != ESP_OK) {
+        return err;
+    }
+    uint16_t left = 0;
+    uint16_t right = 0;
+    err = tef6686_read_memory_now(cells.audio_left_ptr, &left);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tef6686_read_memory_now(cells.audio_right_ptr, &right);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (left == cells.iq_out_l && right == cells.iq_out_r) {
+        return ESP_OK;
+    }
+    return tef6686_set_audio_source_ptrs(cells.iq_out_l, cells.iq_out_r);
 }
 
 // --- Public API: FM signal processing ---

@@ -1741,6 +1741,9 @@ static void add_ext_capabilities(cJSON *root)
 {
     tef_capabilities_t caps = {0};
     (void)tef6686_get_capabilities(&caps);
+    tef_iq_caps_t iq = {0};
+    bool have_iq = caps.supports_iq &&
+                   tef6686_iq_get_caps((uint16_t)caps.patch_version, &iq) == ESP_OK;
     cJSON *caps_obj = cJSON_CreateObject();
     if (caps_obj == NULL) {
         return;
@@ -1754,8 +1757,23 @@ static void add_ext_capabilities(cJSON *root)
     cJSON_AddNumberToObject(caps_obj, "am_filters", caps.am_filter_count);
     cJSON_AddNumberToObject(caps_obj, "fm_own_filters", caps.fm_filter_custom_count);
     cJSON_AddNumberToObject(caps_obj, "decoder", 1);
-    cJSON_AddNumberToObject(caps_obj, "iq_supported", 0);
+    cJSON_AddBoolToObject(caps_obj, "iq_supported", have_iq && iq.supported_modes_mask != 0);
+    cJSON_AddBoolToObject(caps_obj, "iq_lowif12", have_iq && iq.lowif12_supported);
+    cJSON_AddBoolToObject(caps_obj, "iq_stereo_offset", have_iq && iq.stereo_offset_supported);
+    cJSON_AddBoolToObject(caps_obj, "iq_zero_if", have_iq && iq.zero_if_supported);
+    cJSON_AddBoolToObject(caps_obj, "iq_draft_q", have_iq && iq.stereo_modes_draft_on_silicon);
     cJSON_AddItemToObject(root, "capabilities", caps_obj);
+}
+
+static void add_iq_state(cJSON *root, const tuner_ext_state_t *ext)
+{
+    if (root == NULL || ext == NULL) {
+        return;
+    }
+    const audio_profile_config_t *profile = audio_profile_get_active();
+    cJSON_AddStringToObject(root, "iq_mode", tef6686_iq_mode_name(ext->iq_mode));
+    cJSON_AddNumberToObject(root, "iq_offset_hz", ext->iq_offset_hz);
+    cJSON_AddStringToObject(root, "iq_audio_profile", profile ? profile->name : "unknown");
 }
 
 static const char *sam_side_name(uint8_t side)
@@ -1809,6 +1827,7 @@ static void add_tuner_ext_state(cJSON *root)
     cJSON_AddBoolToObject(root, "decoder_reverse", ext.decoder_reverse);
     cJSON_AddNumberToObject(root, "decoder_pitch_hz", ext.decoder_pitch_hz);
     cJSON_AddStringToObject(root, "decoder_text", decoder_text);
+    add_iq_state(root, &ext);
     add_ext_capabilities(root);
 }
 
@@ -2161,6 +2180,7 @@ static esp_err_t h_get_state(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "mute_while_tuning", !prefs.no_mute_tuning);
     cJSON_AddStringToObject(root, "decoder", tuner_decoder_mode_name(ext.decoder_mode));
     cJSON_AddStringToObject(root, "decoder_text", decoder_text);
+    add_iq_state(root, &ext);
     add_ext_capabilities(root);
 
     esp_err_t err = send_json_response(req, root);

@@ -167,3 +167,9 @@ esp_err_t tef6686_iq_get_state_cells(uint16_t chip_version, tef_iq_cells_t *out)
 
 // Human-readable mode name ("off", "lowif12", "stereo_offset", "zero_if").
 const char *tef6686_iq_mode_name(tef_iq_mode_t mode);
+
+// Merge the exclusive IQ layer set for the requested mode over the factory
+// image and send patch + LUT blocks. V102 stereo modes return
+// ESP_ERR_NOT_SUPPORTED through tef6686_iq_get_patch_tables().
+esp_err_t tef_patch_send_iq(uint16_t chip_version, tef_iq_mode_t mode, bool fast,
+                            const tef_patch_transport_t *transport);

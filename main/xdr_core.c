@@ -11,6 +11,7 @@
 #include "xdr_core.h"
 
 #include "app_settings.h"
+#include "audio_profile.h"
 #include "firmware_info.h"
 #include "quality_history.h"
 #include "tef6686.h"
@@ -656,7 +657,7 @@ static void ext_tx_raw(xdr_ext_ctx_t *e, const char *buf)
 
 static void ext_printf(xdr_ext_ctx_t *e, const char *fmt, ...)
 {
-    char buf[320];
+    char buf[512];
     va_list args;
     va_start(args, fmt);
     int len = vsnprintf(buf, sizeof(buf), fmt, args);
@@ -786,9 +787,23 @@ static void ext_handle_cap(xdr_ext_ctx_t *e)
 {
     tef_capabilities_t caps = {0};
     (void)tef6686_get_capabilities(&caps);
+    tef_iq_caps_t iq = {0};
+    bool have_iq = caps.supports_iq &&
+                   tef6686_iq_get_caps((uint16_t)caps.patch_version, &iq) == ESP_OK;
+    const int iq_supported = have_iq && iq.supported_modes_mask != 0;
+    const int iq_lowif12 = have_iq && iq.lowif12_supported;
+    const int iq_stereo = have_iq && iq.stereo_offset_supported;
+    const int iq_zero_if = have_iq && iq.zero_if_supported;
+    const int iq_draft_q = have_iq && iq.stereo_modes_draft_on_silicon;
+    const char *iq_modes = !iq_supported ? "off" :
+                           iq_stereo ? "off|lowif12|stereo_offset|zero_if" : "off|lowif12";
+    const char *off_choices = !iq_supported ? "0" :
+                              iq_stereo ? "6000|8000|12000" : "12000";
     ext_printf(e,
                "@CAP,version=%s,chip_version=%u,air=%d,ssb=%d,sam=%d,nfm=%d,polar=%d,"
-               "am_filters=%u,fm_own_filters=%u,decoder=1,iq_supported=0\n",
+               "am_filters=%u,fm_own_filters=%u,decoder=1,iq_supported=%d,"
+               "iq_lowif12=%d,iq_stereo_offset=%d,iq_zero_if=%d,iq_draft_q=%d,"
+               "iq_modes=%s,iq_offset_choices=%s\n",
                FIRMWARE_VERSION,
                (unsigned)caps.patch_version,
                caps.supports_air_band ? 1 : 0,
@@ -797,7 +812,14 @@ static void ext_handle_cap(xdr_ext_ctx_t *e)
                caps.supports_nfm ? 1 : 0,
                caps.supports_polar_stereo ? 1 : 0,
                (unsigned)caps.am_filter_count,
-               (unsigned)caps.fm_filter_custom_count);
+               (unsigned)caps.fm_filter_custom_count,
+               iq_supported,
+               iq_lowif12,
+               iq_stereo,
+               iq_zero_if,
+               iq_draft_q,
+               iq_modes,
+               off_choices);
 }
 
 static void ext_handle_mode(xdr_ext_ctx_t *e, const char *arg)
@@ -1133,6 +1155,138 @@ static void ext_handle_decoder(xdr_ext_ctx_t *e, char **tokens, int count)
                tuner_decoder_mode_name(mode), rtty_mode, reverse, pitch_hz);
 }
 
+static bool xdr_scan_is_active_any(void)
+{
+    bool active;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    active = s_scan_state.active;
+    xSemaphoreGive(s_state_mutex);
+    return active;
+}
+
+static bool xdr_iq_active(void)
+{
+    tuner_ext_state_t ext_state = {0};
+    tuner_controller_get_ext_state(&ext_state);
+    return ext_state.iq_active;
+}
+
+static void ext_handle_iq(xdr_ext_ctx_t *e, char **tokens, int count)
+{
+    if (count < 2 || !tokens[1][0]) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    const char *sub = tokens[1];
+    tef_capabilities_t caps = {0};
+    (void)tef6686_get_capabilities(&caps);
+    tef_iq_caps_t iq_caps = {0};
+    bool have_iq = caps.supports_iq &&
+                   tef6686_iq_get_caps((uint16_t)caps.patch_version, &iq_caps) == ESP_OK;
+
+    if (strcasecmp(sub, "off") == 0) {
+        esp_err_t err = tuner_controller_set_iq_mode(TEF_IQ_OFF, 0, 0);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@IQ,off,offset=0,experimental=0,draft=0\n");
+        return;
+    }
+
+    if (tuner_controller_is_seeking() || xdr_scan_is_active_any()) {
+        ext_send_error(e, "busy");
+        return;
+    }
+
+    tef_iq_mode_t mode;
+    int32_t offset_hz = 0;
+    if (strcasecmp(sub, "lowif12") == 0) {
+        if (count > 2) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        mode = TEF_IQ_LOWIF12;
+        offset_hz = TEF6686_IQ_LOWIF12_OFFSET_HZ;
+    } else if (strcasecmp(sub, "iq0") == 0 || strcasecmp(sub, "zero_if") == 0) {
+        if (count > 2) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        mode = TEF_IQ_ZERO_IF;
+        offset_hz = 0;
+    } else if (strcasecmp(sub, "offset") == 0 || strcasecmp(sub, "stereo_offset") == 0) {
+        uint32_t parsed = 0;
+        if (count != 3 || !ext_parse_u32(tokens[2], 100000, &parsed)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        mode = TEF_IQ_STEREO_OFFSET;
+        offset_hz = (int32_t)parsed;
+    } else {
+        ext_send_error(e, "arg");
+        return;
+    }
+
+    if (!have_iq) {
+        ext_send_error(e, "unsupported_chip");
+        return;
+    }
+    if (mode == TEF_IQ_STEREO_OFFSET) {
+        if (!iq_caps.stereo_offset_supported) {
+            ext_send_error(e, "unsupported_chip");
+            return;
+        }
+        bool offset_ok = false;
+        for (uint8_t i = 0; i < iq_caps.offset_choice_count; i++) {
+            if (iq_caps.offset_choices_hz[i] == offset_hz) {
+                offset_ok = true;
+                break;
+            }
+        }
+        if (!offset_ok) {
+            ext_send_error(e, "range");
+            return;
+        }
+    } else if (mode == TEF_IQ_ZERO_IF) {
+        if (!iq_caps.zero_if_supported) {
+            ext_send_error(e, "unsupported_chip");
+            return;
+        }
+        const audio_profile_config_t *profile = audio_profile_get_active();
+        if (profile && profile->id == AUDIO_INPUT_PROFILE_EXTERNAL_I2S) {
+            ext_send_error(e, "unsupported_profile");
+            return;
+        }
+    } else if (!iq_caps.lowif12_supported) {
+        ext_send_error(e, "unsupported_chip");
+        return;
+    }
+
+    esp_err_t err = tuner_controller_set_iq_mode(mode, offset_hz, 0);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_NOT_SUPPORTED) {
+            if (mode == TEF_IQ_ZERO_IF) {
+                const audio_profile_config_t *profile = audio_profile_get_active();
+                if (profile && profile->id == AUDIO_INPUT_PROFILE_EXTERNAL_I2S) {
+                    ext_send_error(e, "unsupported_profile");
+                    return;
+                }
+            }
+            ext_send_error(e, "unsupported_chip");
+        } else {
+            ext_send_esp_error(e, err);
+        }
+        return;
+    }
+    tef_iq_status_t status = {0};
+    (void)tef6686_iq_get_status(&status);
+    const char *mode_atom = mode == TEF_IQ_LOWIF12 ? "lowif12" :
+                            mode == TEF_IQ_ZERO_IF ? "iq0" : "offset";
+    ext_printf(e, "@IQ,%s,offset=%" PRId32 ",experimental=%d,draft=%d\n",
+               mode_atom, offset_hz, status.draft ? 1 : 0, status.draft ? 1 : 0);
+}
+
 static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
 {
     if (e->client) {
@@ -1150,8 +1304,19 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
     const char *cmd = tokens[0];
     const char *arg = count >= 2 ? tokens[1] : NULL;
 
+    if (strcasecmp(cmd, "@IQ") != 0 && strcasecmp(cmd, "@CAP") != 0) {
+        tuner_ext_state_t ext_state = {0};
+        tuner_controller_get_ext_state(&ext_state);
+        if (ext_state.iq_active) {
+            ext_send_error(e, "state");
+            return;
+        }
+    }
+
     if (strcasecmp(cmd, "@CAP") == 0) {
         ext_handle_cap(e);
+    } else if (strcasecmp(cmd, "@IQ") == 0) {
+        ext_handle_iq(e, tokens, count);
     } else if (strcasecmp(cmd, "@MODE") == 0) {
         if (!arg) ext_send_error(e, "arg");
         else ext_handle_mode(e, arg);
@@ -1684,6 +1849,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         }
         case 'm':
         case '\0':
+            if (xdr_iq_active()) {
+                (void)xdr_client_tx_str(c, "E_BUSY\n");
+                break;
+            }
             if (app_settings_begin_busy(APP_SETTINGS_BUSY_OWNER_XDR_SCAN) != ESP_OK) {
                 (void)xdr_client_tx_str(c, "E_BUSY\n");
                 break;
@@ -1732,6 +1901,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
     }
     case 'C': {
         if (!abort_scan_for_command(c)) {
+            break;
+        }
+        if (xdr_iq_active()) {
+            (void)xdr_client_tx_str(c, "E_BUSY\n");
             break;
         }
         int dir = atoi(arg);

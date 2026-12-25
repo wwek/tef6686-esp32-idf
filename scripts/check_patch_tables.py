@@ -349,6 +349,63 @@ def validate_variant_tables(errors):
     return validate_patch_table_set(patch_c, VARIANT_EXPECTED, errors, "variant")
 
 
+def validate_iq_tables(errors):
+    iq_patch_c = (TEF_DIR / "tef6686_iq_patch.c").read_text(encoding="utf-8")
+    patch_c = (TEF_DIR / "tef6686_patch.c").read_text(encoding="utf-8")
+    cmake = (TEF_DIR / "CMakeLists.txt").read_text(encoding="utf-8")
+
+    if '"tef6686_iq_patch.c"' not in cmake:
+        errors.append("components/tef6686/CMakeLists.txt: tef6686_iq_patch.c not registered")
+    else:
+        print("OK   CMake registers tef6686_iq_patch.c")
+
+    if "if (bits != (unsigned)TEF_PATCH_IQ)" not in patch_c:
+        errors.append("tef6686_patch.c: TEF_PATCH_IQ exclusivity check missing")
+    else:
+        print("OK   TEF_PATCH_IQ exclusivity check present")
+
+    if "tef6686_iq_get_patch_tables" not in patch_c:
+        errors.append("tef6686_patch.c: IQ patch layers are not wired")
+    else:
+        print("OK   tef6686_patch.c merges IQ patch layers")
+
+    try:
+        entries = parse_patch_table(iq_patch_c, "iqStereoOverlay205", 6)
+    except ValueError as exc:
+        errors.append(str(exc))
+        entries = None
+    if entries is None:
+        errors.append("tef6686_iq_patch.c: table iqStereoOverlay205 not found")
+        return
+    indices = [index for index, _ in entries]
+    if len(entries) != 25:
+        errors.append(
+            f"iqStereoOverlay205: entry count {len(entries)} != expected 25"
+        )
+    if len(set(indices)) != len(indices):
+        errors.append("iqStereoOverlay205: duplicate indices found")
+    capacity = GEOMETRY["V205"]["patch_total_items"]
+    max_index = max(indices) if indices else -1
+    if max_index >= capacity:
+        errors.append(
+            f"iqStereoOverlay205: max index {max_index} exceeds V205 capacity {capacity}"
+        )
+    expected_indices = {726, 727} | set(range(903, 926))
+    missing = sorted(expected_indices - set(indices))
+    extra = sorted(set(indices) - expected_indices)
+    if missing or extra:
+        errors.append(
+            f"iqStereoOverlay205: index set mismatch (missing={missing}, extra={extra})"
+        )
+    if not any("DRAFT" in line for line in iq_patch_c.splitlines()):
+        errors.append("tef6686_iq_patch.c: DRAFT verification markers missing")
+    if not errors:
+        print(
+            f"OK   IQ overlay iqStereoOverlay205: count={len(entries)} "
+            f"max_index={max_index} (indices 726,727,903..925)"
+        )
+
+
 def validate_combined_images(tables, factory_patch, factory_lut, errors):
     for version in (205, 102):
         geometry = GEOMETRY[f"V{version}"]
@@ -516,6 +573,7 @@ def main():
             {**base_tables, **variant_tables}, factory_patch, factory_lut, errors
         )
     validate_filter_tables(errors)
+    validate_iq_tables(errors)
     if errors:
         for error in errors:
             print(f"FAIL: {error}", file=sys.stderr)

@@ -1,6 +1,6 @@
 # IQ over 声卡：TEF6686 AM IQ 输出设计与使用指南
 
-本文档对应 Phase 3A（`tef6686_iq_patch.{h,c}`、`scripts/host_iq_sim.py` 与 `docs/iq-over-soundcard.md`），描述 TEF6686 V205/V102 在 AM/LW/MW/SW 下把解调器基带送到声卡的理论设计、接线、软件配置、验证与回滚流程。
+本文档对应 Phase 3A/3B（`tef6686_iq_patch.{h,c}`、`tef6686.{c,h}`、`tuner_controller.{c,h}`、`audio.{c,h}`、`main/xdr_core.c`、`scripts/host_iq_sim.py` 与 `docs/iq-over-soundcard.md`），描述 TEF6686 V205/V102 在 AM/LW/MW/SW 下把解调器基带送到声卡的理论设计、固件入口、接线、软件配置、验证与回滚流程。固件已接线 `PATCH_IQ`、`@IQ` 安全开关和 ESP32 raw passthrough，但全部新路径默认关闭、不持久化到 NVS，且 IQ 真机/硅片验证仍需按下文台架清单执行。
 
 > 重要状态说明（先看这里）
 >
@@ -80,7 +80,7 @@ mirrored = true 时取 -offset_hz
 | AGC 表项 / 值 | `46` / `0x824B` | `33` / `0x421B` |
 | 关闭值 | `0xDFFF` | `0x3FFF` |
 
-`demodLut205`/`demodLut102` 在补丁镜像里先把相关 ROM 入口重映射/关闭，随后运行时再写 `X[0EA0+47] = 0x824D`（V205）或 `X[0EA0+29] = 0x421D`（V102）打开检测器。**IQ 模式不需要 SSB AGC（表项 46/33 保持关闭），但必须确保检测器项被打开**。`tef6686_iq_get_state_cells()` 返回了 `lut_detector_entry`、`lut_detector_on`、`lut_gain_entry`、`lut_off` 等值供 Phase 3B 写内存。
+`demodLut205`/`demodLut102` 在补丁镜像里先把相关 ROM 入口重映射/关闭，随后运行时再写 `X[0EA0+47] = 0x824D`（V205）或 `X[0EA0+29] = 0x421D`（V102）打开检测器。**IQ 模式不需要 SSB AGC（表项 46/33 保持关闭），但必须确保检测器项被打开**。`tef6686_iq_get_state_cells()` 返回了 `lut_detector_entry`、`lut_detector_on`、`lut_gain_entry`、`lut_off` 等值，固件 `tef6686_iq_enter()` 已在补丁加载后按此写内存。
 
 ### 2.3 AM 检测器与输出/路由单元
 
@@ -103,7 +103,7 @@ mirrored = true 时取 -offset_hz
 
 ### 2.4 上游已验证的补丁原语
 
-`tef6686_iq_get_patch_tables()` 返回的是**有序叠加层**（Phase 3B 需按顺序在 `basePatch`/`baseLut` 之后应用）：
+`tef6686_iq_get_patch_tables()` 返回的是**有序叠加层**（固件 `tef_patch_send_iq()` 已按顺序在 `basePatch`/`baseLut` 之后应用）：
 
 - `LOWIF12`，V205：
   1. `demodPatch205`（9 项：entry 28/47 与 mode 5 Tune_To 处理器 458–464）
@@ -247,24 +247,25 @@ AM 滤波器：`lowif12` 推荐 `tef6686_set_am_filter(13)`（12 kHz 行，choic
 
 ---
 
-## 5. 固件入口与状态机建议（Phase 3B 接线）
+## 5. 固件入口与状态机（Phase 3B 已接线）
 
-Phase 3A 只提供独占模块和 API，不修改 `tef6686.c`/`xdr_core.c`/`audio.c`。Phase 3B 应按计划增加 `@IQ` 命令并把本模块接入 `PATCH_IQ` 变体：
+Phase 3B 已把 `tef6686_iq_patch.c` 注册到 `components/tef6686/CMakeLists.txt`，在 `tef6686_patch.c` 接通独占 `TEF_PATCH_IQ` 层合并，在 `tef6686.c` 实现 `tef6686_iq_enter/exit/get_status/poll_ptrs`，并在 `tuner_controller`、`audio`、`xdr_core` 接入安全开关与 raw passthrough：
 
 ```text
-@CAP                         -> iq_supported / modes / draft 标记
-@IQ,off                      -> 退出 IQ，重载 NORMAL（或进入前变体）并恢复设置
-@IQ,lowif12                  -> V205/V102 可用；偏移固定 +12 kHz
-@IQ,offset,<hz>              -> V205：6000/8000/12000（DRAFT，需硅片校准）
-@IQ,iq0                      -> V205：zero_if（DRAFT；tef-analog-adc 下拒绝）
+@CAP                         -> iq_supported / iq_lowif12 / iq_stereo_offset / iq_zero_if / iq_draft_q / iq_modes / iq_offset_choices
+@IQ,off                      -> 退出 IQ，重载 TEF_PATCH_NORMAL 并恢复进入前状态；回显 @IQ,off,offset=0,experimental=0,draft=0
+@IQ,lowif12                  -> V205/V102 可用；偏移固定 +12 kHz；回显 experimental=0,draft=0
+@IQ,offset,<hz>              -> 仅 V205，<hz> 仅 6000/8000/12000；DRAFT，回显 experimental=1,draft=1
+@IQ,iq0                      -> 仅 V205 zero_if；DRAFT；tef-analog-adc 下返回 @ERR,unsupported_profile
 ```
 
-**进入前置条件与失败恢复**：
-1. 拒绝条件：正在 scan/seek；芯片版本不是 102/205；V102 请求立体声模式；`tef-analog-adc` profile 请求 `zero_if`；补丁重载失败；I2C memory 操作失败；参数不在允许列表。返回明确 `@ERR,<code>`，不要静默降级。
-2. 进入前：停止 scan/seek、CW/RDS2/polar/decoder、静音清空音频缓冲；保存 demod/filter/volume/mute/后处理；fast reload 到 `PATCH_IQ`；按 `tef6686_iq_get_patch_tables()` 的层顺序叠加 `basePatch` + 对应表+ `demodLut`，然后写 LUT 检测器使能 `X[0EA0+47]=0x824D`（V205）或 `X[0EA0+29]=0x421D`（V102），并按模式写 shift 到 `X[17B9]/X[07F9]` 以及（立体声模式）把 `X[18FC]/X[18FD]`（V102 `X[0751]/X[0752]`）指向 `X[1A5E]/X[1A5F]`（V102 `X[0D1E]/X[0D1F]`）；如果指针会被固件重写，需要像 `Tuner_Polar()` 那样每次轮询重写。
-3. 加载/写内存任一失败：强制重新加载 NORMAL 补丁并恢复原设置/静音策略，保留明确错误日志，绝不停在未初始化补丁态。
-4. 退出：`@IQ,off` 重载 NORMAL（或进入前变体）、重新初始化时钟/init table、恢复保存设置/音量/静音/后处理，取消 raw audio passthrough，重新允许静噪/seek。
-5. **不把 IQ 状态写入启动默认 NVS**；重启必须回到普通 FM/AM 默认路径。IQ 只允许会话内显式开启。
+**进入前置条件与失败恢复**（当前实现）：
+1. 拒绝条件：scan/seek 进行中返回 `@ERR,busy`；V102 请求立体声返回 `@ERR,unsupported_chip`；`tef-analog-adc` profile 请求 `iq0` 返回 `@ERR,unsupported_profile`；非普通 AM 解调或当前不在 LW/MW/SW 返回 `@ERR,state`；偏移不在允许列表返回 `@ERR,range`。不静默降级。
+2. 进入前：停止 decoder/polar；保存当前波段/频率/解调/filter/音量/静音/后处理状态；置 `audio_set_raw_iq(true)` 后执行 `tef6686_iq_enter(mode, offset, filter)`。驱动内 fast reload 到 `PATCH_IQ`（失败时重试 slow），叠加 `basePatch` + `tef6686_iq_get_patch_tables()` 返回的有序层 + `demodLut`，写 detector LUT `X[0EA0+entry]`（V205 `47=0x824D`，V102 `29=0x421D`；gain/NFM/tone/half 项保持关闭），关闭 Softmute/Highcut Max&Min/Lowcut Max&Min/NoiseBlanker/CoChannel/Deemphasis/Specials，音量 0 dB、取消静音，加载默认 12 kHz AM 滤波器（choice 13，或自定义 1..14），写 mode-5 shift（`tef6686_iq_calc_shift_for_offset_hz()`，MW/SW 按上游 mirror 规则取反），`lowif12` 恢复默认音频源路径，立体声模式把 `X[18FC]/X[18FD]`（V102 `X[0751]/X[0752]`）指向 `X[1A5E]/X[1A5F]`；`tef6686_iq_poll_ptrs()` 在事件任务中每 100 ms 检查并按需重刷立体声指针。
+3. 加载/写内存任一失败：驱动自动重载 `TEF_PATCH_NORMAL`（fast 失败重试 slow）并返回具体 `esp_err_t`；控制器在该路径关闭 raw passthrough 并重新应用保存的调谐/滤波/音频状态，保留明确错误日志，绝不停在未初始化补丁态。
+4. 退出：`@IQ,off` 先 `tef6686_iq_exit()` 恢复音频指针与 `TEF_PATCH_NORMAL`，恢复保存的波段/频率/模式/滤波器/后处理/音量/静音，最后关闭 `audio_set_raw_iq(false)`，重新允许静噪/seek。
+5. **IQ 默认关闭，不写入启动默认 NVS**；重启固定回到普通 FM/AM 默认路径（FM 87.5 MHz / 48 kHz 16-bit stereo / `tef-digital-i2s`）。IQ 激活期间拒绝其他 `@` 状态修改命令（`@ERR,state`）和旧扫描/seek（`E_BUSY`）。
+6. 科学诚实标记：V205 `stereo_offset`/`zero_if` 的 Q 路相位 prelude 与输出单元替换仍为 `DRAFT / UNVERIFIED_ON_SILICON`，在代码注释、`@CAP` 的 `iq_draft_q=1`、`@IQ` 回显的 `experimental=1,draft=1` 和本文档中均如实标注。
 
 `tef6686_iq_get_state_cells()` 提供所有地址；`tef6686_iq_get_caps()` 提供能力/草稿状态；`tef6686_iq_calc_shift_for_offset_hz()` 计算 shift；`tef6686_iq_mode_name()` 提供日志/协议文本。
 
@@ -337,7 +338,69 @@ python3 scripts/host_iq_sim.py --bench-wav capture_8k.wav \
 - 普通双边带 AM 单音在 `zero_if` 下 Q≈0，不能用来要求 90° 相位差或测 IRR；请用复数 I/Q 源/DRM 激励器或单边带信号。
 - `lowif12` 的 7–17 kHz 平坦度对纯单音意义有限（只有主峰），宽带给 DRM 或多音信号更有意义。
 
-### 7.3 分阶段上板与已知微码风险
+### 7.3 真机台架 5 步验收命令
+
+以下命令在已烧录最新固件、TEF6686（优先 V205 + `tef-digital-i2s`）与 PC 通过 USB CDC + UAC2 已连接时执行；`PORT` 为 CDC 串口（Linux 常见 `/dev/ttyACM0`），声卡名称为 `TEF668X Audio`。每步记录输出，失败时按第 7.5 节回滚。
+
+```bash
+# 0) 先确认旧路径与能力（普通 FM/AM 应正常，IQ 默认 off）
+python3 host/tef_control.py --list-ports
+python3 host/tef_control.py PORT --mgmt-command 'VI'
+python3 host/tef_control.py PORT --mgmt-command 'AI'
+# 进入 XDR 会话后发送 @CAP（可保存在串口终端/自写 CDC 脚本中），确认：
+#   iq_supported=1, iq_lowif12=1；V205 另有 iq_stereo_offset=1, iq_zero_if=1, iq_draft_q=1；
+#   V102 仅 iq_lowif12=1，其余为 0。
+```
+
+```bash
+# 1) 旧路径基线回归：FM 87.5 -> AM 999 kHz，确认扬声器/旧 XDR 帧正常
+#    （XDR 会话中依次发送 M1、T999，或使用 host/tef_control.py 的 b/t 交互命令）
+#    同时记录正常 UAC 录音，确认 audio_enhancer/音量/静音仍生效：
+arecord -D hw:$(arecord -l | awk '/TEF668X Audio/{print $2}' | tr -d ':') -f S16_LE -r 48000 -c 2 -d 5 baseline.wav
+```
+
+```bash
+# 2) 进入 lowif12（V205/V102 均支持）：在 AM 波段发送 @IQ,lowif12
+#    XDR 会话内发送：M1 / @BAND,MW / @TUNE,999000 / @IQ,lowif12
+#    期望回显：@IQ,lowif12,offset=12000,experimental=0,draft=0
+#    同时检查 /api/state：iq_mode="lowif12", iq_offset_hz=12000, iq_audio_profile="tef-digital-i2s|tef-analog-adc"
+#    可选：先在 AM 999 kHz 调谐后再发 @IQ,lowif12；确认 TEF 低切/高切/Softmute/NB 已关且 0 dB/unmuted。
+```
+
+```bash
+# 3) 台架采集与 lowif12 频谱验收：注入 MW 载波/单音，录 10 s UAC 48k stereo WAV
+arecord -D hw:$(arecord -l | awk '/TEF668X Audio/{print $2}' | tr -d ':') -f S16_LE -r 48000 -c 2 -d 10 capture_lowif12.wav
+python3 scripts/host_iq_sim.py --bench-wav capture_lowif12.wav --mode lowif12 --peak-tol-hz 500
+# 期望：RESULT: PASS；5..19 kHz 峰值接近 12 kHz，L/R 相关系数为高、DC 偏移 <= 500 LSB，7..17 kHz 通带可评估（宽带信号更有意义）。
+```
+
+```bash
+# 4) V205 立体声 DRAFT 候选（仅 V205 + tef-digital-i2s；先确认第 3 步通过）
+#    4a) 注入复数 I/Q 单边带单音（或 DRM 激励器，1 kHz 基带），进入 offset 8 kHz：
+#        XDR 会话内发送：@IQ,off -> @IQ,offset,8000
+#        期望回显：@IQ,offset,offset=8000,experimental=1,draft=1（明确 DRAFT/待硅片校准）
+arecord -D hw:$(arecord -l | awk '/TEF668X Audio/{print $2}' | tr -d ':') -f S16_LE -r 48000 -c 2 -d 10 capture_8k.wav
+python3 scripts/host_iq_sim.py --bench-wav capture_8k.wav --mode stereo_offset --offset-hz 8000 --tone-hz 1000 --min-irr-db 30 --phase-tol-deg 10 --max-dc-lsb 500
+
+#    4b) 数字 I2S 零中频（DRAFT）：@IQ,off -> @IQ,iq0，注入 1 kHz 复数单边带单音
+#        期望回显：@IQ,iq0,offset=0,experimental=1,draft=1；tef-analog-adc 下必须返回 @ERR,unsupported_profile
+arecord -D hw:$(arecord -l | awk '/TEF668X Audio/{print $2}' | tr -d ':') -f S16_LE -r 48000 -c 2 -d 10 capture_zeroif.wav
+python3 scripts/host_iq_sim.py --bench-wav capture_zeroif.wav --mode zero_if --offset-hz 0 --tone-hz 1000 --min-irr-db 30 --phase-tol-deg 10 --max-dc-lsb 500
+# 注意：普通双边带 AM 单音的 Q≈0，不能用于 90° 相位/IRR 验收；需用复数 I/Q/SSB/DRM 激励。
+# 4a/4b 若 FAIL 属 DRAFT 微码待校准，不得宣称“已硅片实测通过”；记录 shift/LUT/指针/相位证据后 @IQ,off。
+```
+
+```bash
+# 5) 退出、恢复与重启回滚验收：
+#    5a) XDR 会话发送 @IQ,off，期望回显 @IQ,off,offset=0,experimental=0,draft=0；
+#        /api/state 的 iq_mode 回到 "off"、iq_offset_hz=0；旧 AM/FM 音频、音量/静音、滤波器、S/P/R 帧恢复；
+#        UAC 声卡仍为 TEF668X Audio / 48 kHz / 16-bit / stereo（描述符未变）。
+python3 host/tef_control.py PORT --mgmt-command 'VI'
+#    5b) 硬件复位/断电重启：不发送任何 @IQ，确认默认回到 FM 87.5 MHz 且 @CAP 仍报告 IQ 可用但 iq_mode=off
+#        （IQ 绝不写入启动默认 NVS）；重复一次 @IQ,lowif12 -> @IQ,off 确认可逆。
+```
+
+### 7.4 分阶段上板与已知微码风险
 
 按风险从低到高，**不要一步跳到立体声模式**：
 
@@ -352,12 +415,13 @@ python3 scripts/host_iq_sim.py --bench-wav capture_8k.wav \
 5. **V102 `lowif12`**：只加载 `demodPatch102+ssbPatch102+scalePatch102` + `demodLut102`，写 LUT entry 29=0x421D、shift 到 `X[07F9]`；验证 65 槽预算下镜像加载成功与低中频输出。V102 立体声模式必须返回不支持，不要尝试塞入 Q 检测器拷贝。
 6. **回归**：每一阶段验证 `@IQ,off`/重启后默认 FM 87.5、旧 XDR 命令/`S/P/R` 帧、旧 Web/API 字段无变化；UAC 描述符/名字/采样率不变；IRAM 不增长（补丁表/代码全部在 Flash rodata）；记录 UAC ring under/overflow 诊断；长时间录制确认 40.612k→48k 重采样无 L/R 相位漂移异常。
 
-### 7.4 回滚
+### 7.5 回滚
 
-- 运行时：`@IQ,off` 立即重载 NORMAL 并恢复保存设置；若 IQ 启动/补丁加载失败，自动回到 NORMAL 并报错。
-- 重启：IQ 不持久化到 NVS，硬件复位/断电重启即回到默认旧路径。
-- 固件升级：保留上一版 release OTA 槽位可回退；本 Phase 3A 只新增独立文件，不改变任何旧默认路径与构建配置；Phase 3B 若发现微码风险可仅回退 Phase 3 的接线 commit，不影响 Phase 1/2。
-- 若补丁加载中途异常/看门狗复位：按上游 `Tuner_Find()` 类似流程发 `0x1C 0x00 0x00` 退出 patch mode 并重发复位/正常补丁，确保不会长期停在半加载 IQ 镜像。
+- 运行时：`@IQ,off` 立即调用 `tef6686_iq_exit()`（恢复音频指针 + 重载 `TEF_PATCH_NORMAL`）、恢复进入前保存的波段/频率/解调/滤波器/后处理/音量/静音，并最后关闭 `audio_set_raw_iq(false)`；若进入时补丁加载或任一步失败，驱动自动回滚 NORMAL，控制器关闭 raw passthrough 并恢复保存状态。
+- 重启：IQ 不持久化到 NVS，任何重启/断电即回到默认旧路径（FM 87.5 MHz、`tef-digital-i2s`、enhancer/音量/静音原行为）。
+- 固件升级：保留上一版 release OTA 槽位可回退；Phase 3B 仅在 Phase 1/2 之上接线 IQ，若发现微码风险可仅回退 Phase 3 的接线 commit（`tef6686_iq_patch.*`/IQ 接线）而不影响旧功能。
+- 若补丁加载中途异常/看门狗复位：重启后不会自动进入 IQ；也可通过 `SR` 清设置或重新烧写/OTA 回退。上板异常时优先执行 `@IQ,off` 确认 `VI/@CAP` 与普通 FM/AM 恢复，再断电复现。
+- 拒绝条件回归：扫描/seek 中 `@IQ,lowif12` 等进入请求必须返回 `@ERR,busy`；V102 立体声返回 `@ERR,unsupported_chip`；`tef-analog-adc` + `@IQ,iq0` 返回 `@ERR,unsupported_profile`；任何失败不得让音频停留在 enhancer 旁路或未加载补丁状态。
 
 ---
 
@@ -367,4 +431,4 @@ python3 scripts/host_iq_sim.py --bench-wav capture_8k.wav \
 - `scripts/host_iq_sim.py`：纯标准库主机仿真 + `--bench-wav` 台架 WAV 自动验收。
 - `docs/iq-over-soundcard.md`：本文档。
 
-Phase 3B 待办（不在本 worker 文件边界内）：把 `tef6686_iq_patch.c` 注册进 `components/tef6686/CMakeLists.txt`、在 `tef6686_patch.c` 中放开 `TEF_PATCH_IQ` 并合并本模块的层、在 `tef6686.c` 提供 `tef6686_iq_enter/exit/poll` 接线与后处理旁路、在 `tuner_controller.c`/`audio.c` 加 raw passthrough 保护、在 `xdr_core.c`/`xdr_usb.c` 注册 `@IQ` 与能力字段、在 `scripts/check_patch_tables.py` 加入 IQ 变体索引/互斥校验。
+Phase 3B/4 已完成接线：`tef6686_iq_patch.c` 已注册进 `components/tef6686/CMakeLists.txt`；`tef6686_patch.c` 放开独占 `TEF_PATCH_IQ` 并合并有序层；`tef6686.c` 提供 `tef6686_iq_enter/exit/get_status/poll_ptrs`、LUT 使能、后处理旁路与失败回滚；`tuner_controller.c`/`audio.c` 提供状态保存恢复、raw passthrough 与保护；`xdr_core.c`（握手前后共用）注册 `@IQ` 与 `@CAP` 字段，`web_server.c` 在 `/api/state` 追加 `iq_mode`/`iq_offset_hz`/`iq_audio_profile`；`scripts/check_patch_tables.py` 校验 IQ overlay 索引与互斥。真机硅片验收与 V205 DRAFT Q 路校准仍按第 7.3/7.4 节执行。

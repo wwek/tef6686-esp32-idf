@@ -42,6 +42,12 @@ typedef struct {
     uint8_t decoder_rtty_mode;
     bool decoder_reverse;
     uint32_t decoder_pitch_hz;
+    // Experimental IQ state (session-only, never persisted).
+    tef_iq_mode_t iq_mode;
+    int32_t iq_offset_hz;
+    bool iq_active;
+    bool iq_draft;
+    uint8_t iq_am_filter;
 } tuner_ext_state_t;
 
 typedef struct {
@@ -110,6 +116,11 @@ esp_err_t tuner_controller_set_ssb_agc_fast(bool fast);
 esp_err_t tuner_controller_set_sam_side(uint8_t side);
 esp_err_t tuner_controller_set_polar_mode(uint8_t mode);
 esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settings, bool apply_demod);
+// Experimental IQ over soundcard. mode=TEF_IQ_OFF exits and restores the saved
+// tuning/audio/filter state. Never writes NVS. Rejects while seeking or when
+// the current band/demod is not plain AM.
+esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
+                                       uint8_t am_filter_choice);
 esp_err_t tuner_controller_set_decoder(cw_decoder_mode_t mode, uint8_t rtty_mode,
                                        bool reverse, uint32_t pitch_hz);
 uint32_t tuner_controller_decoder_line_seq(void);

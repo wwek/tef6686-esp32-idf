@@ -53,6 +53,12 @@ esp_err_t audio_stop(void);
 esp_err_t audio_set_digital_gain_db(uint8_t gain_db);
 uint8_t audio_get_digital_gain_db(void);
 void audio_get_diagnostics(audio_diagnostics_t *diag);
+// Experimental IQ raw passthrough. While enabled, audio_task skips the
+// enhancer/volume/mute/soft-limit processing and forwards 16-bit PCM bit-exact
+// over the unchanged 48 kHz stereo UAC path; UAC volume/mute report 0 dB/unmuted.
+// Default false and never persisted.
+void audio_set_raw_iq(bool enabled);
+bool audio_is_raw_iq(void);
 
 typedef void (*audio_data_cb_t)(const uint8_t *data, size_t len, void *ctx);
 
