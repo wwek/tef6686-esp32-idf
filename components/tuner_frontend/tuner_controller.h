@@ -131,6 +131,7 @@ bool tuner_demod_from_name(const char *name, tef_demod_t *out);
 const char *tuner_decoder_mode_name(cw_decoder_mode_t mode);
 
 void tuner_controller_get_ext_state(tuner_ext_state_t *state);
+void tuner_controller_seed_band_freq_khz(tef_band_t band, uint32_t freq_khz);
 esp_err_t tuner_controller_tune_ext_hz(uint32_t freq_hz, tef_demod_t demod);
 esp_err_t tuner_controller_set_demod(tef_demod_t demod);
 esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz);
@@ -173,6 +174,8 @@ esp_err_t tuner_controller_set_disc_profile(tuner_disc_profile_t profile);
 esp_err_t tuner_controller_exit_raw_mode(void);
 esp_err_t tuner_controller_set_decoder(cw_decoder_mode_t mode, uint8_t rtty_mode,
                                        bool reverse, uint32_t pitch_hz);
+esp_err_t tuner_controller_set_decoder_params(uint8_t rtty_mode, bool reverse,
+                                              uint32_t pitch_hz);
 uint32_t tuner_controller_decoder_line_seq(void);
 bool tuner_controller_decoder_poll_line(uint32_t *cursor, char *out, size_t out_size,
                                         cw_decoder_mode_t *mode);

@@ -19,3 +19,4 @@ host/tef-web-tuner-win/www/
 host/tef-web-tuner-win/dist/
 host/tef-web-tuner-win/*.exe
 host/tef-web-tuner-win/tef-web-tuner-win.port
+.gemini-task/

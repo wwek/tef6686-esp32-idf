@@ -682,6 +682,11 @@ static esp_err_t apply_tuner_settings(const app_tuner_settings_t *settings)
         return ESP_ERR_INVALID_ARG;
     }
 
+    tuner_controller_seed_band_freq_khz(TEF_BAND_FM, settings->fm_freq_khz);
+    tuner_controller_seed_band_freq_khz(TEF_BAND_LW, settings->lw_freq_khz);
+    tuner_controller_seed_band_freq_khz(TEF_BAND_MW, settings->mw_freq_khz);
+    tuner_controller_seed_band_freq_khz(TEF_BAND_SW, settings->sw_freq_khz);
+
     uint32_t target_freq_khz = frequency_for_band(settings, settings->active_band);
     esp_err_t err;
 
@@ -1809,8 +1814,14 @@ esp_err_t app_settings_tune_ext(uint32_t freq_hz, tef_demod_t demod)
     if (!app_settings_ready()) {
         return ESP_OK;
     }
+    tuner_state_t state = tuner_controller_get_state();
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    if (s_tuner_ext.demod != demod) {
+    if (state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_LW ||
+        state.active_band == TEF_BAND_MW || state.active_band == TEF_BAND_SW) {
+        sync_tuned_frequency_from_state_locked(&state, (freq_hz + 500U) / 1000U);
+        err = persist_tuner_settings_locked("tune_ext");
+    }
+    if (err == ESP_OK && s_tuner_ext.demod != demod) {
         s_tuner_ext.demod = demod;
         err = persist_ext_locked("tune_ext");
     }
@@ -1838,8 +1849,16 @@ esp_err_t app_settings_switch_band_ext(tef_band_t band, uint32_t *applied_freq_h
     tuner_ext_state_t ext_state;
     tuner_controller_get_ext_state(&ext_state);
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    s_tuner_ext.demod = ext_state.settings.demod;
-    err = persist_ext_locked("switch_band_ext");
+    if (band == TEF_BAND_FM || band == TEF_BAND_LW ||
+        band == TEF_BAND_MW || band == TEF_BAND_SW) {
+        uint32_t khz = applied_hz > 0 ? applied_hz / 1000U : default_freq_for_band(band);
+        update_band_frequency_locked(band, khz);
+        err = persist_tuner_settings_locked("switch_band_ext");
+    }
+    if (err == ESP_OK) {
+        s_tuner_ext.demod = ext_state.settings.demod;
+        err = persist_ext_locked("switch_band_ext");
+    }
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

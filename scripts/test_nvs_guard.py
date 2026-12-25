@@ -97,9 +97,9 @@ class Checker:
 def repo_c_files():
     files = []
     for path in REPO_ROOT.rglob("*"):
-        if not path.is_file() or path.suffix not in (".c", ".h"):
-            continue
         if any(part in SKIP_DIRS for part in path.relative_to(REPO_ROOT).parts):
+            continue
+        if path.suffix not in (".c", ".h") or not path.is_file():
             continue
         files.append(path)
     return sorted(files)

@@ -495,6 +495,29 @@ static esp_err_t parse_band_name(const char *band, tef_band_t *target_band)
     return ESP_OK;
 }
 
+static esp_err_t parse_ext_band_name(const char *band, tef_band_t *target_band)
+{
+    if (band == NULL || target_band == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (strcasecmp(band, "FM") == 0) {
+        *target_band = TEF_BAND_FM;
+    } else if (strcasecmp(band, "OIRT") == 0) {
+        *target_band = TEF_BAND_OIRT;
+    } else if (strcasecmp(band, "AIR") == 0) {
+        *target_band = TEF_BAND_AIR;
+    } else if (strcasecmp(band, "LW") == 0) {
+        *target_band = TEF_BAND_LW;
+    } else if (strcasecmp(band, "MW") == 0 || strcasecmp(band, "AM") == 0) {
+        *target_band = TEF_BAND_MW;
+    } else if (strcasecmp(band, "SW") == 0) {
+        *target_band = TEF_BAND_SW;
+    } else {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return ESP_OK;
+}
+
 static void set_candidate_frequency(app_tuner_settings_t *settings, tef_band_t band, uint32_t freq_khz)
 {
     settings->active_band = band;
@@ -1776,6 +1799,7 @@ static void add_ext_capabilities(cJSON *root)
         return;
     }
     cJSON_AddNumberToObject(caps_obj, "chip_version", (double)caps.patch_version);
+    cJSON_AddBoolToObject(caps_obj, "oirt", caps.oirt_max_khz > 0);
     cJSON_AddBoolToObject(caps_obj, "air", caps.supports_air_band);
     cJSON_AddBoolToObject(caps_obj, "ssb", caps.supports_ssb);
     cJSON_AddBoolToObject(caps_obj, "sam", caps.supports_sam);
@@ -1826,21 +1850,20 @@ static const char *polar_mode_name(uint8_t mode)
     }
 }
 
-static void add_tuner_ext_state(cJSON *root)
+static void add_tuner_ext_state_for(cJSON *root, const tuner_state_t *tuner_state)
 {
-    if (root == NULL) {
+    if (root == NULL || tuner_state == NULL) {
         return;
     }
     tuner_ext_state_t ext = {0};
-    tuner_state_t tuner_state = tuner_controller_get_state();
     tuner_controller_get_ext_state(&ext);
 
     char decoder_text[CW_DECODER_TEXT_RING_SIZE + 1U];
     tuner_controller_decoder_snapshot_text(decoder_text, sizeof(decoder_text));
 
     cJSON_AddStringToObject(root, "demod", tuner_ext_demod_name_or_unknown(ext.settings.demod));
-    cJSON_AddStringToObject(root, "ext_band", tef_band_name(tuner_state.active_band));
-    cJSON_AddNumberToObject(root, "freq_hz", ext.freq_hz > 0 ? ext.freq_hz : tuner_state.status.frequency * 1000U);
+    cJSON_AddStringToObject(root, "ext_band", tef_band_name(tuner_state->active_band));
+    cJSON_AddNumberToObject(root, "freq_hz", ext.freq_hz > 0 ? ext.freq_hz : tuner_state->status.frequency * 1000U);
     cJSON_AddNumberToObject(root, "am_filter", ext.settings.am_filter);
     cJSON_AddNumberToObject(root, "fm_custom_bw_khz", ext.settings.fm_custom_bw_khz);
     cJSON_AddNumberToObject(root, "step_hz", ext.settings.step_hz);
@@ -1859,6 +1882,15 @@ static void add_tuner_ext_state(cJSON *root)
     cJSON_AddStringToObject(root, "decoder_text", decoder_text);
     add_iq_state(root, &ext);
     add_ext_capabilities(root);
+}
+
+static void add_tuner_ext_state(cJSON *root)
+{
+    if (root == NULL) {
+        return;
+    }
+    tuner_state_t tuner_state = tuner_controller_get_state();
+    add_tuner_ext_state_for(root, &tuner_state);
 }
 
 static esp_err_t h_get_tuner_ext(httpd_req_t *req)
@@ -1921,6 +1953,11 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         return send_json_error(req, "400 Bad Request", "invalid_json");
     }
 
+    bool has_band = false;
+    tef_band_t target_band = TEF_BAND_FM;
+    bool has_freq_hz = false;
+    uint32_t freq_hz = 0;
+    int seek_cmd = 0; // 0 = none, 1 = down, 2 = up, 3 = stop
     bool has_demod = false;
     tef_demod_t demod = TEF_DEMOD_WFM;
     bool has_am_filter = false;
@@ -1958,6 +1995,38 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
 
     const char *str_value = NULL;
     bool present = false;
+    err = json_read_string(body, "band", &str_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (parse_ext_band_name(str_value, &target_band) != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        has_band = true;
+    }
+
+    err = json_read_string(body, "seek", &str_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (!str_value) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        if (strcasecmp(str_value, "down") == 0) seek_cmd = 1;
+        else if (strcasecmp(str_value, "up") == 0) seek_cmd = 2;
+        else if (strcasecmp(str_value, "stop") == 0) seek_cmd = 3;
+        else {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+    }
+
     err = json_read_string(body, "demod", &str_value, &present);
     if (err != ESP_OK) {
         cJSON_Delete(body);
@@ -1972,6 +2041,19 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     }
 
     int int_value = 0;
+    err = json_read_int(body, "freq_hz", &int_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (int_value <= 0) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        freq_hz = (uint32_t)int_value;
+        has_freq_hz = true;
+    }
     err = json_read_int(body, "am_filter", &int_value, &present);
     if (err != ESP_OK) {
         cJSON_Delete(body);
@@ -2186,12 +2268,40 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         has_raw_mode = false;
     }
 
-    if (has_raw_mode || has_disc_profile || has_iq_bw) {
+    if (has_raw_mode || has_disc_profile || has_iq_bw || seek_cmd != 0) {
         err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
         if (err != ESP_OK) goto apply_failed;
     }
 
-    if (has_demod) {
+    if (seek_cmd == 3) {
+        if (!tuner_controller_abort_seek()) {
+            err = ESP_ERR_TIMEOUT;
+            goto apply_failed;
+        }
+    }
+
+    if (has_band) {
+        tef_capabilities_t caps = {0};
+        (void)tef6686_get_capabilities(&caps);
+        if ((target_band == TEF_BAND_AIR && !caps.supports_air_band) ||
+            (target_band == TEF_BAND_OIRT && caps.oirt_max_khz == 0)) {
+            err = ESP_ERR_NOT_SUPPORTED;
+            goto apply_failed;
+        }
+        err = app_settings_switch_band_ext(target_band, NULL);
+        if (err != ESP_OK) goto apply_failed;
+    }
+
+    if (has_freq_hz) {
+        tef_demod_t target_demod = demod;
+        if (!has_demod) {
+            tuner_ext_state_t ext = {0};
+            tuner_controller_get_ext_state(&ext);
+            target_demod = ext.settings.demod;
+        }
+        err = app_settings_tune_ext(freq_hz, target_demod);
+        if (err != ESP_OK) goto apply_failed;
+    } else if (has_demod) {
         err = app_settings_set_ext_demod(demod);
         if (err != ESP_OK) goto apply_failed;
     }
@@ -2229,11 +2339,29 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     if (has_decoder || has_dec_rtty || has_dec_rev || has_dec_pitch) {
         tuner_ext_state_t ext = {0};
         tuner_controller_get_ext_state(&ext);
-        if (!has_decoder) dec_mode = ext.decoder_mode;
         if (!has_dec_rtty) dec_rtty = ext.decoder_rtty_mode;
         if (!has_dec_rev) dec_rev = ext.decoder_reverse;
         if (!has_dec_pitch) dec_pitch = ext.decoder_pitch_hz ? (int)ext.decoder_pitch_hz : 700;
-        err = tuner_controller_set_decoder(dec_mode, (uint8_t)dec_rtty, dec_rev, (uint32_t)dec_pitch);
+        if (has_decoder) {
+            err = tuner_controller_set_decoder(dec_mode, (uint8_t)dec_rtty, dec_rev, (uint32_t)dec_pitch);
+            if (err != ESP_OK) goto apply_failed;
+            if (dec_mode == CW_DECODER_MODE_OFF && (has_dec_rtty || has_dec_rev || has_dec_pitch)) {
+                err = tuner_controller_set_decoder_params((uint8_t)dec_rtty, dec_rev, (uint32_t)dec_pitch);
+                if (err != ESP_OK) goto apply_failed;
+            }
+        } else {
+            err = tuner_controller_set_decoder_params((uint8_t)dec_rtty, dec_rev, (uint32_t)dec_pitch);
+            if (err != ESP_OK) goto apply_failed;
+        }
+    }
+    if (seek_cmd == 1 || seek_cmd == 2) {
+        tuner_state_t state = tuner_controller_get_state();
+        if (state.active_band != TEF_BAND_FM && state.active_band != TEF_BAND_LW &&
+            state.active_band != TEF_BAND_MW && state.active_band != TEF_BAND_SW) {
+            err = ESP_ERR_NOT_SUPPORTED;
+            goto apply_failed;
+        }
+        err = app_settings_start_seek(seek_cmd == 2, state.active_band != TEF_BAND_FM);
         if (err != ESP_OK) goto apply_failed;
     }
 
@@ -2329,19 +2457,7 @@ static esp_err_t h_get_state(httpd_req_t *req)
     cJSON_AddItemToObject(root, "quality", quality);
     cJSON_AddItemToObject(root, "rds", rds);
 
-    tuner_ext_state_t ext = {0};
-    tuner_controller_get_ext_state(&ext);
-    char decoder_text[CW_DECODER_TEXT_RING_SIZE + 1U];
-    tuner_controller_decoder_snapshot_text(decoder_text, sizeof(decoder_text));
-    cJSON_AddStringToObject(root, "demod", tuner_ext_demod_name_or_unknown(ext.settings.demod));
-    cJSON_AddStringToObject(root, "ext_band", tef_band_name(state.active_band));
-    cJSON_AddNumberToObject(root, "am_filter", ext.settings.am_filter);
-    cJSON_AddNumberToObject(root, "fm_custom_bw_khz", ext.settings.fm_custom_bw_khz);
-    cJSON_AddBoolToObject(root, "mute_while_tuning", !ext.settings.no_mute_tuning);
-    cJSON_AddStringToObject(root, "decoder", tuner_decoder_mode_name(ext.decoder_mode));
-    cJSON_AddStringToObject(root, "decoder_text", decoder_text);
-    add_iq_state(root, &ext);
-    add_ext_capabilities(root);
+    add_tuner_ext_state_for(root, &state);
 
     esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);

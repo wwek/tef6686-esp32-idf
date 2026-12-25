@@ -108,6 +108,14 @@ static tuner_ext_settings_t s_ext_settings = {
     .polar_mode = 0,
 };
 static uint32_t s_ext_freq_hz = EXT_FM_DEFAULT_HZ;
+static uint32_t s_band_freq_hz[6] = {
+    EXT_FM_DEFAULT_HZ,
+    LW_DEFAULT_FREQ_KHZ * 1000U,
+    MW_DEFAULT_FREQ_KHZ * 1000U,
+    SW_DEFAULT_FREQ_KHZ * 1000U,
+    EXT_OIRT_DEFAULT_HZ,
+    EXT_AIR_DEFAULT_HZ,
+};
 static bool s_polar_active;
 static bool s_polar_locked;
 
@@ -868,17 +876,46 @@ static void ext_reapply_filters_after_tune(void)
     }
 }
 
+static void record_band_freq_hz_locked(tef_band_t band, uint32_t freq_hz)
+{
+    if ((unsigned)band >= 6U || freq_hz == 0) {
+        return;
+    }
+    if (band == TEF_BAND_FM && freq_hz >= 65000000U && freq_hz <= 74000000U) {
+        return;
+    }
+    s_band_freq_hz[band] = freq_hz;
+}
+
+void tuner_controller_seed_band_freq_khz(tef_band_t band, uint32_t freq_khz)
+{
+    if (freq_khz == 0 || (unsigned)band >= 6U) {
+        return;
+    }
+    uint32_t freq_hz = freq_khz * 1000U;
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        record_band_freq_hz_locked(band, freq_hz);
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        record_band_freq_hz_locked(band, freq_hz);
+    }
+}
+
 static void ext_sync_legacy_tune(tef_band_t band, uint32_t freq_khz, tef_demod_t demod)
 {
+    uint32_t freq_hz = freq_khz * 1000U;
     if (s_state_mutex) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_ext_settings.demod = demod;
-        s_ext_freq_hz = freq_khz * 1000U;
+        s_ext_freq_hz = freq_hz;
+        record_band_freq_hz_locked(band, freq_hz);
         active_band_sync(band);
         xSemaphoreGive(s_state_mutex);
     } else {
         s_ext_settings.demod = demod;
-        s_ext_freq_hz = freq_khz * 1000U;
+        s_ext_freq_hz = freq_hz;
+        record_band_freq_hz_locked(band, freq_hz);
         active_band_sync(band);
     }
     (void)tef6686_set_demod(demod);
@@ -931,6 +968,45 @@ esp_err_t tuner_controller_set_decoder(cw_decoder_mode_t mode, uint8_t rtty_mode
         return err;
     }
     return decoder_start_if_matching();
+}
+
+esp_err_t tuner_controller_set_decoder_params(uint8_t rtty_mode, bool reverse,
+                                              uint32_t pitch_hz)
+{
+    if (!s_state_mutex || raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (rtty_mode > 2) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (pitch_hz == 0) {
+        pitch_hz = 700;
+    }
+    if (pitch_hz < 50 || pitch_hz > 5000) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    cw_decoder_mode_t requested;
+    uint32_t freq_hz;
+    tef_demod_t demod;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    requested = s_decoder_requested_mode;
+    if (requested == CW_DECODER_MODE_OFF) {
+        s_decoder_rtty_mode = rtty_mode;
+        s_decoder_reverse = reverse;
+        s_decoder_pitch_hz = pitch_hz;
+    }
+    freq_hz = s_ext_freq_hz;
+    demod = s_ext_settings.demod;
+    xSemaphoreGive(s_state_mutex);
+
+    if (requested != CW_DECODER_MODE_OFF) {
+        return tuner_controller_set_decoder(requested, rtty_mode, reverse, pitch_hz);
+    }
+    if (demod == TEF_DEMOD_CW || demod == TEF_DEMOD_RTTY) {
+        return tune_ext_hz_internal(freq_hz, demod, false);
+    }
+    return ESP_OK;
 }
 
 static bool record_quality_sample(tef_band_t band, const tef_quality_t *sample, tef_quality_t *smoothed)
@@ -1070,8 +1146,12 @@ static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (read_live_status(&status) == ESP_OK) {
+    if (read_live_status(&status) == ESP_OK && status.band == band) {
         current_freq_khz = status.frequency;
+    } else if ((unsigned)band < 6U && s_state_mutex != NULL) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        current_freq_khz = (s_band_freq_hz[band] + 500U) / 1000U;
+        xSemaphoreGive(s_state_mutex);
     }
 
     current_freq_khz = resolve_seek_start_freq(profile, current_freq_khz);
@@ -1230,6 +1310,9 @@ static void do_seek_fm(bool up)
         }
     }
 
+    ext_sync_legacy_tune(TEF_BAND_FM, freq, TEF_DEMOD_WFM);
+    sync_rds_context(TEF_BAND_FM, freq);
+    ext_reapply_filters_after_tune();
     s_seeking = false;
 }
 
@@ -1279,6 +1362,9 @@ static void do_seek_am(bool up)
         }
     }
 
+    ext_sync_legacy_tune(band, freq, TEF_DEMOD_AM);
+    sync_rds_context(band, freq);
+    ext_reapply_filters_after_tune();
     s_seeking = false;
 }
 
@@ -1995,6 +2081,7 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_ext_settings.demod = demod;
     s_ext_freq_hz = freq_hz;
+    record_band_freq_hz_locked(live_band, freq_hz);
     xSemaphoreGive(s_state_mutex);
 
     reset_quality_history();
@@ -2011,33 +2098,49 @@ esp_err_t tuner_controller_tune_ext_hz(uint32_t freq_hz, tef_demod_t demod)
     return tune_ext_hz_internal(freq_hz, demod, true);
 }
 
+static uint32_t align_hz_1k(uint32_t hz, uint32_t min_hz, uint32_t max_hz)
+{
+    uint32_t aligned = ((hz + 500U) / 1000U) * 1000U;
+    if (aligned < min_hz) {
+        aligned = min_hz;
+    } else if (aligned > max_hz) {
+        aligned = max_hz;
+    }
+    return aligned;
+}
+
 static uint32_t default_freq_for_demod(tef_demod_t demod, uint32_t current_hz,
                                        tef_band_t current_band)
 {
     switch (demod) {
     case TEF_DEMOD_WFM:
-        if (current_hz >= EXT_FM_MIN_HZ && current_hz <= EXT_FM_MAX_HZ &&
-            (current_hz % 1000U) == 0) {
-            return current_hz;
+        if (current_hz >= EXT_FM_MIN_HZ && current_hz <= EXT_FM_MAX_HZ) {
+            return align_hz_1k(current_hz, EXT_FM_MIN_HZ, EXT_FM_MAX_HZ);
         }
         return current_band == TEF_BAND_OIRT ? EXT_OIRT_DEFAULT_HZ : EXT_FM_DEFAULT_HZ;
     case TEF_DEMOD_AM:
-    case TEF_DEMOD_SAM:
         if (current_hz >= EXT_AM_MIN_HZ && current_hz <= EXT_AM_MAX_HZ) {
-            if (current_band == TEF_BAND_LW && current_hz < 520000U) return current_hz;
-            if (current_band == TEF_BAND_SW && current_hz > 1710000U) return current_hz;
-            return current_hz;
+            return align_hz_1k(current_hz, EXT_AM_MIN_HZ, EXT_AM_MAX_HZ);
         }
         if (current_band == TEF_BAND_AIR &&
             current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ) {
             return current_hz;
         }
         return EXT_DEFAULT_HZ;
+    case TEF_DEMOD_SAM:
+        if (current_hz >= EXT_AM_MIN_HZ && current_hz <= EXT_AM_MAX_HZ) {
+            return (current_hz / 10U) * 10U;
+        }
+        if (current_band == TEF_BAND_AIR &&
+            current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ) {
+            return (current_hz / 10U) * 10U;
+        }
+        return EXT_DEFAULT_HZ;
     case TEF_DEMOD_NFM:
         if ((current_hz >= EXT_AM_MIN_HZ && current_hz <= EXT_AM_MAX_HZ) ||
             (current_band == TEF_BAND_AIR &&
              current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ)) {
-            return current_hz;
+            return (current_hz / 10U) * 10U;
         }
         return EXT_AIR_DEFAULT_HZ;
     case TEF_DEMOD_USB:
@@ -2046,7 +2149,7 @@ static uint32_t default_freq_for_demod(tef_demod_t demod, uint32_t current_hz,
     case TEF_DEMOD_RTTY:
     case TEF_DEMOD_PSK:
         if (current_hz >= EXT_AM_MIN_HZ && current_hz <= EXT_AM_MAX_HZ) {
-            return current_hz;
+            return (current_hz / 10U) * 10U;
         }
         return EXT_DEFAULT_HZ;
     default:
@@ -2074,14 +2177,14 @@ esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_fr
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (!tuner_controller_abort_seek()) {
+        return ESP_ERR_TIMEOUT;
+    }
     switch (band) {
     case TEF_BAND_FM:
     case TEF_BAND_LW:
     case TEF_BAND_MW:
     case TEF_BAND_SW: {
-        if (!tuner_controller_abort_seek()) {
-            return ESP_ERR_TIMEOUT;
-        }
         uint32_t applied_khz = 0;
         esp_err_t err = switch_to_band_internal(band, &applied_khz);
         if (err == ESP_OK) {
@@ -2094,26 +2197,41 @@ esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_fr
         return err;
     }
     case TEF_BAND_OIRT: {
-        esp_err_t err = tuner_controller_tune_ext_hz(EXT_OIRT_DEFAULT_HZ, TEF_DEMOD_WFM);
+        uint32_t target_hz = EXT_OIRT_DEFAULT_HZ;
+        if (s_state_mutex != NULL) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            uint32_t saved_hz = s_band_freq_hz[TEF_BAND_OIRT];
+            xSemaphoreGive(s_state_mutex);
+            if (saved_hz >= 65000000U && saved_hz <= 74000000U) {
+                target_hz = align_hz_1k(saved_hz, 65000000U, 74000000U);
+            }
+        }
+        esp_err_t err = tuner_controller_tune_ext_hz(target_hz, TEF_DEMOD_WFM);
         if (err == ESP_OK && applied_freq_hz) {
-            *applied_freq_hz = EXT_OIRT_DEFAULT_HZ;
+            *applied_freq_hz = target_hz;
         }
         return err;
     }
     case TEF_BAND_AIR: {
         tef_demod_t demod;
         uint32_t current_hz;
+        uint32_t saved_air_hz;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         demod = s_ext_settings.demod;
         current_hz = s_ext_freq_hz;
+        saved_air_hz = s_band_freq_hz[TEF_BAND_AIR];
         xSemaphoreGive(s_state_mutex);
-        if (demod == TEF_DEMOD_USB || demod == TEF_DEMOD_LSB ||
-            demod == TEF_DEMOD_CW || demod == TEF_DEMOD_RTTY ||
-            demod == TEF_DEMOD_PSK) {
-            return ESP_ERR_INVALID_STATE;
+        if (demod != TEF_DEMOD_AM && demod != TEF_DEMOD_SAM &&
+            demod != TEF_DEMOD_NFM) {
+            demod = TEF_DEMOD_AM;
         }
         uint32_t target_hz = (current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ)
-            ? current_hz : EXT_AIR_DEFAULT_HZ;
+            ? current_hz
+            : ((saved_air_hz >= EXT_AIR_MIN_HZ && saved_air_hz <= EXT_AIR_MAX_HZ)
+                ? saved_air_hz : EXT_AIR_DEFAULT_HZ);
+        if (demod == TEF_DEMOD_SAM || demod == TEF_DEMOD_NFM) {
+            target_hz = (target_hz / 10U) * 10U;
+        }
         esp_err_t err = tuner_controller_tune_ext_hz(target_hz, demod);
         if (err == ESP_OK && applied_freq_hz) {
             *applied_freq_hz = target_hz;
