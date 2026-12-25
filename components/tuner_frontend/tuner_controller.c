@@ -48,6 +48,10 @@
 #define EXT_FM_MAX_HZ             327100000U
 #define EXT_AIR_MIN_HZ            108000000U
 #define EXT_AIR_MAX_HZ            327100000U
+#define EXT_AIR_CIVIL_MIN_HZ      108100000U
+#define EXT_AIR_CIVIL_MAX_HZ      137000000U
+#define EXT_AIR_CHANNEL_STEP_HZ   25000U
+#define EXT_AIR_CIVIL_STEP_HZ     12500U
 #define EXT_OIRT_DEFAULT_HZ       67500000U
 #define EXT_AIR_DEFAULT_HZ        118000000U
 #define EXT_DEFAULT_HZ            1000000U
@@ -118,6 +122,14 @@ static uint32_t s_band_freq_hz[6] = {
 };
 static bool s_polar_active;
 static bool s_polar_locked;
+
+// Session-only filter memory: band (LW/MW/SW/AIR) x mode class
+// (AM/SSB/TEXT/NFM), plus custom FM bandwidth per FM/OIRT band.
+#define BW_MEM_BANDS     4U
+#define BW_MEM_KINDS     4U
+#define BW_MEM_FM_SLOTS  2U
+static uint8_t s_bw_mem[BW_MEM_BANDS][BW_MEM_KINDS];
+static uint8_t s_fm_bw_mem[BW_MEM_FM_SLOTS];
 
 // Session-only raw output state (IQ/DISC, never persisted to NVS).
 static volatile bool s_iq_active;
@@ -848,30 +860,149 @@ static void ext_get_decoder_tune_args(int32_t *pitch_hz, bool *reverse, int32_t 
     }
 }
 
-static void ext_reapply_filters_after_tune(void)
+static int bw_mem_band_slot(tef_band_t band)
 {
-    uint8_t am_filter;
-    uint16_t fm_custom;
-    tef_demod_t demod;
+    switch (band) {
+    case TEF_BAND_LW: return 0;
+    case TEF_BAND_MW: return 1;
+    case TEF_BAND_SW: return 2;
+    case TEF_BAND_AIR: return 3;
+    default: return -1;
+    }
+}
 
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    am_filter = s_ext_settings.am_filter;
-    fm_custom = s_ext_settings.fm_custom_bw_khz;
-    demod = s_ext_settings.demod;
-    xSemaphoreGive(s_state_mutex);
+static int bw_mem_kind_slot(tef_demod_t demod)
+{
+    switch (demod) {
+    case TEF_DEMOD_AM:
+    case TEF_DEMOD_SAM: return 0;
+    case TEF_DEMOD_USB:
+    case TEF_DEMOD_LSB: return 1;
+    case TEF_DEMOD_CW:
+    case TEF_DEMOD_RTTY:
+    case TEF_DEMOD_PSK: return 2;
+    case TEF_DEMOD_NFM: return 3;
+    default: return -1;
+    }
+}
 
-    if (am_filter >= 1 && am_filter <= TEF6686_AM_FILTER_COUNT) {
-        esp_err_t err = tef6686_set_am_filter(am_filter);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "reapply AM filter %u failed: %s", (unsigned)am_filter,
-                     esp_err_to_name(err));
+static int fm_bw_mem_slot(tef_band_t band)
+{
+    if (band == TEF_BAND_FM) {
+        return 0;
+    }
+    if (band == TEF_BAND_OIRT) {
+        return 1;
+    }
+    return -1;
+}
+
+static void bw_mem_seed_locked(uint8_t am_choice, uint8_t fm_bw_khz)
+{
+    for (unsigned b = 0; b < BW_MEM_BANDS; b++) {
+        for (unsigned k = 0; k < BW_MEM_KINDS; k++) {
+            s_bw_mem[b][k] = am_choice;
         }
     }
-    if (fm_custom > 0 && demod == TEF_DEMOD_WFM) {
-        esp_err_t err = tef6686_set_fm_filter_custom(fm_custom);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "reapply FM filter %u kHz failed: %s", (unsigned)fm_custom,
-                     esp_err_to_name(err));
+    for (unsigned i = 0; i < BW_MEM_FM_SLOTS; i++) {
+        s_fm_bw_mem[i] = fm_bw_khz;
+    }
+}
+
+static void bw_mem_record_am_locked(tef_band_t band, tef_demod_t demod, uint8_t choice)
+{
+    int b = bw_mem_band_slot(band);
+    int k = bw_mem_kind_slot(demod);
+    if (b >= 0 && k >= 0) {
+        s_bw_mem[b][k] = choice;
+    }
+}
+
+static void bw_mem_record_fm_locked(tef_band_t band, tef_demod_t demod, uint16_t bw_khz)
+{
+    int slot = fm_bw_mem_slot(band);
+    if (slot >= 0 && demod == TEF_DEMOD_WFM) {
+        s_fm_bw_mem[slot] = (uint8_t)bw_khz;
+    }
+}
+
+static void ext_reapply_filters_after_tune(void)
+{
+    tef_band_t band;
+    tef_demod_t demod;
+    uint8_t am_filter;
+    uint16_t fm_custom;
+    uint16_t legacy_am_bw;
+    uint16_t legacy_fm_bw;
+    int am_band;
+    int am_kind;
+    int fm_slot;
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    band = s_active_band;
+    demod = s_ext_settings.demod;
+    am_filter = s_ext_settings.am_filter;
+    fm_custom = s_ext_settings.fm_custom_bw_khz;
+    am_band = bw_mem_band_slot(band);
+    am_kind = bw_mem_kind_slot(demod);
+    fm_slot = fm_bw_mem_slot(band);
+    if (am_band >= 0 && am_kind >= 0) {
+        am_filter = s_bw_mem[am_band][am_kind];
+        s_ext_settings.am_filter = am_filter;
+    }
+    if (demod == TEF_DEMOD_WFM && fm_slot >= 0) {
+        fm_custom = s_fm_bw_mem[fm_slot];
+        s_ext_settings.fm_custom_bw_khz = fm_custom;
+    }
+    legacy_am_bw = s_xdr_settings.am_bandwidth_khz;
+    legacy_fm_bw = s_xdr_settings.fm_bandwidth_khz;
+    xSemaphoreGive(s_state_mutex);
+
+    if (am_band >= 0 && am_kind >= 0) {
+        if (am_filter >= 1 && am_filter <= TEF6686_AM_FILTER_COUNT) {
+            esp_err_t err = tef6686_set_am_filter(am_filter);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "reapply AM filter %u failed: %s", (unsigned)am_filter,
+                         esp_err_to_name(err));
+            }
+        } else {
+            if (legacy_am_bw == 0) {
+                legacy_am_bw = AM_DEFAULT_BANDWIDTH_KHZ;
+            }
+            esp_err_t err = tef6686_set_bandwidth_am(legacy_am_bw);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "reapply legacy AM bandwidth %u failed: %s",
+                         (unsigned)legacy_am_bw, esp_err_to_name(err));
+            }
+        }
+    }
+    if (demod == TEF_DEMOD_WFM) {
+        if (fm_slot >= 0) {
+            if (fm_custom > 0) {
+                esp_err_t err = tef6686_set_fm_filter_custom(fm_custom);
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "reapply FM filter %u kHz failed: %s",
+                             (unsigned)fm_custom, esp_err_to_name(err));
+                }
+            } else if (legacy_fm_bw == 0) {
+                esp_err_t err = tef6686_set_bandwidth_fm_auto();
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "reapply legacy FM auto failed: %s",
+                             esp_err_to_name(err));
+                }
+            } else {
+                esp_err_t err = tef6686_set_bandwidth_fm(legacy_fm_bw);
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "reapply legacy FM bandwidth %u failed: %s",
+                             (unsigned)legacy_fm_bw, esp_err_to_name(err));
+                }
+            }
+        } else if (fm_custom > 0) {
+            esp_err_t err = tef6686_set_fm_filter_custom(fm_custom);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "reapply FM filter %u kHz failed: %s",
+                         (unsigned)fm_custom, esp_err_to_name(err));
+            }
         }
     }
 }
@@ -1428,6 +1559,8 @@ esp_err_t tuner_controller_start(void)
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     reset_quality_history_locked();
     reset_rds_decoder_locked();
+    bw_mem_seed_locked(s_ext_settings.am_filter,
+                       (uint8_t)s_ext_settings.fm_custom_bw_khz);
     xSemaphoreGive(s_state_mutex);
     if (read_live_status(&status) != ESP_OK) {
         active_band_sync(TEF_BAND_FM);
@@ -1748,6 +1881,7 @@ esp_err_t tuner_controller_set_bandwidth_fm(uint16_t bandwidth_khz)
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_xdr_settings.fm_bandwidth_khz = bandwidth_khz;
         s_ext_settings.fm_custom_bw_khz = 0;
+        bw_mem_record_fm_locked(s_active_band, s_ext_settings.demod, 0);
         xSemaphoreGive(s_state_mutex);
     }
     return err;
@@ -1767,6 +1901,7 @@ esp_err_t tuner_controller_set_bandwidth_am(uint16_t bandwidth_khz)
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_xdr_settings.am_bandwidth_khz = bandwidth_khz;
         s_ext_settings.am_filter = 0;
+        bw_mem_record_am_locked(s_active_band, s_ext_settings.demod, 0);
         xSemaphoreGive(s_state_mutex);
     }
     return err;
@@ -2026,9 +2161,53 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     xSemaphoreGive(s_state_mutex);
 }
 
+static bool air_freq_is_civil(uint32_t freq_hz)
+{
+    return freq_hz >= EXT_AIR_CIVIL_MIN_HZ && freq_hz <= EXT_AIR_CIVIL_MAX_HZ;
+}
+
+static uint32_t air_align_8330_hz(uint32_t freq_hz)
+{
+    static const uint32_t offsets[] = {0U, 8330U, 16670U, EXT_AIR_CHANNEL_STEP_HZ};
+    uint32_t rem = freq_hz % EXT_AIR_CHANNEL_STEP_HZ;
+    uint32_t base = freq_hz - rem;
+    uint32_t best = freq_hz;
+    uint32_t best_delta = UINT32_MAX;
+
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+        uint32_t cand = base + offsets[i];
+        if (cand < EXT_AIR_MIN_HZ || cand > EXT_AIR_MAX_HZ) {
+            continue;
+        }
+        uint32_t delta = cand >= freq_hz ? cand - freq_hz : freq_hz - cand;
+        if (delta < best_delta) {
+            best = cand;
+            best_delta = delta;
+        }
+    }
+    return best;
+}
+
+static uint32_t air_align_12500_hz(uint32_t freq_hz, bool up)
+{
+    uint32_t rem = freq_hz % EXT_AIR_CIVIL_STEP_HZ;
+    if (rem == 0U) {
+        return freq_hz;
+    }
+    uint32_t aligned = up ? freq_hz + (EXT_AIR_CIVIL_STEP_HZ - rem)
+                          : freq_hz - rem;
+    if (aligned < EXT_AIR_MIN_HZ) {
+        aligned = EXT_AIR_MIN_HZ;
+    } else if (aligned > EXT_AIR_MAX_HZ) {
+        aligned = EXT_AIR_MAX_HZ;
+    }
+    return aligned;
+}
+
 static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool sync_decoder)
 {
-    if (raw_mode_active()) {
+    bool raw_active_on_entry = raw_mode_active();
+    if (raw_active_on_entry) {
         esp_err_t exit_err = raw_exit_and_restore();
         if (exit_err != ESP_OK) {
             return exit_err;
@@ -2057,6 +2236,32 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
         target_band = TEF_BAND_AIR;
     } else {
         target_band = infer_am_band_from_freq(freq_hz / 1000U);
+    }
+
+    if (!raw_active_on_entry && target_band == TEF_BAND_AIR) {
+        tef_band_t previous_band;
+        uint32_t previous_freq_hz;
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        previous_band = s_active_band;
+        previous_freq_hz = s_ext_freq_hz;
+        xSemaphoreGive(s_state_mutex);
+        if (previous_band == TEF_BAND_AIR) {
+            bool was_civil = air_freq_is_civil(previous_freq_hz);
+            bool now_civil = air_freq_is_civil(freq_hz);
+            if (was_civil != now_civil) {
+                if (now_civil) {
+                    demod = TEF_DEMOD_AM;
+                    freq_hz = air_align_8330_hz(freq_hz);
+                } else {
+                    demod = TEF_DEMOD_NFM;
+                    freq_hz = air_align_12500_hz(freq_hz,
+                                                 freq_hz >= previous_freq_hz);
+                }
+                if (!ext_freq_in_range(freq_hz, demod)) {
+                    return ESP_ERR_INVALID_ARG;
+                }
+            }
+        }
     }
 
     bool disable_polar = false;
@@ -2360,6 +2565,7 @@ esp_err_t tuner_controller_set_am_filter(uint8_t choice)
     if (err == ESP_OK) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_ext_settings.am_filter = choice;
+        bw_mem_record_am_locked(s_active_band, s_ext_settings.demod, choice);
         xSemaphoreGive(s_state_mutex);
     }
     return err;
@@ -2391,6 +2597,7 @@ esp_err_t tuner_controller_set_fm_custom_bw(uint16_t bw_khz)
     if (err == ESP_OK) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_ext_settings.fm_custom_bw_khz = bw_khz;
+        bw_mem_record_fm_locked(s_active_band, s_ext_settings.demod, bw_khz);
         xSemaphoreGive(s_state_mutex);
     }
     return err;
@@ -2568,6 +2775,21 @@ esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settin
     if (!settings) {
         return ESP_ERR_INVALID_ARG;
     }
+    // Seed session-only filter memory from the loaded defaults; never persisted.
+    uint8_t seed_am = settings->am_filter <= TEF6686_AM_FILTER_COUNT
+        ? settings->am_filter : 0;
+    uint8_t seed_fm = 0;
+    if (settings->fm_custom_bw_khz == 28 || settings->fm_custom_bw_khz == 32 ||
+        settings->fm_custom_bw_khz == 36 || settings->fm_custom_bw_khz == 42 ||
+        settings->fm_custom_bw_khz == 48) {
+        seed_fm = (uint8_t)settings->fm_custom_bw_khz;
+    }
+    if (!raw_mode_active()) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        bw_mem_seed_locked(seed_am, seed_fm);
+        xSemaphoreGive(s_state_mutex);
+    }
+
     esp_err_t first_err = ESP_OK;
     esp_err_t err;
 
@@ -2648,9 +2870,11 @@ static void raw_restore_saved_state(void)
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_ext_settings = saved.ext_settings;
     s_xdr_settings = saved.xdr_settings;
+    s_ext_freq_hz = saved.freq_hz;
     s_squelch_muted = false;
     s_effective_mute_known = false;
     xSemaphoreGive(s_state_mutex);
+    active_band_sync(saved.band);
 
     esp_err_t err = tune_ext_hz_internal(saved.freq_hz, saved.ext_settings.demod, false);
     if (err != ESP_OK) {

@@ -10,88 +10,6 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230e1114'/%3E%3Cg%20fill='none'%20stroke='%234a90e2'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M9%2017a7%207%200%200%201%2014%200'/%3E%3Cpath%20d='M12%2017a4%204%200%200%201%208%200'/%3E%3C/g%3E%3Ccircle%20cx='16'%20cy='17'%20r='1.8'%20fill='%233ad29f'/%3E%3C/svg%3E">
 <title>TEF6686 Status</title>
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
-<style>
-main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"hero hero" "context context" "audio signal";gap:9px;align-items:start}
-.card.hero{grid-area:hero;display:grid;gap:9px;align-content:center;min-height:150px;text-align:center}
-#modeContextCard{grid-area:context}
-#audioCard{grid-area:audio}
-#signalCard{grid-area:signal}
-.freq{
-  position:relative;cursor:text;font-family:var(--font-mono);font-size:clamp(2.2rem,8vw,4.2rem);
-  line-height:1.05;letter-spacing:.01em;font-weight:600;
-  background:linear-gradient(180deg,#fff 0%,#cfd6de 100%);
-  -webkit-background-clip:text;background-clip:text;color:transparent;
-}
-.freq.empty{background-image:none;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:var(--muted-2);color:var(--muted-2)}
-.freq .unit{font-size:.3em;color:var(--muted);margin-left:.16em;font-weight:400;-webkit-text-fill-color:var(--muted)}
-.freq input{position:absolute;inset:0;width:100%;height:100%;text-align:center;font:inherit;color:var(--text);background:#0d0f11;border:1px solid var(--accent);border-radius:var(--radius-sm);padding:0 4px}
-.freq.editing #freqNum,.freq.editing .unit{visibility:hidden}
-.band-bar{display:flex;gap:5px;flex-wrap:wrap;justify-content:center;align-items:center}
-.band-btn{background:var(--panel-2);color:var(--muted);border:1px solid var(--line);box-shadow:none;padding:5px 11px;font-family:var(--font-mono);font-size:.8rem;min-width:46px}
-.band-btn:hover{background:var(--panel-3);border-color:#3d454d}
-.band-btn.active{background:var(--accent-soft);border-color:var(--accent);color:#cfe4ff}
-.hero-row{display:flex;align-items:center;justify-content:center;gap:8px}
-.tune-btn{width:44px;height:44px;min-height:44px;padding:0;font-size:1.25rem;line-height:1;flex:0 0 auto;font-family:var(--font-mono)}
-.seek-btn{font-size:1.05rem;color:var(--muted)}
-.seek-btn.seeking{background:rgba(241,196,15,.15);border-color:rgba(241,196,15,.65);color:var(--warn)}
-.freq-wrap{min-width:0;flex:1 1 auto;display:flex;justify-content:center}
-.step-row{display:flex;justify-content:center;align-items:center;gap:8px;color:var(--muted);font-size:.76rem}
-.step-row select{width:auto;min-width:108px}
-.mode-bar{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:5px;margin-top:1px}
-.mode-bar .mode-btn{min-width:48px;padding:5px 9px;font-size:.76rem}
-.mode-bar .mode-sep{width:1px;height:18px;background:var(--line);margin:0 3px;flex:0 0 auto}
-.hero-pills{display:flex;justify-content:center;flex-wrap:wrap;gap:5px}
-.ctx-body{display:grid;gap:8px}
-.ctx-row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}
-.ctx-row .field{flex:1 1 150px;min-width:140px;max-width:240px}
-.ctx-row .toggle-label{min-height:30px;padding:3px 0}
-.ctx-panel{display:grid;gap:7px}
-.ctx-panel.guide-gap{border-top:1px solid var(--line-soft);padding-top:8px}
-.ctx-panel .guide-box{gap:3px}
-.ctx-panel .guide-box b{color:var(--text);font-weight:600}
-.ctx-panel .guide-box div{color:var(--muted)}
-#modeContextCard .msg:empty{display:none}
-.audio-buttons{display:flex;gap:7px;flex-wrap:wrap;align-items:flex-end}
-.audio-vol-field{flex:1 1 170px;min-width:140px}
-.audio-meta{margin-top:8px}
-.rds-box{display:grid;gap:4px;margin-top:8px;border-top:1px solid var(--line-soft);padding-top:8px}
-.rds-ps{font-family:var(--font-mono);font-size:1.4rem;text-align:center;letter-spacing:.1em;margin-bottom:3px;font-weight:500}
-.rds-ps.empty{color:var(--muted-2)}
-.rds-rt{min-height:30px;color:#d7dde3;text-align:center;line-height:1.35;font-size:.84rem}
-.rds-rt:empty::before{content:attr(data-placeholder);color:var(--muted-2)}
-.rds-info{display:flex;justify-content:center;flex-wrap:wrap;gap:5px;color:var(--muted);font-size:.74rem}
-.rds-info span{border:1px solid var(--line-soft);background:var(--panel-2);border-radius:var(--radius-pill);padding:1px 8px;font-family:var(--font-mono)}
-.meters{display:grid;gap:10px}
-.meter-block{display:grid;gap:4px}
-.meter-head{display:flex;justify-content:space-between;gap:9px;color:var(--muted);font-size:.76rem}
-.meter-head .v{color:var(--text);font-family:var(--font-mono)}
-.meter{height:8px;border-radius:var(--radius-pill);background:#0d0f11;overflow:hidden;border:1px solid var(--line-soft)}
-.meter .fill{height:100%;width:0%;background:var(--good);border-radius:inherit;transition:width .3s var(--ease),background .3s var(--ease)}
-.meter .fill.warn{background:var(--warn)}
-.meter .fill.bad{background:var(--bad)}
-.quality{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:3px}
-.wave-drawer .drawer-body{padding:0 0 2px}
-.wave-drawer > summary{min-height:34px;padding:5px 9px;font-size:.76rem;font-weight:500;color:var(--muted)}
-@media(max-width:760px){
-  main.grid{grid-template-columns:1fr;grid-template-areas:"hero" "context" "audio" "signal"}
-  .freq{font-size:2.55rem}
-  .band-bar{gap:4px}
-  .band-btn{padding:6px 9px;min-width:46px}
-  .mode-bar{gap:5px}
-  .mode-bar .mode-btn{flex:0 1 auto;min-width:52px;padding:6px 10px;font-size:.75rem}
-  .mode-bar .mode-sep{display:none}
-  .ctx-row{gap:7px}
-  .ctx-row .field{flex:1 1 140px;min-width:0;max-width:none}
-  .ctx-row .toggle-label{min-height:44px}
-}
-@media(max-width:520px){
-  .quality{grid-template-columns:repeat(3,1fr)}
-  .freq{font-size:2.35rem}
-  .hero-row{display:grid;grid-template-columns:repeat(4,48px);justify-content:center;gap:8px 10px}
-  .hero-row .freq-wrap{grid-column:1/-1;order:-1}
-  .hero-row .tune-btn{width:48px}
-}
-</style>
 </head>
 <body>
 <div class="wrap">
@@ -144,8 +62,7 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 <button class="tune-btn seek-btn secondary" id="seekUpBtn" type="button" data-i18n-title="seek_up" aria-label="Seek up">»</button>
 </div>
 <div class="step-row">
-<span data-i18n="tune_step">Step</span>
-<select id="stepSel" aria-label="Step"></select>
+<div class="step-ruler" id="stepRuler"></div>
 </div>
 <div class="mode-bar" id="modeBar">
 <button class="mode-btn" type="button" data-mode="wfm">WFM</button>
@@ -183,9 +100,7 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 <option value="48">48 kHz</option>
 </select>
 </label>
-<label class="field hidden" id="polarField"><span data-i18n="v3_polar">OIRT polar stereo</span>
-<select id="polarMode"><option value="0" data-i18n="v3_polar_off">Off</option><option value="1" data-i18n="v3_polar_stereo">Stereo</option><option value="mono" data-i18n="v3_polar_mono">Mono</option></select>
-</label>
+<button class="mode-btn pill-btn hidden" id="polarModeBtn" type="button">Polar off</button>
 <label class="field hidden" id="amFilterField"><span data-i18n="v3_am_filter">AM filter</span>
 <select id="amFilter">
 <option value="0" data-i18n="v3_am_auto">Default</option>
@@ -205,23 +120,17 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 <option value="14">14 · 17.0 kHz</option>
 </select>
 </label>
-<label class="field hidden" id="samSideField"><span data-i18n="v3_sam_side">SAM sideband</span>
-<select id="samSide"><option value="both" data-i18n="v3_side_both">Both</option><option value="usb">USB</option><option value="lsb">LSB</option></select>
-</label>
-<label class="field hidden" id="ssbAgcField"><span data-i18n="v3_ssb_agc">AGC speed</span>
-<select id="ssbAgcFast"><option value="0" data-i18n="v3_agc_slow">Slow</option><option value="1" data-i18n="v3_agc_fast">Fast</option></select>
-</label>
-<label class="toggle-label hidden" id="noMuteField"><input id="noMuteTuning" type="checkbox"> <span data-i18n="v3_no_mute">Keep audio while tuning</span></label>
+<button class="mode-btn pill-btn hidden" id="samSideBtn" type="button">SAM Both</button>
+<button class="mode-btn pill-btn hidden" id="ssbAgcBtn" type="button">AGC slow</button>
+<button class="mode-btn pill-btn hidden" id="noMuteBtn" type="button">Keep audio</button>
 </div>
 <div class="note num hidden" id="polarState"></div>
 <div class="ctx-panel guide-gap hidden" id="decoderPanel">
 <div class="ctx-row">
-<label class="toggle-label" id="decoderToggleField"><input id="decoderToggle" type="checkbox"> <span data-i18n="v3_decoder_switch">Decoder</span></label>
-<label class="field hidden" id="decoderPitchField"><span data-i18n="v3_pitch">CW pitch (Hz)</span><input id="decoderPitch" type="number" inputmode="numeric" min="50" max="5000" step="10" value="700"></label>
-<label class="field hidden" id="decoderRttyField"><span data-i18n="v3_rtty_mode">RTTY mode</span>
-<select id="decoderRtty"><option value="0" data-i18n="rtty_0">45.45 Bd / 170 Hz</option><option value="1" data-i18n="rtty_1">50 Bd / 450 Hz</option><option value="2" data-i18n="rtty_2">75 Bd / 170 Hz</option></select>
-</label>
-<label class="toggle-label hidden" id="decoderReverseField"><input id="decoderReverse" type="checkbox"> <span data-i18n="v3_reverse">Reverse</span></label>
+<button class="mode-btn pill-btn" id="decoderToggleBtn" type="button">Decoder</button>
+<button class="mode-btn pill-btn hidden" id="decoderPitchBtn" type="button">CW 700 Hz</button>
+<button class="mode-btn pill-btn hidden" id="decoderRttyBtn" type="button">RTTY 45/170</button>
+<button class="mode-btn pill-btn hidden" id="decoderReverseBtn" type="button">Reverse</button>
 </div>
 <div class="toolbar">
 <span class="pill info" id="decoderRunPill">--</span>
@@ -490,15 +399,15 @@ document.getElementById('conn').className='dot'+(on?' on':'');
 text('conntext',tr(on?'status_connected':'status_disconnected'));
 updateWorkBadge();
 }
-function fmtFreq(freqHz,band){
-if(!freqHz||freqHz<=0)return'--';
-if(band==='FM'||band==='OIRT'||band==='AIR'){
-const mhz=freqHz/1000000;
-if(freqHz%10000===0)return mhz.toFixed(2);
-if(freqHz%1000===0)return mhz.toFixed(3);
-return mhz.toFixed(5).replace(/0+$/,'');
+function fmtFreq(f,b){
+if(!f||f<=0)return'--';
+if(b==='AIR'){
+const r=f%25000,x=f-r;
+if(r>=7950&&r<=8400)return((x+8330)/1e6).toFixed(4);
+if(r>=15950&&r<=17050)return((x+16670)/1e6).toFixed(4);
 }
-return (freqHz%1000===0)?String(Math.round(freqHz/1000)):(freqHz/1000).toFixed(2);
+if(b==='FM'||b==='OIRT'||b==='AIR'){const m=f/1e6;return f%10000===0?m.toFixed(2):f%1000===0?m.toFixed(3):m.toFixed(5).replace(/0+$/,'');}
+return f%1000===0?String(Math.round(f/1000)):(f/1000).toFixed(2);
 }
 function unitFor(band){return (band==='FM'||band==='OIRT'||band==='AIR')?'MHz':'kHz'}
 function decoderLabel(dec){return dec==='psk'?'PSK31':String(dec||'').toUpperCase()}
@@ -532,7 +441,7 @@ const unit=document.getElementById('freqUnit');
 const shown=fmtFreq(effectiveFreqHz(),currentBand);
 if(num)num.textContent=shown;
 if(unit)unit.textContent=unitFor(currentBand);
-if(freqEl)freqEl.classList.toggle('empty',shown==='--');
+if(freqEl){freqEl.classList.toggle('empty',shown==='--');freqEl.classList.toggle('freq-compact',shown!=='--'&&shown.length>6);}
 }
 function seekSupportedBand(band){return band==='FM'||band==='LW'||band==='MW'||band==='SW';}
 function updateSeekButtons(){
@@ -557,7 +466,7 @@ if(airBtn)airBtn.classList.toggle('hidden',!(caps.air||currentBand==='AIR'));
 document.querySelectorAll('.band-btn').forEach(btn=>{
 btn.classList.toggle('active',btn.getAttribute('data-band')===currentBand);
 });
-renderStepOptions(currentBand,currentDemod);
+renderStepRuler(currentBand,currentDemod);
 updateSeekButtons();
 }
 function updateStatus(d){
@@ -663,67 +572,30 @@ badge.className='status-badge hidden';
 badge.textContent='';
 }
 // --- Tuning & Seek controls (Hz-accurate across 6 bands) ---
-const BAND_RANGE_HZ={FM:[64000000,108000000],OIRT:[65000000,74000000],AIR:[108000000,137000000],LW:[5000,519000],MW:[520000,1710000],SW:[1711000,32766000]};
-function stepsForBandMode(band,demod){
-const fine=demod==='usb'||demod==='lsb'||demod==='cw'||demod==='rtty'||demod==='psk';
-const isCw=demod==='cw'||demod==='rtty'||demod==='psk';
-if(band==='FM')return {list:[1000,10000,50000,100000,200000],def:50000};
-if(band==='OIRT')return {list:[1000,10000,30000,50000,100000],def:30000};
-if(band==='AIR'){
-if(demod==='wfm')return {list:[1000,10000,25000,50000,100000],def:25000};
-return {list:[100,1000,8330,12500,25000,50000,100000],def:25000};
-}
-if(band==='LW'){
-if(fine)return {list:[10,100,500,1000,9000],def:isCw?10:100};
-if(demod==='sam'||demod==='nfm')return {list:[10,100,1000,9000],def:1000};
-return {list:[1000,9000],def:9000};
-}
-if(band==='MW'){
-if(fine)return {list:[10,100,500,1000,9000,10000],def:isCw?10:100};
-if(demod==='sam'||demod==='nfm')return {list:[10,100,1000,9000,10000],def:1000};
-return {list:[1000,9000,10000],def:9000};
-}
-if(fine)return {list:[10,50,100,500,1000,5000],def:isCw?10:100};
-if(demod==='sam')return {list:[10,100,1000,5000,10000],def:1000};
-if(demod==='nfm')return {list:[100,1000,5000,10000,12500],def:5000};
-return {list:[1000,5000,10000],def:5000};
-}
-function fmtStepLabel(hz){
-if(hz===8330)return'8.33 kHz';
-if(hz<1000)return hz+' Hz';
-if(hz%1000===0)return (hz/1000)+' kHz';
-return (hz/1000).toFixed(1)+' kHz';
+const BAND_RANGE_HZ={FM:[64000000,108000000],OIRT:[65000000,74000000],AIR:[108000000,327100000],LW:[5000,519000],MW:[520000,1710000],SW:[1711000,32766000]};
+function stepsForBandMode(b,d){
+const f=d==='usb'||d==='lsb'||d==='cw'||d==='rtty'||d==='psk',c=d==='cw'||d==='rtty'||d==='psk';
+if(b==='FM'||b==='OIRT')return{list:[100000,50000,10000,1000],def:50000};
+if(b==='AIR')return d==='nfm'||d==='wfm'?{list:[25000,12500,1000,100],def:d==='nfm'?12500:25000}:{list:[25000,8330,1000,100],def:8330};
+if(b==='SW')return{list:[5000,1000,100,10],def:f?(c?10:100):5000};
+if(f)return{list:[1000,100,10],def:c?10:100};
+return{list:[9000,10000,1000],def:9000};
 }
 function normExtStep(raw){
 const n=Number(raw)||0;
 return n===8333?8330:n;
 }
-function renderStepOptions(band,demod){
-const sel=document.getElementById('stepSel');
-if(!sel)return;
-const cfg=stepsForBandMode(band,demod);
-const key=band+':'+demod;
-const extStep=normExtStep(currentExt&&currentExt.step_hz);
-const extChanged=lastBackendStepHz!==extStep;
-if(key===stepKey&&!extChanged&&sel.options.length)return;
-const prev=Number(sel.value)||currentStepHz||0;
-const sameKey=key===stepKey;
-stepKey=key;
-lastBackendStepHz=extStep;
-while(sel.firstChild)sel.removeChild(sel.firstChild);
-cfg.list.forEach(s=>{
-const o=document.createElement('option');
-o.value=String(s);
-o.textContent=fmtStepLabel(s);
-sel.appendChild(o);
-});
-let pick=cfg.def;
-if(extChanged&&extStep>0&&cfg.list.indexOf(extStep)>=0)pick=extStep;
-else if(sameKey&&!extChanged&&cfg.list.indexOf(prev)>=0)pick=prev;
-else if(extStep>0&&cfg.list.indexOf(extStep)>=0)pick=extStep;
-else if(cfg.list.indexOf(prev)>=0&&!sameKey&&prev>=1000)pick=prev;
-currentStepHz=pick;
-sel.value=String(currentStepHz);
+function renderStepRuler(b,d){
+const r=P('stepRuler'),c=stepsForBandMode(b,d),k=b+':'+d,ex=normExtStep(currentExt&&currentExt.step_hz);
+if(k!==stepKey||lastBackendStepHz!==ex){
+const same=k===stepKey;
+stepKey=k;lastBackendStepHz=ex;
+if(ex>0&&c.list.indexOf(ex)>=0)currentStepHz=ex;
+else if(!same||c.list.indexOf(currentStepHz)<0)currentStepHz=c.def;
+r.textContent='';
+for(const s of c.list){const b=document.createElement('button');b.type='button';b.className='mode-btn step-mark';b.dataset.step=s;b.textContent=s===8330?'8.33k':s===12500?'12.5k':s>=1000?s/1000+'k':s;r.appendChild(b);}
+}
+r.querySelectorAll('.step-mark').forEach(b=>b.classList.toggle('active',+b.dataset.step===currentStepHz));
 }
 function backendStepFor(stepHz,band,demod){
 const fine=demod==='usb'||demod==='lsb'||demod==='cw'||demod==='rtty'||demod==='psk';
@@ -734,13 +606,12 @@ return 0;
 }
 function alignFreqHz(hz,band,demod){
 if(band==='AIR'){
-const rem=((hz-108000000)%25000+25000)%25000;
-const base=hz-rem;
-if(demod!=='wfm'){
-if(rem>=8300&&rem<=8350)return base+8330;
-if(rem>=16650&&rem<=16700)return base+16670;
-return Math.round(hz/10)*10;
+const rem=hz%25000,base=hz-rem;
+if(demod==='am'||demod==='sam'){
+if(rem>=7950&&rem<=8400)return base+8330;
+if(rem>=15950&&rem<=17050)return base+16670;
 }
+return Math.round(hz/10)*10;
 }
 if(demod==='wfm'||(demod==='am'&&band!=='AIR'))return Math.round(hz/1000)*1000;
 return Math.round(hz/10)*10;
@@ -752,11 +623,12 @@ return !!r&&hz>=r[0]&&hz<=r[1];
 function nextSteppedHz(curHz,stepHz,deltaSteps,band,demod){
 if(band==='AIR'&&stepHz===8330){
 const idx=Math.round((curHz-108000000)/(25000/3))+deltaSteps;
-const maxIdx=Math.round((137000000-108000000)/(25000/3));
+const maxIdx=Math.round((BAND_RANGE_HZ.AIR[1]-108000000)/(25000/3));
 const clamped=Math.max(0,Math.min(maxIdx,idx));
 const blk=Math.floor(clamped/3),rem=clamped%3;
 return 108000000+blk*25000+(rem===1?8330:rem===2?16670:0);
 }
+if(band==='AIR'&&stepHz===12500)return Math.round((curHz+deltaSteps*stepHz)/12500)*12500;
 return alignFreqHz(curHz+deltaSteps*stepHz,band,demod);
 }
 function scheduleTuneHz(hz,immediate){
@@ -1408,11 +1280,20 @@ function setSelect(id,value){
 const el=document.getElementById(id);
 if(el&&document.activeElement!==el)el.value=String(value);
 }
-function setInputValue(id,value){
-const el=document.getElementById(id);
-if(el&&document.activeElement!==el)el.value=String(value);
-}
 const DECODER_MODES={cw:1,rtty:1,psk:1};
+const SV=['both','usb','lsb'],PV=['0','1','mono'],TV=[0,1,2],KV=[400,500,600,700,800,900,1000],P=id=>document.getElementById(id),I=(a,v)=>Math.max(0,a.indexOf(v));
+function setPill(i,t,a){const e=P(i);e.textContent=t;e.classList.toggle('active',a);}
+function renderPills(){
+const x=currentExt||{},a=!!x.ssb_agc_fast,s=I(SV,String(x.sam_side||'both').toLowerCase()),p=I(PV,String(x.polar===undefined?'0':x.polar)),n=x.no_mute_tuning??x.mute_while_tuning===false,r=I(TV,Number(x.decoder_rtty_mode)||0),k=Number(x.decoder_pitch_hz)||700;
+setPill('ssbAgcBtn',tr('v3_agc_'+(a?'fast':'slow')),a);
+setPill('samSideBtn','SAM '+(s?SV[s].toUpperCase():tr('v3_side_both')),s);
+setPill('polarModeBtn',tr('v3_polar_'+['off','stereo','mono'][p]),p);
+setPill('noMuteBtn',tr('v3_no_mute'),n);
+setPill('decoderToggleBtn',tr('v3_decoder_switch'),String(x.decoder||'off').toLowerCase()!=='off');
+setPill('decoderRttyBtn','RTTY '+tr('rtty_'+r),r);
+setPill('decoderPitchBtn','CW '+k+' Hz',k!==700);
+setPill('decoderReverseBtn',tr('v3_reverse'),!!x.decoder_reverse);
+}
 const BAND_MODES={
 FM:['wfm','disc'],
 OIRT:['wfm','disc'],
@@ -1482,7 +1363,7 @@ if(sep)sep.classList.toggle('hidden',!(hasNorm&&hasRaw));
 }
 function applyCaps(){
 const caps=capabilities||{};
-const polar=document.getElementById('polarMode');
+const polar=document.getElementById('polarModeBtn');
 if(polar&&caps.polar!==undefined)polar.disabled=!caps.polar;
 const sel=document.getElementById('iqOffset');
 if(sel){
@@ -1528,19 +1409,14 @@ currentFreqKhz=Math.round(d.freq_hz/1000);
 }
 if(d.am_filter!==undefined)setSelect('amFilter',d.am_filter);
 if(d.fm_custom_bw_khz!==undefined)setSelect('fmCustomBw',d.fm_custom_bw_khz);
-if(d.no_mute_tuning!==undefined&&!v3Pending){const el=document.getElementById('noMuteTuning');if(el&&document.activeElement!==el)el.checked=!!d.no_mute_tuning;}
-else if(d.mute_while_tuning!==undefined&&!v3Pending){const el=document.getElementById('noMuteTuning');if(el&&document.activeElement!==el)el.checked=!d.mute_while_tuning;}
-if(d.ssb_agc_fast!==undefined)setSelect('ssbAgcFast',d.ssb_agc_fast?'1':'0');
-if(d.sam_side!==undefined)setSelect('samSide',d.sam_side);
-if(d.polar!==undefined)setSelect('polarMode',d.polar);
+if(d.no_mute_tuning!==undefined)currentExt.no_mute_tuning=!!d.no_mute_tuning;
+else if(d.mute_while_tuning!==undefined)currentExt.no_mute_tuning=!d.mute_while_tuning;
 const polarState=document.getElementById('polarState');
 if(polarState&&d.polar_active!==undefined){
 polarState.textContent=tr('v3_polar_state',{active:tr(d.polar_active?'yes':'no'),locked:tr(d.polar_locked?'yes':'no')});
 }
 if(d.decoder!==undefined||d.decoder_running!==undefined){
 const dec=String((d.decoder!==undefined?d.decoder:currentExt.decoder)||'off').toLowerCase();
-const toggle=document.getElementById('decoderToggle');
-if(toggle&&!v3Pending&&d.decoder!==undefined)toggle.checked=dec!=='off';
 text('decoderMode',dec==='off'?'--':decoderLabel(dec));
 const running=d.decoder_running!==undefined?!!d.decoder_running:(dec!=='off');
 currentExt.decoder_running=running;
@@ -1550,9 +1426,6 @@ pill.textContent=tr(running?'v3_dec_running':'v3_dec_stopped');
 pill.className='pill '+(running?'good':'info');
 }
 }
-if(d.decoder_pitch_hz!==undefined)setInputValue('decoderPitch',d.decoder_pitch_hz||700);
-if(d.decoder_rtty_mode!==undefined)setSelect('decoderRtty',d.decoder_rtty_mode);
-if(d.decoder_reverse!==undefined){const el=document.getElementById('decoderReverse');if(el&&document.activeElement!==el)el.checked=!!d.decoder_reverse;}
 if(d.decoder_text!==undefined)renderDecoderText(d.decoder_text||'');
 if(lastV3RawMode==='disc'&&d.disc_profile!==undefined&&d.disc_profile!=='off')setSelect('discProfile',d.disc_profile);
 if(lastV3RawMode==='iq'){
@@ -1585,18 +1458,19 @@ const title=document.getElementById('ctxTitle');
 if(title)title.textContent=tr(CTX_TITLE[mode]||'ctx_title_fm');
 showEl('ctxCommonRow',!rawActive);
 showEl('fmBwField',mode==='wfm');
-showEl('polarField',mode==='wfm'&&polarVisible());
+showEl('polarModeBtn',mode==='wfm'&&polarVisible());
 showEl('polarState',mode==='wfm'&&polarVisible());
 showEl('amFilterField',mode==='am'||mode==='sam'||mode==='nfm'||isSsb);
-showEl('samSideField',mode==='sam');
-showEl('ssbAgcField',isSsb);
-showEl('noMuteField',!rawActive);
+showEl('samSideBtn',mode==='sam');
+showEl('ssbAgcBtn',isSsb);
+showEl('noMuteBtn',!rawActive);
 showEl('decoderPanel',isDec);
-showEl('decoderPitchField',mode==='cw');
-showEl('decoderRttyField',mode==='rtty');
-showEl('decoderReverseField',mode==='cw'||mode==='rtty');
+showEl('decoderPitchBtn',mode==='cw');
+showEl('decoderRttyBtn',mode==='rtty');
+showEl('decoderReverseBtn',mode==='cw'||mode==='rtty');
 showEl('discPanel',mode==='disc');
 showEl('iqPanel',mode==='iq');
+renderPills();
 syncDiscProfileOptions();
 renderIqHints();
 }
@@ -1706,9 +1580,14 @@ if(seekUp)seekUp.addEventListener('click',()=>triggerSeek(1));
 const tuneDown=document.getElementById('tuneDownBtn'),tuneUp=document.getElementById('tuneUpBtn');
 if(tuneDown)tuneDown.addEventListener('click',()=>stepTune(-1));
 if(tuneUp)tuneUp.addEventListener('click',()=>stepTune(1));
-const stepSel=document.getElementById('stepSel');
-if(stepSel)stepSel.addEventListener('change',()=>{
-currentStepHz=Number(stepSel.value)||10000;
+const stepRuler=document.getElementById('stepRuler');
+if(stepRuler)stepRuler.addEventListener('click',e=>{
+const btn=e.target&&e.target.closest?e.target.closest('.step-mark'):null;
+if(!btn)return;
+const hz=Number(btn.dataset.step);
+if(!(hz>0))return;
+currentStepHz=hz;
+renderStepRuler(currentBand,currentDemod);
 if(window.AuthBar&&AuthBar.getToken()&&lastV3RawMode==='off'){
 const bStep=backendStepFor(currentStepHz,currentBand,currentDemod);
 const curExtStep=normExtStep(currentExt&&currentExt.step_hz);
@@ -1752,22 +1631,18 @@ btn.addEventListener('click',()=>onModeClick(btn.getAttribute('data-mode')));
 const bindChange=(id,fn)=>{const el=document.getElementById(id);if(el)el.addEventListener('change',fn);};
 bindChange('amFilter',e=>v3Post({am_filter:Number(e.target.value)},'v3_saved'));
 bindChange('fmCustomBw',e=>v3Post({fm_custom_bw_khz:Number(e.target.value)},'v3_saved'));
-bindChange('noMuteTuning',e=>v3Post({no_mute_tuning:e.target.checked},'v3_saved'));
-bindChange('ssbAgcFast',e=>v3Post({ssb_agc_fast:e.target.value==='1'},'v3_saved'));
-bindChange('samSide',e=>v3Post({sam_side:e.target.value},'v3_saved'));
-bindChange('polarMode',e=>v3Post({polar:e.target.value},'v3_saved'));
-bindChange('decoderToggle',e=>{
-const on=e.target.checked;
-if(on){const mode=activeMode();v3Post({decoder:DECODER_MODES[mode]?mode:'cw'},'v3_saved');}
-else v3Post({decoder:'off'},'v3_saved');
-});
-bindChange('decoderRtty',e=>v3Post({decoder_rtty_mode:Number(e.target.value)},'v3_saved'));
-bindChange('decoderReverse',e=>v3Post({decoder_reverse:e.target.checked},'v3_saved'));
-bindChange('decoderPitch',e=>{
-let v=Math.round(Number(e.target.value));
-if(!Number.isFinite(v)||v<50||v>5000){v=(currentExt&&currentExt.decoder_pitch_hz)||700;e.target.value=String(v);return;}
-if(v!==Number(e.target.value)){e.target.value=String(v);}
-v3Post({decoder_pitch_hz:v},'v3_saved');
+P('modeContextCard').addEventListener('click',e=>{
+const i=e.target.id,x=currentExt||(currentExt={});let k;
+if(i==='ssbAgcBtn')x[k='ssb_agc_fast']=!x[k];
+else if(i==='samSideBtn')x[k='sam_side']=SV[(I(SV,String(x.sam_side||'both').toLowerCase())+1)%3];
+else if(i==='polarModeBtn')x[k='polar']=PV[(I(PV,String(x.polar===undefined?'0':x.polar))+1)%3];
+else if(i==='noMuteBtn'){x[k='no_mute_tuning']=!(x.no_mute_tuning??x.mute_while_tuning===false);x.mute_while_tuning=!x.no_mute_tuning;}
+else if(i==='decoderToggleBtn'){const m=activeMode();x[k='decoder']=String(x.decoder||'off').toLowerCase()==='off'?(DECODER_MODES[m]?m:'cw'):'off';}
+else if(i==='decoderPitchBtn')x[k='decoder_pitch_hz']=KV[(I(KV,Number(x.decoder_pitch_hz)||700)+1)%7];
+else if(i==='decoderRttyBtn')x[k='decoder_rtty_mode']=TV[(I(TV,Number(x.decoder_rtty_mode)||0)+1)%3];
+else if(i==='decoderReverseBtn')x[k='decoder_reverse']=!x[k];
+else return;
+renderPills();v3Post({[k]:x[k]},'v3_saved');
 });
 const decCopy=document.getElementById('decoderCopyBtn');
 if(decCopy)decCopy.addEventListener('click',()=>{
@@ -1832,7 +1707,7 @@ updateAudioGain();
 updateAudioStatusLine();
 drawAudioWave();
 bindDrawers();
-renderStepOptions(currentBand,currentDemod);
+renderStepRuler(currentBand,currentDemod);
 updateV3UI();
 getJson('/api/version',d=>{
 text('fw',d.version||'--');
