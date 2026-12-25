@@ -636,7 +636,11 @@ esp_err_t audio_init(const audio_config_t *config)
     memset(s_mute, 0, sizeof(s_mute));
     memset(s_volume, 0, sizeof(s_volume));
     audio_enhancer_init(config->sample_rate);
-    if (!s_fanout_init_attempted) {
+    if (config->usb_bits_per_sample != 16) {
+        ESP_LOGW(TAG,
+                 "audio fanout disabled: usb_bits=%d is not 16-bit PCM; web audio is unavailable for this profile",
+                 config->usb_bits_per_sample);
+    } else if (!s_fanout_init_attempted) {
         s_fanout_init_attempted = true;
         audio_fanout_config_t fanout_cfg = {.ring_bytes = 0};
         s_fanout = audio_fanout_create(&fanout_cfg);
@@ -754,7 +758,6 @@ static void audio_task_fn(void *arg)
                 }
             }
 
-#if CFG_TUD_AUDIO
             size_t usb_len = 0;
             if (audio_convert_i2s_to_usb(buf, bytes_read, usb_buf, sizeof(usb_buf), &usb_len)) {
                 if (s_usb_bits_per_sample == 16 && !audio_is_raw_iq()) {
@@ -767,9 +770,10 @@ static void audio_task_fn(void *arg)
                 if (s_usb_bits_per_sample == 16 && s_fanout != NULL && usb_len > 0) {
                     (void)audio_fanout_write(s_fanout, usb_buf, usb_len, audio_is_raw_iq());
                 }
+#if CFG_TUD_AUDIO
                 (void)audio_buffer_push_frame(usb_buf, usb_len);
-            }
 #endif
+            }
         }
 
         // Try to feed USB only while the host has selected the streaming alt setting.

@@ -7,6 +7,7 @@
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include <inttypes.h>
 #include <string.h>
 
@@ -59,7 +60,7 @@ static bool s_initialized;
 static app_settings_busy_owner_t s_busy_owner;
 
 static esp_timer_handle_t s_persist_timer;
-static bool s_persist_timer_armed;
+static TaskHandle_t s_persist_task;
 static bool s_tuner_dirty;
 static bool s_ext_dirty;
 static const char *s_tuner_reason;
@@ -239,14 +240,25 @@ static void app_tuner_settings_normalize(app_tuner_settings_t *settings)
     }
 }
 
+static void app_settings_normalize_fixed_string(char *str, size_t cap)
+{
+    size_t len = strnlen(str, cap);
+    if (len >= cap) {
+        len = cap - 1;
+    }
+    memset(str + len, 0, cap - len);
+    str[cap - 1] = '\0';
+}
+
 static void app_device_settings_normalize(app_device_settings_t *settings)
 {
     if (settings->antenna_index > 3) {
         settings->antenna_index = 0;
     }
-    // Guarantee NUL termination even if a corrupted blob skipped it.
-    settings->tcp_password[APP_TCP_PASSWORD_MAX - 1] = '\0';
-    settings->net_audio_host[APP_NET_AUDIO_HOST_MAX - 1] = '\0';
+    // Guarantee NUL termination and zero tail bytes even if a corrupted blob
+    // skipped the terminator; keeps blob comparison/CRC deterministic.
+    app_settings_normalize_fixed_string(settings->tcp_password, sizeof(settings->tcp_password));
+    app_settings_normalize_fixed_string(settings->net_audio_host, sizeof(settings->net_audio_host));
     // Port 0 or out of range falls back to the xdrd default.
     if (settings->tcp_port == 0) {
         settings->tcp_port = APP_TCP_PORT_DEFAULT;
@@ -281,12 +293,85 @@ static uint32_t app_settings_crc32_le(const void *data, size_t len)
     return ~crc;
 }
 
+static void app_settings_copy_fixed_string(char *dst, size_t cap, const char *src)
+{
+    memset(dst, 0, cap);
+    if (src == NULL || cap == 0) {
+        return;
+    }
+    size_t len = strnlen(src, cap);
+    if (len >= cap) {
+        len = cap - 1;
+    }
+    memcpy(dst, src, len);
+}
+
+static void fill_tuner_settings_blob(tuner_settings_blob_t *blob,
+                                     const app_tuner_settings_t *settings)
+{
+    memset(blob, 0, sizeof(*blob));
+    blob->version = TUNER_SETTINGS_VERSION;
+    blob->settings.deemphasis_us = settings->deemphasis_us;
+    blob->settings.fm_bandwidth_khz = settings->fm_bandwidth_khz;
+    blob->settings.am_bandwidth_khz = settings->am_bandwidth_khz;
+    blob->settings.fm_freq_khz = settings->fm_freq_khz;
+    blob->settings.lw_freq_khz = settings->lw_freq_khz;
+    blob->settings.mw_freq_khz = settings->mw_freq_khz;
+    blob->settings.sw_freq_khz = settings->sw_freq_khz;
+    blob->settings.squelch_threshold_db = settings->squelch_threshold_db;
+    blob->settings.volume = settings->volume;
+    blob->settings.agc_index = settings->agc_index;
+    blob->settings.active_band = settings->active_band;
+    blob->settings.audio_mode = settings->audio_mode;
+    blob->settings.muted = settings->muted;
+    blob->settings.softmute_fm = settings->softmute_fm;
+    blob->settings.softmute_am = settings->softmute_am;
+    blob->settings.ims_enabled = settings->ims_enabled;
+    blob->settings.eq_enabled = settings->eq_enabled;
+    blob->settings.auto_squelch_enabled = settings->auto_squelch_enabled;
+}
+
+static void fill_device_settings_blob(device_settings_blob_t *blob,
+                                      const app_device_settings_t *settings)
+{
+    memset(blob, 0, sizeof(*blob));
+    blob->version = DEVICE_SETTINGS_VERSION;
+    blob->settings.antenna_index = settings->antenna_index;
+    blob->settings.ble_enabled = settings->ble_enabled;
+    blob->settings.tcp_enabled = settings->tcp_enabled;
+    app_settings_copy_fixed_string(blob->settings.tcp_password,
+                                   sizeof(blob->settings.tcp_password),
+                                   settings->tcp_password);
+    blob->settings.tcp_port = settings->tcp_port;
+    blob->settings.net_audio_enabled = settings->net_audio_enabled;
+    app_settings_copy_fixed_string(blob->settings.net_audio_host,
+                                   sizeof(blob->settings.net_audio_host),
+                                   settings->net_audio_host);
+    blob->settings.net_audio_port = settings->net_audio_port;
+    blob->settings.rtsp_enabled = settings->rtsp_enabled;
+    blob->settings.rtsp_port = settings->rtsp_port;
+    blob->settings.digital_audio_gain_db = settings->digital_audio_gain_db;
+}
+
+static void fill_tuner_ext_settings_blob(tuner_ext_settings_blob_t *blob,
+                                         const tuner_ext_settings_t *settings)
+{
+    memset(blob, 0, sizeof(*blob));
+    blob->version = TUNER_EXT_SETTINGS_VERSION;
+    blob->settings.demod = settings->demod;
+    blob->settings.am_filter = settings->am_filter;
+    blob->settings.fm_custom_bw_khz = settings->fm_custom_bw_khz;
+    blob->settings.step_hz = settings->step_hz;
+    blob->settings.no_mute_tuning = settings->no_mute_tuning;
+    blob->settings.ssb_agc_fast = settings->ssb_agc_fast;
+    blob->settings.sam_side = settings->sam_side;
+    blob->settings.polar_mode = settings->polar_mode;
+}
+
 static esp_err_t write_tuner_if_changed_locked(const char *reason)
 {
-    tuner_settings_blob_t blob = {
-        .version = TUNER_SETTINGS_VERSION,
-        .settings = s_settings.tuner,
-    };
+    tuner_settings_blob_t blob;
+    fill_tuner_settings_blob(&blob, &s_settings.tuner);
     if (s_tuner_persisted_valid &&
         memcmp(&blob, &s_tuner_persisted, sizeof(blob)) == 0) {
         s_skipped_unchanged_count++;
@@ -323,10 +408,8 @@ static esp_err_t write_tuner_if_changed_locked(const char *reason)
 
 static esp_err_t write_device_if_changed_locked(const char *reason)
 {
-    device_settings_blob_t blob = {
-        .version = DEVICE_SETTINGS_VERSION,
-        .settings = s_settings.device,
-    };
+    device_settings_blob_t blob;
+    fill_device_settings_blob(&blob, &s_settings.device);
     if (s_device_persisted_valid &&
         memcmp(&blob, &s_device_persisted, sizeof(blob)) == 0) {
         s_skipped_unchanged_count++;
@@ -368,10 +451,8 @@ static esp_err_t persist_device_settings_locked(const char *reason)
 
 static esp_err_t write_tuner_ext_if_changed_locked(const char *reason)
 {
-    tuner_ext_settings_blob_t blob = {
-        .version = TUNER_EXT_SETTINGS_VERSION,
-        .settings = s_tuner_ext,
-    };
+    tuner_ext_settings_blob_t blob;
+    fill_tuner_ext_settings_blob(&blob, &s_tuner_ext);
     if (s_ext_persisted_valid &&
         memcmp(&blob, &s_ext_persisted, sizeof(blob)) == 0) {
         s_skipped_unchanged_count++;
@@ -430,38 +511,56 @@ static esp_err_t flush_pending_locked(const char *reason)
     return first_err;
 }
 
+// Low-priority worker: actual NVS open/set/commit runs here, never inside the
+// shared esp_timer task or while holding the settings mutex on a timer stack.
+static void settings_persist_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        uint32_t notified = 0;
+        (void)xTaskNotifyWait(0, UINT32_MAX, &notified, portMAX_DELAY);
+        if (s_settings_mutex == NULL) {
+            continue;
+        }
+        xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+        if (s_initialized) {
+            esp_err_t err = flush_pending_locked("deferred");
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "deferred settings persist failed: %s", esp_err_to_name(err));
+            }
+        }
+        xSemaphoreGive(s_settings_mutex);
+    }
+}
+
 static void persist_timer_cb(void *arg)
 {
     (void)arg;
-    if (s_settings_mutex == NULL) {
-        return;
+    TaskHandle_t task = s_persist_task;
+    if (task != NULL) {
+        xTaskNotifyGive(task);
     }
-    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    s_persist_timer_armed = false;
-    if (s_initialized) {
-        esp_err_t err = flush_pending_locked("deferred");
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "deferred settings persist failed: %s", esp_err_to_name(err));
-        }
-    }
-    xSemaphoreGive(s_settings_mutex);
 }
 
 static esp_err_t arm_persist_timer_locked(void)
 {
-    if (s_persist_timer_armed) {
-        return ESP_OK;
-    }
-    if (s_persist_timer == NULL) {
+    if (s_persist_timer == NULL || s_persist_task == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (esp_timer_is_active(s_persist_timer)) {
+        return ESP_OK;
+    }
     esp_err_t err = esp_timer_start_once(s_persist_timer, APP_SETTINGS_PERSIST_DEBOUNCE_US);
+    if (err == ESP_ERR_INVALID_STATE) {
+        // Timer expired/started concurrently; the worker was or will be
+        // notified and will flush the pending dirty state.
+        return ESP_OK;
+    }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "settings debounce timer start failed: %s", esp_err_to_name(err));
         s_last_persist_error = err;
         return err;
     }
-    s_persist_timer_armed = true;
     return ESP_OK;
 }
 
@@ -669,13 +768,23 @@ esp_err_t app_settings_init(void)
         .callback = persist_timer_cb,
         .arg = NULL,
         .dispatch_method = ESP_TIMER_TASK,
-        .name = "settings_persist",
+        .name = "settings_timer",
     };
     esp_err_t timer_err = esp_timer_create(&timer_args, &s_persist_timer);
     if (timer_err != ESP_OK) {
         ESP_LOGE(TAG, "create settings persist timer failed: %s; using synchronous writes",
                  esp_err_to_name(timer_err));
         s_persist_timer = NULL;
+    } else {
+        BaseType_t task_ok = xTaskCreate(settings_persist_task, "settings_persist",
+                                         4096, NULL, tskIDLE_PRIORITY + 1,
+                                         &s_persist_task);
+        if (task_ok != pdPASS) {
+            s_persist_task = NULL;
+            ESP_LOGE(TAG, "create settings persist task failed; using synchronous writes");
+            esp_timer_delete(s_persist_timer);
+            s_persist_timer = NULL;
+        }
     }
 
     app_settings_t loaded = {0};
@@ -791,7 +900,6 @@ esp_err_t app_settings_init(void)
     s_ext_persisted_valid = ext_cache_valid;
     s_tuner_dirty = false;
     s_ext_dirty = false;
-    s_persist_timer_armed = false;
     s_busy_owner = APP_SETTINGS_BUSY_OWNER_NONE;
     s_initialized = true;
     xSemaphoreGive(s_settings_mutex);
@@ -920,12 +1028,11 @@ esp_err_t app_settings_flush_pending(void)
     }
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    if (s_persist_timer != NULL && s_persist_timer_armed) {
+    if (s_persist_timer != NULL) {
         esp_err_t stop_err = esp_timer_stop(s_persist_timer);
         if (stop_err != ESP_OK && stop_err != ESP_ERR_INVALID_STATE) {
             ESP_LOGW(TAG, "stop settings persist timer failed: %s", esp_err_to_name(stop_err));
         }
-        s_persist_timer_armed = false;
     }
     esp_err_t err = flush_pending_locked("flush_pending");
     xSemaphoreGive(s_settings_mutex);
@@ -1053,13 +1160,12 @@ esp_err_t app_settings_reset_all(void)
     }
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    if (s_persist_timer != NULL && s_persist_timer_armed) {
+    if (s_persist_timer != NULL) {
         esp_err_t stop_err = esp_timer_stop(s_persist_timer);
         if (stop_err != ESP_OK && stop_err != ESP_ERR_INVALID_STATE) {
             ESP_LOGW(TAG, "stop settings persist timer failed: %s", esp_err_to_name(stop_err));
         }
     }
-    s_persist_timer_armed = false;
     s_tuner_dirty = false;
     s_ext_dirty = false;
     s_tuner_persisted_valid = false;
@@ -1068,8 +1174,9 @@ esp_err_t app_settings_reset_all(void)
     s_settings = defaults;
     s_tuner_ext = ext_defaults;
     s_tuner_ext_loaded = false;
-    xSemaphoreGive(s_settings_mutex);
 
+    // Hold the settings mutex across all key erases so a concurrent setter
+    // cannot write a new blob between reset and erase.
     err = erase_settings_key(TUNER_SETTINGS_NVS_NAMESPACE, TUNER_SETTINGS_NVS_KEY_BLOB);
     if (err == ESP_OK) {
         err = erase_settings_key(DEVICE_SETTINGS_NVS_NAMESPACE, DEVICE_SETTINGS_NVS_KEY_BLOB);
@@ -1080,6 +1187,7 @@ esp_err_t app_settings_reset_all(void)
     if (err == ESP_OK) {
         err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_CRC);
     }
+    xSemaphoreGive(s_settings_mutex);
     return err;
 }
 
@@ -1509,7 +1617,8 @@ esp_err_t app_settings_set_tcp_password(const char *password)
     esp_err_t err;
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    memcpy(device_settings_mut()->tcp_password, password, len + 1);
+    memset(device_settings_mut()->tcp_password, 0, sizeof(device_settings_mut()->tcp_password));
+    memcpy(device_settings_mut()->tcp_password, password, len);
     err = persist_device_settings_locked("set_tcp_password");
     xSemaphoreGive(s_settings_mutex);
     return err;
@@ -1559,7 +1668,8 @@ esp_err_t app_settings_set_net_audio_host(const char *host)
     }
     esp_err_t err;
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    memcpy(device_settings_mut()->net_audio_host, host, len + 1);
+    memset(device_settings_mut()->net_audio_host, 0, sizeof(device_settings_mut()->net_audio_host));
+    memcpy(device_settings_mut()->net_audio_host, host, len);
     err = persist_device_settings_locked("set_net_audio_host");
     xSemaphoreGive(s_settings_mutex);
     return err;

@@ -148,8 +148,14 @@ esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settin
 esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
                                        uint8_t am_filter_choice);
 // Explicit IQ entry with 12/17 kHz bandwidth (0 = keep old/default behavior).
+// Rejects non-AM demod on LW/MW/SW; exits DISC/IQ before re-entering.
 esp_err_t tuner_controller_set_iq_mode_bw(tef_iq_mode_t mode, int32_t offset_hz,
                                           uint8_t am_filter_choice, uint8_t bw_khz);
+// IQ entry that may temporarily switch a non-AM demod on LW/MW/SW to plain AM
+// while saving/restoring the original demod and exact frequency. Intended for
+// user-facing Web/XDR mode switches (including direct DISC -> IQ).
+esp_err_t tuner_controller_enter_iq_mode_bw(tef_iq_mode_t mode, int32_t offset_hz,
+                                            uint8_t am_filter_choice, uint8_t bw_khz);
 // @MODE,iq path: uses the remembered submode (default lowif12/12 kHz), allows
 // switching a non-AM demod on an LW/MW/SW band to plain AM and saves the
 // original state for restore. Returns ESP_ERR_INVALID_STATE on non-AM bands.

@@ -412,6 +412,48 @@ def static_checks(checker):
                   and "tuner_controller_enter_iq_preferred" in web,
                   "web_server: /api/tuner-ext raw mode controls")
 
+    # IMA-ADPCM codec parity: the browser AudioWorklet decoder must use the
+    # exact same step/index tables as the C encoder.
+    ima_c = (REPO_ROOT / "components" / "tuner_frontend" / "ima_adpcm.c").read_text(
+        encoding="utf-8"
+    )
+    index_html = (REPO_ROOT / "main" / "html" / "index.html").read_text(
+        encoding="utf-8"
+    )
+
+    def c_int_array(src, name):
+        match = re.search(
+            rf"static\s+const\s+\w+\s+{re.escape(name)}\s*\[\s*\d+\s*\]\s*=\s*\{{(.*?)\}};",
+            src,
+            re.S,
+        )
+        return [int(x) for x in re.findall(r"-?\d+", match.group(1))] if match else None
+
+    def js_int_array(src, name):
+        match = re.search(
+            rf"const\s+{re.escape(name)}\s*=\s*\[(.*?)\]\s*;",
+            src,
+            re.S,
+        )
+        return [int(x) for x in re.findall(r"-?\d+", match.group(1))] if match else None
+
+    c_step = c_int_array(ima_c, "s_step_table")
+    js_step = js_int_array(index_html, "IMA_STEP")
+    c_index = c_int_array(ima_c, "s_index_table")
+    js_index = js_int_array(index_html, "IMA_INDEX")
+    checker.check(
+        c_step is not None and js_step is not None
+        and len(c_step) == 89 and js_step == c_step and js_step[7] == 14,
+        "ima_adpcm: C/JS step table 89 entries identical (index 7 == 14)",
+        f"c_len={len(c_step) if c_step else None} js_len={len(js_step) if js_step else None}",
+    )
+    checker.check(
+        c_index is not None and js_index is not None
+        and len(c_index) == 16 and js_index == c_index,
+        "ima_adpcm: C/JS index table 16 entries identical",
+        f"c={c_index} js={js_index}",
+    )
+
     return core_path, usb_path, proto_path
 
 

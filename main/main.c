@@ -66,16 +66,43 @@ static char const *s_string_desc[] = {
     "TEF668X Audio",              // 5: Audio interface
 };
 
+static volatile bool s_web_stop_pending;
+static volatile bool s_web_server_wanted = true;
+
+static void web_server_stop_async_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(50));
+    if (__atomic_load_n(&s_web_server_wanted, __ATOMIC_ACQUIRE)) {
+        s_web_stop_pending = false;
+        vTaskDelete(NULL);
+        return;
+    }
+    web_server_stop();
+    s_web_stop_pending = false;
+    vTaskDelete(NULL);
+}
+
 static void wifi_web_server_sync(wifi_mgr_mode_t mode, bool connected, void *ctx)
 {
     (void)connected;
     (void)ctx;
 
     if (mode == WIFI_MGR_MODE_OFF) {
-        web_server_stop();
+        // Never stop httpd synchronously from an httpd/Wi-Fi callback context:
+        // audio sender tasks wait on queued httpd work while shutting down.
+        __atomic_store_n(&s_web_server_wanted, false, __ATOMIC_RELEASE);
+        if (__atomic_exchange_n(&s_web_stop_pending, true, __ATOMIC_ACQ_REL)) {
+            return;
+        }
+        if (xTaskCreate(web_server_stop_async_task, "web_stop", 4096, NULL, 4, NULL) != pdPASS) {
+            s_web_stop_pending = false;
+            ESP_LOGE(TAG, "failed to create web server stop task");
+        }
         return;
     }
 
+    __atomic_store_n(&s_web_server_wanted, true, __ATOMIC_RELEASE);
     esp_err_t err = web_server_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Web server start after Wi-Fi transition failed: %s", esp_err_to_name(err));

@@ -40,6 +40,9 @@ bool wifi_manager_is_enabled(void);
 bool wifi_manager_is_power_save_enabled(void);
 esp_err_t wifi_manager_set_enabled(bool enabled, bool persist);
 esp_err_t wifi_manager_set_power_mode(wifi_mgr_power_mode_t mode, bool persist);
+// Persist the disabled intent immediately and stop Wi-Fi from a detached task
+// so HTTP handlers never block or deadlock while the web server shuts down.
+esp_err_t wifi_manager_power_off_async(bool persist);
 esp_err_t wifi_manager_set_mode(wifi_mgr_mode_t mode, bool persist);
 esp_err_t wifi_manager_set_sta_config(const char *ssid, const char *password);
 esp_err_t wifi_manager_clear_sta_config(void);

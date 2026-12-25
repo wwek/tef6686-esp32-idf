@@ -72,6 +72,7 @@ static bool s_has_persisted_enabled;
 static bool s_persisted_enabled;
 static bool s_has_persisted_power_save;
 static bool s_persisted_power_save;
+static volatile bool s_power_off_pending;
 
 static wifi_mgr_event_cb_t s_event_cb;
 static void *s_event_cb_ctx;
@@ -1180,6 +1181,41 @@ esp_err_t wifi_manager_set_enabled(bool enabled, bool persist)
         ESP_LOGI(TAG, "Wi-Fi enabled");
     }
     return err;
+}
+
+static void wifi_power_off_task(void *arg)
+{
+    (void)arg;
+    // Give the HTTP handler time to finish and flush its response first.
+    vTaskDelay(pdMS_TO_TICKS(100));
+    esp_err_t err = wifi_manager_set_enabled(false, false);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "deferred Wi-Fi power off failed: %s", esp_err_to_name(err));
+    } else {
+        ESP_LOGW(TAG, "Wi-Fi powered off by web request");
+    }
+    s_power_off_pending = false;
+    vTaskDelete(NULL);
+}
+
+esp_err_t wifi_manager_power_off_async(bool persist)
+{
+    if (persist) {
+        esp_err_t err = write_saved_enabled(false);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (__atomic_exchange_n(&s_power_off_pending, true, __ATOMIC_ACQ_REL)) {
+        return ESP_OK;
+    }
+    BaseType_t ok = xTaskCreate(wifi_power_off_task, "wifi_off", 4096, NULL, 3, NULL);
+    if (ok != pdPASS) {
+        s_power_off_pending = false;
+        ESP_LOGE(TAG, "failed to create Wi-Fi power off worker");
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
 }
 
 esp_err_t wifi_manager_set_power_mode(wifi_mgr_power_mode_t mode, bool persist)

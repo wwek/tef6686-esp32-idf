@@ -89,21 +89,52 @@ static void audio_fanout_free(void *ptr)
 #endif
 }
 
-static bool audio_fanout_raw_get(const audio_fanout_t *ctx, uint64_t frame_pos)
+// Scan the contiguous run of identical raw flags starting at `start_idx`.
+// Uses an incrementing wrap index and byte-wide skips to keep the spinlock
+// critical section short (no per-frame 64-bit modulo or PSRAM byte reads).
+static size_t audio_fanout_raw_run_locked(const audio_fanout_t *ctx,
+                                          size_t start_idx,
+                                          size_t want_frames,
+                                          bool *out_raw)
 {
-    size_t idx = (size_t)(frame_pos % ctx->capacity_frames);
-    return ((ctx->raw_flags[idx >> 3] >> (idx & 7U)) & 1U) != 0;
-}
-
-static void audio_fanout_raw_set(audio_fanout_t *ctx, uint64_t frame_pos, bool is_raw)
-{
-    size_t idx = (size_t)(frame_pos % ctx->capacity_frames);
-    uint8_t mask = (uint8_t)(1U << (idx & 7U));
-    if (is_raw) {
-        ctx->raw_flags[idx >> 3] |= mask;
-    } else {
-        ctx->raw_flags[idx >> 3] &= (uint8_t)~mask;
+    const size_t cap = ctx->capacity_frames;
+    const bool raw = ((ctx->raw_flags[start_idx >> 3] >> (start_idx & 7U)) & 1U) != 0;
+    *out_raw = raw;
+    size_t frames = 1;
+    if (want_frames <= 1) {
+        return frames;
     }
+    size_t remaining = want_frames - 1;
+    size_t idx = start_idx + 1;
+    if (idx == cap) {
+        idx = 0;
+    }
+    while (remaining > 0) {
+        if ((idx & 7U) == 0 && remaining >= 8 && idx + 8 <= cap) {
+            uint8_t byte = ctx->raw_flags[idx >> 3];
+            bool uniform = raw ? (byte == 0xFFU) : (byte == 0x00U);
+            if (uniform) {
+                idx += 8;
+                if (idx == cap) {
+                    idx = 0;
+                }
+                frames += 8;
+                remaining -= 8;
+                continue;
+            }
+        }
+        bool bit = ((ctx->raw_flags[idx >> 3] >> (idx & 7U)) & 1U) != 0;
+        if (bit != raw) {
+            break;
+        }
+        frames++;
+        remaining--;
+        idx++;
+        if (idx == cap) {
+            idx = 0;
+        }
+    }
+    return frames;
 }
 
 static void audio_fanout_copy_name(char *dst, const char *src)
@@ -282,8 +313,18 @@ size_t audio_fanout_write(audio_fanout_t *ctx, const uint8_t *pcm_bytes,
 
     uint64_t start_frame = start_pos / AUDIO_FANOUT_FRAME_BYTES;
     size_t frames = keep_bytes / AUDIO_FANOUT_FRAME_BYTES;
+    size_t raw_idx = (size_t)(start_frame % ctx->capacity_frames);
     for (size_t i = 0; i < frames; i++) {
-        audio_fanout_raw_set(ctx, start_frame + i, is_raw);
+        uint8_t mask = (uint8_t)(1U << (raw_idx & 7U));
+        if (is_raw) {
+            ctx->raw_flags[raw_idx >> 3] |= mask;
+        } else {
+            ctx->raw_flags[raw_idx >> 3] &= (uint8_t)~mask;
+        }
+        raw_idx++;
+        if (raw_idx == ctx->capacity_frames) {
+            raw_idx = 0;
+        }
     }
 
     AUDIO_FANOUT_LOCK_ENTER(ctx->lock);
@@ -330,14 +371,9 @@ size_t audio_fanout_read(audio_fanout_t *ctx, int consumer_id, uint8_t *out_buf,
     }
 
     uint64_t start_frame = c->read_pos / AUDIO_FANOUT_FRAME_BYTES;
-    raw_flag = audio_fanout_raw_get(ctx, start_frame);
-    size_t frames = want_frames;
-    for (size_t i = 1; i < want_frames; i++) {
-        if (audio_fanout_raw_get(ctx, start_frame + i) != raw_flag) {
-            frames = i;
-            break;
-        }
-    }
+    size_t start_idx = (size_t)(start_frame % ctx->capacity_frames);
+    size_t frames = audio_fanout_raw_run_locked(ctx, start_idx, want_frames,
+                                                &raw_flag);
 
     start_pos = c->read_pos;
     read_bytes = frames * AUDIO_FANOUT_FRAME_BYTES;

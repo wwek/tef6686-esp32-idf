@@ -1081,6 +1081,9 @@ static esp_err_t h_post_wifi(httpd_req_t *req)
         err = wifi_manager_clear_sta_config();
     } else if (has_ssid) {
         err = wifi_manager_set_sta_config(ssid, password != NULL ? password : "");
+    } else if ((wifi_mgr_power_mode_t)power_state == WIFI_MGR_POWER_OFF) {
+        // Wi-Fi stop and web_server_stop() must stay off the httpd task.
+        err = wifi_manager_power_off_async(true);
     } else {
         err = wifi_manager_set_power_mode((wifi_mgr_power_mode_t)power_state, true);
     }
@@ -1598,7 +1601,7 @@ static esp_err_t h_post_reboot(httpd_req_t *req)
     }
 
     s_reboot_pending = true;
-    BaseType_t task_ok = xTaskCreate(reboot_task, "web_reboot", 2048, NULL, 5, NULL);
+    BaseType_t task_ok = xTaskCreate(reboot_task, "web_reboot", 4096, NULL, 5, NULL);
     if (task_ok != pdPASS) {
         s_reboot_pending = false;
         return send_json_error(req, "500 Internal Server Error", "reboot_task_failed");
@@ -2252,13 +2255,7 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
                     iq_mode = TEF_IQ_STEREO_OFFSET;
                     offset_hz = iq_offset;
                 }
-                tuner_ext_state_t ext_now = {0};
-                tuner_controller_get_ext_state(&ext_now);
-                if (!ext_now.iq_active && ext_now.settings.demod != TEF_DEMOD_AM) {
-                    err = tuner_controller_set_demod(TEF_DEMOD_AM);
-                    if (err != ESP_OK) goto apply_failed;
-                }
-                err = tuner_controller_set_iq_mode_bw(
+                err = tuner_controller_enter_iq_mode_bw(
                     iq_mode, offset_hz, 0, has_iq_bw ? (uint8_t)iq_bw : 0);
             } else {
                 err = tuner_controller_enter_iq_preferred(has_iq_bw ? (uint8_t)iq_bw : 0);

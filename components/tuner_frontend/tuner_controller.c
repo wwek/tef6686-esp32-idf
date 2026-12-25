@@ -2740,6 +2740,21 @@ esp_err_t tuner_controller_set_iq_mode_bw(tef_iq_mode_t mode, int32_t offset_hz,
     return iq_enter_internal(mode, offset_hz, am_filter_choice, bw_khz, false);
 }
 
+esp_err_t tuner_controller_enter_iq_mode_bw(tef_iq_mode_t mode, int32_t offset_hz,
+                                            uint8_t am_filter_choice, uint8_t bw_khz)
+{
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (mode == TEF_IQ_OFF) {
+        if (s_iq_active) {
+            return raw_exit_and_restore();
+        }
+        return ESP_OK;
+    }
+    return iq_enter_internal(mode, offset_hz, am_filter_choice, bw_khz, true);
+}
+
 esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
                                        uint8_t am_filter_choice)
 {
