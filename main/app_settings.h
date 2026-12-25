@@ -64,6 +64,7 @@ esp_err_t app_settings_apply(void);
 void app_settings_get_all(app_settings_t *settings);
 void app_settings_get_tuner(app_tuner_settings_t *settings);
 void app_settings_get_device(app_device_settings_t *settings);
+void app_settings_get_tuner_ext(tuner_ext_settings_t *settings);
 esp_err_t app_settings_update_tuner(const app_tuner_settings_t *settings, const char *reason);
 esp_err_t app_settings_update_device(const app_device_settings_t *settings, const char *reason);
 esp_err_t app_settings_reset_all(void);
@@ -97,3 +98,15 @@ esp_err_t app_settings_set_rtsp_port(uint16_t port);
 esp_err_t app_settings_set_digital_audio_gain_db(uint8_t gain_db);
 esp_err_t app_settings_set_auto_squelch(bool on);
 esp_err_t app_settings_set_squelch(int16_t threshold_db);
+
+// V3 extended preferences stored in the separate tuner_ext NVS namespace.
+esp_err_t app_settings_tune_ext(uint32_t freq_hz, tef_demod_t demod);
+esp_err_t app_settings_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz);
+esp_err_t app_settings_set_ext_demod(tef_demod_t demod);
+esp_err_t app_settings_set_ext_am_filter(uint8_t choice);
+esp_err_t app_settings_set_ext_fm_custom_bw(uint16_t bw_khz);
+esp_err_t app_settings_set_ext_step_hz(uint32_t step_hz);
+esp_err_t app_settings_set_ext_no_mute_tuning(bool no_mute);
+esp_err_t app_settings_set_ext_ssb_agc_fast(bool fast);
+esp_err_t app_settings_set_ext_sam_side(uint8_t side);
+esp_err_t app_settings_set_ext_polar_mode(uint8_t mode);

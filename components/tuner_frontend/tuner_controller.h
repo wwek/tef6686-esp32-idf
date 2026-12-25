@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cw_decoder.h"
 #include "esp_err.h"
 #include "rds_decoder.h"
 #include "tef6686.h"
@@ -18,6 +19,30 @@ typedef enum {
     TUNER_XDR_AUDIO_MODE_FORCED_MONO,
     TUNER_XDR_AUDIO_MODE_MPX,
 } tuner_xdr_audio_mode_t;
+
+typedef struct {
+    // V3 extended preferences. Defaults keep legacy FM/AM behavior unchanged.
+    tef_demod_t demod;
+    uint8_t am_filter;          // 0 = legacy am_bandwidth_khz, 1..14 custom
+    uint16_t fm_custom_bw_khz;  // 0 = legacy FM bandwidth, 28/32/36/42/48 kHz
+    uint32_t step_hz;           // 0 = legacy default step
+    bool no_mute_tuning;        // false = legacy mute while tuning
+    bool ssb_agc_fast;
+    uint8_t sam_side;           // 0 = both, 1 = USB, 2 = LSB
+    uint8_t polar_mode;         // 0 = off, 1 = stereo, 2 = mono
+} tuner_ext_settings_t;
+
+typedef struct {
+    tuner_ext_settings_t settings;
+    uint32_t freq_hz;
+    bool polar_active;
+    bool polar_locked;
+    cw_decoder_mode_t decoder_mode;
+    bool decoder_running;
+    uint8_t decoder_rtty_mode;
+    bool decoder_reverse;
+    uint32_t decoder_pitch_hz;
+} tuner_ext_state_t;
 
 typedef struct {
     uint8_t agc_index;
@@ -66,3 +91,28 @@ esp_err_t tuner_controller_get_stereo_status(tef_stereo_status_t *st);
 esp_err_t tuner_controller_get_rds_data(tef_rds_raw_t *rds);
 void tuner_controller_get_rds_state(tuner_rds_state_t *rds);
 esp_err_t tuner_controller_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_t *sw_ver);
+
+// --- V3 extended control (Phase 2C) ---
+
+const char *tuner_demod_name(tef_demod_t demod);
+bool tuner_demod_from_name(const char *name, tef_demod_t *out);
+const char *tuner_decoder_mode_name(cw_decoder_mode_t mode);
+
+void tuner_controller_get_ext_state(tuner_ext_state_t *state);
+esp_err_t tuner_controller_tune_ext_hz(uint32_t freq_hz, tef_demod_t demod);
+esp_err_t tuner_controller_set_demod(tef_demod_t demod);
+esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz);
+esp_err_t tuner_controller_set_am_filter(uint8_t choice);
+esp_err_t tuner_controller_set_fm_custom_bw(uint16_t bw_khz);
+esp_err_t tuner_controller_set_step_hz(uint32_t step_hz);
+esp_err_t tuner_controller_set_no_mute_tuning(bool no_mute);
+esp_err_t tuner_controller_set_ssb_agc_fast(bool fast);
+esp_err_t tuner_controller_set_sam_side(uint8_t side);
+esp_err_t tuner_controller_set_polar_mode(uint8_t mode);
+esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settings, bool apply_demod);
+esp_err_t tuner_controller_set_decoder(cw_decoder_mode_t mode, uint8_t rtty_mode,
+                                       bool reverse, uint32_t pitch_hz);
+uint32_t tuner_controller_decoder_line_seq(void);
+bool tuner_controller_decoder_poll_line(uint32_t *cursor, char *out, size_t out_size,
+                                        cw_decoder_mode_t *mode);
+void tuner_controller_decoder_snapshot_text(char *out, size_t out_size);

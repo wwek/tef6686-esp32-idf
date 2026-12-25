@@ -69,9 +69,19 @@ static int usb_transport_read_line(xdr_client_t *c, char *buf, int buf_size)
     return usb_cdc_read_line(buf, buf_size);
 }
 
+static void usb_ext_ext_tx(void *ctx, const char *buf)
+{
+    (void)ctx;
+    (void)usb_cdc_write_str(buf);
+}
+
 static bool usb_transport_pre_handshake(xdr_client_t *c, const char *line)
 {
     (void)c;
+    if (line && line[0] == '@') {
+        (void)xdr_core_ext_handle_pre_handshake_line(line, usb_ext_ext_tx, NULL);
+        return true;
+    }
     if (auth_mgmt_handle_line(line)) {
         return true;
     }

@@ -15,6 +15,9 @@
 #define TUNER_SETTINGS_NVS_KEY_BLOB   "settings"
 #define DEVICE_SETTINGS_NVS_NAMESPACE "device_cfg"
 #define DEVICE_SETTINGS_NVS_KEY_BLOB  "routing"
+#define TUNER_EXT_SETTINGS_VERSION 1U
+#define TUNER_EXT_SETTINGS_NVS_NAMESPACE "tuner_ext"
+#define TUNER_EXT_SETTINGS_NVS_KEY_BLOB  "ext"
 
 #define DEFAULT_FM_FREQ_KHZ 87500U
 #define DEFAULT_LW_FREQ_KHZ   153U
@@ -34,10 +37,19 @@ typedef struct {
     app_device_settings_t settings;
 } device_settings_blob_t;
 
+typedef struct {
+    uint16_t version;
+    tuner_ext_settings_t settings;
+} tuner_ext_settings_blob_t;
+
 static SemaphoreHandle_t s_settings_mutex;
 static app_settings_t s_settings;
+static tuner_ext_settings_t s_tuner_ext;
+static bool s_tuner_ext_loaded;
 static bool s_initialized;
 static app_settings_busy_owner_t s_busy_owner;
+
+static esp_err_t persist_ext_locked(const char *reason);
 
 static bool app_settings_ready(void)
 {
@@ -116,6 +128,45 @@ static void app_device_settings_set_defaults(app_device_settings_t *settings)
     settings->rtsp_enabled = false;
     settings->rtsp_port = APP_RTSP_PORT_DEFAULT;
     settings->digital_audio_gain_db = APP_DIGITAL_AUDIO_GAIN_DB_DEFAULT;
+}
+
+static void app_tuner_ext_settings_set_defaults(tuner_ext_settings_t *settings)
+{
+    memset(settings, 0, sizeof(*settings));
+    settings->demod = TEF_DEMOD_WFM;
+    settings->am_filter = 0;
+    settings->fm_custom_bw_khz = 0;
+    settings->step_hz = 0;
+    settings->no_mute_tuning = false;
+    settings->ssb_agc_fast = false;
+    settings->sam_side = 0;
+    settings->polar_mode = 0;
+}
+
+static void app_tuner_ext_settings_normalize(tuner_ext_settings_t *settings)
+{
+    if (settings->demod > TEF_DEMOD_NFM) {
+        settings->demod = TEF_DEMOD_WFM;
+    }
+    if (settings->am_filter > TEF6686_AM_FILTER_COUNT) {
+        settings->am_filter = 0;
+    }
+    if (settings->fm_custom_bw_khz != 28 && settings->fm_custom_bw_khz != 32 &&
+        settings->fm_custom_bw_khz != 36 && settings->fm_custom_bw_khz != 42 &&
+        settings->fm_custom_bw_khz != 48) {
+        settings->fm_custom_bw_khz = 0;
+    }
+    if (settings->step_hz != 0 && settings->step_hz != 10 &&
+        settings->step_hz != 100 && settings->step_hz != 1000 &&
+        settings->step_hz != 8330 && settings->step_hz != 8333) {
+        settings->step_hz = 0;
+    }
+    if (settings->sam_side > 2) {
+        settings->sam_side = 0;
+    }
+    if (settings->polar_mode > 2) {
+        settings->polar_mode = 0;
+    }
 }
 
 static void app_settings_set_defaults(app_settings_t *settings)
@@ -242,6 +293,31 @@ static esp_err_t persist_device_settings_locked(const char *reason)
         return err;
     }
     ESP_LOGD(TAG, "device settings persisted: %s", reason);
+    return ESP_OK;
+}
+
+static esp_err_t persist_tuner_ext_settings_locked(const char *reason)
+{
+    tuner_ext_settings_blob_t blob = {
+        .version = TUNER_EXT_SETTINGS_VERSION,
+        .settings = s_tuner_ext,
+    };
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open tuner_ext NVS for %s failed: %s", reason, esp_err_to_name(err));
+        return err;
+    }
+    err = nvs_set_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &blob, sizeof(blob));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "persist tuner_ext for %s failed: %s", reason, esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGD(TAG, "tuner_ext settings persisted: %s", reason);
     return ESP_OK;
 }
 
@@ -421,6 +497,7 @@ esp_err_t app_settings_init(void)
     }
 
     app_settings_t loaded = {0};
+    tuner_ext_settings_t loaded_ext;
     app_settings_set_defaults(&loaded);
 
     nvs_handle_t handle;
@@ -444,6 +521,32 @@ esp_err_t app_settings_init(void)
     } else {
         ESP_LOGE(TAG, "open tuner settings NVS failed: %s", esp_err_to_name(err));
     }
+
+    app_tuner_ext_settings_set_defaults(&loaded_ext);
+    s_tuner_ext_loaded = false;
+    err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+        tuner_ext_settings_blob_t ext_blob = {0};
+        size_t ext_len = sizeof(ext_blob);
+        err = nvs_get_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &ext_blob, &ext_len);
+        nvs_close(handle);
+        if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
+            ext_blob.version == TUNER_EXT_SETTINGS_VERSION) {
+            loaded_ext = ext_blob.settings;
+            s_tuner_ext_loaded = true;
+        } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGI(TAG, "no saved tuner_ext settings, using defaults");
+        } else if (err == ESP_OK) {
+            ESP_LOGW(TAG, "invalid tuner_ext settings blob, using defaults");
+        } else {
+            ESP_LOGE(TAG, "read tuner_ext settings failed: %s", esp_err_to_name(err));
+        }
+    } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGI(TAG, "tuner_ext namespace absent, using defaults");
+    } else {
+        ESP_LOGE(TAG, "open tuner_ext NVS failed: %s", esp_err_to_name(err));
+    }
+    app_tuner_ext_settings_normalize(&loaded_ext);
 
     err = nvs_open(DEVICE_SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
@@ -470,6 +573,7 @@ esp_err_t app_settings_init(void)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings = loaded;
+    s_tuner_ext = loaded_ext;
     s_busy_owner = APP_SETTINGS_BUSY_OWNER_NONE;
     s_initialized = true;
     xSemaphoreGive(s_settings_mutex);
@@ -525,6 +629,28 @@ void app_settings_get_device(app_device_settings_t *settings)
     xSemaphoreGive(s_settings_mutex);
 }
 
+void app_settings_get_tuner_ext(tuner_ext_settings_t *settings)
+{
+    if (settings == NULL) {
+        return;
+    }
+    if (!s_initialized || s_settings_mutex == NULL) {
+        app_tuner_ext_settings_set_defaults(settings);
+        return;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    *settings = s_tuner_ext;
+    xSemaphoreGive(s_settings_mutex);
+}
+
+static esp_err_t apply_ext_settings(const tuner_ext_settings_t *ext, bool apply_demod)
+{
+    if (ext == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return tuner_controller_apply_ext_settings(ext, apply_demod);
+}
+
 esp_err_t app_settings_apply(void)
 {
     if (!app_settings_ready()) {
@@ -533,10 +659,17 @@ esp_err_t app_settings_apply(void)
 
     app_settings_t settings;
     app_settings_get_all(&settings);
+    tuner_ext_settings_t ext;
+    app_settings_get_tuner_ext(&ext);
+    bool ext_loaded = s_tuner_ext_loaded;
 
     esp_err_t err = apply_tuner_settings(tuner_settings(&settings));
     if (err != ESP_OK) {
         return err;
+    }
+    err = apply_ext_settings(&ext, ext_loaded);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "apply tuner_ext settings returned: %s", esp_err_to_name(err));
     }
     return apply_device_settings(device_settings(&settings));
 }
@@ -605,10 +738,15 @@ esp_err_t app_settings_reset_all(void)
     }
 
     app_settings_t defaults = {0};
+    tuner_ext_settings_t ext_defaults;
     app_settings_set_defaults(&defaults);
     app_settings_normalize(&defaults);
+    app_tuner_ext_settings_set_defaults(&ext_defaults);
 
     err = apply_tuner_settings(&defaults.tuner);
+    if (err == ESP_OK) {
+        err = apply_ext_settings(&ext_defaults, false);
+    }
     if (err == ESP_OK) {
         err = apply_device_settings(&defaults.device);
     }
@@ -618,11 +756,16 @@ esp_err_t app_settings_reset_all(void)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings = defaults;
+    s_tuner_ext = ext_defaults;
+    s_tuner_ext_loaded = false;
     xSemaphoreGive(s_settings_mutex);
 
     err = erase_settings_key(TUNER_SETTINGS_NVS_NAMESPACE, TUNER_SETTINGS_NVS_KEY_BLOB);
     if (err == ESP_OK) {
         err = erase_settings_key(DEVICE_SETTINGS_NVS_NAMESPACE, DEVICE_SETTINGS_NVS_KEY_BLOB);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_BLOB);
     }
     return err;
 }
@@ -678,6 +821,10 @@ esp_err_t app_settings_tune_fm(uint32_t freq_khz)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     sync_tuned_frequency_from_state_locked(&state, freq_khz);
     err = persist_tuner_settings_locked("tune_fm");
+    if (err == ESP_OK && s_tuner_ext_loaded && s_tuner_ext.demod != TEF_DEMOD_WFM) {
+        s_tuner_ext.demod = TEF_DEMOD_WFM;
+        err = persist_ext_locked("legacy_tune_fm");
+    }
     xSemaphoreGive(s_settings_mutex);
     return err;
 }
@@ -701,6 +848,10 @@ esp_err_t app_settings_tune_am(uint32_t freq_khz)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     sync_tuned_frequency_from_state_locked(&state, freq_khz);
     err = persist_tuner_settings_locked("tune_am");
+    if (err == ESP_OK && s_tuner_ext_loaded && s_tuner_ext.demod != TEF_DEMOD_AM) {
+        s_tuner_ext.demod = TEF_DEMOD_AM;
+        err = persist_ext_locked("legacy_tune_am");
+    }
     xSemaphoreGive(s_settings_mutex);
     return err;
 }
@@ -725,9 +876,15 @@ esp_err_t app_settings_switch_band(tef_band_t band, uint32_t *applied_freq_khz)
         return ESP_OK;
     }
 
+    tuner_ext_state_t ext_state;
+    tuner_controller_get_ext_state(&ext_state);
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     update_band_frequency_locked(band, applied_freq > 0 ? applied_freq : default_freq_for_band(band));
     err = persist_tuner_settings_locked("switch_band");
+    if (err == ESP_OK && s_tuner_ext_loaded && s_tuner_ext.demod != ext_state.settings.demod) {
+        s_tuner_ext.demod = ext_state.settings.demod;
+        err = persist_ext_locked("legacy_switch_band");
+    }
     xSemaphoreGive(s_settings_mutex);
     return err;
 }
@@ -870,6 +1027,10 @@ esp_err_t app_settings_set_bandwidth_fm(uint16_t bandwidth_khz)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     tuner_settings_mut()->fm_bandwidth_khz = bandwidth_khz;
     err = persist_tuner_settings_locked("set_bandwidth_fm");
+    if (err == ESP_OK && s_tuner_ext_loaded && s_tuner_ext.fm_custom_bw_khz != 0) {
+        s_tuner_ext.fm_custom_bw_khz = 0;
+        err = persist_ext_locked("clear_ext_fm_custom_bw");
+    }
     xSemaphoreGive(s_settings_mutex);
     return err;
 }
@@ -892,6 +1053,10 @@ esp_err_t app_settings_set_bandwidth_am(uint16_t bandwidth_khz)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     tuner_settings_mut()->am_bandwidth_khz = bandwidth_khz;
     err = persist_tuner_settings_locked("set_bandwidth_am");
+    if (err == ESP_OK && s_tuner_ext_loaded && s_tuner_ext.am_filter != 0) {
+        s_tuner_ext.am_filter = 0;
+        err = persist_ext_locked("clear_ext_am_filter");
+    }
     xSemaphoreGive(s_settings_mutex);
     return err;
 }
@@ -1193,6 +1358,223 @@ esp_err_t app_settings_set_squelch(int16_t threshold_db)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     tuner_settings_mut()->squelch_threshold_db = threshold_db;
     err = persist_tuner_settings_locked("set_squelch");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+// ---- V3 extended preferences (Phase 2C) ------------------------------
+
+static esp_err_t persist_ext_locked(const char *reason)
+{
+    esp_err_t err = persist_tuner_ext_settings_locked(reason);
+    if (err == ESP_OK) {
+        s_tuner_ext_loaded = true;
+    }
+    return err;
+}
+
+esp_err_t app_settings_tune_ext(uint32_t freq_hz, tef_demod_t demod)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_tune_ext_hz(freq_hz, demod);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.demod = demod;
+    err = persist_ext_locked("tune_ext");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    uint32_t applied_hz = 0;
+    err = tuner_controller_switch_band_ext(band, &applied_hz);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (applied_freq_hz != NULL) {
+        *applied_freq_hz = applied_hz;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    tuner_ext_state_t ext_state;
+    tuner_controller_get_ext_state(&ext_state);
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.demod = ext_state.settings.demod;
+    err = persist_ext_locked("switch_band_ext");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ext_demod(tef_demod_t demod)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_demod(demod);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.demod = demod;
+    err = persist_ext_locked("set_ext_demod");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ext_am_filter(uint8_t choice)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_am_filter(choice);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.am_filter = choice;
+    err = persist_ext_locked("set_ext_am_filter");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ext_fm_custom_bw(uint16_t bw_khz)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_fm_custom_bw(bw_khz);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.fm_custom_bw_khz = bw_khz;
+    err = persist_ext_locked("set_ext_fm_custom_bw");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ext_step_hz(uint32_t step_hz)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_step_hz(step_hz);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.step_hz = step_hz;
+    err = persist_ext_locked("set_ext_step_hz");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ext_no_mute_tuning(bool no_mute)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_no_mute_tuning(no_mute);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.no_mute_tuning = no_mute;
+    err = persist_ext_locked("set_ext_no_mute_tuning");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ext_ssb_agc_fast(bool fast)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_ssb_agc_fast(fast);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.ssb_agc_fast = fast;
+    err = persist_ext_locked("set_ext_ssb_agc_fast");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ext_sam_side(uint8_t side)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_sam_side(side);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.sam_side = side;
+    err = persist_ext_locked("set_ext_sam_side");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_set_ext_polar_mode(uint8_t mode)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_polar_mode(mode);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_tuner_ext.polar_mode = mode;
+    err = persist_ext_locked("set_ext_polar_mode");
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

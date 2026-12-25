@@ -30,6 +30,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 
 static const char *TAG = "web_server";
@@ -1718,6 +1719,411 @@ static esp_err_t h_options(httpd_req_t *req)
     return httpd_resp_send(req, NULL, 0);
 }
 
+static bool ext_mode_from_atom_local(const char *atom, cw_decoder_mode_t *out)
+{
+    if (!atom || !out) return false;
+    if (strcasecmp(atom, "off") == 0) { *out = CW_DECODER_MODE_OFF; return true; }
+    if (strcasecmp(atom, "cw") == 0) { *out = CW_DECODER_MODE_CW; return true; }
+    if (strcasecmp(atom, "rtty") == 0) { *out = CW_DECODER_MODE_RTTY; return true; }
+    if (strcasecmp(atom, "psk") == 0 || strcasecmp(atom, "psk31") == 0) {
+        *out = CW_DECODER_MODE_PSK31;
+        return true;
+    }
+    return false;
+}
+
+static const char *tuner_ext_demod_name_or_unknown(tef_demod_t demod)
+{
+    return tuner_demod_name(demod);
+}
+
+static void add_ext_capabilities(cJSON *root)
+{
+    tef_capabilities_t caps = {0};
+    (void)tef6686_get_capabilities(&caps);
+    cJSON *caps_obj = cJSON_CreateObject();
+    if (caps_obj == NULL) {
+        return;
+    }
+    cJSON_AddNumberToObject(caps_obj, "chip_version", (double)caps.patch_version);
+    cJSON_AddBoolToObject(caps_obj, "air", caps.supports_air_band);
+    cJSON_AddBoolToObject(caps_obj, "ssb", caps.supports_ssb);
+    cJSON_AddBoolToObject(caps_obj, "sam", caps.supports_sam);
+    cJSON_AddBoolToObject(caps_obj, "nfm", caps.supports_nfm);
+    cJSON_AddBoolToObject(caps_obj, "polar", caps.supports_polar_stereo);
+    cJSON_AddNumberToObject(caps_obj, "am_filters", caps.am_filter_count);
+    cJSON_AddNumberToObject(caps_obj, "fm_own_filters", caps.fm_filter_custom_count);
+    cJSON_AddNumberToObject(caps_obj, "decoder", 1);
+    cJSON_AddNumberToObject(caps_obj, "iq_supported", 0);
+    cJSON_AddItemToObject(root, "capabilities", caps_obj);
+}
+
+static const char *sam_side_name(uint8_t side)
+{
+    switch (side) {
+    case 1: return "usb";
+    case 2: return "lsb";
+    default: return "both";
+    }
+}
+
+static const char *polar_mode_name(uint8_t mode)
+{
+    switch (mode) {
+    case 1: return "1";
+    case 2: return "mono";
+    default: return "0";
+    }
+}
+
+static void add_tuner_ext_state(cJSON *root)
+{
+    if (root == NULL) {
+        return;
+    }
+    tuner_ext_state_t ext = {0};
+    tuner_ext_settings_t prefs = {0};
+    tuner_state_t tuner_state = tuner_controller_get_state();
+    app_settings_get_tuner_ext(&prefs);
+    tuner_controller_get_ext_state(&ext);
+
+    char decoder_text[CW_DECODER_TEXT_RING_SIZE + 1U];
+    tuner_controller_decoder_snapshot_text(decoder_text, sizeof(decoder_text));
+
+    cJSON_AddStringToObject(root, "demod", tuner_ext_demod_name_or_unknown(ext.settings.demod));
+    cJSON_AddStringToObject(root, "ext_band", tef_band_name(tuner_state.active_band));
+    cJSON_AddNumberToObject(root, "freq_hz", ext.freq_hz > 0 ? ext.freq_hz : tuner_state.status.frequency * 1000U);
+    cJSON_AddNumberToObject(root, "am_filter", prefs.am_filter);
+    cJSON_AddNumberToObject(root, "fm_custom_bw_khz", prefs.fm_custom_bw_khz);
+    cJSON_AddNumberToObject(root, "step_hz", prefs.step_hz);
+    cJSON_AddBoolToObject(root, "mute_while_tuning", !prefs.no_mute_tuning);
+    cJSON_AddBoolToObject(root, "no_mute_tuning", prefs.no_mute_tuning);
+    cJSON_AddBoolToObject(root, "ssb_agc_fast", prefs.ssb_agc_fast);
+    cJSON_AddStringToObject(root, "sam_side", sam_side_name(prefs.sam_side));
+    cJSON_AddStringToObject(root, "polar", polar_mode_name(prefs.polar_mode));
+    cJSON_AddBoolToObject(root, "polar_active", ext.polar_active);
+    cJSON_AddBoolToObject(root, "polar_locked", ext.polar_locked);
+    cJSON_AddStringToObject(root, "decoder", tuner_decoder_mode_name(ext.decoder_mode));
+    cJSON_AddBoolToObject(root, "decoder_running", ext.decoder_running);
+    cJSON_AddNumberToObject(root, "decoder_rtty_mode", ext.decoder_rtty_mode);
+    cJSON_AddBoolToObject(root, "decoder_reverse", ext.decoder_reverse);
+    cJSON_AddNumberToObject(root, "decoder_pitch_hz", ext.decoder_pitch_hz);
+    cJSON_AddStringToObject(root, "decoder_text", decoder_text);
+    add_ext_capabilities(root);
+}
+
+static esp_err_t h_get_tuner_ext(httpd_req_t *req)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_json_response(req, NULL);
+    }
+    cJSON_AddBoolToObject(root, "ok", true);
+    add_tuner_ext_state(root);
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static bool parse_sam_side_json(cJSON *item, uint8_t *out)
+{
+    if (!item) return false;
+    if (cJSON_IsNumber(item)) {
+        int v = item->valueint;
+        if (v < 0 || v > 2) return false;
+        *out = (uint8_t)v;
+        return true;
+    }
+    if (cJSON_IsString(item) && item->valuestring) {
+        if (strcmp(item->valuestring, "both") == 0) { *out = 0; return true; }
+        if (strcmp(item->valuestring, "usb") == 0) { *out = 1; return true; }
+        if (strcmp(item->valuestring, "lsb") == 0) { *out = 2; return true; }
+    }
+    return false;
+}
+
+static bool parse_polar_json(cJSON *item, uint8_t *out)
+{
+    if (!item) return false;
+    if (cJSON_IsNumber(item)) {
+        int v = item->valueint;
+        if (v < 0 || v > 2) return false;
+        *out = (uint8_t)v;
+        return true;
+    }
+    if (cJSON_IsString(item) && item->valuestring) {
+        const char *s = item->valuestring;
+        if (strcmp(s, "0") == 0 || strcmp(s, "off") == 0) { *out = 0; return true; }
+        if (strcmp(s, "1") == 0 || strcmp(s, "stereo") == 0) { *out = 1; return true; }
+        if (strcmp(s, "mono") == 0 || strcmp(s, "2") == 0) { *out = 2; return true; }
+    }
+    return false;
+}
+
+static esp_err_t h_post_tuner_ext(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    bool has_demod = false;
+    tef_demod_t demod = TEF_DEMOD_WFM;
+    bool has_am_filter = false;
+    int am_filter = 0;
+    bool has_fm_bw = false;
+    int fm_bw = 0;
+    bool has_step = false;
+    int step = 0;
+    bool has_mute = false;
+    bool mute_while_tuning = true;
+    bool has_no_mute = false;
+    bool no_mute = false;
+    bool has_ssb_agc = false;
+    bool ssb_agc_fast = false;
+    bool has_sam_side = false;
+    uint8_t sam_side = 0;
+    bool has_polar = false;
+    uint8_t polar = 0;
+    bool has_decoder = false;
+    cw_decoder_mode_t dec_mode = CW_DECODER_MODE_OFF;
+    bool has_dec_rtty = false;
+    int dec_rtty = 0;
+    bool has_dec_rev = false;
+    bool dec_rev = false;
+    bool has_dec_pitch = false;
+    int dec_pitch = 700;
+
+    const char *str_value = NULL;
+    bool present = false;
+    err = json_read_string(body, "demod", &str_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (!tuner_demod_from_name(str_value, &demod)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        has_demod = true;
+    }
+
+    int int_value = 0;
+    err = json_read_int(body, "am_filter", &int_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (int_value < 0 || int_value > TEF6686_AM_FILTER_COUNT) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        am_filter = int_value;
+        has_am_filter = true;
+    }
+
+    err = json_read_int(body, "fm_custom_bw_khz", &int_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (int_value != 0 && int_value != 28 && int_value != 32 &&
+            int_value != 36 && int_value != 42 && int_value != 48) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        fm_bw = int_value;
+        has_fm_bw = true;
+    }
+
+    err = json_read_int(body, "step_hz", &int_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (int_value < 0) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        step = int_value;
+        has_step = true;
+    }
+
+    bool bool_value = false;
+    err = json_read_bool(body, "mute_while_tuning", &bool_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        mute_while_tuning = bool_value;
+        has_mute = true;
+    }
+    err = json_read_bool(body, "no_mute_tuning", &bool_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        no_mute = bool_value;
+        has_no_mute = true;
+    }
+    err = json_read_bool(body, "ssb_agc_fast", &bool_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        ssb_agc_fast = bool_value;
+        has_ssb_agc = true;
+    }
+
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(body, "sam_side");
+    if (item != NULL) {
+        if (!parse_sam_side_json(item, &sam_side)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        has_sam_side = true;
+    }
+    item = cJSON_GetObjectItemCaseSensitive(body, "polar");
+    if (item != NULL) {
+        if (!parse_polar_json(item, &polar)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        has_polar = true;
+    }
+
+    err = json_read_string(body, "decoder", &str_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (!str_value || !ext_mode_from_atom_local(str_value, &dec_mode)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        has_decoder = true;
+    }
+    err = json_read_int(body, "decoder_rtty_mode", &int_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (int_value < 0 || int_value > 2) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        dec_rtty = int_value;
+        has_dec_rtty = true;
+    }
+    err = json_read_bool(body, "decoder_reverse", &bool_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        dec_rev = bool_value;
+        has_dec_rev = true;
+    }
+    err = json_read_int(body, "decoder_pitch_hz", &int_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (int_value < 50 || int_value > 5000) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        dec_pitch = int_value;
+        has_dec_pitch = true;
+    }
+    cJSON_Delete(body);
+
+    if (has_demod) {
+        err = app_settings_set_ext_demod(demod);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_am_filter) {
+        err = app_settings_set_ext_am_filter((uint8_t)am_filter);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_fm_bw) {
+        err = app_settings_set_ext_fm_custom_bw((uint16_t)fm_bw);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_step) {
+        err = app_settings_set_ext_step_hz((uint32_t)step);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_no_mute) {
+        err = app_settings_set_ext_no_mute_tuning(no_mute);
+        if (err != ESP_OK) goto apply_failed;
+    } else if (has_mute) {
+        err = app_settings_set_ext_no_mute_tuning(!mute_while_tuning);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_ssb_agc) {
+        err = app_settings_set_ext_ssb_agc_fast(ssb_agc_fast);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_sam_side) {
+        err = app_settings_set_ext_sam_side(sam_side);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_polar) {
+        err = app_settings_set_ext_polar_mode(polar);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_decoder || has_dec_rtty || has_dec_rev || has_dec_pitch) {
+        tuner_ext_state_t ext = {0};
+        tuner_controller_get_ext_state(&ext);
+        if (!has_decoder) dec_mode = ext.decoder_mode;
+        if (!has_dec_rtty) dec_rtty = ext.decoder_rtty_mode;
+        if (!has_dec_rev) dec_rev = ext.decoder_reverse;
+        if (!has_dec_pitch) dec_pitch = ext.decoder_pitch_hz ? (int)ext.decoder_pitch_hz : 700;
+        err = tuner_controller_set_decoder(dec_mode, (uint8_t)dec_rtty, dec_rev, (uint32_t)dec_pitch);
+        if (err != ESP_OK) goto apply_failed;
+    }
+
+    {
+        cJSON *root = cJSON_CreateObject();
+        if (root == NULL) {
+            return send_json_response(req, NULL);
+        }
+        cJSON_AddBoolToObject(root, "ok", true);
+        add_tuner_ext_state(root);
+        err = send_json_response(req, root);
+        cJSON_Delete(root);
+        return err;
+    }
+
+apply_failed:
+    if (err == ESP_ERR_INVALID_ARG) {
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_json_error(req, "409 Conflict", "busy");
+    }
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        return send_json_error(req, "400 Bad Request", "unsupported");
+    }
+    return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+}
+
 static esp_err_t h_get_state(httpd_req_t *req)
 {
     tuner_state_t state = tuner_controller_get_state();
@@ -1741,6 +2147,21 @@ static esp_err_t h_get_state(httpd_req_t *req)
     cJSON_AddItemToObject(root, "status", status);
     cJSON_AddItemToObject(root, "quality", quality);
     cJSON_AddItemToObject(root, "rds", rds);
+
+    tuner_ext_state_t ext = {0};
+    tuner_ext_settings_t prefs = {0};
+    tuner_controller_get_ext_state(&ext);
+    app_settings_get_tuner_ext(&prefs);
+    char decoder_text[CW_DECODER_TEXT_RING_SIZE + 1U];
+    tuner_controller_decoder_snapshot_text(decoder_text, sizeof(decoder_text));
+    cJSON_AddStringToObject(root, "demod", tuner_ext_demod_name_or_unknown(ext.settings.demod));
+    cJSON_AddStringToObject(root, "ext_band", tef_band_name(state.active_band));
+    cJSON_AddNumberToObject(root, "am_filter", prefs.am_filter);
+    cJSON_AddNumberToObject(root, "fm_custom_bw_khz", prefs.fm_custom_bw_khz);
+    cJSON_AddBoolToObject(root, "mute_while_tuning", !prefs.no_mute_tuning);
+    cJSON_AddStringToObject(root, "decoder", tuner_decoder_mode_name(ext.decoder_mode));
+    cJSON_AddStringToObject(root, "decoder_text", decoder_text);
+    add_ext_capabilities(root);
 
     esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);
@@ -1956,6 +2377,8 @@ static const uri_entry_t s_uris[] = {
     { "/api/wifi",      HTTP_POST, h_post_wifi     },
     { "/api/system",    HTTP_GET,  h_get_system    },
     { "/api/state",     HTTP_GET,  h_get_state     },
+    { "/api/tuner-ext", HTTP_GET,  h_get_tuner_ext },
+    { "/api/tuner-ext", HTTP_POST, h_post_tuner_ext },
     { "/api/tuner-settings",  HTTP_GET,  h_get_tuner_settings  },
     { "/api/tuner-settings",  HTTP_POST, h_post_tuner_settings },
     { "/api/device-settings", HTTP_GET,  h_get_device_settings  },
