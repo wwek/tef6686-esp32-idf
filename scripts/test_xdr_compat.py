@@ -133,6 +133,74 @@ def slice_function(src, marker):
     return src[start:start + match.end()]
 
 
+def extract_c_string_literals(src, start_index):
+    """Decode adjacent C string literals beginning at start_index."""
+    out = []
+    i = start_index
+    n = len(src)
+    while i < n:
+        while i < n and src[i] in " \t\r\n":
+            i += 1
+        if i >= n or src[i] != '"':
+            break
+        i += 1
+        chars = []
+        while i < n and src[i] != '"':
+            if src[i] == "\\" and i + 1 < n:
+                esc = src[i + 1]
+                mapping = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"'}
+                chars.append(mapping.get(esc, esc))
+                i += 2
+            else:
+                chars.append(src[i])
+                i += 1
+        if i < n and src[i] == '"':
+            i += 1
+        out.append("".join(chars))
+    return "".join(out)
+
+
+def validate_cap_template(core_text):
+    """Validate the @CAP response template as comma-separated key=value fields."""
+    marker = 'ext_printf(e,'
+    search_from = 0
+    fmt = None
+    while True:
+        idx = core_text.find(marker, search_from)
+        if idx < 0:
+            break
+        quote = core_text.find('"', idx + len(marker))
+        if quote >= 0:
+            candidate = extract_c_string_literals(core_text, quote)
+            if candidate.startswith("@CAP,"):
+                fmt = candidate
+                break
+        search_from = idx + len(marker)
+    if fmt is None:
+        return False, "@CAP template not found"
+    fmt = fmt.rstrip("\r\n")
+    tokens = fmt.split(",")
+    if not tokens or tokens[0] != "@CAP":
+        return False, f"first token {tokens[0] if tokens else ''!r} != @CAP"
+    seen = set()
+    for token in tokens[1:]:
+        if "=" not in token:
+            return False, f"malformed @CAP token without '=': {token!r}"
+        key, value = token.split("=", 1)
+        if not key or not value:
+            return False, f"empty @CAP key/value: {token!r}"
+        if not re.fullmatch(r"[A-Za-z0-9_]+", key):
+            return False, f"invalid @CAP key: {key!r}"
+        if key in seen:
+            return False, f"duplicate @CAP key: {key!r}"
+        seen.add(key)
+    if "iq_bw_options=12|17" not in tokens:
+        return False, "iq_bw_options must be 12|17"
+    if "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48" not in tokens:
+        return False, "disc_bw_options must use '|' separators"
+    return True, ""
+
+
 def static_checks(checker):
     core_path = REPO_ROOT / "main" / "xdr_core.c"
     usb_path = REPO_ROOT / "main" / "xdr_usb.c"
@@ -322,11 +390,14 @@ def static_checks(checker):
                   and "parse_iq_bw_token" in core
                   and "tuner_controller_set_iq_mode_bw" in core,
                   "xdr_core: @IQ 12/17 kHz bandwidth parsing")
+    cap_ok, cap_detail = validate_cap_template(core)
     checker.check("disc_supported=1" in core
                   and "mode_parallel_disc_iq=1" in core
-                  and "iq_bw_options=12,17" in core
-                  and "disc_bw_options=nfm12,nfm17,fm28,fm32,fm36,fm42,fm48" in core,
-                  "xdr_core: @CAP disc/iq parallel capability fields")
+                  and "iq_bw_options=12|17" in core
+                  and "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48" in core
+                  and cap_ok,
+                  "xdr_core: @CAP disc/iq parallel capability fields + key=value syntax",
+                  cap_detail)
     checker.check('tuner_controller_set_disc_profile' in core
                   and 'tuner_controller_enter_iq_preferred' in core,
                   "xdr_core: raw mode controller wiring")

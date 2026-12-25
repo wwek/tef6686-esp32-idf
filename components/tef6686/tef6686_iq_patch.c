@@ -72,9 +72,16 @@
 // Overlay applied after demodPatch205, ssbPatch205 and scalePatch205 for the
 // V205 stereo-IQ candidate. Indices 903..925 are already reused by upstream
 // ssbPatch205 for the CW/RTTY/PSK tone filter, which is unused in IQ mode.
+// Control flow: the I detector stores X[1A5E] at 728 with a subroutine return
+// to item 48, item 48 tail-jumps to the Q detector at 903, and the Q detector
+// ends at 925 with the hook return to ROM. This keeps I written before the Q
+// copy clobbers r5/r8/r9/r10/r14. All Q-path instructions remain
+// DRAFT / UNVERIFIED_ON_SILICON.
 static const tef_patch_word_t iqStereoOverlay205[] = {
+    { 48, {0xF0, 0x00, 0x63, 0x87, 0xD0, 0x80} }, // tail jump to Q detector at 0x6387 (index 903)
     { 726, {0xF0, 0x00, 0x1A, 0x5E, 0x60, 0x08} }, // I output cell X[1A5E] (candidate remap of 0x0518)
-    { 727, {0xF0, 0x00, 0x63, 0x87, 0xD2, 0x80} }, // call Q detector at 0x6387 (index 903)
+    { 727, {0xF0, 0x00, 0x70, 0x00, 0xF0, 0x00} }, // NOP delay slot before the 728 store
+    { 728, {0xF0, 0x00, 0x30, 0x05, 0xD0, 0x08} }, // DRAFT: store I to X[1A5E], return to item 48
     { 903, {0xF0, 0x00, 0x40, 0x00, 0x60, 0x01} }, // DRAFT: load 0x4000 (pi/2 turn) into r1
     { 904, {0x80, 0x8A, 0x70, 0x00, 0xF0, 0x00} }, // DRAFT: phase offset step copied from demodPatch205[462]
     { 905, {0xF0, 0x00, 0x05, 0x33, 0x60, 0x08} }, // verbatim ssbPatch205[708]
@@ -97,7 +104,7 @@ static const tef_patch_word_t iqStereoOverlay205[] = {
     { 922, {0xF0, 0x00, 0x20, 0x65, 0xF0, 0x00} }, // verbatim ssbPatch205[725]
     { 923, {0xF0, 0x00, 0x1A, 0x5F, 0x60, 0x08} }, // DRAFT: Q output cell X[1A5F] (was 0x0518)
     { 924, {0xF0, 0x00, 0x70, 0x00, 0xF0, 0x00} }, // verbatim ssbPatch205[727]
-    { 925, {0xF0, 0x00, 0x30, 0x05, 0x8D, 0xC2} }, // verbatim ssbPatch205[728]
+    { 925, {0xF0, 0x00, 0x30, 0x05, 0x8D, 0xC2} }, // DRAFT: store Q to X[1A5F] and return to ROM
 };
 static const size_t iqStereoOverlay205Count =
     sizeof(iqStereoOverlay205) / sizeof(iqStereoOverlay205[0]);

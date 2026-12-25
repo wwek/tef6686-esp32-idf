@@ -51,6 +51,8 @@ static volatile bool s_usb_streaming;
 static volatile bool s_usb_tx_ready;
 // Atomically updated raw IQ passthrough flag (experimental, default off).
 static bool s_raw_iq;
+// Set by other tasks to request a pipeline flush; consumed by audio_task_fn.
+static bool s_flush_pending;
 static portMUX_TYPE s_diag_lock = portMUX_INITIALIZER_UNLOCKED;
 static audio_diagnostics_t s_diag = {
     .configured_core = CONFIG_AUDIO_TASK_CORE,
@@ -120,10 +122,7 @@ bool audio_is_raw_passthrough(void)
 
 void audio_flush_pipeline(void)
 {
-#if CFG_TUD_AUDIO
-    audio_buffer_reset();
-    (void)tud_audio_clear_ep_in_ff();
-#endif
+    __atomic_store_n(&s_flush_pending, true, __ATOMIC_RELEASE);
 }
 
 static void audio_diag_record_loop(uint32_t duration_us)
@@ -487,7 +486,9 @@ static bool audio_convert_i2s_to_usb(const uint8_t *in, size_t in_len, uint8_t *
             if (abs_sample > usb_peak_i16) {
                 usb_peak_i16 = abs_sample;
             }
-            audio_write_i16_le(out + (i * 2), audio_soft_limit_i16(sample));
+            int16_t out_sample = audio_is_raw_iq() ? audio_clamp_i16(sample)
+                                                   : audio_soft_limit_i16(sample);
+            audio_write_i16_le(out + (i * 2), out_sample);
         }
         audio_diag_record_convert32(raw_nonzero_frames, raw_peak_hi16, raw_peak_lo16,
                                     usb_nonzero_frames, usb_peak_i16);
@@ -688,6 +689,15 @@ static void audio_task_fn(void *arg)
     }
 
     while (s_running) {
+        if (__atomic_exchange_n(&s_flush_pending, false, __ATOMIC_ACQ_REL)) {
+#if CFG_TUD_AUDIO
+            audio_buffer_reset();
+            memset(s_usb_stage_buf, 0, sizeof(s_usb_stage_buf));
+            (void)tud_audio_clear_ep_in_ff();
+#endif
+            audio_usb_state_reset();
+            s_usb_tx_ready = false;
+        }
         int64_t loop_start_us = esp_timer_get_time();
         size_t bytes_read = 0;
         err = i2s_channel_read(s_rx_chan, buf, s_i2s_frame_bytes, &bytes_read, pdMS_TO_TICKS(100));

@@ -348,7 +348,7 @@ static esp_err_t erase_settings_key(const char *namespace_name, const char *key_
     return err;
 }
 
-static esp_err_t app_settings_check_busy(app_settings_busy_owner_t owner)
+esp_err_t app_settings_check_busy(app_settings_busy_owner_t owner)
 {
     esp_err_t err = ESP_OK;
 
@@ -1387,8 +1387,10 @@ esp_err_t app_settings_tune_ext(uint32_t freq_hz, tef_demod_t demod)
         return ESP_OK;
     }
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    s_tuner_ext.demod = demod;
-    err = persist_ext_locked("tune_ext");
+    if (s_tuner_ext.demod != demod) {
+        s_tuner_ext.demod = demod;
+        err = persist_ext_locked("tune_ext");
+    }
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

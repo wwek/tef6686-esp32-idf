@@ -96,7 +96,7 @@ mirrored = true 时取 -offset_hz
 
 - IQ 带宽映射到 AM 自定义滤波行：**`12` kHz = choice 13（默认）**，**`17` kHz = choice 14（最大 DMR/12.5k 带宽）**。
 - 兼容旧参数并新增可选带宽：`@IQ,lowif12`（默认 12）、`@IQ,lowif12,17`、`@IQ,iq0,17`、`@IQ,offset,8000,17`；`@MODE,iq` 默认使用最近一次显式 `@IQ` 子模式与带宽（初始 `lowif12` + `12 kHz`），也支持 `@MODE,iq,12` / `@MODE,iq,17`。
-- 已处于 IQ 时切换带宽/子模式会走热切换：静音 → 退出 → 恢复 → 重入新档位；`/api/state` 追加 `iq_bw_khz`（`12|17`），`@CAP` 追加 `iq_bw_options=12,17`。
+- 已处于 IQ 时切换带宽/子模式会走热切换：静音 → 退出 → 恢复 → 重入新档位；`/api/state` 追加 `iq_bw_khz`（`12|17`），`@CAP` 追加 `iq_bw_options=12|17`。
 - 带宽选择建议：12 kHz 为最稳默认（复用上游 SSB 检测器 + 12 kHz AM 滤波行）；17 kHz 给更宽抗混叠/时延余量与最大 12.5k DMR 带宽，OOB 抑制会略弱（见第 3 节仿真表）。
 
 ---
@@ -166,11 +166,13 @@ mirrored = true 时取 -offset_hz
   3. `scalePatch102`
   - LUT：`demodLut102`
 - `STEREO_OFFSET` / `ZERO_IF`，V205 在上述 V205 三层后追加：
-  4. `iqStereoOverlay205`（25 项，DRAFT）：
+  4. `iqStereoOverlay205`（27 项，DRAFT）：
      - `726`：I 检测器输出地址 `0x0518 → 0x1A5E`
-     - `727`：NOP 改为 `call 0x6387`（item 903，进入 Q 检测器 prelude）
+     - `727`：NOP 延迟槽
+     - `728`：I 结果存入 `X[1A5E]` 后子程序返回 item 48（`D0 08`，来自 `ssbPatch205[934]` 返回编码）
+     - `48`：尾跳转 `0x6387`（item 903，进入 Q 检测器 prelude），确保 I 先落盘再执行 Q
      - `903–904`：**DRAFT** 相位偏移 prelude：`F000 4000 6001`（把 `0x4000` 装入 r1，编码形式来自上游 `demodPatch205[459]` 仅改立即数）、`808A 7000 F000`（原样取自 `demodPatch205[462]`，上游用于 mode 5 的 ±16384 调整；**其在相位路径上的寄存器绑定未在硅片验证**）
-     - `905–925`：复制 `ssbPatch205[708..728]` 检测器。其中 `906`（原 709）相位输入地址 `0x050F → 0x1A40`（专用 phase_q 暂存单元），`923`（原 726）输出地址 `0x0518 → 0x1A5F`，其余 19 条逐字节复用上游指令。
+     - `905–925`：复制 `ssbPatch205[708..728]` 检测器。其中 `906`（原 709）相位输入地址 `0x050F → 0x1A40`（专用 phase_q 暂存单元），`923`（原 726）输出地址 `0x0518 → 0x1A5F`，其余 19 条逐字节复用上游指令；`925` 存入 Q 并统一返回 ROM。
   - LUT：`demodLut205`
   - `903–925` 在上游 `ssbPatch205` 中属于 CW/RTTY/PSK 音调滤波器槽位，IQ 独占变体不使用音调滤波器；该槽位复用仍需上板回归确认不会影响 AM 路径。
 - V102 的 `STEREO_OFFSET` / `ZERO_IF` 返回 `ESP_ERR_NOT_SUPPORTED`。原因：V102 相对 `basePatch102` 仅 65 个可替换项（V205 为 261），不足以安全容纳第二份 21 指令检测器、prelude 和校准余量。
@@ -302,7 +304,7 @@ AM 滤波器：`lowif12` 推荐 `tef6686_set_am_filter(13)`（12 kHz 行，choic
 Phase 3B 已把 `tef6686_iq_patch.c` 注册到 `components/tef6686/CMakeLists.txt`，在 `tef6686_patch.c` 接通独占 `TEF_PATCH_IQ` 层合并，在 `tef6686.c` 实现 `tef6686_iq_enter/exit/get_status/poll_ptrs`，并在 `tuner_controller`、`audio`、`xdr_core` 接入安全开关与 raw passthrough：
 
 ```text
-@CAP                         -> iq_supported / iq_lowif12 / iq_stereo_offset / iq_zero_if / iq_draft_q / iq_modes / iq_offset_choices / disc_supported=1 / mode_parallel_disc_iq=1 / iq_bw_options=12,17 / disc_bw_options=...
+@CAP                         -> iq_supported / iq_lowif12 / iq_stereo_offset / iq_zero_if / iq_draft_q / iq_modes / iq_offset_choices / disc_supported=1 / mode_parallel_disc_iq=1 / iq_bw_options=12|17 / disc_bw_options=...
 @MODE,iq[,12|17]             -> 走 IQ（非 LW/MW/SW 返回 @ERR,iq_am_band_only）；默认 lowif12 + 12 kHz，保持显式 @IQ 子模式
 @MODE,disc[,profile]         -> 进入 DISC（默认自动优选 FM->fm28 / VHF/AM->nfm17）；失败回滚 NORMAL
 @DISC,<off|nfm12|nfm17|fm28|fm32|fm36|fm42|fm48> -> DISC 精细切换/退出，回显 @DISC,<profile>
@@ -461,7 +463,7 @@ python3 host/tef_control.py PORT --mgmt-command 'VI'
 2. **输出单元路由验证**：在切换立体声前，先验证写 `X[18FC]/X[18FD]` 指向 `X[1A5E]/X[1A5F]` 是否被调谐/状态任务重写，以及 TEF I2S 重采样对 L/R 是否保持相位/幅度一致（可用测试信号写入两个输出单元或 L=R 验证）。
 3. **V205 `zero_if` 立体声候选（DRAFT）**：确认第 1、2 步稳定后，加载 `iqStereoOverlay205`；重点验证：
    - items 903–904 的相位偏移 prelude 是否达到 `−0x4000` 预期；`X[1A40]` phase_q 是否按样本更新且不破坏其他单元；
-   - items 905–925 的 Q 检测器复制/调用返回是否正常（`727` 调用、`925` 尾部延续）；
+   - items 48/726–728/903–925 的 I 先落盘、尾跳转 Q 检测器与 `925` 返回是否正常；
    - 输出 `X[1A5E]`/`X[1A5F]` 的 L/R 顺序、符号、幅度；用复数单边带单音测 IRR 和相位差，确认镜像可被 Swap I/Q 修正；
    - 若 Q 恒为 0/噪声/直流，说明 prelude 或 phase_q 路径未按预期工作：立即回退 `@IQ,off`，不要把它当成“已支持”发布。
 4. **V205 `stereo_offset`（6/8 kHz，模拟口与 PCM1808）**：在数字 I2S 通过后接入 PCM1808/3.5 mm AUX；验证 30 Hz 隔直对 7–17 kHz（12k 偏置降到 7k；6k 偏置降到 1k）无凹陷、带内平坦度、直流偏移/IRR 台架阈值（模拟口初始目标 IRR ≥ 30–40 dB，视硬件/耦合电容）；确认 TEF 低切/高切/Softmute/NB/CoChannel/Deemphasis 全部关闭。

@@ -268,27 +268,29 @@ const char *tef_band_name(tef_band_t band)
 
 // --- Low-level I2C communication ---
 
-static esp_err_t tef_write_raw(const uint8_t *buf, uint16_t len)
-{
-    esp_err_t err = i2c_master_transmit(s_dev, buf, len, pdMS_TO_TICKS(100));
-    if (err == ESP_OK) {
-        vTaskDelay(pdMS_TO_TICKS(2));
-    }
-    return err;
-}
-
 static void tef_i2c_lock(void)
 {
     if (s_i2c_mutex) {
-        xSemaphoreTake(s_i2c_mutex, portMAX_DELAY);
+        xSemaphoreTakeRecursive(s_i2c_mutex, portMAX_DELAY);
     }
 }
 
 static void tef_i2c_unlock(void)
 {
     if (s_i2c_mutex) {
-        xSemaphoreGive(s_i2c_mutex);
+        xSemaphoreGiveRecursive(s_i2c_mutex);
     }
+}
+
+static esp_err_t tef_write_raw(const uint8_t *buf, uint16_t len)
+{
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit(s_dev, buf, len, pdMS_TO_TICKS(100));
+    tef_i2c_unlock();
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    return err;
 }
 
 // Bulk memory writes skip the 2 ms command pause, matching the upstream
@@ -478,13 +480,29 @@ static esp_err_t tef_init_clock(uint8_t xtal_type, bool fast)
         }
         if (s_patch_variant != TEF_PATCH_NORMAL) {
             // The shared variant lists reuse the room these two pointers used.
-            tef_write_memory_now(0x0DB3, 0);
-            tef_write_memory_now(0x0DD8, 0);
+            err = tef_write_memory_now(0x0DB3, 0);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "V102 variant cell 0x0DB3 write failed: %s", esp_err_to_name(err));
+                return err;
+            }
+            err = tef_write_memory_now(0x0DD8, 0);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "V102 variant cell 0x0DD8 write failed: %s", esp_err_to_name(err));
+                return err;
+            }
         }
         if (s_patch_variant & TEF_PATCH_AIR) {
             // Air band frequency limits count in 10 kHz like FM.
-            tef_write_memory_now(0x0D8E, 0x0254);
-            tef_write_memory_now(0x0D8F, 0x3880);
+            err = tef_write_memory_now(0x0D8E, 0x0254);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "V102 AIR lower limit write failed: %s", esp_err_to_name(err));
+                return err;
+            }
+            err = tef_write_memory_now(0x0D8F, 0x3880);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "V102 AIR upper limit write failed: %s", esp_err_to_name(err));
+                return err;
+            }
         }
 
         err = tef_write_raw(unlock102, sizeof(unlock102));
@@ -636,7 +654,7 @@ esp_err_t tef6686_init(const tef_config_t *config)
     }
 
     if (!s_i2c_mutex) {
-        s_i2c_mutex = xSemaphoreCreateMutex();
+        s_i2c_mutex = xSemaphoreCreateRecursiveMutex();
         if (!s_i2c_mutex) {
             return ESP_ERR_NO_MEM;
         }
@@ -855,49 +873,50 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
         return err;
     }
 
+    tef_i2c_lock();
     err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, 1);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Patch reload pre-mute failed: %s", esp_err_to_name(err));
-        return err;
+        goto out;
     }
     if (s_mpx_mode) {
         err = tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, 0);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Patch reload pre-mute specials failed: %s", esp_err_to_name(err));
-            return err;
+            goto out;
         }
     }
 
     err = tef_patch_load_raw(variant, fast);
     if (err != ESP_OK) {
-        return err;
+        goto out;
     }
 
     err = tef_init_clock(s_xtal_type, fast);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Patch reload clock init failed: variant=0x%X fast=%d err=%s",
                  (unsigned)variant, fast ? 1 : 0, esp_err_to_name(err));
-        return err;
+        goto out;
     }
     err = tef6686_set_power(true);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Patch reload power on failed: variant=0x%X err=%s",
                  (unsigned)variant, esp_err_to_name(err));
-        return err;
+        goto out;
     }
     vTaskDelay(pdMS_TO_TICKS(fast ? 10 : 100));
     err = tef_load_init_tab();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Patch reload init table failed: variant=0x%X err=%s",
                  (unsigned)variant, esp_err_to_name(err));
-        return err;
+        goto out;
     }
     if (s_patch_shared) {
         err = tef6686_patch_mode(variant);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Patch mode init failed: variant=0x%X err=%s",
                      (unsigned)variant, esp_err_to_name(err));
-            return err;
+            goto out;
         }
     } else {
         tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, 1, 10000);
@@ -906,7 +925,9 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
     tef_restore_audio_after_reload();
     ESP_LOGI(TAG, "Loaded patch V%d variant=0x%X fast=%d",
              s_patch_version, (unsigned)variant, fast ? 1 : 0);
-    return ESP_OK;
+out:
+    tef_i2c_unlock();
+    return err;
 }
 
 esp_err_t tef6686_patch_mode(tef_patch_variant_t variant)
@@ -1457,7 +1478,7 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
     }
 
     if (freq_hz >= TEF_FREQ_AIR_MIN_HZ && freq_hz <= TEF_FREQ_AIR_MAX_HZ) {
-        if (demod == TEF_DEMOD_AM || demod == TEF_DEMOD_SAM) {
+        if (demod == TEF_DEMOD_AM) {
             esp_err_t err = tef_use_patch(TEF_PATCH_AIR, false);
             if (err != ESP_OK) {
                 return err;
@@ -1479,8 +1500,6 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         if (demod == TEF_DEMOD_NFM) {
             if (hundredths == 0 && (freq_khz % 25U) == 12U) {
                 hundredths = 50;
-            } else if (hundredths == 0 && freq_khz == s_station_fine) {
-                hundredths = s_fine;
             }
             esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths,
                                               TEF_DEMOD_NFM, true,
@@ -1491,9 +1510,6 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         } else {
             if ((freq_hz % 10U) != 0) {
                 return ESP_ERR_INVALID_ARG;
-            }
-            if (hundredths == 0 && freq_khz == s_station_fine) {
-                hundredths = s_fine;
             }
             esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths,
                                               demod, true,
@@ -1540,9 +1556,6 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         return ESP_ERR_INVALID_ARG;
     }
     uint8_t hundredths = (uint8_t)((freq_hz % 1000U) / 10U);
-    if (hundredths == 0 && freq_khz == s_station_fine && demod != TEF_DEMOD_SAM) {
-        hundredths = s_fine;
-    }
     esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths, demod, false,
                                       cw_pitch_hz, cw_reverse, rtty_shift_hz);
     if (err != ESP_OK) {
@@ -1695,6 +1708,11 @@ esp_err_t tef6686_set_tone_step(int hz)
     }
     return tef_write_memory_now(
         s_patch_version == TEF_VERSION_V102 ? 0x0802 : 0x17C6, s_cw_narrow ? 1 : 0);
+}
+
+bool tef6686_is_tone_mirrored(void)
+{
+    return s_mirrored != s_lower_side;
 }
 
 esp_err_t tef6686_set_cw_narrow(bool on)
@@ -2259,10 +2277,11 @@ static esp_err_t tef_iq_rollback_normal(void)
 
 static esp_err_t tef_iq_load_image(tef_iq_mode_t mode)
 {
+    tef_i2c_lock();
     esp_err_t err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, 1);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "IQ pre-mute failed: %s", esp_err_to_name(err));
-        return err;
+        goto out;
     }
     bool fast = true;
     err = tef_iq_patch_load_raw(mode, true);
@@ -2271,33 +2290,36 @@ static esp_err_t tef_iq_load_image(tef_iq_mode_t mode)
         fast = false;
         err = tef_iq_patch_load_raw(mode, false);
         if (err != ESP_OK) {
-            return err;
+            goto out;
         }
     }
     err = tef_init_clock(s_xtal_type, fast);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "IQ clock init failed: %s", esp_err_to_name(err));
-        return err;
+        goto out;
     }
     err = tef6686_set_power(true);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "IQ power on failed: %s", esp_err_to_name(err));
-        return err;
+        goto out;
     }
     vTaskDelay(pdMS_TO_TICKS(fast ? 10 : 100));
     err = tef_load_init_tab();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "IQ init table failed: %s", esp_err_to_name(err));
-        return err;
+        goto out;
     }
     if (s_i2s_output_rate != 0) {
         err = tef6686_set_i2s_output(s_i2s_output_rate);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "IQ restore I2S output failed: %s", esp_err_to_name(err));
-            return err;
+            goto out;
         }
     }
-    return ESP_OK;
+    err = ESP_OK;
+out:
+    tef_i2c_unlock();
+    return err;
 }
 
 // Enable the patched AM detector in the X[0EA0] LUT vector table while keeping
@@ -2359,6 +2381,20 @@ static esp_err_t tef_disable_postprocessing_for_raw(void)
     err = tef6686_set_noise_blanker_audio_am(0, 1000);
     if (err != ESP_OK) return err;
     err = tef6686_set_am_cochannel(0, 0);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_mono(true);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_mph_suppression(false);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_channel_eq(false);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_high_cut_offset(0);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_stereo_level(0);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_st_hi_blend_offset(0);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_stereo_improvement(0);
     if (err != ESP_OK) return err;
     err = tef6686_set_deemphasis(0);
     if (err != ESP_OK) return err;
@@ -2461,7 +2497,15 @@ esp_err_t tef6686_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t am_fil
         err = tef6686_set_am_filter(filter_choice);
     }
     if (err == ESP_OK) {
-        err = tef_set_shift(shift);
+        // ROM Tune_To(mode=5) validates 16384+shift as a frequency, which
+        // rejects +/-12 kHz low-IF shifts; write the detector cell directly.
+        err = tef_write_memory_now(cells.shift_cell, (uint16_t)(int16_t)shift);
+    }
+    if (err == ESP_OK) {
+        err = tef_write_memory_now(cells.shift_input, 0);
+    }
+    if (err == ESP_OK) {
+        err = tef_write_memory_now(cells.sam_switch, 0);
     }
     if (err == ESP_OK) {
         err = tef_tune_to_am_common((uint16_t)saved_freq_khz);

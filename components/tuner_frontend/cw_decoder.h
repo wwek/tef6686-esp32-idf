@@ -161,6 +161,7 @@ typedef struct cw_decoder {
     void *lock;
 #ifdef ESP_PLATFORM
     void *task_handle;
+    void *task_done;
     volatile bool task_running;
     cw_decoder_sample_reader_t sample_reader;
     void *reader_ctx;

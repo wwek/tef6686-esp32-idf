@@ -103,7 +103,6 @@ static xdr_runtime_t s_xdr_runtime = {
 static xdr_scan_state_t s_scan_state;
 static uint32_t s_next_session_id = 1;
 static tef_band_t s_last_am_band = TEF_BAND_MW;
-static bool s_ext_pre_decoder_stream;
 static uint32_t s_ext_decoder_owner_session;
 
 // ---- TX helpers ------------------------------------------------------
@@ -755,15 +754,8 @@ static void ext_decode_set_stream_state(xdr_ext_ctx_t *e, cw_decoder_mode_t mode
             c->ext_decoder_cursor = tuner_controller_decoder_line_seq();
         }
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        if (c) {
-            if (s_ext_decoder_owner_session == c->session_id) {
-                s_ext_decoder_owner_session = 0;
-            }
-        } else {
-            s_ext_pre_decoder_stream = false;
-            if (s_ext_decoder_owner_session == 0) {
-                // No session owner; nothing else to clear.
-            }
+        if (c && s_ext_decoder_owner_session == c->session_id) {
+            s_ext_decoder_owner_session = 0;
         }
         xSemaphoreGive(s_state_mutex);
         return;
@@ -777,12 +769,9 @@ static void ext_decode_set_stream_state(xdr_ext_ctx_t *e, cw_decoder_mode_t mode
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_ext_decoder_owner_session = c->session_id;
         xSemaphoreGive(s_state_mutex);
-    } else {
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        s_ext_pre_decoder_stream = true;
-        s_ext_decoder_owner_session = 0;
-        xSemaphoreGive(s_state_mutex);
     }
+    // Pre-handshake @DECODER only controls the decoder task; future XDR
+    // sessions must explicitly request @DECODER before receiving @DEC frames.
 }
 
 static void ext_handle_cap(xdr_ext_ctx_t *e)
@@ -806,8 +795,8 @@ static void ext_handle_cap(xdr_ext_ctx_t *e)
                "am_filters=%u,fm_own_filters=%u,decoder=1,iq_supported=%d,"
                "iq_lowif12=%d,iq_stereo_offset=%d,iq_zero_if=%d,iq_draft_q=%d,"
                "iq_modes=%s,iq_offset_choices=%s,"
-               "disc_supported=1,mode_parallel_disc_iq=1,iq_bw_options=12,17,"
-               "disc_bw_options=nfm12,nfm17,fm28,fm32,fm36,fm42,fm48\n",
+               "disc_supported=1,mode_parallel_disc_iq=1,iq_bw_options=12|17,"
+               "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48\n",
                FIRMWARE_VERSION,
                (unsigned)caps.patch_version,
                caps.supports_air_band ? 1 : 0,
@@ -853,7 +842,13 @@ static void ext_handle_mode(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_esp_error(e, err);
             return;
         }
-        ext_printf(e, "@MODE,disc\n");
+        if (profile == TUNER_DISC_PROFILE_OFF) {
+            tuner_ext_state_t st;
+            tuner_controller_get_ext_state(&st);
+            ext_printf(e, "@MODE,%s\n", tuner_demod_name(st.settings.demod));
+        } else {
+            ext_printf(e, "@MODE,disc\n");
+        }
         return;
     }
     if (strcasecmp(arg, "iq") == 0) {
@@ -2239,21 +2234,7 @@ void xdr_core_on_attach(xdr_client_t *c)
     send_xdr_tune_state_client(c);
     send_xdr_b_state_client(c);
 
-    bool pre_stream = false;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    if (s_ext_pre_decoder_stream) {
-        s_ext_pre_decoder_stream = false;
-        s_ext_decoder_owner_session = c->session_id;
-        pre_stream = true;
-    }
-    xSemaphoreGive(s_state_mutex);
-    if (pre_stream) {
-        c->ext_enabled = true;
-        c->ext_decoder_stream = true;
-        c->ext_decoder_cursor = tuner_controller_decoder_line_seq();
-    } else {
-        c->ext_decoder_cursor = tuner_controller_decoder_line_seq();
-    }
+    c->ext_decoder_cursor = tuner_controller_decoder_line_seq();
 }
 
 void xdr_core_on_detach(xdr_client_t *c)

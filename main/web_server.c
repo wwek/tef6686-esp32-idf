@@ -1805,9 +1805,7 @@ static void add_tuner_ext_state(cJSON *root)
         return;
     }
     tuner_ext_state_t ext = {0};
-    tuner_ext_settings_t prefs = {0};
     tuner_state_t tuner_state = tuner_controller_get_state();
-    app_settings_get_tuner_ext(&prefs);
     tuner_controller_get_ext_state(&ext);
 
     char decoder_text[CW_DECODER_TEXT_RING_SIZE + 1U];
@@ -1816,14 +1814,14 @@ static void add_tuner_ext_state(cJSON *root)
     cJSON_AddStringToObject(root, "demod", tuner_ext_demod_name_or_unknown(ext.settings.demod));
     cJSON_AddStringToObject(root, "ext_band", tef_band_name(tuner_state.active_band));
     cJSON_AddNumberToObject(root, "freq_hz", ext.freq_hz > 0 ? ext.freq_hz : tuner_state.status.frequency * 1000U);
-    cJSON_AddNumberToObject(root, "am_filter", prefs.am_filter);
-    cJSON_AddNumberToObject(root, "fm_custom_bw_khz", prefs.fm_custom_bw_khz);
-    cJSON_AddNumberToObject(root, "step_hz", prefs.step_hz);
-    cJSON_AddBoolToObject(root, "mute_while_tuning", !prefs.no_mute_tuning);
-    cJSON_AddBoolToObject(root, "no_mute_tuning", prefs.no_mute_tuning);
-    cJSON_AddBoolToObject(root, "ssb_agc_fast", prefs.ssb_agc_fast);
-    cJSON_AddStringToObject(root, "sam_side", sam_side_name(prefs.sam_side));
-    cJSON_AddStringToObject(root, "polar", polar_mode_name(prefs.polar_mode));
+    cJSON_AddNumberToObject(root, "am_filter", ext.settings.am_filter);
+    cJSON_AddNumberToObject(root, "fm_custom_bw_khz", ext.settings.fm_custom_bw_khz);
+    cJSON_AddNumberToObject(root, "step_hz", ext.settings.step_hz);
+    cJSON_AddBoolToObject(root, "mute_while_tuning", !ext.settings.no_mute_tuning);
+    cJSON_AddBoolToObject(root, "no_mute_tuning", ext.settings.no_mute_tuning);
+    cJSON_AddBoolToObject(root, "ssb_agc_fast", ext.settings.ssb_agc_fast);
+    cJSON_AddStringToObject(root, "sam_side", sam_side_name(ext.settings.sam_side));
+    cJSON_AddStringToObject(root, "polar", polar_mode_name(ext.settings.polar_mode));
     cJSON_AddBoolToObject(root, "polar_active", ext.polar_active);
     cJSON_AddBoolToObject(root, "polar_locked", ext.polar_locked);
     cJSON_AddStringToObject(root, "decoder", tuner_decoder_mode_name(ext.decoder_mode));
@@ -2131,6 +2129,19 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     }
     cJSON_Delete(body);
 
+    // Exiting raw mode must happen before applying normal tuner fields, which
+    // reject updates while IQ/DISC owns the DSP image.
+    if (has_raw_mode && raw_mode == TUNER_RAW_MODE_OFF) {
+        err = tuner_controller_exit_raw_mode();
+        if (err != ESP_OK) goto apply_failed;
+        if (has_iq_bw) {
+            err = tuner_controller_set_iq_bw_preference((uint8_t)iq_bw);
+            if (err != ESP_OK) goto apply_failed;
+            has_iq_bw = false;
+        }
+        has_raw_mode = false;
+    }
+
     if (has_demod) {
         err = app_settings_set_ext_demod(demod);
         if (err != ESP_OK) goto apply_failed;
@@ -2178,6 +2189,8 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     }
 
     if (has_raw_mode) {
+        err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+        if (err != ESP_OK) goto apply_failed;
         if (raw_mode == TUNER_RAW_MODE_IQ) {
             tuner_state_t state = tuner_controller_get_state();
             if (state.active_band != TEF_BAND_LW &&
@@ -2186,17 +2199,12 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
                 return send_json_error(req, "400 Bad Request", "iq_am_band_only");
             }
             err = tuner_controller_enter_iq_preferred(has_iq_bw ? (uint8_t)iq_bw : 0);
-        } else if (raw_mode == TUNER_RAW_MODE_DISC) {
+        } else {
             tuner_disc_profile_t target = disc_profile;
             if (!has_disc_profile || target == TUNER_DISC_PROFILE_OFF) {
                 target = TUNER_DISC_PROFILE_AUTO;
             }
             err = tuner_controller_set_disc_profile(target);
-        } else {
-            err = tuner_controller_exit_raw_mode();
-            if (err == ESP_OK && has_iq_bw) {
-                err = tuner_controller_set_iq_bw_preference((uint8_t)iq_bw);
-            }
         }
         if (err != ESP_OK) goto apply_failed;
     } else if (has_disc_profile) {
@@ -2261,16 +2269,14 @@ static esp_err_t h_get_state(httpd_req_t *req)
     cJSON_AddItemToObject(root, "rds", rds);
 
     tuner_ext_state_t ext = {0};
-    tuner_ext_settings_t prefs = {0};
     tuner_controller_get_ext_state(&ext);
-    app_settings_get_tuner_ext(&prefs);
     char decoder_text[CW_DECODER_TEXT_RING_SIZE + 1U];
     tuner_controller_decoder_snapshot_text(decoder_text, sizeof(decoder_text));
     cJSON_AddStringToObject(root, "demod", tuner_ext_demod_name_or_unknown(ext.settings.demod));
     cJSON_AddStringToObject(root, "ext_band", tef_band_name(state.active_band));
-    cJSON_AddNumberToObject(root, "am_filter", prefs.am_filter);
-    cJSON_AddNumberToObject(root, "fm_custom_bw_khz", prefs.fm_custom_bw_khz);
-    cJSON_AddBoolToObject(root, "mute_while_tuning", !prefs.no_mute_tuning);
+    cJSON_AddNumberToObject(root, "am_filter", ext.settings.am_filter);
+    cJSON_AddNumberToObject(root, "fm_custom_bw_khz", ext.settings.fm_custom_bw_khz);
+    cJSON_AddBoolToObject(root, "mute_while_tuning", !ext.settings.no_mute_tuning);
     cJSON_AddStringToObject(root, "decoder", tuner_decoder_mode_name(ext.decoder_mode));
     cJSON_AddStringToObject(root, "decoder_text", decoder_text);
     add_iq_state(root, &ext);

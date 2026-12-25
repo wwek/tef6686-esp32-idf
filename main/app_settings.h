@@ -68,6 +68,7 @@ void app_settings_get_tuner_ext(tuner_ext_settings_t *settings);
 esp_err_t app_settings_update_tuner(const app_tuner_settings_t *settings, const char *reason);
 esp_err_t app_settings_update_device(const app_device_settings_t *settings, const char *reason);
 esp_err_t app_settings_reset_all(void);
+esp_err_t app_settings_check_busy(app_settings_busy_owner_t owner);
 esp_err_t app_settings_begin_busy(app_settings_busy_owner_t owner);
 void app_settings_end_busy(app_settings_busy_owner_t owner);
 

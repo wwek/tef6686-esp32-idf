@@ -201,6 +201,8 @@ esp_err_t tef6686_sam_follow_carrier(void);
 esp_err_t tef6686_set_sam_sideband(uint8_t side);
 esp_err_t tef6686_set_ssb_agc_fast(bool fast);
 esp_err_t tef6686_set_tone_step(int hz);
+// True when the SSB/CW tone filter turns the opposite way (s_mirrored != s_lower_side).
+bool tef6686_is_tone_mirrored(void);
 esp_err_t tef6686_set_cw_narrow(bool on);
 // Returns the tone filter I/Q cell: X[17C3] on V205, X[07FE] on V102.
 esp_err_t tef6686_get_tone_cell(uint16_t *addr);

@@ -118,7 +118,7 @@
 
 | 命令 | 说明 | 成功回显 | 失败 |
 | --- | --- | --- | --- |
-| `@CAP` | 查询能力：`chip_version`、`air`、`ssb`、`sam`、`nfm`、`polar`、`am_filters=14`、`fm_own_filters=5`、`decoder=1`、`iq_supported`、`iq_lowif12`、`iq_stereo_offset`、`iq_zero_if`、`iq_draft_q`、`iq_modes`、`iq_offset_choices`、`disc_supported=1`、`mode_parallel_disc_iq=1`、`iq_bw_options=12,17`、`disc_bw_options=nfm12,nfm17,fm28,fm32,fm36,fm42,fm48` | `@CAP,key=value,...` | — |
+| `@CAP` | 查询能力：`chip_version`、`air`、`ssb`、`sam`、`nfm`、`polar`、`am_filters=14`、`fm_own_filters=5`、`decoder=1`、`iq_supported`、`iq_lowif12`、`iq_stereo_offset`、`iq_zero_if`、`iq_draft_q`、`iq_modes`、`iq_offset_choices`、`disc_supported=1`、`mode_parallel_disc_iq=1`、`iq_bw_options=12|17`、`disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48` | `@CAP,key=value,...` | — |
 | `@MODE,<wfm\|am\|usb\|lsb\|cw\|rtty\|psk\|sam\|nfm\|disc\|iq>[,<param>]` | 切换解调模式并按需重调当前频率；并列模式 `disc` 可带可选 `disc_profile`，`iq` 可带可选 `12`/`17` kHz 带宽；在 `IQ`/`DISC` 激活时切回普通模式会先静音、退出并恢复后处理/滤波/音量、关闭 raw passthrough，再切目标模式 | `@MODE,<mode>`（`disc`/`iq` 回显 `@MODE,disc`/`@MODE,iq`） | `@ERR,mode` / `@ERR,range` / `@ERR,state` / `@ERR,busy` / `@ERR,iq_am_band_only` |
 | `@DISC,<off\|nfm12\|nfm17\|fm28\|fm32\|fm36\|fm42\|fm48>` | 并列 DISC 模式精细切换：`off` 退出；`nfm12`/`nfm17` 走 VHF/AM NFM 前端 + 12/17 kHz AM 滤波；`fm28..fm48` 走 FM 前端 + 28/32/36/42/48 kHz 自定义 FM 滤波 | `@DISC,<profile>` | `@ERR,arg` / `@ERR,busy` / `@ERR,range` / `@ERR,state` |
 | `@BAND,<FM\|LW\|MW\|SW\|OIRT\|AIR>` | 切换波段（LW/MW/SW 回到 AM 解调，FM/OIRT 回到 WFM） | `@BAND,<band>,<hz>` | `@ERR,band` / `@ERR,state` |
@@ -148,7 +148,7 @@
 
 ### `@IQ` 能力与安全边界
 
-- `@CAP` 中 `iq_supported=1`、`iq_lowif12=1`；V205 另有 `iq_stereo_offset=1`、`iq_zero_if=1`、`iq_draft_q=1`、`iq_offset_choices=6000|8000|12000`；V102 立体声能力为 `0`，`iq_offset_choices=12000`；`iq_bw_options=12,17`。
+- `@CAP` 中 `iq_supported=1`、`iq_lowif12=1`；V205 另有 `iq_stereo_offset=1`、`iq_zero_if=1`、`iq_draft_q=1`、`iq_offset_choices=6000|8000|12000`；V102 立体声能力为 `0`，`iq_offset_choices=12000`；`iq_bw_options=12|17`。
 - IQ 带宽 `12`/`17` kHz 映射到 AM 自定义滤波器 choice 13/14；默认 `12` kHz；`17` kHz 为最大 DMR/12.5k 带宽。`@IQ,lowif12,17`、`@IQ,iq0,17`、`@IQ,offset,8000,17`、`@MODE,iq,17` 均可切换，`@MODE,iq` 未显式指定带宽时保持最近一次显式 `@IQ` 子模式与档位。
 - V205 的 `stereo_offset` / `zero_if` 使用 `tef6686_iq_patch.c` 中标注 `DRAFT / UNVERIFIED_ON_SILICON` 的 Q 路相位 prelude 与输出单元替换，固件在 `@CAP`（`iq_draft_q`）和 `@IQ` 成功回显（`experimental=1,draft=1`）中均如实标记，不能视为已硅片验证。
 - IQ 默认关闭且**不写入任何 NVS 启动默认**；重启后固定 `iq_mode=off`。
@@ -158,7 +158,7 @@
 
 ### `@DISC` 能力与安全边界
 
-- `disc_supported=1`、`mode_parallel_disc_iq=1`、`disc_bw_options=nfm12,nfm17,fm28,fm32,fm36,fm42,fm48`。
+- `disc_supported=1`、`mode_parallel_disc_iq=1`、`disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48`。
 - `@MODE,disc` 默认自动优选：FM/OIRT 波段选 `fm28`（FM 前端 + 28 kHz）；AM/HF 或 VHF/AIR（含 2 米段）选 `nfm17`（`PATCH_AIR|PATCH_NFM` 或 `PATCH_NORMAL|PATCH_NFM` + 17 kHz AM 滤波）。
 - `nfm12`/`nfm17` 推荐 6.25/12.5 kHz DMR/P25/NXDN/C4FM/D-STAR；`fm28..fm48` 推荐 25 kHz NFM、9600 bps APRS、162 MHz AIS、POCSAG 等宽带场景。
 - `DISC` 复用上游已硅片验证的 `nfmPatch` 与 28 kHz 自研 FM 滤波器，V102/V205 均可支持；仍需按 `docs/iq-over-soundcard.md` 的真机台架清单做信号验证，未上板前不得声称实测通过。

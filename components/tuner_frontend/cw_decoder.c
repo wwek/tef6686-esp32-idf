@@ -606,6 +606,12 @@ int cw_decoder_init(cw_decoder_t *ctx, const cw_decoder_config_t *cfg)
 #ifdef ESP_PLATFORM
     ctx->lock = (void *)xSemaphoreCreateMutex();
     if (!ctx->lock) return CW_DECODER_ERR_NO_MEM;
+    ctx->task_done = (void *)xSemaphoreCreateBinary();
+    if (!ctx->task_done) {
+        vSemaphoreDelete((SemaphoreHandle_t)ctx->lock);
+        ctx->lock = NULL;
+        return CW_DECODER_ERR_NO_MEM;
+    }
 #endif
     ctx->config = initial;
     cw_reset_state_locked(ctx);
@@ -768,7 +774,12 @@ static void cw_decoder_task_main(void *arg)
         }
         vTaskDelay(pdMS_TO_TICKS(delay_ms));
     }
+    cw_lock(ctx);
     ctx->task_handle = NULL;
+    cw_unlock(ctx);
+    if (ctx->task_done) {
+        xSemaphoreGive((SemaphoreHandle_t)ctx->task_done);
+    }
     vTaskDelete(NULL);
 }
 
@@ -777,22 +788,34 @@ int cw_decoder_start_task(cw_decoder_t *ctx, cw_decoder_sample_reader_t reader,
 {
     if (!ctx || !reader) return CW_DECODER_ERR_INVALID_ARG;
     if (ctx->config.mode == CW_DECODER_MODE_OFF) return CW_DECODER_ERR_STATE;
-    if (ctx->task_running) return CW_DECODER_ERR_STATE;
 
+    cw_lock(ctx);
+    if (ctx->task_running || ctx->task_handle) {
+        cw_unlock(ctx);
+        return CW_DECODER_ERR_STATE;
+    }
+    if (ctx->task_done) {
+        (void)xSemaphoreTake((SemaphoreHandle_t)ctx->task_done, 0);
+    }
     ctx->sample_reader = reader;
     ctx->reader_ctx = reader_ctx;
     ctx->task_running = true;
+    cw_unlock(ctx);
 
     TaskHandle_t handle = NULL;
-    if (xTaskCreatePinnedToCore(cw_decoder_task_main, "cw_decoder", 2560, ctx, 2,
+    if (xTaskCreatePinnedToCore(cw_decoder_task_main, "cw_decoder", 3584, ctx, 2,
                                 &handle, 0) != pdPASS) {
+        cw_lock(ctx);
         ctx->task_running = false;
         ctx->sample_reader = NULL;
         ctx->reader_ctx = NULL;
+        cw_unlock(ctx);
         ESP_LOGE(TAG, "failed to spawn decoder task");
         return CW_DECODER_ERR_NO_MEM;
     }
+    cw_lock(ctx);
     ctx->task_handle = (void *)handle;
+    cw_unlock(ctx);
     ESP_LOGI(TAG, "decoder task started (mode=%d)", (int)ctx->config.mode);
     return CW_DECODER_OK;
 }
@@ -800,9 +823,19 @@ int cw_decoder_start_task(cw_decoder_t *ctx, cw_decoder_sample_reader_t reader,
 void cw_decoder_stop_task(cw_decoder_t *ctx)
 {
     if (!ctx) return;
-    if (!ctx->task_running) return;
     cw_lock(ctx);
+    if (!ctx->task_running && !ctx->task_handle) {
+        cw_unlock(ctx);
+        return;
+    }
     ctx->task_running = false;
+    bool was_running = ctx->task_handle != NULL;
     cw_unlock(ctx);
+    if (!was_running) return;
+    if (!ctx->task_done) return;
+    if (xSemaphoreTake((SemaphoreHandle_t)ctx->task_done,
+                       pdMS_TO_TICKS(2000)) != pdTRUE) {
+        ESP_LOGW(TAG, "decoder task stop timed out");
+    }
 }
 #endif
