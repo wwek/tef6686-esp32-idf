@@ -499,15 +499,6 @@ msgStates[id]={key:key||'',vars:vars||null,kind:kind||''};
 if(id==='audioMsg'){audioMsgKey=key||null;audioMsgVars=vars||null;audioMsgKind=kind||'';}
 if(id==='v3Msg'){v3MsgKey=key||null;v3MsgVars=vars||null;v3MsgKind=kind||'';}
 }
-function setMsgText(id,value,kind){
-const el=document.getElementById(id);
-if(!el)return;
-el.textContent=value||'';
-el.className='msg'+(kind?' '+kind:'');
-msgStates[id]={key:'',vars:null,kind:kind||''};
-if(id==='audioMsg'){audioMsgKey=null;audioMsgVars=null;audioMsgKind=kind||'';}
-if(id==='v3Msg'){v3MsgKey=null;v3MsgVars=null;v3MsgKind=kind||'';}
-}
 function setConn(on){
 connOnline=!!on;
 document.getElementById('conn').className='dot'+(on?' on':'');
