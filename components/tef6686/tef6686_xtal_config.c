@@ -141,6 +141,10 @@ esp_err_t tef6686_xtal_config_save(uint8_t type)
     if (!tef6686_xtal_type_is_valid(type)) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (s_has_saved_xtal && s_saved_xtal == type) {
+        ESP_LOGD(TAG, "TEF crystal unchanged (%s); skipping NVS write", tef6686_xtal_type_name(type));
+        return ESP_OK;
+    }
 
     esp_err_t err = ensure_nvs_ready();
     if (err != ESP_OK) {

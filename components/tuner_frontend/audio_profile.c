@@ -35,6 +35,8 @@ static const audio_profile_config_t s_profiles[] = {
 };
 
 static const audio_profile_config_t *s_active_profile;
+static audio_input_profile_t s_saved_profile = AUDIO_INPUT_PROFILE_TEF6686_I2S;
+static bool s_has_saved_profile;
 
 static esp_err_t ensure_nvs_ready(void)
 {
@@ -99,6 +101,7 @@ esp_err_t audio_profile_init(void)
 {
     const audio_profile_config_t *fallback = audio_profile_get_default();
     s_active_profile = fallback;
+    s_has_saved_profile = false;
 
     esp_err_t err = ensure_nvs_ready();
     if (err != ESP_OK) {
@@ -137,6 +140,8 @@ esp_err_t audio_profile_init(void)
     }
 
     s_active_profile = stored_profile;
+    s_saved_profile = stored_profile->id;
+    s_has_saved_profile = true;
     ESP_LOGI(TAG, "audio profile loaded: %s", s_active_profile->name);
     return ESP_OK;
 }
@@ -146,6 +151,10 @@ esp_err_t audio_profile_save(audio_input_profile_t profile)
     const audio_profile_config_t *config = audio_profile_get(profile);
     if (config == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (s_has_saved_profile && s_saved_profile == profile) {
+        ESP_LOGD(TAG, "audio profile unchanged (%s); skipping NVS write", config->name);
+        return ESP_OK;
     }
 
     esp_err_t err = ensure_nvs_ready();
@@ -171,6 +180,8 @@ esp_err_t audio_profile_save(audio_input_profile_t profile)
         return err;
     }
 
+    s_saved_profile = profile;
+    s_has_saved_profile = true;
     ESP_LOGI(TAG, "audio profile saved for next boot: %s", config->name);
     return ESP_OK;
 }
@@ -203,6 +214,7 @@ esp_err_t audio_profile_clear_saved(void)
         return err;
     }
 
+    s_has_saved_profile = false;
     ESP_LOGI(TAG, "saved audio profile cleared; default will be used on next boot");
     return ESP_OK;
 }

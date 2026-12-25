@@ -185,6 +185,10 @@ static audio_enhancer_preset_t s_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
 static volatile audio_enhancer_preset_t s_requested_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
 static volatile bool s_preset_pending;
 static volatile bool s_reset_pending;
+static bool s_has_persisted_enabled;
+static bool s_persisted_enabled;
+static bool s_has_persisted_preset;
+static audio_enhancer_preset_t s_persisted_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
 
 static const audio_enhancer_preset_config_t *audio_enhancer_preset_config(audio_enhancer_preset_t preset)
 {
@@ -202,6 +206,10 @@ static void audio_enhancer_load_config(void)
     s_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
     s_requested_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
     s_preset_pending = false;
+    s_has_persisted_enabled = false;
+    s_persisted_enabled = false;
+    s_has_persisted_preset = false;
+    s_persisted_preset = AUDIO_ENHANCER_PRESET_EXTERNAL_ADC;
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READONLY, &handle);
@@ -216,7 +224,9 @@ static void audio_enhancer_load_config(void)
     uint8_t stored = 0;
     err = nvs_get_u8(handle, AUDIO_ENHANCER_NVS_ENABLED_KEY, &stored);
     if (err == ESP_OK) {
-        s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE && stored != 0;
+        s_persisted_enabled = stored != 0;
+        s_has_persisted_enabled = true;
+        s_runtime_enabled = CONFIG_AUDIO_ENHANCER_ENABLE && s_persisted_enabled;
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGW(TAG, "read audio enhancer state failed: %s", esp_err_to_name(err));
     }
@@ -226,6 +236,8 @@ static void audio_enhancer_load_config(void)
     if (err == ESP_OK && audio_enhancer_preset_config((audio_enhancer_preset_t)stored)->id == stored) {
         s_preset = (audio_enhancer_preset_t)stored;
         s_requested_preset = s_preset;
+        s_persisted_preset = s_preset;
+        s_has_persisted_preset = true;
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGW(TAG, "read audio enhancer preset failed: %s", esp_err_to_name(err));
     }
@@ -255,22 +267,26 @@ esp_err_t audio_enhancer_set_enabled(bool enabled)
         return ESP_ERR_INVALID_STATE;
     }
 
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "open audio enhancer NVS for write failed: %s", esp_err_to_name(err));
-        return err;
-    }
+    if (!(s_has_persisted_enabled && s_persisted_enabled == enabled)) {
+        nvs_handle_t handle;
+        esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READWRITE, &handle);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "open audio enhancer NVS for write failed: %s", esp_err_to_name(err));
+            return err;
+        }
 
-    err = nvs_set_u8(handle, AUDIO_ENHANCER_NVS_ENABLED_KEY, enabled ? 1 : 0);
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-    nvs_close(handle);
+        err = nvs_set_u8(handle, AUDIO_ENHANCER_NVS_ENABLED_KEY, enabled ? 1 : 0);
+        if (err == ESP_OK) {
+            err = nvs_commit(handle);
+        }
+        nvs_close(handle);
 
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "save audio enhancer state failed: %s", esp_err_to_name(err));
-        return err;
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "save audio enhancer state failed: %s", esp_err_to_name(err));
+            return err;
+        }
+        s_persisted_enabled = enabled;
+        s_has_persisted_enabled = true;
     }
 
     s_runtime_enabled = enabled;
@@ -346,22 +362,26 @@ esp_err_t audio_enhancer_set_preset(audio_enhancer_preset_t preset)
         return ESP_ERR_INVALID_ARG;
     }
 
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "open audio enhancer NVS for preset failed: %s", esp_err_to_name(err));
-        return err;
-    }
+    if (!(s_has_persisted_preset && s_persisted_preset == preset)) {
+        nvs_handle_t handle;
+        esp_err_t err = nvs_open(AUDIO_ENHANCER_NVS_NAMESPACE, NVS_READWRITE, &handle);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "open audio enhancer NVS for preset failed: %s", esp_err_to_name(err));
+            return err;
+        }
 
-    err = nvs_set_u8(handle, AUDIO_ENHANCER_NVS_PRESET_KEY, (uint8_t)preset);
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-    nvs_close(handle);
+        err = nvs_set_u8(handle, AUDIO_ENHANCER_NVS_PRESET_KEY, (uint8_t)preset);
+        if (err == ESP_OK) {
+            err = nvs_commit(handle);
+        }
+        nvs_close(handle);
 
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "save audio enhancer preset failed: %s", esp_err_to_name(err));
-        return err;
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "save audio enhancer preset failed: %s", esp_err_to_name(err));
+            return err;
+        }
+        s_persisted_preset = preset;
+        s_has_persisted_preset = true;
     }
 
     s_requested_preset = preset;

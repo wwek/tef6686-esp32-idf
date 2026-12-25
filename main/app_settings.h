@@ -4,6 +4,7 @@
 #include "esp_err.h"
 #include "tuner_controller.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -59,8 +60,29 @@ typedef enum {
     APP_SETTINGS_BUSY_OWNER_XDR_SCAN,
 } app_settings_busy_owner_t;
 
+// NVS free-entry warning threshold used by app_settings_get_nvs_health().
+#define APP_NVS_HEALTH_FREE_WARN_PERCENT 15U
+
+typedef struct {
+    size_t used_entries;
+    size_t free_entries;
+    size_t available_entries;
+    size_t total_entries;
+    size_t namespace_count;
+    uint32_t commit_count;            // Successful NVS commits from app_settings
+    uint32_t skipped_unchanged_count; // Writes skipped because content matched cache
+    esp_err_t last_error;             // Last persist/health error, ESP_OK if none
+    bool dirty;                       // A debounced settings write is still pending
+    bool health_ok;                   // false if stats failed or free% < threshold
+    uint8_t free_percent;             // free_entries * 100 / total_entries
+} app_nvs_health_t;
+
 esp_err_t app_settings_init(void);
 esp_err_t app_settings_apply(void);
+// Flush any debounced settings write immediately (call before reboot/OTA).
+esp_err_t app_settings_flush_pending(void);
+// Query NVS capacity, wear counters and pending-write state for diagnostics.
+esp_err_t app_settings_get_nvs_health(app_nvs_health_t *out);
 void app_settings_get_all(app_settings_t *settings);
 void app_settings_get_tuner(app_tuner_settings_t *settings);
 void app_settings_get_device(app_device_settings_t *settings);
