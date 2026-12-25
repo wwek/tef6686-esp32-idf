@@ -68,6 +68,10 @@ static bool s_wifi_enabled = true;
 static bool s_wifi_power_save;
 static bool s_has_saved_mode;
 static wifi_mgr_mode_t s_saved_mode = WIFI_MGR_MODE_APSTA;
+static bool s_has_persisted_enabled;
+static bool s_persisted_enabled;
+static bool s_has_persisted_power_save;
+static bool s_persisted_power_save;
 
 static wifi_mgr_event_cb_t s_event_cb;
 static void *s_event_cb_ctx;
@@ -438,6 +442,8 @@ static esp_err_t load_saved_enabled(void)
     }
 
     s_wifi_enabled = enabled != 0;
+    s_persisted_enabled = s_wifi_enabled;
+    s_has_persisted_enabled = true;
     return ESP_OK;
 }
 
@@ -464,6 +470,8 @@ static esp_err_t load_saved_power_save(void)
     }
 
     s_wifi_power_save = power_save != 0;
+    s_persisted_power_save = s_wifi_power_save;
+    s_has_persisted_power_save = true;
     return ESP_OK;
 }
 
@@ -472,6 +480,9 @@ static esp_err_t write_saved_mode(wifi_mgr_mode_t mode)
     const char *mode_name = wifi_mode_config_name(mode);
     if (mode_name[0] == '\0') {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (s_has_saved_mode && s_saved_mode == mode) {
+        return ESP_OK;
     }
 
     nvs_handle_t handle;
@@ -498,6 +509,11 @@ static esp_err_t write_saved_mode(wifi_mgr_mode_t mode)
 
 static esp_err_t write_saved_enabled(bool enabled)
 {
+    if (s_has_persisted_enabled && s_persisted_enabled == enabled) {
+        s_wifi_enabled = enabled;
+        return ESP_OK;
+    }
+
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
@@ -516,11 +532,18 @@ static esp_err_t write_saved_enabled(bool enabled)
     }
 
     s_wifi_enabled = enabled;
+    s_persisted_enabled = enabled;
+    s_has_persisted_enabled = true;
     return ESP_OK;
 }
 
 static esp_err_t write_saved_power_save(bool power_save)
 {
+    if (s_has_persisted_power_save && s_persisted_power_save == power_save) {
+        s_wifi_power_save = power_save;
+        return ESP_OK;
+    }
+
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
@@ -539,6 +562,8 @@ static esp_err_t write_saved_power_save(bool power_save)
     }
 
     s_wifi_power_save = power_save;
+    s_persisted_power_save = power_save;
+    s_has_persisted_power_save = true;
     return ESP_OK;
 }
 

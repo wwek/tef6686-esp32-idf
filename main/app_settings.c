@@ -2,6 +2,7 @@
 
 #include "audio.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
@@ -18,6 +19,10 @@
 #define TUNER_EXT_SETTINGS_VERSION 1U
 #define TUNER_EXT_SETTINGS_NVS_NAMESPACE "tuner_ext"
 #define TUNER_EXT_SETTINGS_NVS_KEY_BLOB  "ext"
+#define TUNER_EXT_SETTINGS_NVS_KEY_CRC   "ext_crc"
+
+// Coalesce high-frequency tuning/slider updates into one flash commit.
+#define APP_SETTINGS_PERSIST_DEBOUNCE_US (2500 * 1000)
 
 #define DEFAULT_FM_FREQ_KHZ 87500U
 #define DEFAULT_LW_FREQ_KHZ   153U
@@ -42,6 +47,10 @@ typedef struct {
     tuner_ext_settings_t settings;
 } tuner_ext_settings_blob_t;
 
+// Legacy v1 blob layout (version + app_tuner_settings_t) is frozen.
+_Static_assert(sizeof(tuner_settings_blob_t) == 48,
+               "legacy tuner_cfg/settings v1 blob size must stay 48 bytes");
+
 static SemaphoreHandle_t s_settings_mutex;
 static app_settings_t s_settings;
 static tuner_ext_settings_t s_tuner_ext;
@@ -49,7 +58,24 @@ static bool s_tuner_ext_loaded;
 static bool s_initialized;
 static app_settings_busy_owner_t s_busy_owner;
 
+static esp_timer_handle_t s_persist_timer;
+static bool s_persist_timer_armed;
+static bool s_tuner_dirty;
+static bool s_ext_dirty;
+static const char *s_tuner_reason;
+static const char *s_ext_reason;
+static tuner_settings_blob_t s_tuner_persisted;
+static bool s_tuner_persisted_valid;
+static device_settings_blob_t s_device_persisted;
+static bool s_device_persisted_valid;
+static tuner_ext_settings_blob_t s_ext_persisted;
+static bool s_ext_persisted_valid;
+static uint32_t s_commit_count;
+static uint32_t s_skipped_unchanged_count;
+static esp_err_t s_last_persist_error = ESP_OK;
+
 static esp_err_t persist_ext_locked(const char *reason);
+static esp_err_t flush_pending_locked(const char *reason);
 
 static bool app_settings_ready(void)
 {
@@ -242,16 +268,37 @@ static void app_settings_normalize(app_settings_t *settings)
     app_device_settings_normalize(&settings->device);
 }
 
-static esp_err_t persist_tuner_settings_locked(const char *reason)
+static uint32_t app_settings_crc32_le(const void *data, size_t len)
+{
+    const uint8_t *bytes = (const uint8_t *)data;
+    uint32_t crc = 0xFFFFFFFFU;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= bytes[i];
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (crc & 1U) != 0 ? (crc >> 1) ^ 0xEDB88320U : (crc >> 1);
+        }
+    }
+    return ~crc;
+}
+
+static esp_err_t write_tuner_if_changed_locked(const char *reason)
 {
     tuner_settings_blob_t blob = {
         .version = TUNER_SETTINGS_VERSION,
         .settings = s_settings.tuner,
     };
+    if (s_tuner_persisted_valid &&
+        memcmp(&blob, &s_tuner_persisted, sizeof(blob)) == 0) {
+        s_skipped_unchanged_count++;
+        ESP_LOGD(TAG, "tuner settings unchanged for %s; skipping NVS write", reason);
+        return ESP_OK;
+    }
+
     nvs_handle_t handle;
     esp_err_t err = nvs_open(TUNER_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "open tuner settings NVS for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
         return err;
     }
 
@@ -263,22 +310,35 @@ static esp_err_t persist_tuner_settings_locked(const char *reason)
 
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "persist tuner settings for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
         return err;
     }
+    s_tuner_persisted = blob;
+    s_tuner_persisted_valid = true;
+    s_commit_count++;
+    s_last_persist_error = ESP_OK;
     ESP_LOGD(TAG, "tuner settings persisted: %s", reason);
     return ESP_OK;
 }
 
-static esp_err_t persist_device_settings_locked(const char *reason)
+static esp_err_t write_device_if_changed_locked(const char *reason)
 {
     device_settings_blob_t blob = {
         .version = DEVICE_SETTINGS_VERSION,
         .settings = s_settings.device,
     };
+    if (s_device_persisted_valid &&
+        memcmp(&blob, &s_device_persisted, sizeof(blob)) == 0) {
+        s_skipped_unchanged_count++;
+        ESP_LOGD(TAG, "device settings unchanged for %s; skipping NVS write", reason);
+        return ESP_OK;
+    }
+
     nvs_handle_t handle;
     esp_err_t err = nvs_open(DEVICE_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "open device settings NVS for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
         return err;
     }
 
@@ -290,35 +350,144 @@ static esp_err_t persist_device_settings_locked(const char *reason)
 
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "persist device settings for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
         return err;
     }
+    s_device_persisted = blob;
+    s_device_persisted_valid = true;
+    s_commit_count++;
+    s_last_persist_error = ESP_OK;
     ESP_LOGD(TAG, "device settings persisted: %s", reason);
     return ESP_OK;
 }
 
-static esp_err_t persist_tuner_ext_settings_locked(const char *reason)
+static esp_err_t persist_device_settings_locked(const char *reason)
+{
+    return write_device_if_changed_locked(reason != NULL ? reason : "update_device");
+}
+
+static esp_err_t write_tuner_ext_if_changed_locked(const char *reason)
 {
     tuner_ext_settings_blob_t blob = {
         .version = TUNER_EXT_SETTINGS_VERSION,
         .settings = s_tuner_ext,
     };
+    if (s_ext_persisted_valid &&
+        memcmp(&blob, &s_ext_persisted, sizeof(blob)) == 0) {
+        s_skipped_unchanged_count++;
+        ESP_LOGD(TAG, "tuner_ext settings unchanged for %s; skipping NVS write", reason);
+        return ESP_OK;
+    }
+
+    uint32_t crc = app_settings_crc32_le(&blob, sizeof(blob));
     nvs_handle_t handle;
     esp_err_t err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "open tuner_ext NVS for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
         return err;
     }
     err = nvs_set_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &blob, sizeof(blob));
+    if (err == ESP_OK) {
+        err = nvs_set_u32(handle, TUNER_EXT_SETTINGS_NVS_KEY_CRC, crc);
+    }
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }
     nvs_close(handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "persist tuner_ext for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
         return err;
     }
+    s_ext_persisted = blob;
+    s_ext_persisted_valid = true;
+    s_commit_count++;
+    s_last_persist_error = ESP_OK;
     ESP_LOGD(TAG, "tuner_ext settings persisted: %s", reason);
     return ESP_OK;
+}
+
+static esp_err_t flush_pending_locked(const char *reason)
+{
+    esp_err_t first_err = ESP_OK;
+    if (s_tuner_dirty) {
+        const char *why = s_tuner_reason != NULL ? s_tuner_reason : reason;
+        s_tuner_dirty = false;
+        esp_err_t err = write_tuner_if_changed_locked(why);
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_ext_dirty) {
+        const char *why = s_ext_reason != NULL ? s_ext_reason : reason;
+        s_ext_dirty = false;
+        esp_err_t err = write_tuner_ext_if_changed_locked(why);
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    return first_err;
+}
+
+static void persist_timer_cb(void *arg)
+{
+    (void)arg;
+    if (s_settings_mutex == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_persist_timer_armed = false;
+    if (s_initialized) {
+        esp_err_t err = flush_pending_locked("deferred");
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "deferred settings persist failed: %s", esp_err_to_name(err));
+        }
+    }
+    xSemaphoreGive(s_settings_mutex);
+}
+
+static esp_err_t arm_persist_timer_locked(void)
+{
+    if (s_persist_timer_armed) {
+        return ESP_OK;
+    }
+    if (s_persist_timer == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = esp_timer_start_once(s_persist_timer, APP_SETTINGS_PERSIST_DEBOUNCE_US);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "settings debounce timer start failed: %s", esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    s_persist_timer_armed = true;
+    return ESP_OK;
+}
+
+static esp_err_t persist_tuner_settings_locked(const char *reason)
+{
+    s_tuner_dirty = true;
+    s_tuner_reason = reason != NULL ? reason : "update";
+    esp_err_t err = arm_persist_timer_locked();
+    if (err == ESP_OK) {
+        return ESP_OK;
+    }
+    // Timer unavailable: fall back to a direct, still deduplicated write.
+    s_tuner_dirty = false;
+    return write_tuner_if_changed_locked(s_tuner_reason);
+}
+
+static esp_err_t persist_tuner_ext_settings_locked(const char *reason)
+{
+    s_ext_dirty = true;
+    s_ext_reason = reason != NULL ? reason : "update_ext";
+    esp_err_t err = arm_persist_timer_locked();
+    if (err == ESP_OK) {
+        return ESP_OK;
+    }
+    s_ext_dirty = false;
+    return write_tuner_ext_if_changed_locked(s_ext_reason);
 }
 
 static esp_err_t erase_settings_key(const char *namespace_name, const char *key_name)
@@ -496,8 +665,27 @@ esp_err_t app_settings_init(void)
         return ESP_ERR_NO_MEM;
     }
 
+    const esp_timer_create_args_t timer_args = {
+        .callback = persist_timer_cb,
+        .arg = NULL,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "settings_persist",
+    };
+    esp_err_t timer_err = esp_timer_create(&timer_args, &s_persist_timer);
+    if (timer_err != ESP_OK) {
+        ESP_LOGE(TAG, "create settings persist timer failed: %s; using synchronous writes",
+                 esp_err_to_name(timer_err));
+        s_persist_timer = NULL;
+    }
+
     app_settings_t loaded = {0};
     tuner_ext_settings_t loaded_ext;
+    tuner_settings_blob_t loaded_tuner_blob = {0};
+    device_settings_blob_t loaded_device_blob = {0};
+    tuner_ext_settings_blob_t loaded_ext_blob = {0};
+    bool tuner_cache_valid = false;
+    bool device_cache_valid = false;
+    bool ext_cache_valid = false;
     app_settings_set_defaults(&loaded);
 
     nvs_handle_t handle;
@@ -509,6 +697,8 @@ esp_err_t app_settings_init(void)
         nvs_close(handle);
         if (err == ESP_OK && len == sizeof(blob) && blob.version == TUNER_SETTINGS_VERSION) {
             loaded.tuner = blob.settings;
+            loaded_tuner_blob = blob;
+            tuner_cache_valid = true;
         } else if (err == ESP_ERR_NVS_NOT_FOUND) {
             ESP_LOGI(TAG, "no saved tuner settings, using defaults");
         } else if (err == ESP_OK) {
@@ -528,12 +718,29 @@ esp_err_t app_settings_init(void)
     if (err == ESP_OK) {
         tuner_ext_settings_blob_t ext_blob = {0};
         size_t ext_len = sizeof(ext_blob);
+        uint32_t stored_crc = 0;
+        bool has_crc = false;
         err = nvs_get_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &ext_blob, &ext_len);
+        if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
+            ext_blob.version == TUNER_EXT_SETTINGS_VERSION &&
+            nvs_get_u32(handle, TUNER_EXT_SETTINGS_NVS_KEY_CRC, &stored_crc) == ESP_OK) {
+            has_crc = true;
+        }
         nvs_close(handle);
         if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
             ext_blob.version == TUNER_EXT_SETTINGS_VERSION) {
-            loaded_ext = ext_blob.settings;
-            s_tuner_ext_loaded = true;
+            uint32_t computed_crc = app_settings_crc32_le(&ext_blob, sizeof(ext_blob));
+            if (has_crc && stored_crc != computed_crc) {
+                // Corrupt record: keep it untouched (no erase/overwrite) and use defaults.
+                ESP_LOGW(TAG, "tuner_ext CRC mismatch stored=0x%08" PRIx32 " computed=0x%08" PRIx32
+                         "; ignoring saved tuner_ext and using defaults",
+                         stored_crc, computed_crc);
+            } else {
+                loaded_ext = ext_blob.settings;
+                loaded_ext_blob = ext_blob;
+                ext_cache_valid = true;
+                s_tuner_ext_loaded = true;
+            }
         } else if (err == ESP_ERR_NVS_NOT_FOUND) {
             ESP_LOGI(TAG, "no saved tuner_ext settings, using defaults");
         } else if (err == ESP_OK) {
@@ -556,6 +763,8 @@ esp_err_t app_settings_init(void)
         nvs_close(handle);
         if (err == ESP_OK && len == sizeof(blob) && blob.version == DEVICE_SETTINGS_VERSION) {
             loaded.device = blob.settings;
+            loaded_device_blob = blob;
+            device_cache_valid = true;
         } else if (err == ESP_ERR_NVS_NOT_FOUND) {
             ESP_LOGI(TAG, "no saved device settings, using defaults");
         } else if (err == ESP_OK) {
@@ -574,9 +783,39 @@ esp_err_t app_settings_init(void)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_settings = loaded;
     s_tuner_ext = loaded_ext;
+    s_tuner_persisted = loaded_tuner_blob;
+    s_tuner_persisted_valid = tuner_cache_valid;
+    s_device_persisted = loaded_device_blob;
+    s_device_persisted_valid = device_cache_valid;
+    s_ext_persisted = loaded_ext_blob;
+    s_ext_persisted_valid = ext_cache_valid;
+    s_tuner_dirty = false;
+    s_ext_dirty = false;
+    s_persist_timer_armed = false;
     s_busy_owner = APP_SETTINGS_BUSY_OWNER_NONE;
     s_initialized = true;
     xSemaphoreGive(s_settings_mutex);
+
+    nvs_stats_t stats = {0};
+    esp_err_t stats_err = nvs_get_stats(NULL, &stats);
+    if (stats_err == ESP_OK) {
+        size_t free_percent = stats.total_entries > 0
+            ? (stats.free_entries * 100U) / stats.total_entries
+            : 0;
+        ESP_LOGI(TAG, "NVS health: used=%u free=%u available=%u total=%u namespaces=%u free_pct=%u",
+                 (unsigned)stats.used_entries,
+                 (unsigned)stats.free_entries,
+                 (unsigned)stats.available_entries,
+                 (unsigned)stats.total_entries,
+                 (unsigned)stats.namespace_count,
+                 (unsigned)free_percent);
+        if (free_percent < APP_NVS_HEALTH_FREE_WARN_PERCENT) {
+            ESP_LOGW(TAG, "NVS free entries below %u%% threshold",
+                     (unsigned)APP_NVS_HEALTH_FREE_WARN_PERCENT);
+        }
+    } else {
+        ESP_LOGW(TAG, "NVS health stats unavailable: %s", esp_err_to_name(stats_err));
+    }
 
     return ESP_OK;
 }
@@ -674,6 +913,65 @@ esp_err_t app_settings_apply(void)
     return apply_device_settings(device_settings(&settings));
 }
 
+esp_err_t app_settings_flush_pending(void)
+{
+    if (!app_settings_ready()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    if (s_persist_timer != NULL && s_persist_timer_armed) {
+        esp_err_t stop_err = esp_timer_stop(s_persist_timer);
+        if (stop_err != ESP_OK && stop_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "stop settings persist timer failed: %s", esp_err_to_name(stop_err));
+        }
+        s_persist_timer_armed = false;
+    }
+    esp_err_t err = flush_pending_locked("flush_pending");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+esp_err_t app_settings_get_nvs_health(app_nvs_health_t *out)
+{
+    if (out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+
+    bool locked = false;
+    if (s_settings_mutex != NULL) {
+        xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+        locked = true;
+    }
+    out->commit_count = s_commit_count;
+    out->skipped_unchanged_count = s_skipped_unchanged_count;
+    out->last_error = s_last_persist_error;
+    out->dirty = s_tuner_dirty || s_ext_dirty;
+
+    nvs_stats_t stats = {0};
+    esp_err_t err = nvs_get_stats(NULL, &stats);
+    if (err == ESP_OK) {
+        out->used_entries = stats.used_entries;
+        out->free_entries = stats.free_entries;
+        out->available_entries = stats.available_entries;
+        out->total_entries = stats.total_entries;
+        out->namespace_count = stats.namespace_count;
+        if (stats.total_entries > 0) {
+            out->free_percent = (uint8_t)((stats.free_entries * 100U) / stats.total_entries);
+        }
+        out->health_ok = out->free_percent >= APP_NVS_HEALTH_FREE_WARN_PERCENT;
+    } else {
+        out->last_error = err;
+        out->health_ok = false;
+        ESP_LOGW(TAG, "NVS health stats unavailable: %s", esp_err_to_name(err));
+    }
+    if (locked) {
+        xSemaphoreGive(s_settings_mutex);
+    }
+    return err;
+}
+
 esp_err_t app_settings_update_tuner(const app_tuner_settings_t *settings, const char *reason)
 {
     if (settings == NULL || !app_settings_ready()) {
@@ -755,6 +1053,18 @@ esp_err_t app_settings_reset_all(void)
     }
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    if (s_persist_timer != NULL && s_persist_timer_armed) {
+        esp_err_t stop_err = esp_timer_stop(s_persist_timer);
+        if (stop_err != ESP_OK && stop_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "stop settings persist timer failed: %s", esp_err_to_name(stop_err));
+        }
+    }
+    s_persist_timer_armed = false;
+    s_tuner_dirty = false;
+    s_ext_dirty = false;
+    s_tuner_persisted_valid = false;
+    s_device_persisted_valid = false;
+    s_ext_persisted_valid = false;
     s_settings = defaults;
     s_tuner_ext = ext_defaults;
     s_tuner_ext_loaded = false;
@@ -766,6 +1076,9 @@ esp_err_t app_settings_reset_all(void)
     }
     if (err == ESP_OK) {
         err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_BLOB);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_CRC);
     }
     return err;
 }
