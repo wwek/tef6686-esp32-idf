@@ -1,16 +1,42 @@
 #include "tef6686.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <inttypes.h>
+#include <math.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "tef6686_patch.h"
 
 static const char *TAG = "tef6686";
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+// Extended frequency limits from upstream constants.h.
+#define TEF_FREQ_AM_MIN_HZ        5000UL
+#define TEF_FREQ_AM_MAX_HZ        32766000UL
+#define TEF_FREQ_FM_MIN_HZ        46000000UL
+#define TEF_FREQ_FM_MAX_HZ        327100000UL
+#define TEF_FREQ_AIR_MIN_HZ       108000000UL
+#define TEF_FREQ_AIR_MAX_HZ       327100000UL
+#define TEF_FREQ_OIRT_MIN_KHZ     65000UL
+#define TEF_FREQ_OIRT_MAX_KHZ     74000UL
+#define TEF_RF_SPLIT_HZ           2300000L
+#define TEF_SAMPLE_RATE           40612
+#define TEF_PSK_TONE_HZ           1000
+#define TEF_RTTY_CENTER_HZ        1000
+#define TEF_DEFAULT_CW_PITCH_HZ   700
+#define TEF_DEFAULT_RTTY_SHIFT_HZ 170
+#define TEF_SAM_OFFSET_HZ         1300
+#define TEF_SAM_FOLLOW            25
+#define TEF_PI_F                  3.14159265358979323846f
 
 // TEF6686 module IDs (from NXP TEF6686 API)
 #define MOD_FM    0x20
@@ -42,6 +68,9 @@ static const char *TAG = "tef6686";
 #define RADIO_SET_HC_NOISE    53
 #define RADIO_SET_HC_MPH      54
 #define RADIO_SET_HC_MAX      55
+#define RADIO_SET_HC_MIN      56
+#define RADIO_SET_LC_MAX      57
+#define RADIO_SET_LC_MIN      58
 #define RADIO_SET_ST_LEVEL    62
 #define RADIO_SET_ST_NOISE    63
 #define RADIO_SET_ST_MPH      64
@@ -67,6 +96,7 @@ static const char *TAG = "tef6686";
 #define AUDIO_SET_VOLUME      10
 #define AUDIO_SET_MUTE        11
 #define AUDIO_SET_INPUT       12
+#define AUDIO_SET_OUTPUT_SRC  13
 #define AUDIO_SET_DIG_IO      22
 #define AUDIO_SET_WAVEGEN     24
 
@@ -102,13 +132,120 @@ static tef_band_t s_current_band = TEF_BAND_FM;
 static uint32_t s_current_freq = 87500;
 static tef_version_t s_patch_version = TEF_VERSION_AUTO;
 static tef_patch_variant_t s_patch_variant = TEF_PATCH_NORMAL;
+static bool s_patch_shared;
 static bool s_mpx_mode;
+static bool s_initialized;
+static uint8_t s_xtal_type;
+static bool s_muted;
+static int16_t s_volume_db10;
+static uint32_t s_i2s_output_rate;
+static uint16_t s_specials_value;
 
-static const char *band_names[] = {"FM", "LW", "MW", "SW"};
+// Extended tuning and filter state.
+static tef_demod_t s_demod = TEF_DEMOD_WFM;
+static bool s_mute_on_tune = true;
+static uint8_t s_fm_khz_value;
+static bool s_fm_khz_valid;
+static int16_t s_fm_own_width;
+static uint16_t s_fm_record[2];
+static uint8_t s_fm_record_last;
+static uint16_t s_am_set[2];
+static uint8_t s_am_set_last;
+static uint16_t s_tuned_am;
+static long s_last_fine_tuned;
+static unsigned int s_station_fine;
+static uint8_t s_fine;
+static bool s_lower_side;
+static bool s_cw_narrow;
+static bool s_sam_mode;
+static bool s_mirrored;
+static uint8_t s_sam_side;
+static bool s_ssb_agc_fast;
+
+// Polar stereo decoder state.
+typedef struct {
+    uint16_t state, buf, coef, tab, brows, trows, audio, sound;
+} tef_polar_tuner_t;
+
+static const tef_polar_tuner_t s_polar205 = {
+    0x1A50, 0x1E40, 0x1F00, 0x1F20, 0x1F9C, 0x1FB8, 0x18FC, 0x18AD,
+};
+static const tef_polar_tuner_t s_polar102 = {
+    0x0D10, 0x01C0, 0x0280, 0x02E0, 0x02A0, 0x0080, 0x0751, 0x08F9,
+};
+static const tef_polar_tuner_t *s_polar_tuner;
+static const int16_t s_polar_coef[32] = {
+    -436, -300, -349, -355, -298, -164, 55, 362, 746, 1191, 1668, 2146,
+    2586, 2955, 3220, 3358, 3358, 3220, 2955, 2586, 2146, 1668, 1191, 746,
+    362, 55, -164, -298, -355, -349, -300, -436,
+};
+static const uint16_t TEF_POLAR_REF = 0x1A50;
+static const uint16_t TEF_POLAR_DC = 0x1A50 - 6;
+static const uint16_t TEF_POLAR_KK = 0x1A50 + 2;
+static const uint16_t TEF_POLAR_KD = 0x1A50 + 3;
+static const uint16_t TEF_POLAR_E = 0x1A50 + 9;
+static const uint16_t TEF_POLAR_OUT = 0x1A50 + 14;
+static bool s_polar_active;
+static bool s_polar_mono;
+static bool s_polar_routed;
+static uint8_t s_polar_period;
+static uint8_t s_polar_cycles;
+static uint8_t s_table_cycles;
+static uint8_t s_polar_count;
+static float s_polar_noise;
+static float s_polar_level;
+static float s_polar_blend;
+
+static const char *band_names[] = {"FM", "LW", "MW", "SW", "OIRT", "AIR"};
+
+static const uint16_t s_am_widths[TEF6686_AM_FILTER_COUNT] = {
+    30, 40, 60, 80, 18, 20, 24, 35, 47, 51, 70, 100, 120, 170,
+};
+
+static const int16_t s_am_taps[TEF6686_AM_FILTER_COUNT][8] = {
+    {-31, -93, -63, 346, 1435, 3206, 5154, 6451},
+    {-64, -268, -516, -378, 751, 3075, 5910, 7890},
+    {133, 202, -284, -1214, -1179, 1514, 6493, 10600},
+    {-80, 152, 692, 51, -1987, -1280, 5557, 13423},
+    {149, 512, 945, 1628, 2358, 3100, 3681, 4010},
+    {-38, 230, 658, 1365, 2281, 3256, 4080, 4553},
+    {-113, -37, 269, 967, 2062, 3375, 4573, 5290},
+    {-292, -506, -484, 150, 1570, 3572, 5563, 6811},
+    {1, -412, -897, -911, 349, 3087, 6426, 8741},
+    {108, -190, -800, -1164, -195, 2674, 6562, 9390},
+    {370, 881, 451, -1143, -2141, 320, 6211, 11435},
+    {-91, -533, 175, 1335, -862, -3174, 3856, 15679},
+    {614, 252, -1105, 790, 1441, -3548, 1068, 16871},
+    {1046, -731, 704, -364, -451, 2034, -5372, 19517},
+};
+
+static const uint16_t s_fm_own_widths[TEF6686_FM_FILTER_CUSTOM_COUNT] = {
+    48, 42, 36, 32, 28,
+};
+
+static const int16_t s_fm_own[TEF6686_FM_FILTER_CUSTOM_COUNT][28] = {
+    {61, -9, -58, -151, -295, -496, -753, -1055, -1381, -1700, -1968, -2134, -2137, -1920,
+     -1426, -612, 549, 2063, 3907, 6033, 8363, 10799, 13221, 15504, 17519, 19148, 20293, 20884},
+    {-107, -168, -284, -436, -623, -836, -1064, -1285, -1474, -1599, -1625, -1512, -1226, -732,
+     -8, 963, 2179, 3626, 5273, 7072, 8962, 10870, 12716, 14416, 15891, 17067, 17887, 18307},
+    {-120, -164, -262, -383, -523, -671, -814, -935, -1009, -1011, -915, -691, -315, 234,
+     970, 1899, 3014, 4299, 5724, 7250, 8828, 10398, 11901, 13274, 14456, 15394, 16045, 16378},
+    {-114, -144, -221, -313, -412, -511, -594, -646, -648, -578, -413, -132, 283, 849,
+     1572, 2455, 3490, 4660, 5938, 7289, 8672, 10037, 11335, 12513, 13524, 14323, 14877, 15160},
+    {-93, -105, -152, -204, -251, -287, -299, -273, -194, -45, 189, 524, 973, 1543,
+     2239, 3058, 3991, 5023, 6129, 7282, 8446, 9585, 10658, 11626, 12452, 13102, 13551, 13781},
+};
+
+static esp_err_t tef_read_cmd(uint8_t module, uint8_t cmd, uint16_t *data, int num_words);
+static esp_err_t tef_init_clock(uint8_t xtal_type, bool fast);
+static esp_err_t tef_load_init_tab(void);
+static esp_err_t tef_patch_load_raw(tef_patch_variant_t variant, bool fast);
+static esp_err_t tef_use_patch(tef_patch_variant_t variant, bool fm);
+static esp_err_t tef_apply_tune_mute(bool fm);
 
 const char *tef_band_name(tef_band_t band)
 {
-    if (band >= 0 && band <= TEF_BAND_SW) {
+    if (band >= 0 && band <= TEF_BAND_AIR) {
         return band_names[band];
     }
     return "UNKNOWN";
@@ -137,6 +274,72 @@ static void tef_i2c_unlock(void)
     if (s_i2c_mutex) {
         xSemaphoreGive(s_i2c_mutex);
     }
+}
+
+// Bulk memory writes skip the 2 ms command pause, matching the upstream
+// Data_Accelerator path for filter, polar and decoder state programming.
+static esp_err_t tef_write_memory_now(uint16_t addr, uint16_t value)
+{
+    uint8_t cmd[9] = {
+        0xFA, 0x02, 0x01, 0x00, 0x00,
+        (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
+        (uint8_t)(value >> 8), (uint8_t)(value & 0xFF),
+    };
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), pdMS_TO_TICKS(100));
+    tef_i2c_unlock();
+    return err;
+}
+
+static esp_err_t tef_wait_state(uint8_t state)
+{
+    for (int i = 0; i < 100; i++) {
+        uint16_t data = 0;
+        esp_err_t err = tef_read_cmd(MOD_APPL, APPL_GET_OP_STATUS, &data, 1);
+        if (err == ESP_OK && (data & 0xFF00U) == 0 && (data & 0x00FFU) >= state) {
+            return ESP_OK;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return ESP_ERR_TIMEOUT;
+}
+
+static void tef_own_filters_gone(void)
+{
+    s_fm_record[0] = 0;
+    s_fm_record[1] = 0;
+    s_fm_record_last = 0;
+    s_fm_own_width = 0;
+    s_am_set[0] = 30;
+    s_am_set[1] = 40;
+    s_am_set_last = 0;
+}
+
+static bool tef_fm_demod_path(void)
+{
+    if (s_current_band == TEF_BAND_FM || s_current_band == TEF_BAND_OIRT) {
+        return true;
+    }
+    return s_current_band == TEF_BAND_AIR && s_demod == TEF_DEMOD_WFM;
+}
+
+static uint16_t tef_tone_cell_value(void)
+{
+    return (s_patch_version == TEF_VERSION_V102) ? 0x07FE : 0x17C3;
+}
+
+static void tef_polar_reset_state(void)
+{
+    s_polar_tuner = NULL;
+    s_polar_active = false;
+    s_polar_routed = false;
+    s_polar_period = 0;
+    s_polar_cycles = 5;
+    s_table_cycles = 0;
+    s_polar_count = 0;
+    s_polar_noise = 0.0f;
+    s_polar_level = 0.0f;
+    s_polar_blend = 0.0f;
 }
 
 static tef_band_t tef_infer_am_band(uint32_t freq_khz)
@@ -220,7 +423,7 @@ static void tef_patch_transport_delay(void *ctx, uint32_t ms)
     vTaskDelay(pdMS_TO_TICKS(ms));
 }
 
-static esp_err_t tef_init_clock(uint8_t xtal_type)
+static esp_err_t tef_init_clock(uint8_t xtal_type, bool fast)
 {
     esp_err_t err;
 
@@ -230,7 +433,14 @@ static esp_err_t tef_init_clock(uint8_t xtal_type)
     if (err != ESP_OK) {
         return err;
     }
-    vTaskDelay(pdMS_TO_TICKS(50));
+    if (fast) {
+        err = tef_wait_state(1);
+        if (err != ESP_OK) {
+            return err;
+        }
+    } else {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
 
     // Unlock data-memory writes only in this state, then load the verified
     // upstream start values before configuring the clock. Tuner_Enable_All()
@@ -243,12 +453,23 @@ static esp_err_t tef_init_clock(uint8_t xtal_type)
         }
         vTaskDelay(pdMS_TO_TICKS(5));
         for (size_t i = 0; i < startValues102Count; i++) {
-            err = tef6686_write_memory(startValues102[i].address, startValues102[i].value);
+            err = fast ? tef_write_memory_now(startValues102[i].address, startValues102[i].value)
+                       : tef6686_write_memory(startValues102[i].address, startValues102[i].value);
             if (err != ESP_OK) {
                 ESP_LOGE(TAG, "V102 start value %u (0x%04X) write failed: %s",
                          (unsigned)i, startValues102[i].address, esp_err_to_name(err));
                 return err;
             }
+        }
+        if (s_patch_variant != TEF_PATCH_NORMAL) {
+            // The shared variant lists reuse the room these two pointers used.
+            tef_write_memory_now(0x0DB3, 0);
+            tef_write_memory_now(0x0DD8, 0);
+        }
+        if (s_patch_variant & TEF_PATCH_AIR) {
+            // Air band frequency limits count in 10 kHz like FM.
+            tef_write_memory_now(0x0D8E, 0x0254);
+            tef_write_memory_now(0x0D8F, 0x3880);
         }
 
         err = tef_write_raw(unlock102, sizeof(unlock102));
@@ -274,7 +495,8 @@ static esp_err_t tef_init_clock(uint8_t xtal_type)
         }
         vTaskDelay(pdMS_TO_TICKS(5));
         for (size_t i = 0; i < startValues205Count; i++) {
-            err = tef6686_write_memory((uint16_t)(0x178D + i), startValues205[i]);
+            err = fast ? tef_write_memory_now((uint16_t)(0x178D + i), startValues205[i])
+                       : tef6686_write_memory((uint16_t)(0x178D + i), startValues205[i]);
             if (err != ESP_OK) {
                 ESP_LOGE(TAG, "V205 start value %u (0x%04X) write failed: %s",
                          (unsigned)i, (uint16_t)(0x178D + i), esp_err_to_name(err));
@@ -304,6 +526,9 @@ static esp_err_t tef_init_clock(uint8_t xtal_type)
     err = tef_write_raw(enable, sizeof(enable));
     if (err != ESP_OK) {
         return err;
+    }
+    if (fast) {
+        return tef_wait_state(2);
     }
     vTaskDelay(pdMS_TO_TICKS(100));
 
@@ -448,13 +673,36 @@ esp_err_t tef6686_init(const tef_config_t *config)
     }
 
     s_patch_version = patch_version;
-    err = tef6686_patch_load(TEF_PATCH_NORMAL, false);
+    s_xtal_type = config->xtal_type;
+    s_polar_mono = false;
+    tef_own_filters_gone();
+    tef_polar_reset_state();
+    s_demod = TEF_DEMOD_WFM;
+    s_mute_on_tune = true;
+    s_fm_khz_value = 0;
+    s_fm_khz_valid = false;
+    s_tuned_am = 0;
+    s_last_fine_tuned = 0;
+    s_station_fine = 0;
+    s_fine = 0;
+    s_lower_side = false;
+    s_cw_narrow = false;
+    s_sam_mode = false;
+    s_mirrored = false;
+    s_sam_side = 0;
+    s_ssb_agc_fast = false;
+    s_muted = false;
+    s_volume_db10 = 0;
+    s_i2s_output_rate = 0;
+    s_specials_value = 0;
+
+    err = tef_patch_load_raw(TEF_PATCH_NORMAL, false);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Patch load failed: %s", esp_err_to_name(err));
         return err;
     }
 
-    err = tef_init_clock(config->xtal_type);
+    err = tef_init_clock(config->xtal_type, false);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Clock init failed: %s", esp_err_to_name(err));
         return err;
@@ -473,6 +721,8 @@ esp_err_t tef6686_init(const tef_config_t *config)
         ESP_LOGE(TAG, "Init table load failed: %s", esp_err_to_name(err));
         return err;
     }
+
+    s_initialized = true;
 
     uint16_t device, hw_ver, sw_ver;
     if (tef6686_get_identification(&device, &hw_ver, &sw_ver) == ESP_OK) {
@@ -499,10 +749,14 @@ tef_patch_variant_t tef6686_get_patch_variant(void)
     return s_patch_variant;
 }
 
-esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
+static esp_err_t tef_patch_load_raw(tef_patch_variant_t variant, bool fast)
 {
     if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
         return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = tef_patch_variant_check((uint16_t)s_patch_version, variant);
+    if (err != ESP_OK) {
+        return err;
     }
 
     tef_patch_transport_t transport = {
@@ -511,7 +765,7 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
         .delay_ms = tef_patch_transport_delay,
     };
     tef_i2c_lock();
-    esp_err_t err = tef_patch_send((uint16_t)s_patch_version, variant, fast, &transport);
+    err = tef_patch_send((uint16_t)s_patch_version, variant, fast, &transport);
     tef_i2c_unlock();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Patch load failed: version=V%d variant=0x%X fast=%d err=%s",
@@ -519,7 +773,205 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
         return err;
     }
     s_patch_variant = variant;
+    s_patch_shared = (variant != TEF_PATCH_NORMAL && variant != TEF_PATCH_POLAR);
+    tef_own_filters_gone();
+    tef_polar_reset_state();
+    s_tuned_am = 0;
+    s_last_fine_tuned = 0;
+    s_station_fine = 0;
+    s_fine = 0;
+    s_fm_khz_valid = false;
+    s_sam_mode = false;
+    s_lower_side = false;
+    s_mirrored = false;
     return ESP_OK;
+}
+
+static void tef_restore_audio_after_reload(void)
+{
+    if (s_i2s_output_rate != 0) {
+        esp_err_t err = tef6686_set_i2s_output(s_i2s_output_rate);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Restore I2S output failed: %s", esp_err_to_name(err));
+        }
+    }
+    esp_err_t err = tef6686_set_volume_db10(s_volume_db10);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Restore volume failed: %s", esp_err_to_name(err));
+    }
+    if (s_mpx_mode) {
+        err = tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, s_muted ? 0 : s_specials_value);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Restore specials mode failed: %s", esp_err_to_name(err));
+        }
+    } else if (s_specials_value != 0) {
+        err = tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, s_specials_value);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Restore specials failed: %s", esp_err_to_name(err));
+        }
+    }
+    err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, s_muted ? 1 : 0);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Restore mute failed: %s", esp_err_to_name(err));
+    }
+}
+
+esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = tef_patch_variant_check((uint16_t)s_patch_version, variant);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, 1);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Patch reload pre-mute failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    if (s_mpx_mode) {
+        err = tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, 0);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Patch reload pre-mute specials failed: %s", esp_err_to_name(err));
+            return err;
+        }
+    }
+
+    err = tef_patch_load_raw(variant, fast);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = tef_init_clock(s_xtal_type, fast);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Patch reload clock init failed: variant=0x%X fast=%d err=%s",
+                 (unsigned)variant, fast ? 1 : 0, esp_err_to_name(err));
+        return err;
+    }
+    err = tef6686_set_power(true);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Patch reload power on failed: variant=0x%X err=%s",
+                 (unsigned)variant, esp_err_to_name(err));
+        return err;
+    }
+    vTaskDelay(pdMS_TO_TICKS(fast ? 10 : 100));
+    err = tef_load_init_tab();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Patch reload init table failed: variant=0x%X err=%s",
+                 (unsigned)variant, esp_err_to_name(err));
+        return err;
+    }
+    if (s_patch_shared) {
+        err = tef6686_patch_mode(variant);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Patch mode init failed: variant=0x%X err=%s",
+                     (unsigned)variant, esp_err_to_name(err));
+            return err;
+        }
+    } else {
+        tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, 1, 10000);
+        vTaskDelay(pdMS_TO_TICKS(30));
+    }
+    tef_restore_audio_after_reload();
+    ESP_LOGI(TAG, "Loaded patch V%d variant=0x%X fast=%d",
+             s_patch_version, (unsigned)variant, fast ? 1 : 0);
+    return ESP_OK;
+}
+
+esp_err_t tef6686_patch_mode(tef_patch_variant_t variant)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = tef_patch_variant_check((uint16_t)s_patch_version, variant);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if ((variant & TEF_PATCH_POLAR) != 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_patch_shared) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if ((s_patch_variant & TEF_PATCH_AIR) != (variant & TEF_PATCH_AIR)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const bool v102 = (s_patch_version == TEF_VERSION_V102);
+    const uint16_t off = v102 ? 0x3FFF : 0xDFFF;
+    const uint16_t detector = v102 ? 0x421D : 0x824D;
+    const uint16_t gain = v102 ? 0x421B : 0x824B;
+    const uint16_t half = v102 ? 0x668E : 0xB083;
+    const bool ssb = (variant & TEF_PATCH_SSB) != 0;
+    const bool nfm = (variant & TEF_PATCH_NFM) != 0;
+    const bool air = (variant & TEF_PATCH_AIR) != 0;
+    const uint16_t entries[5][2] = {
+        {(uint16_t)(v102 ? 29 : 47), off},
+        {(uint16_t)(v102 ? 36 : 48), nfm ? detector : off},
+        {(uint16_t)(v102 ? 33 : 46), ssb ? gain : off},
+        {(uint16_t)(v102 ? 29 : 47), ssb ? detector : off},
+        {(uint16_t)(v102 ? 61 : 27), ssb ? half : off},
+    };
+
+    if (ssb) {
+        for (int i = 0; i < 4; i++) {
+            err = tef_write_memory_now((uint16_t)((v102 ? 0x07F0 : 0x17BC) + i), 0);
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+    }
+    const int count = air ? 4 : 5;
+    for (int i = 0; i < count; i++) {
+        err = tef_write_memory_now((uint16_t)(0x0EA0 + entries[i][0]), entries[i][1]);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Patch mode write failed: entry=%d addr=0x%04X err=%s",
+                     i, 0x0EA0 + entries[i][0], esp_err_to_name(err));
+            return err;
+        }
+    }
+
+    if (ssb && s_patch_version == TEF_VERSION_V205) {
+        err = tef_write_memory_now(0x17C5, s_ssb_agc_fast ? 2000 : 24000);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
+    s_patch_variant = variant;
+    s_tuned_am = 0;
+    return ESP_OK;
+}
+
+static esp_err_t tef_use_patch(tef_patch_variant_t variant, bool fm)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_patch_variant == variant && !(fm && s_patch_shared)) {
+        return ESP_OK;
+    }
+    if (s_patch_shared && !fm &&
+        (s_patch_variant & TEF_PATCH_AIR) == (variant & TEF_PATCH_AIR)) {
+        esp_err_t err = tef6686_patch_mode(variant);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if ((variant & TEF_PATCH_SSB) == 0) {
+            tef_send_cmd(MOD_AM, RADIO_SET_HC_MIN, 2, 0, 7000);
+        }
+        s_tuned_am = 0;
+        return ESP_OK;
+    }
+    esp_err_t err = tef6686_patch_load(variant, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Fast patch load failed (variant=0x%X), retrying: %s",
+                 (unsigned)variant, esp_err_to_name(err));
+        err = tef6686_patch_load(variant, false);
+    }
+    return err;
 }
 
 // --- DSP data-memory access ---
@@ -645,32 +1097,876 @@ esp_err_t tef6686_get_op_status(uint8_t *bootstatus)
 
 esp_err_t tef6686_tune_fm(uint32_t freq_khz)
 {
+    if (!s_mute_on_tune) {
+        esp_err_t mute_err = tef_apply_tune_mute(true);
+        if (mute_err != ESP_OK) {
+            return mute_err;
+        }
+    }
     uint16_t tef_freq = (uint16_t)(freq_khz / 10U);
     uint16_t tune_mode = (s_current_band == TEF_BAND_FM) ? 4 : 1;
     esp_err_t err = tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, tune_mode, tef_freq);
     if (err == ESP_OK) {
         s_current_band = TEF_BAND_FM;
         s_current_freq = freq_khz;
+        s_tuned_am = 0;
+        s_sam_mode = false;
+        s_lower_side = false;
+        s_mirrored = false;
     }
     return err;
 }
 
 esp_err_t tef6686_tune_am(uint32_t freq_khz)
 {
+    if (!s_mute_on_tune) {
+        esp_err_t mute_err = tef_apply_tune_mute(false);
+        if (mute_err != ESP_OK) {
+            return mute_err;
+        }
+    }
     esp_err_t err = tef_send_cmd(MOD_AM, RADIO_TUNE_TO, 2, 1, (uint16_t)freq_khz);
     if (err == ESP_OK) {
         s_current_band = tef_infer_am_band(freq_khz);
         s_current_freq = freq_khz;
+        s_tuned_am = (uint16_t)freq_khz;
+        s_sam_mode = false;
+        s_lower_side = false;
+        s_mirrored = false;
     }
     return err;
 }
 
 esp_err_t tef6686_set_band(tef_band_t band)
 {
-    if (band < TEF_BAND_FM || band > TEF_BAND_SW) {
+    if (band < TEF_BAND_FM || band > TEF_BAND_AIR) {
         return ESP_ERR_INVALID_ARG;
     }
     s_current_band = band;
+    return ESP_OK;
+}
+
+// --- Extended modes and tuning ---
+
+static esp_err_t tef_apply_tune_mute(bool fm)
+{
+    if (s_mute_on_tune) {
+        return ESP_OK;
+    }
+    const bool v102 = (s_patch_version == TEF_VERSION_V102);
+    uint16_t open = 0;
+    esp_err_t err = tef6686_read_memory_now(v102 ? 0x0754 : 0x18A0, &open);
+    if (err != ESP_OK) {
+        return err;
+    }
+    uint16_t fade = (open == 0x7FFF) ? (uint16_t)-807 : 807;
+    err = tef_write_memory_now(v102 ? 0x0750 : 0x189E, fade);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (fm) {
+        return tef_write_memory_now(v102 ? 0x0C19 : 0x1C9E, v102 ? 2 : 0x63FC);
+    }
+    return tef_write_memory_now(v102 ? 0x0506 : 0x051F, 3000);
+}
+
+static esp_err_t tef_tune_to_am_common(uint16_t freq)
+{
+    esp_err_t err = tef_apply_tune_mute(false);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tef_send_cmd(MOD_AM, RADIO_TUNE_TO, 2, 1, freq);
+    if (err == ESP_OK) {
+        s_tuned_am = freq;
+    }
+    return err;
+}
+
+// Tune_To with mode 5, which the shared SSB/NFM patch adds.
+static esp_err_t tef_set_shift(int value)
+{
+    return tef_send_cmd(MOD_AM, RADIO_TUNE_TO, 2, 5, (uint16_t)(16384 + value));
+}
+
+static esp_err_t tef_set_fm_khz_internal(uint8_t khz, bool force)
+{
+    if (!force && s_fm_khz_valid && s_fm_khz_value == khz) {
+        return ESP_OK;
+    }
+    uint16_t cell = (s_patch_version == TEF_VERSION_V102) ? 0x1D8E : 0x1D03;
+    esp_err_t err = tef_write_memory_now(cell, khz);
+    if (err == ESP_OK) {
+        s_fm_khz_value = khz;
+        s_fm_khz_valid = true;
+    }
+    return err;
+}
+
+static esp_err_t tef_tune_fm_common(uint32_t freq_khz)
+{
+    esp_err_t err = tef_set_fm_khz_internal((uint8_t)(freq_khz % 10U), false);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tef_apply_tune_mute(true);
+    if (err != ESP_OK) {
+        return err;
+    }
+    uint16_t tef_freq = (uint16_t)(freq_khz / 10U);
+    return tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, 1, tef_freq);
+}
+
+// Air band AM encoding: 5 kHz step count plus X[17BA]/X[07FA] in 100 Hz.
+static esp_err_t tef_tune_air_am(uint32_t freq_hz)
+{
+    uint32_t frequency_khz = freq_hz / 1000U;
+    uint32_t part = frequency_khz % 25U;
+    uint32_t sub_hz = freq_hz % 1000U;
+    uint32_t rest;
+    uint8_t fine = 0;
+    if (sub_hz == 0) {
+        rest = (part == 8U) ? 83U : (part == 17U) ? 167U : part * 10U;
+    } else {
+        uint32_t tens = sub_hz / 10U;
+        rest = part * 10U + tens / 10U;
+        fine = (uint8_t)((tens / 10U) * 10U);
+    }
+    unsigned long total = (unsigned long)(frequency_khz - part) * 10UL + rest;
+    uint16_t cell = (s_patch_version == TEF_VERSION_V102) ? 0x07FA : 0x17BA;
+    esp_err_t err = tef_write_memory_now(cell, (uint16_t)(total % 100UL));
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_fine = fine;
+    return tef_tune_to_am_common((uint16_t)(total / 100UL));
+}
+
+static esp_err_t tef_set_freq_fine(unsigned int frequency_khz, uint8_t hundredths,
+                                   tef_demod_t demod, bool air, int32_t cw_pitch_hz,
+                                   bool cw_reverse, int32_t rtty_shift_hz)
+{
+    const bool is_nfm = (demod == TEF_DEMOD_NFM);
+    tef_patch_variant_t variant = (air ? TEF_PATCH_AIR : TEF_PATCH_NORMAL) |
+                                  (is_nfm ? TEF_PATCH_NFM : TEF_PATCH_SSB);
+    esp_err_t err = tef_use_patch(variant, false);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    const int32_t pitch = (cw_pitch_hz > 0) ? cw_pitch_hz : TEF_DEFAULT_CW_PITCH_HZ;
+    const int32_t rtty_shift = (rtty_shift_hz > 0) ? rtty_shift_hz : TEF_DEFAULT_RTTY_SHIFT_HZ;
+    uint8_t mode = (uint8_t)demod;
+
+    s_fine = hundredths;
+    s_station_fine = frequency_khz;
+    long half = air ? 0 : 500;
+    long station = (long)frequency_khz * 1000L + (long)hundredths * 10L;
+    if (mode == TEF_DEMOD_CW || mode == TEF_DEMOD_RTTY || mode == TEF_DEMOD_PSK) {
+        long tone = (mode == TEF_DEMOD_CW) ? pitch :
+                    (mode == TEF_DEMOD_PSK) ? TEF_PSK_TONE_HZ :
+                    TEF_RTTY_CENTER_HZ + rtty_shift / 2;
+        bool lower = (mode == TEF_DEMOD_CW) && cw_reverse;
+        station += lower ? tone : -tone;
+        mode = lower ? TEF_DEMOD_LSB : TEF_DEMOD_USB;
+    }
+    s_lower_side = (mode == TEF_DEMOD_LSB);
+    s_sam_mode = (mode == TEF_DEMOD_SAM);
+
+    if (s_patch_version == TEF_VERSION_V102 || s_patch_version == TEF_VERSION_V205) {
+        err = tef_write_memory_now(
+            s_patch_version == TEF_VERSION_V102 ? 0x0803 : 0x17C7, s_sam_mode ? 1 : 0);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (s_sam_mode) {
+            uint16_t tone = tef_tone_cell_value();
+            err = tef_write_memory_now((uint16_t)(tone - 1), 0);
+            if (err != ESP_OK) {
+                return err;
+            }
+            err = tef_write_memory_now((uint16_t)(tone - 2), 0);
+            if (err != ESP_OK) {
+                return err;
+            }
+            err = tef6686_set_cw_narrow(false);
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+    }
+
+    long tuned = station;
+    if (mode == TEF_DEMOD_SAM) {
+        long side = (s_sam_side == 1) ? TEF_SAM_OFFSET_HZ :
+                    (s_sam_side == 2) ? -TEF_SAM_OFFSET_HZ : 0;
+        tuned = (station + side - half + 500) / 1000 * 1000;
+    } else if (mode == TEF_DEMOD_USB) {
+        tuned = (station + 3000 - half) / 1000 * 1000;
+    } else if (mode == TEF_DEMOD_LSB) {
+        tuned = (station - 3000 - half + 999) / 1000 * 1000;
+    }
+    if (!air) {
+        if (tuned < 5000L) {
+            tuned = 5000L;
+        } else if (tuned > (long)TEF_FREQ_AM_MAX_HZ) {
+            tuned = (long)TEF_FREQ_AM_MAX_HZ;
+        }
+    }
+    long shift = tuned + half - station;
+    if (s_tuned_am == 0 && mode != TEF_DEMOD_NFM) {
+        err = tef_write_memory_now(
+            s_patch_version == TEF_VERSION_V102 ? 0x07F3 : 0x17BF, 0);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    s_mirrored = air || tuned >= TEF_RF_SPLIT_HZ;
+    if (s_mirrored) {
+        shift = -shift;
+    }
+    shift = shift * 65536L / TEF_SAMPLE_RATE;
+
+    if (s_tuned_am == 0 || tuned != s_last_fine_tuned ||
+        s_tuned_am != (air ? tuned / 10000 : tuned / 1000)) {
+        if (air) {
+            err = tef_set_shift((int)((tuned % 10000) / 100));
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+        err = tef_set_shift((int)shift);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_tune_to_am_common((uint16_t)(air ? tuned / 10000 : tuned / 1000));
+        if (err != ESP_OK) {
+            return err;
+        }
+        s_last_fine_tuned = tuned;
+    } else {
+        err = tef_set_shift((int)shift);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    return ESP_OK;
+}
+
+esp_err_t tef6686_set_demod(tef_demod_t demod)
+{
+    if (demod < TEF_DEMOD_WFM || demod > TEF_DEMOD_NFM) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_demod = demod;
+    return ESP_OK;
+}
+
+tef_demod_t tef6686_get_demod(void)
+{
+    return s_demod;
+}
+
+esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
+                          int32_t cw_pitch_hz, bool cw_reverse,
+                          int32_t rtty_shift_hz)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (demod < TEF_DEMOD_WFM || demod > TEF_DEMOD_NFM) {
+        ESP_LOGE(TAG, "Invalid demodulator: %d", (int)demod);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (demod == TEF_DEMOD_WFM) {
+        if (freq_hz < TEF_FREQ_FM_MIN_HZ || freq_hz > TEF_FREQ_FM_MAX_HZ ||
+            (freq_hz % 1000U) != 0) {
+            ESP_LOGE(TAG, "WFM frequency out of range or not 1 kHz aligned: %" PRIu32,
+                     freq_hz);
+            return ESP_ERR_INVALID_ARG;
+        }
+        uint32_t freq_khz = freq_hz / 1000U;
+        bool keep_polar = (s_patch_variant & TEF_PATCH_POLAR) != 0;
+        esp_err_t err = tef_use_patch(keep_polar ? TEF_PATCH_POLAR : TEF_PATCH_NORMAL, true);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_tune_fm_common(freq_khz);
+        if (err != ESP_OK) {
+            return err;
+        }
+        s_current_freq = freq_khz;
+        if (freq_khz >= TEF_FREQ_OIRT_MIN_KHZ && freq_khz <= TEF_FREQ_OIRT_MAX_KHZ) {
+            s_current_band = TEF_BAND_OIRT;
+        } else if (freq_khz > 108000U) {
+            s_current_band = TEF_BAND_AIR;
+        } else {
+            s_current_band = TEF_BAND_FM;
+        }
+        s_tuned_am = 0;
+        s_sam_mode = false;
+        s_lower_side = false;
+        s_mirrored = false;
+        s_demod = demod;
+        return ESP_OK;
+    }
+
+    if (freq_hz >= TEF_FREQ_AIR_MIN_HZ && freq_hz <= TEF_FREQ_AIR_MAX_HZ) {
+        if (demod == TEF_DEMOD_AM || demod == TEF_DEMOD_SAM) {
+            esp_err_t err = tef_use_patch(TEF_PATCH_AIR, false);
+            if (err != ESP_OK) {
+                return err;
+            }
+            err = tef_tune_air_am(freq_hz);
+            if (err != ESP_OK) {
+                return err;
+            }
+            s_current_band = TEF_BAND_AIR;
+            s_current_freq = freq_hz / 1000U;
+            s_demod = demod;
+            s_sam_mode = false;
+            s_lower_side = false;
+            return ESP_OK;
+        }
+        uint32_t freq_khz = freq_hz / 1000U;
+        uint8_t hundredths = (uint8_t)((freq_hz % 1000U) / 10U);
+        if (demod == TEF_DEMOD_NFM) {
+            if (hundredths == 0 && (freq_khz % 25U) == 12U) {
+                hundredths = 50;
+            } else if (hundredths == 0 && freq_khz == s_station_fine) {
+                hundredths = s_fine;
+            }
+            esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths,
+                                              TEF_DEMOD_NFM, true,
+                                              cw_pitch_hz, cw_reverse, rtty_shift_hz);
+            if (err != ESP_OK) {
+                return err;
+            }
+        } else {
+            if ((freq_hz % 10U) != 0) {
+                return ESP_ERR_INVALID_ARG;
+            }
+            if (hundredths == 0 && freq_khz == s_station_fine) {
+                hundredths = s_fine;
+            }
+            esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths,
+                                              demod, true,
+                                              cw_pitch_hz, cw_reverse, rtty_shift_hz);
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+        s_current_band = TEF_BAND_AIR;
+        s_current_freq = freq_khz;
+        s_demod = demod;
+        return ESP_OK;
+    }
+
+    if (freq_hz < TEF_FREQ_AM_MIN_HZ || freq_hz > TEF_FREQ_AM_MAX_HZ) {
+        ESP_LOGE(TAG, "Frequency out of supported AM/AIR ranges: %" PRIu32, freq_hz);
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint32_t freq_khz = freq_hz / 1000U;
+    if (demod == TEF_DEMOD_AM) {
+        if ((freq_hz % 1000U) != 0) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        esp_err_t err = tef_use_patch(TEF_PATCH_NORMAL, false);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_tune_to_am_common((uint16_t)freq_khz);
+        if (err != ESP_OK) {
+            return err;
+        }
+        s_current_band = tef_infer_am_band(freq_khz);
+        s_current_freq = freq_khz;
+        s_demod = demod;
+        s_sam_mode = false;
+        s_lower_side = false;
+        s_mirrored = false;
+        return ESP_OK;
+    }
+
+    if ((freq_hz % 10U) != 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t hundredths = (uint8_t)((freq_hz % 1000U) / 10U);
+    if (hundredths == 0 && freq_khz == s_station_fine && demod != TEF_DEMOD_SAM) {
+        hundredths = s_fine;
+    }
+    esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths, demod, false,
+                                      cw_pitch_hz, cw_reverse, rtty_shift_hz);
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_current_band = tef_infer_am_band(freq_khz);
+    s_current_freq = freq_khz;
+    s_demod = demod;
+    return ESP_OK;
+}
+
+esp_err_t tef6686_set_fm_khz_offset(uint8_t khz)
+{
+    if (khz > 9) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return tef_set_fm_khz_internal(khz, true);
+}
+
+esp_err_t tef6686_set_mute_while_tuning(bool mute_on_tune)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool was = s_mute_on_tune;
+    s_mute_on_tune = mute_on_tune;
+    if (mute_on_tune && !was) {
+        // Restore the normal fade speed (upstream stock value) when leaving
+        // the no-mute tuning mode.
+        uint16_t cell = (s_patch_version == TEF_VERSION_V102) ? 0x0750 : 0x189E;
+        return tef_write_memory_now(cell, 81);
+    }
+    return ESP_OK;
+}
+
+esp_err_t tef6686_sam_follow_carrier(void)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (!s_sam_mode) {
+        return ESP_OK;
+    }
+    const uint16_t tone = tef_tone_cell_value();
+    const uint16_t shift_cell = (s_patch_version == TEF_VERSION_V102) ? 0x07F9 : 0x17B9;
+    uint16_t re1 = 0, im1 = 0, re2 = 0, im2 = 0, shift = 0;
+
+    int64_t t1 = esp_timer_get_time();
+    esp_err_t err = tef6686_read_memory_now(tone, &re1);
+    if (err == ESP_OK) {
+        err = tef6686_read_memory_now((uint16_t)(tone + 1), &im1);
+    }
+    int64_t t2 = esp_timer_get_time();
+    if (err == ESP_OK) {
+        err = tef6686_read_memory_now(tone, &re2);
+    }
+    if (err == ESP_OK) {
+        err = tef6686_read_memory_now((uint16_t)(tone + 1), &im2);
+    }
+    if (err == ESP_OK) {
+        err = tef6686_read_memory_now(shift_cell, &shift);
+    }
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (t2 <= t1) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    float x = (float)(int16_t)re2;
+    float y = (float)(int16_t)im2;
+    if (x * x + y * y < 500.0f * 500.0f) {
+        return ESP_OK;
+    }
+    float angle = atan2f(y, x);
+    float prev = atan2f((float)(int16_t)im1, (float)(int16_t)re1);
+    float hz = remainderf(angle - prev, 2.0f * TEF_PI_F) / (2.0f * TEF_PI_F) *
+               1e6f / (float)(t2 - t1);
+    int trim = (fabsf(hz) > 15.0f) ? -(int)lroundf(hz * 1.614f * 0.7f)
+                                   : -(int)lroundf(angle * TEF_SAM_FOLLOW);
+    if (trim < -400) {
+        trim = -400;
+    } else if (trim > 400) {
+        trim = 400;
+    }
+    if (trim != 0) {
+        err = tef_write_memory_now(shift_cell, (uint16_t)(shift + trim));
+    }
+    return err;
+}
+
+esp_err_t tef6686_set_sam_sideband(uint8_t side)
+{
+    if (side > 2) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_sam_side = side;
+    return ESP_OK;
+}
+
+esp_err_t tef6686_set_ssb_agc_fast(bool fast)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_ssb_agc_fast = fast;
+    if (s_patch_version == TEF_VERSION_V205 && (s_patch_variant & TEF_PATCH_SSB)) {
+        esp_err_t err = tef_write_memory_now(0x17C5, fast ? 2000 : 24000);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    return ESP_OK;
+}
+
+esp_err_t tef6686_set_tone_step(int hz)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if ((s_patch_variant & TEF_PATCH_SSB) == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint16_t oscillator = 0;
+    esp_err_t err = tef6686_read_memory_now(
+        s_patch_version == TEF_VERSION_V102 ? 0x0CDC : 0x0D75, &oscillator);
+    if (err != ESP_OK) {
+        return err;
+    }
+    long step = (long)hz * 65536L / (oscillator == 1 ? 42187 : 40625);
+    if (s_mirrored != s_lower_side) {
+        step = -step;
+    }
+    const uint16_t tone = tef_tone_cell_value();
+    err = tef_write_memory_now((uint16_t)(tone - 1), (uint16_t)step);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return tef_write_memory_now(
+        s_patch_version == TEF_VERSION_V102 ? 0x0802 : 0x17C6, s_cw_narrow ? 1 : 0);
+}
+
+esp_err_t tef6686_set_cw_narrow(bool on)
+{
+    s_cw_narrow = on;
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if ((s_patch_variant & TEF_PATCH_SSB) == 0) {
+        return ESP_OK;
+    }
+    return tef_write_memory_now(
+        s_patch_version == TEF_VERSION_V102 ? 0x0802 : 0x17C6, on ? 1 : 0);
+}
+
+esp_err_t tef6686_get_tone_cell(uint16_t *addr)
+{
+    if (!addr) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_initialized ||
+        (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    *addr = tef_tone_cell_value();
+    return ESP_OK;
+}
+
+static uint16_t tef_polar_cell(uint16_t cell)
+{
+    return (uint16_t)(cell - TEF_POLAR_REF + s_polar_tuner->state);
+}
+
+static esp_err_t tef_polar_table(void)
+{
+    if (!s_polar_tuner) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const tef_polar_tuner_t *p = s_polar_tuner;
+    uint16_t speed = 0;
+    esp_err_t err = tef6686_read_memory_now(
+        s_patch_version == TEF_VERSION_V102 ? 0x0BF8 : 0x0CA6, &speed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (speed == 0) {
+        speed = 19200;
+    }
+    float rate = speed * 1125.0f / 64.0f;
+    uint8_t P = (uint8_t)lroundf(rate * 5.0f / 31250.0f);
+    if ((P == s_polar_period && s_polar_cycles == s_table_cycles) ||
+        (P != 52 && P != 54)) {
+        return ESP_OK;
+    }
+    s_polar_period = P;
+    s_table_cycles = s_polar_cycles;
+    for (uint8_t n = 0; n < (uint8_t)(P + 8); n++) {
+        float a = 2.0f * TEF_PI_F * (float)s_polar_cycles * (float)n / (float)P;
+        err = tef_write_memory_now(
+            (uint16_t)(p->tab + 2 * n), (uint16_t)(int16_t)lroundf(32767.0f * sinf(a)));
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_write_memory_now(
+            (uint16_t)(p->tab + 2 * n + 1), (uint16_t)(int16_t)lroundf(32767.0f * cosf(a)));
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    uint8_t rows = (uint8_t)(P / 2 / ((P % 4) ? 1 : 2));
+    for (uint8_t j = 0; j < rows; j++) {
+        err = tef_write_memory_now((uint16_t)(p->trows + 2 * j),
+                                   (uint16_t)(p->tab + 2 * ((8 * j) % P)));
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_write_memory_now((uint16_t)(p->trows + 2 * j + 1),
+                                   (uint16_t)(p->trows + 2 * ((j + 1) % rows)));
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    float frames = rate / 8.0f;
+    err = tef_write_memory_now(
+        tef_polar_cell(TEF_POLAR_KK),
+        (uint16_t)lroundf(32768.0f * (1.0f - expf(-2.0f * TEF_PI_F * 156.25f / frames))));
+    if (err != ESP_OK) {
+        return err;
+    }
+    return tef_write_memory_now(
+        tef_polar_cell(TEF_POLAR_KD),
+        (uint16_t)lroundf(32768.0f * (1.0f - expf(-1.0f / (frames * 50e-6f)))));
+}
+
+esp_err_t tef6686_polar_start(bool mono)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if ((s_patch_variant & TEF_PATCH_POLAR) == 0) {
+        ESP_LOGE(TAG, "Polar stereo requires TEF_PATCH_POLAR");
+        return ESP_ERR_INVALID_STATE;
+    }
+    const bool v102 = (s_patch_version == TEF_VERSION_V102);
+    if (v102 && s_current_freq > TEF_FREQ_OIRT_MAX_KHZ) {
+        ESP_LOGE(TAG, "V102 polar stereo is OIRT-only (<= 74 MHz) and conflicts with RDS2");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    s_polar_active = false;
+    s_polar_tuner = v102 ? &s_polar102 : &s_polar205;
+    s_polar_mono = mono;
+    s_polar_period = 0;
+    s_polar_cycles = 5;
+    s_table_cycles = 0;
+    s_polar_routed = false;
+    s_polar_count = 0;
+    s_polar_noise = 0.0f;
+    s_polar_level = 0.0f;
+    s_polar_blend = 0.0f;
+
+    const tef_polar_tuner_t *p = s_polar_tuner;
+    const uint16_t control = v102 ? 0x1ECB : 0x1D30;
+    esp_err_t err;
+    err = tef_write_memory_now((uint16_t)(control - 2), 0x8000);
+    if (err == ESP_OK) err = tef_write_memory_now((uint16_t)(control - 1), 0x7FFF);
+    if (err == ESP_OK) err = tef_write_memory_now(control, 0);
+    if (err == ESP_OK) err = tef_write_memory_now((uint16_t)(control + 1), 0);
+    if (err == ESP_OK && !v102) err = tef_write_memory_now(0x1923, 0x63A7);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    for (uint16_t i = 0; i < 192; i++) {
+        err = tef_write_memory_now((uint16_t)(p->buf + i), 0);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    for (uint8_t i = 0; i < 32; i++) {
+        err = tef_write_memory_now((uint16_t)(p->coef + i), (uint16_t)s_polar_coef[i]);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    for (uint8_t k = 0; k < 4; k++) {
+        const uint16_t lo = (uint16_t)(p->buf + 8 * k);
+        const uint16_t row[7] = {
+            lo, (uint16_t)(lo + 32), (uint16_t)(lo + 64), (uint16_t)(lo + 96),
+            (uint16_t)(lo + 128), (uint16_t)(lo + 160),
+            (uint16_t)(p->brows + 7 * ((k + 1) % 4)),
+        };
+        for (uint8_t i = 0; i < 7; i++) {
+            err = tef_write_memory_now((uint16_t)(p->brows + 7 * k + i), row[i]);
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+    }
+    const int16_t state[32] = {
+        0, (int16_t)p->brows, (int16_t)p->trows, 0, 0, 32767, 0, 0,
+        0, 0, 0, 0, 0, 0, -17367, 0,
+        0, 0, 783, 12741, 1000, 2700, 128, 0,
+        0, 0, 128, 0, 0, 0, 0, 0,
+    };
+    for (uint8_t i = 0; i < 32; i++) {
+        if (i == 1) {
+            continue;
+        }
+        err = tef_write_memory_now((uint16_t)(p->state - 16 + i), (uint16_t)state[i]);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    err = tef_polar_table();
+    if (err != ESP_OK) {
+        return err;
+    }
+    // Last: the V102 decoder waits for this cell before it runs.
+    err = tef_write_memory_now((uint16_t)(p->state - 15), (uint16_t)state[1]);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (v102) {
+        err = tef_write_memory_now(0x1D71, 0);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    err = tef_write_memory_now(0x0EA0, v102 ? 0x5753 : 0x998E);
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_polar_active = true;
+    return ESP_OK;
+}
+
+esp_err_t tef6686_polar_poll(bool *locked)
+{
+    if (locked) {
+        *locked = false;
+    }
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!s_polar_active || !s_polar_tuner ||
+        (s_patch_variant & TEF_PATCH_POLAR) == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = tef_polar_table();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    uint16_t dc = 0, e = 0;
+    long error = 0;
+    bool ok = (tef6686_read_memory_now(tef_polar_cell(TEF_POLAR_DC), &dc) == ESP_OK);
+    for (uint8_t i = 0; i < 8 && ok; i++) {
+        if (tef6686_read_memory_now(tef_polar_cell(TEF_POLAR_E), &e) != ESP_OK) {
+            ok = false;
+            break;
+        }
+        error += abs((int16_t)e);
+    }
+    int carrier = (int16_t)dc + 128;
+    bool seen = ok && s_polar_period && carrier > 400 &&
+                (error / 8) * 2 < carrier;
+    if (seen) {
+        s_polar_count = (s_polar_count < 3) ? (uint8_t)(s_polar_count + 1) : 3;
+    } else {
+        s_polar_count = (s_polar_count > 0) ? (uint8_t)(s_polar_count - 1) : 0;
+    }
+    bool lock = (s_polar_count == 3) || (s_polar_routed && s_polar_count > 0);
+    bool route = lock && !s_polar_mono;
+    if (route || s_polar_routed) {
+        uint16_t left = route ? tef_polar_cell(TEF_POLAR_OUT) : s_polar_tuner->sound;
+        uint16_t right = route ? (uint16_t)(left + 1) : (uint16_t)(s_polar_tuner->sound + 1);
+        err = tef_write_memory_now(s_polar_tuner->audio, left);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_write_memory_now((uint16_t)(s_polar_tuner->audio + 1), right);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    s_polar_routed = route;
+
+    if (!lock) {
+        s_polar_noise = 0.0f;
+        s_polar_level = 0.0f;
+        s_polar_blend = 0.0f;
+    } else if (ok) {
+        float noise = (float)(error / 8);
+        s_polar_noise = (s_polar_noise != 0.0f)
+                            ? s_polar_noise + (noise - s_polar_noise) / 4.0f
+                            : noise;
+        s_polar_level = (s_polar_level != 0.0f)
+                            ? s_polar_level + ((float)carrier - s_polar_level) / 4.0f
+                            : (float)carrier;
+        float target = (s_polar_level / (s_polar_noise + 1.0f) - 2.0f) / 6.0f;
+        if (target < 0.0f) target = 0.0f;
+        if (target > 1.0f) target = 1.0f;
+        float delta = target - s_polar_blend;
+        if (delta < -0.1f) delta = -0.1f;
+        if (delta > 0.1f) delta = 0.1f;
+        s_polar_blend += delta;
+        int16_t gain = (int16_t)lroundf(20431.0f * s_polar_blend);
+        err = tef_write_memory_now(tef_polar_cell(TEF_POLAR_REF), (uint16_t)(-gain));
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_write_memory_now((uint16_t)(tef_polar_cell(TEF_POLAR_REF) + 1), (uint16_t)gain);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (locked) {
+        *locked = lock;
+    }
+    return ESP_OK;
+}
+
+esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
+{
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    const bool v102 = (s_patch_version == TEF_VERSION_V102);
+    const bool v205 = (s_patch_version == TEF_VERSION_V205);
+    const bool valid = v102 || v205;
+
+    out->patch_version = s_patch_version;
+    out->supports_air_band = valid;
+    out->supports_ssb = valid;
+    out->supports_nfm = valid;
+    out->supports_sam = valid;
+    out->supports_sam_follow_carrier = valid;
+    out->supports_tone_filter = valid;
+    out->supports_custom_am_filters = valid;
+    out->supports_custom_fm_filters = valid;
+    out->supports_fm_1khz_step = valid;
+    out->supports_polar_stereo = valid;
+    out->polar_stereo_oirt_only = v102;
+    out->polar_stereo_max_khz = v102 ? TEF_FREQ_OIRT_MAX_KHZ : TEF_FREQ_FM_MAX_HZ / 1000U;
+    out->supports_rds2 = v205;
+    out->rds2_mutex_with_polar = valid;
+    out->supports_iq = false;
+    out->am_filter_count = TEF6686_AM_FILTER_COUNT;
+    out->am_filter_stock_count = 4;
+    out->fm_filter_custom_count = TEF6686_FM_FILTER_CUSTOM_COUNT;
+    out->am_min_hz = TEF_FREQ_AM_MIN_HZ;
+    out->am_max_hz = TEF_FREQ_AM_MAX_HZ;
+    out->fm_min_hz = TEF_FREQ_FM_MIN_HZ;
+    out->fm_max_hz = TEF_FREQ_FM_MAX_HZ;
+    out->air_min_hz = TEF_FREQ_AIR_MIN_HZ;
+    out->air_max_hz = TEF_FREQ_AIR_MAX_HZ;
+    out->oirt_min_khz = TEF_FREQ_OIRT_MIN_KHZ;
+    out->oirt_max_khz = TEF_FREQ_OIRT_MAX_KHZ;
     return ESP_OK;
 }
 
@@ -683,7 +1979,11 @@ esp_err_t tef6686_set_volume_db10(int16_t volume_db10)
     } else if (volume_db10 > TEF6686_VOLUME_MAX_DB10) {
         volume_db10 = TEF6686_VOLUME_MAX_DB10;
     }
-    return tef_send_cmd(MOD_AUDIO, AUDIO_SET_VOLUME, 1, volume_db10);
+    esp_err_t err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_VOLUME, 1, volume_db10);
+    if (err == ESP_OK) {
+        s_volume_db10 = volume_db10;
+    }
+    return err;
 }
 
 esp_err_t tef6686_set_mute(bool mute)
@@ -691,7 +1991,11 @@ esp_err_t tef6686_set_mute(bool mute)
     if (s_mpx_mode) {
         tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, mute ? 0 : 1);
     }
-    return tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, mute ? 1 : 0);
+    esp_err_t err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, mute ? 1 : 0);
+    if (err == ESP_OK) {
+        s_muted = mute;
+    }
+    return err;
 }
 
 esp_err_t tef6686_set_specials(uint16_t audio)
@@ -699,6 +2003,7 @@ esp_err_t tef6686_set_specials(uint16_t audio)
     esp_err_t err = tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, audio);
     if (err == ESP_OK) {
         s_mpx_mode = (audio != 0);
+        s_specials_value = audio;
     }
     return err;
 }
@@ -734,7 +2039,7 @@ esp_err_t tef6686_set_i2s_output(uint32_t sample_rate_hz)
             return ESP_ERR_INVALID_ARG;
     }
 
-    return tef_send_cmd(
+    esp_err_t err = tef_send_cmd(
         MOD_AUDIO,
         AUDIO_SET_DIG_IO,
         5,
@@ -744,18 +2049,202 @@ esp_err_t tef6686_set_i2s_output(uint32_t sample_rate_hz)
         256,             // TEF6686 drives BCK/WS in master mode
         tef_sample_rate  // TEF API uses sample rate in 10 Hz units
     );
+    if (err == ESP_OK) {
+        s_i2s_output_rate = sample_rate_hz;
+    }
+    return err;
+}
+
+// --- Raw post-processing controls (Phase 3 IQ bypass helpers) ---
+
+esp_err_t tef6686_set_highcut_max_fm(uint8_t mode, uint16_t limit)
+{
+    return tef_send_cmd(MOD_FM, RADIO_SET_HC_MAX, 2, mode, limit);
+}
+
+esp_err_t tef6686_set_highcut_min_fm(uint8_t mode, uint16_t limit)
+{
+    return tef_send_cmd(MOD_FM, RADIO_SET_HC_MIN, 2, mode, limit);
+}
+
+esp_err_t tef6686_set_highcut_max_am(uint8_t mode, uint16_t limit)
+{
+    return tef_send_cmd(MOD_AM, RADIO_SET_HC_MAX, 2, mode, limit);
+}
+
+esp_err_t tef6686_set_highcut_min_am(uint8_t mode, uint16_t limit)
+{
+    return tef_send_cmd(MOD_AM, RADIO_SET_HC_MIN, 2, mode, limit);
+}
+
+esp_err_t tef6686_set_lowcut_max_fm(uint8_t mode, uint16_t limit)
+{
+    return tef_send_cmd(MOD_FM, RADIO_SET_LC_MAX, 2, mode, limit);
+}
+
+esp_err_t tef6686_set_lowcut_min_fm(uint8_t mode, uint16_t limit)
+{
+    return tef_send_cmd(MOD_FM, RADIO_SET_LC_MIN, 2, mode, limit);
+}
+
+esp_err_t tef6686_set_lowcut_max_am(uint8_t mode, uint16_t limit)
+{
+    return tef_send_cmd(MOD_AM, RADIO_SET_LC_MAX, 2, mode, limit);
+}
+
+esp_err_t tef6686_set_lowcut_min_am(uint8_t mode, uint16_t limit)
+{
+    return tef_send_cmd(MOD_AM, RADIO_SET_LC_MIN, 2, mode, limit);
+}
+
+esp_err_t tef6686_set_noise_blanker_am(uint8_t mode, uint16_t start)
+{
+    return tef_send_cmd(MOD_AM, RADIO_SET_NB, 2, mode, start);
+}
+
+esp_err_t tef6686_set_noise_blanker_audio_am(uint8_t mode, uint16_t start)
+{
+    return tef_send_cmd(MOD_AM, RADIO_SET_NB_AUDIO, 2, mode, start);
+}
+
+esp_err_t tef6686_set_output_source(uint16_t signal, uint16_t source)
+{
+    return tef_send_cmd(MOD_AUDIO, AUDIO_SET_OUTPUT_SRC, 2, signal, source);
+}
+
+esp_err_t tef6686_set_raw_volume_db10(int16_t db10)
+{
+    if (db10 < -600 || db10 > 240) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return tef_send_cmd(MOD_AUDIO, AUDIO_SET_VOLUME, 1, db10);
+}
+
+esp_err_t tef6686_set_raw_mute(bool muted)
+{
+    return tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, muted ? 1 : 0);
+}
+
+esp_err_t tef6686_set_audio_source_ptrs(uint16_t left_addr, uint16_t right_addr)
+{
+    if (!s_initialized ||
+        (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const bool v102 = (s_patch_version == TEF_VERSION_V102);
+    const uint16_t audio = v102 ? 0x0751 : 0x18FC;
+    esp_err_t err = tef_write_memory_now(audio, left_addr);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return tef_write_memory_now((uint16_t)(audio + 1), right_addr);
+}
+
+esp_err_t tef6686_restore_audio_source_ptrs(void)
+{
+    if (!s_initialized ||
+        (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const bool v102 = (s_patch_version == TEF_VERSION_V102);
+    return tef6686_set_audio_source_ptrs(v102 ? 0x08F9 : 0x18AD,
+                                         v102 ? 0x08FA : 0x18AE);
 }
 
 // --- Public API: FM signal processing ---
 
 esp_err_t tef6686_set_bandwidth_fm(uint16_t bandwidth_khz)
 {
-    return tef_send_cmd(MOD_FM, RADIO_SET_BANDWIDTH, 2, 0, (int)(bandwidth_khz * 10));
+    esp_err_t err = tef_send_cmd(MOD_FM, RADIO_SET_BANDWIDTH, 2, 0, (int)(bandwidth_khz * 10));
+    if (err == ESP_OK) {
+        s_fm_own_width = 0;
+    }
+    return err;
 }
 
 esp_err_t tef6686_set_bandwidth_fm_auto(void)
 {
-    return tef_send_cmd(MOD_FM, RADIO_SET_BANDWIDTH, 2, 1, 3110);
+    esp_err_t err = tef_send_cmd(MOD_FM, RADIO_SET_BANDWIDTH, 2, 1, 3110);
+    if (err == ESP_OK) {
+        s_fm_own_width = 0;
+    }
+    return err;
+}
+
+esp_err_t tef6686_set_fm_filter_custom(uint16_t bw_khz)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    uint8_t own = 0;
+    while (own < TEF6686_FM_FILTER_CUSTOM_COUNT && s_fm_own_widths[own] != bw_khz) {
+        own++;
+    }
+    if (own == TEF6686_FM_FILTER_CUSTOM_COUNT) {
+        s_fm_own_width = 0;
+        uint16_t stock_bw = (bw_khz < 56) ? 56 : bw_khz;
+        return tef6686_set_bandwidth_fm(stock_bw);
+    }
+
+    const bool v102 = (s_patch_version == TEF_VERSION_V102);
+    uint8_t record = (s_fm_record[0] == bw_khz) ? 0 :
+                     (s_fm_record[1] == bw_khz) ? 1 : 2;
+    esp_err_t err = ESP_OK;
+    if (record == 2) {
+        record = s_fm_record_last ? 0 : 1;
+        uint16_t address = (uint16_t)((v102 ? 0x114C : 0x1209) + 30 * (17 + record));
+        err = tef_write_memory_now(address, 0);
+        if (err != ESP_OK) {
+            return err;
+        }
+        for (uint8_t i = 0; i < 28; i++) {
+            err = tef_write_memory_now((uint16_t)(address + 1 + i),
+                                       (uint16_t)s_fm_own[own][i]);
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+        s_fm_record[record] = bw_khz;
+    }
+    s_fm_record_last = record;
+
+    if (s_fm_own_width == 0) {
+        // The tuner sets its own choice shortly after the bandwidth command;
+        // start from a known stock record before selecting the custom one.
+        err = tef_send_cmd(MOD_FM, RADIO_SET_BANDWIDTH, 2, 0, 560);
+        if (err != ESP_OK) {
+            return err;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    const uint16_t choice = v102 ? 0x0B4D : 0x0BC2;
+    const uint16_t request = v102 ? 0x0B3B : 0x0BAF;
+    const uint16_t wanted = (uint16_t)(17 + record);
+    uint16_t now = 0;
+    for (int i = 0; i < 3 && now != wanted; i++) {
+        err = tef_write_memory_now(request, wanted);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_write_memory_now(choice, wanted);
+        if (err != ESP_OK) {
+            return err;
+        }
+        vTaskDelay(pdMS_TO_TICKS(3));
+        err = tef6686_read_memory_now(choice, &now);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (now != wanted) {
+        ESP_LOGW(TAG, "Custom FM filter %u kHz selection readback=0x%04X wanted=%u",
+                 bw_khz, now, wanted);
+    }
+    s_fm_own_width = (int16_t)bw_khz;
+    return ESP_OK;
 }
 
 esp_err_t tef6686_extend_bandwidth(bool on)
@@ -878,6 +2367,54 @@ esp_err_t tef6686_set_bandwidth_am(uint16_t bandwidth_khz)
     return tef_send_cmd(MOD_AM, RADIO_SET_BANDWIDTH, 2, 0, (int)(bandwidth_khz * 10));
 }
 
+esp_err_t tef6686_set_am_filter(uint8_t choice)
+{
+    if (choice < 1 || choice > TEF6686_AM_FILTER_COUNT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    const uint16_t width = s_am_widths[choice - 1];
+    if (width == 60 || width == 80) {
+        return tef_send_cmd(MOD_AM, RADIO_SET_BANDWIDTH, 2, 0, width);
+    }
+
+    uint8_t set = (s_am_set[0] == width) ? 0 : (s_am_set[1] == width) ? 1 : 2;
+    esp_err_t err = ESP_OK;
+    if (set == 2) {
+        set = s_am_set_last ? 0 : 1;
+        const bool v102 = (s_patch_version == TEF_VERSION_V102);
+        const uint16_t base = (uint16_t)((v102 ? 0x10DF : 0x1127) + 16 * set);
+        for (uint8_t i = 0; i < 16; i++) {
+            int16_t tap = s_am_taps[choice - 1][(i < 8) ? i : (15 - i)];
+            err = tef_write_memory_now((uint16_t)(base + i), (uint16_t)tap);
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+        err = tef_write_memory_now(
+            (uint16_t)((v102 ? 0x1123 : 0x116B) + set), width);
+        if (err != ESP_OK) {
+            return err;
+        }
+        s_am_set[set] = width;
+    }
+    s_am_set_last = set;
+    return tef_send_cmd(MOD_AM, RADIO_SET_BANDWIDTH, 2, 0, set ? 40 : 30);
+}
+
+uint16_t tef6686_get_am_filter_width(uint8_t choice)
+{
+    if (choice < 1 || choice > TEF6686_AM_FILTER_COUNT) {
+        return 0;
+    }
+    return s_am_widths[choice - 1];
+}
+
 esp_err_t tef6686_set_am_agc(uint8_t agc)
 {
     return tef_send_cmd(MOD_AM, RADIO_SET_RFAGC, 2, (int)(agc * 10), 0);
@@ -949,6 +2486,10 @@ esp_err_t tef6686_get_quality(tef_quality_t *quality)
     quality->wam = data[3];
     quality->offset = (int16_t)data[4];
     quality->bandwidth = data[5] / 10;
+    if (s_fm_own_width > 0) {
+        // The tuner does not know the custom filter widths.
+        quality->bandwidth = (uint16_t)s_fm_own_width;
+    }
     quality->modulation = data[6] / 10;
 
     quality->snr = (int8_t)(0.46222375f * (float)quality->level / 10.0f
@@ -1065,7 +2606,7 @@ esp_err_t tef6686_get_status(tef_status_t *status)
     status->frequency = s_current_freq;
     status->tuned = s_current_freq > 0;
 
-    if (s_current_band == TEF_BAND_FM) {
+    if (tef_fm_demod_path()) {
         tef_quality_t q;
         if (tef6686_get_quality(&q) == ESP_OK) {
             status->level = q.level;
