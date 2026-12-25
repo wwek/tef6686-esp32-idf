@@ -15,13 +15,62 @@ typedef enum {
     TEF_VERSION_V205 = 205,
 } tef_version_t;
 
-// Tuner bands
+// Tuner bands. Existing values are part of the public ABI; append only.
 typedef enum {
     TEF_BAND_FM,
     TEF_BAND_LW,
     TEF_BAND_MW,
     TEF_BAND_SW,
+    TEF_BAND_OIRT,
+    TEF_BAND_AIR,
 } tef_band_t;
+
+// Demodulator modes exposed by the V3.0.0 patch layers.
+typedef enum {
+    TEF_DEMOD_WFM = 0,
+    TEF_DEMOD_AM,
+    TEF_DEMOD_USB,
+    TEF_DEMOD_LSB,
+    TEF_DEMOD_CW,
+    TEF_DEMOD_RTTY,
+    TEF_DEMOD_PSK,
+    TEF_DEMOD_SAM,
+    TEF_DEMOD_NFM,
+} tef_demod_t;
+
+// Truthful driver capabilities for the detected chip patch version.
+typedef struct {
+    tef_version_t patch_version;
+    bool supports_air_band;
+    bool supports_ssb;
+    bool supports_nfm;
+    bool supports_sam;
+    bool supports_sam_follow_carrier;
+    bool supports_tone_filter;
+    bool supports_custom_am_filters;
+    bool supports_custom_fm_filters;
+    bool supports_fm_1khz_step;
+    bool supports_polar_stereo;
+    // V102 polar stereo is OIRT-only (<= 74 MHz) and its polar patch has no
+    // RDS2 decoder, so the two are mutually exclusive. V205 supports both
+    // capabilities (selected through the patch variant).
+    bool polar_stereo_oirt_only;
+    uint32_t polar_stereo_max_khz;
+    bool supports_rds2;
+    bool rds2_mutex_with_polar;
+    bool supports_iq; // Reserved for Phase 3; always false here.
+    uint8_t am_filter_count;
+    uint8_t am_filter_stock_count;
+    uint8_t fm_filter_custom_count;
+    uint32_t am_min_hz;
+    uint32_t am_max_hz;
+    uint32_t fm_min_hz;
+    uint32_t fm_max_hz;
+    uint32_t air_min_hz;
+    uint32_t air_max_hz;
+    uint32_t oirt_min_khz;
+    uint32_t oirt_max_khz;
+} tef_capabilities_t;
 
 // Signal quality data
 typedef struct {
@@ -95,9 +144,16 @@ esp_err_t tef6686_init(const tef_config_t *config);
 tef_version_t tef6686_get_patch_version(void);
 tef_version_t tef6686_get_chip_version(void);
 tef_patch_variant_t tef6686_get_patch_variant(void);
+// Full patch load: reset, send the merged variant image, re-initialize the
+// clock and init table, and (re)apply tracked audio settings. fast uses the
+// short 120-byte/5 ms timing sequence.
 esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast);
+// Fast AM/SSB/NFM switch without reloading the shared patch image. The AIR
+// bit must match the loaded image.
+esp_err_t tef6686_patch_mode(tef_patch_variant_t variant);
 esp_err_t tef6686_set_power(bool on);
 esp_err_t tef6686_get_op_status(uint8_t *bootstatus);
+esp_err_t tef6686_get_capabilities(tef_capabilities_t *out);
 
 // --- DSP data-memory access ---
 
@@ -117,6 +173,41 @@ esp_err_t tef6686_tune_fm(uint32_t freq_khz);
 esp_err_t tef6686_tune_am(uint32_t freq_khz);
 esp_err_t tef6686_set_band(tef_band_t band);
 
+// --- Extended modes and tuning ---
+
+// Stores/queried demod mode; tef6686_tune_hz() selects the required patch.
+esp_err_t tef6686_set_demod(tef_demod_t demod);
+tef_demod_t tef6686_get_demod(void);
+// Unified tuning entry aligned with upstream SetFreqFine()/SetFreqAIR()/
+// SetFreq()/Tuner_Set_KHz().
+//   freq_hz: AM 5 kHz..32.766 MHz; FM 46..327.1 MHz (1 kHz steps);
+//            AIR 108..327.1 MHz (AM 100 Hz, AM/NFM 8.33 kHz channel codes).
+//   cw_pitch_hz <= 0 uses the upstream default of 700 Hz for CW.
+//   rtty_shift_hz <= 0 uses the upstream default of 170 Hz.
+// AM/AIR modes require 10 Hz multiples except plain AM (1 kHz) and AIR AM
+// (100 Hz). The required patch variant is loaded (or fast-switched) as needed.
+esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
+                          int32_t cw_pitch_hz, bool cw_reverse,
+                          int32_t rtty_shift_hz);
+// 1 kHz FM fine offset stored in X[1D03] (V205) or X[1D8E] (V102).
+esp_err_t tef6686_set_fm_khz_offset(uint8_t khz);
+// false = no-mute tuning (upstream FadeSpeed() write to X[189E]/X[0750]);
+// true = original tuning mute behavior (default).
+esp_err_t tef6686_set_mute_while_tuning(bool mute_on_tune);
+// SAM carrier tracking, called periodically (upstream followCarrier()).
+esp_err_t tef6686_sam_follow_carrier(void);
+// 0 = both sidebands, 1 = upper sideband, 2 = lower sideband.
+esp_err_t tef6686_set_sam_sideband(uint8_t side);
+esp_err_t tef6686_set_ssb_agc_fast(bool fast);
+esp_err_t tef6686_set_tone_step(int hz);
+esp_err_t tef6686_set_cw_narrow(bool on);
+// Returns the tone filter I/Q cell: X[17C3] on V205, X[07FE] on V102.
+esp_err_t tef6686_get_tone_cell(uint16_t *addr);
+// OIRT polar stereo requires TEF_PATCH_POLAR. On V102 it is limited to the
+// OIRT band (<= 74 MHz) and conflicts with RDS2.
+esp_err_t tef6686_polar_start(bool mono);
+esp_err_t tef6686_polar_poll(bool *locked);
+
 // --- Audio control ---
 
 #define TEF6686_VOLUME_MIN_DB10 (-600)
@@ -133,6 +224,10 @@ esp_err_t tef6686_set_i2s_output(uint32_t sample_rate_hz);
 
 esp_err_t tef6686_set_bandwidth_fm(uint16_t bandwidth_khz);
 esp_err_t tef6686_set_bandwidth_fm_auto(void);
+// Custom FM filters: 48, 42, 36, 32 or 28 kHz (upstream fmOwn table).
+// Other widths fall back to the stock fixed-bandwidth command.
+#define TEF6686_FM_FILTER_CUSTOM_COUNT 5
+esp_err_t tef6686_set_fm_filter_custom(uint16_t bw_khz);
 esp_err_t tef6686_extend_bandwidth(bool on);
 esp_err_t tef6686_set_deemphasis(uint16_t timeconstant);
 esp_err_t tef6686_set_agc(uint8_t agc);
@@ -156,12 +251,42 @@ esp_err_t tef6686_set_rds(bool full_search);
 // --- AM signal processing ---
 
 esp_err_t tef6686_set_bandwidth_am(uint16_t bandwidth_khz);
+// 14-entry custom AM filter table (1..14): 3, 4, 6, 8, 1.8, 2, 2.4, 3.5,
+// 4.7, 5.1, 7, 10, 12, 17 kHz. Original set_bandwidth_am stays compatible.
+#define TEF6686_AM_FILTER_COUNT 14
+esp_err_t tef6686_set_am_filter(uint8_t choice_1_to_14);
+// Returns width in 0.1 kHz units (30 = 3 kHz), or 0 for an invalid choice.
+uint16_t tef6686_get_am_filter_width(uint8_t choice);
 esp_err_t tef6686_set_am_agc(uint8_t agc);
 esp_err_t tef6686_set_am_offset(int8_t offset);
 esp_err_t tef6686_set_softmute_am(bool on);
 esp_err_t tef6686_set_am_noise_blanker(uint16_t start);
 esp_err_t tef6686_set_am_cochannel(uint16_t start, uint8_t level);
 esp_err_t tef6686_set_am_attenuation(uint16_t start);
+
+// --- Raw post-processing controls (Phase 3 IQ bypass helpers) ---
+
+esp_err_t tef6686_set_highcut_max_fm(uint8_t mode, uint16_t limit);
+esp_err_t tef6686_set_highcut_min_fm(uint8_t mode, uint16_t limit);
+esp_err_t tef6686_set_highcut_max_am(uint8_t mode, uint16_t limit);
+esp_err_t tef6686_set_highcut_min_am(uint8_t mode, uint16_t limit);
+esp_err_t tef6686_set_lowcut_max_fm(uint8_t mode, uint16_t limit);
+esp_err_t tef6686_set_lowcut_min_fm(uint8_t mode, uint16_t limit);
+esp_err_t tef6686_set_lowcut_max_am(uint8_t mode, uint16_t limit);
+esp_err_t tef6686_set_lowcut_min_am(uint8_t mode, uint16_t limit);
+esp_err_t tef6686_set_noise_blanker_am(uint8_t mode, uint16_t start);
+esp_err_t tef6686_set_noise_blanker_audio_am(uint8_t mode, uint16_t start);
+// AUDIO cmd 13 Set_Output_Source (e.g. signal=33, source=224 default or
+// source=4 for analog radio bypass).
+esp_err_t tef6686_set_output_source(uint16_t signal, uint16_t source);
+// Direct AUDIO volume (0.1 dB units, 0 = 0 dB) and mute bypass.
+esp_err_t tef6686_set_raw_volume_db10(int16_t db10);
+esp_err_t tef6686_set_raw_mute(bool muted);
+// Route the audio left/right source cells for Phase 3 IQ reuse.
+// V205: X[18FC]/X[18FD], default 0x18AD/0x18AE.
+// V102: X[0751]/X[0752], default 0x08F9/0x08FA.
+esp_err_t tef6686_set_audio_source_ptrs(uint16_t left_addr, uint16_t right_addr);
+esp_err_t tef6686_restore_audio_source_ptrs(void);
 
 // --- Hardware ---
 

@@ -21,8 +21,8 @@ typedef struct {
     uint16_t value;
 } tef_memory_value_t;
 
-// Patch variants. Phase 1 activates NORMAL only; the other bits are reserved
-// for Phase 2/3 tables and must be rejected by tef_patch_send until filled in.
+// Patch variants. NORMAL is the factory base layer, AIR/SSB/NFM share one
+// reloadable image, POLAR is a standalone image, and IQ is reserved for Phase 3.
 typedef enum {
     TEF_PATCH_NORMAL = 0,
     TEF_PATCH_AIR = 1,
@@ -55,6 +55,67 @@ extern const size_t basePatch102Count;
 extern const tef_lut_word_t baseLut102[];
 extern const size_t baseLut102Count;
 
+// Variant patch layers ported from PE5PVB/TEF6686_ESP32 v3.0.0
+// (src/Tuner_Interface.cpp). Tables live in flash rodata.
+extern const tef_patch_word_t airPatch205[];
+extern const size_t airPatch205Count;
+extern const tef_lut_word_t airLut205[];
+extern const size_t airLut205Count;
+extern const tef_patch_word_t airPatch102[];
+extern const size_t airPatch102Count;
+extern const tef_lut_word_t airLut102[];
+extern const size_t airLut102Count;
+
+extern const tef_patch_word_t demodPatch205[];
+extern const size_t demodPatch205Count;
+extern const tef_lut_word_t demodLut205[];
+extern const size_t demodLut205Count;
+extern const tef_patch_word_t demodPatch102[];
+extern const size_t demodPatch102Count;
+extern const tef_lut_word_t demodLut102[];
+extern const size_t demodLut102Count;
+
+extern const tef_patch_word_t agcPatch205[];
+extern const size_t agcPatch205Count;
+extern const tef_patch_word_t agcPatch102[];
+extern const size_t agcPatch102Count;
+
+extern const tef_patch_word_t ssbPatch205[];
+extern const size_t ssbPatch205Count;
+extern const tef_patch_word_t ssbPatch102[];
+extern const size_t ssbPatch102Count;
+
+extern const tef_patch_word_t nfmPatch205[];
+extern const size_t nfmPatch205Count;
+extern const tef_patch_word_t nfmPatch102[];
+extern const size_t nfmPatch102Count;
+
+extern const tef_patch_word_t scalePatch205[];
+extern const size_t scalePatch205Count;
+extern const tef_patch_word_t scalePatch102[];
+extern const size_t scalePatch102Count;
+
+extern const tef_patch_word_t halfPatch205[];
+extern const size_t halfPatch205Count;
+extern const tef_patch_word_t halfPatch102[];
+extern const size_t halfPatch102Count;
+extern const tef_lut_word_t halfLut102[];
+extern const size_t halfLut102Count;
+
+extern const tef_patch_word_t finePatch205[];
+extern const size_t finePatch205Count;
+extern const tef_patch_word_t finePatch102[];
+extern const size_t finePatch102Count;
+
+extern const tef_patch_word_t polarPatch205[];
+extern const size_t polarPatch205Count;
+extern const tef_lut_word_t polarLut205[];
+extern const size_t polarLut205Count;
+extern const tef_patch_word_t polarPatch102[];
+extern const size_t polarPatch102Count;
+extern const tef_lut_word_t polarLut102[];
+extern const size_t polarLut102Count;
+
 // Start values written after the data-memory unlock command during clock init.
 extern const uint16_t startValues205[];
 extern const size_t startValues205Count;
@@ -68,8 +129,13 @@ typedef struct {
     void (*delay_ms)(void *ctx, uint32_t ms);
 } tef_patch_transport_t;
 
-// Merge the base override tables over the factory image (zero-filling the
-// extended region) and send patch + LUT blocks. fast uses 120-byte blocks and
-// 5 ms control pauses; normal uses 24-byte blocks and 100 ms pauses.
+// Validate a variant before loading or switching modes. IQ is reserved and
+// reported as ESP_ERR_NOT_SUPPORTED until Phase 3 provides its tables.
+esp_err_t tef_patch_variant_check(uint16_t chip_version, tef_patch_variant_t variant);
+
+// Merge the variant tables over the factory image in the exact order of the
+// upstream Tuner_Patch_Changes() function (zero-filling the extended region)
+// and send patch + LUT blocks. fast uses 120-byte blocks and 5 ms control
+// pauses; normal uses 24-byte blocks and 100 ms pauses.
 esp_err_t tef_patch_send(uint16_t chip_version, tef_patch_variant_t variant, bool fast,
                          const tef_patch_transport_t *transport);
