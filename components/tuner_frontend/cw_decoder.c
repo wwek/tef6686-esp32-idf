@@ -800,12 +800,13 @@ int cw_decoder_start_task(cw_decoder_t *ctx, cw_decoder_sample_reader_t reader,
     ctx->sample_reader = reader;
     ctx->reader_ctx = reader_ctx;
     ctx->task_running = true;
-    cw_unlock(ctx);
 
+    // Keep creation and handle publication under the lock so a concurrent
+    // stop_task cannot observe task_running=true with task_handle==NULL and
+    // skip waiting for the freshly created task.
     TaskHandle_t handle = NULL;
     if (xTaskCreatePinnedToCore(cw_decoder_task_main, "cw_decoder", 3584, ctx, 2,
                                 &handle, 0) != pdPASS) {
-        cw_lock(ctx);
         ctx->task_running = false;
         ctx->sample_reader = NULL;
         ctx->reader_ctx = NULL;
@@ -813,7 +814,6 @@ int cw_decoder_start_task(cw_decoder_t *ctx, cw_decoder_sample_reader_t reader,
         ESP_LOGE(TAG, "failed to spawn decoder task");
         return CW_DECODER_ERR_NO_MEM;
     }
-    cw_lock(ctx);
     ctx->task_handle = (void *)handle;
     cw_unlock(ctx);
     ESP_LOGI(TAG, "decoder task started (mode=%d)", (int)ctx->config.mode);

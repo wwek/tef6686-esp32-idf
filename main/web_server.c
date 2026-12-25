@@ -2142,6 +2142,11 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         has_raw_mode = false;
     }
 
+    if (has_raw_mode || has_disc_profile || has_iq_bw) {
+        err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+        if (err != ESP_OK) goto apply_failed;
+    }
+
     if (has_demod) {
         err = app_settings_set_ext_demod(demod);
         if (err != ESP_OK) goto apply_failed;
@@ -2189,8 +2194,6 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     }
 
     if (has_raw_mode) {
-        err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
-        if (err != ESP_OK) goto apply_failed;
         if (raw_mode == TUNER_RAW_MODE_IQ) {
             tuner_state_t state = tuner_controller_get_state();
             if (state.active_band != TEF_BAND_LW &&

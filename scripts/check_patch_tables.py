@@ -378,9 +378,9 @@ def validate_iq_tables(errors):
         errors.append("tef6686_iq_patch.c: table iqStereoOverlay205 not found")
         return
     indices = [index for index, _ in entries]
-    if len(entries) != 27:
+    if len(entries) != 29:
         errors.append(
-            f"iqStereoOverlay205: entry count {len(entries)} != expected 27"
+            f"iqStereoOverlay205: entry count {len(entries)} != expected 29"
         )
     if len(set(indices)) != len(indices):
         errors.append("iqStereoOverlay205: duplicate indices found")
@@ -390,7 +390,7 @@ def validate_iq_tables(errors):
         errors.append(
             f"iqStereoOverlay205: max index {max_index} exceeds V205 capacity {capacity}"
         )
-    expected_indices = {48, 726, 727, 728} | set(range(903, 926))
+    expected_indices = {47, 726, 727, 728} | set(range(903, 928))
     missing = sorted(expected_indices - set(indices))
     extra = sorted(set(indices) - expected_indices)
     if missing or extra:
@@ -402,7 +402,7 @@ def validate_iq_tables(errors):
     if not errors:
         print(
             f"OK   IQ overlay iqStereoOverlay205: count={len(entries)} "
-            f"max_index={max_index} (indices 48,726..728,903..925)"
+            f"max_index={max_index} (indices 47,726..728,903..927)"
         )
 
 

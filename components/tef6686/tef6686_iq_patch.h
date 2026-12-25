@@ -42,7 +42,7 @@
 // basePatch102, so it cannot carry a second detector copy.
 #define TEF6686_IQ_V205_REPLACEABLE_SLOTS 261u
 #define TEF6686_IQ_V102_REPLACEABLE_SLOTS 65u
-#define TEF6686_IQ_V205_STEREO_OVERLAY_ENTRIES 25u
+#define TEF6686_IQ_V205_STEREO_OVERLAY_ENTRIES 29u
 
 typedef enum {
     TEF_IQ_OFF = 0,
