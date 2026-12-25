@@ -340,17 +340,17 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 <button class="secondary" id="enterIqBtn" type="button" data-i18n="v3_iq_enter">Enter IQ</button>
 </div>
 </div>
-<div class="guide-box" id="guideDisc" hidden>
+<div class="guide-box hidden" id="guideDisc">
 <h3 data-i18n="guide_disc_title"></h3>
 <p data-i18n="guide_disc_onair"></p>
 <p data-i18n="guide_disc_tools"></p>
 </div>
-<div class="guide-box" id="guideIqLow" hidden>
+<div class="guide-box hidden" id="guideIqLow">
 <h3 data-i18n="guide_iq_low_title"></h3>
 <p data-i18n="guide_iq_low_onair"></p>
 <p data-i18n="guide_iq_low_tools"></p>
 </div>
-<div class="guide-box" id="guideIqDraft" hidden>
+<div class="guide-box hidden" id="guideIqDraft">
 <h3 data-i18n="guide_iq_draft_title"></h3>
 <p class="warn-text" data-i18n="guide_iq_draft_warn"></p>
 <p data-i18n="guide_iq_draft_onair"></p>
@@ -480,7 +480,8 @@ let freqEditing=false;
 let pollTimer=null,polling=false,connOnline=false;
 let uptimeBaseSeconds=null,uptimeBaseMillis=0,uptimeTimer=null;
 let pendingTuneAction=null,pendingV3Action=null,pendingAudioPlay=false;
-let tuneTimer=null;
+let tuneTimer=null,tunePending=null,tunePendingUntil=0,tuneSeq=0;
+let v3Pending=0,audioStartSeq=0;
 let msgStates={};
 let audioMsgKey=null,audioMsgVars=null,audioMsgKind='';
 let v3MsgKey=null,v3MsgVars=null,v3MsgKind='';
@@ -572,7 +573,8 @@ if(!d)return;
 currentStatus=d;
 const nextBand=d.band||currentBand;
 if(nextBand!==currentBand){currentBand=nextBand;updateBandButtons();renderCaps();}
-if(Number.isFinite(d.freq))currentFreqKhz=d.freq;
+if(tunePending!==null&&Date.now()>tunePendingUntil)tunePending=null;
+if(Number.isFinite(d.freq)&&tunePending===null)currentFreqKhz=d.freq;
 if(!freqEditing)updateFreqDisplay();
 const stereo=document.getElementById('stereoPill');
 if(stereo){
@@ -685,6 +687,10 @@ if(lastV3RawMode!=='off'){
 setMsgKey('tuneMsg','tune_raw_blocked',null,'warn');
 return;
 }
+if(currentBand==='OIRT'||currentBand==='AIR'){
+setMsgKey('tuneMsg','tune_web_band_only',null,'warn');
+return;
+}
 if(!Number.isFinite(khz))return;
 khz=Math.round(khz);
 if(!bandRangeOk(currentBand,khz)){
@@ -692,10 +698,20 @@ setMsgKey('tuneMsg','tune_bad_input',{band:currentBand},'err');
 return;
 }
 currentFreqKhz=khz;
+tunePending=khz;
+tunePendingUntil=Date.now()+8000;
+const seq=++tuneSeq;
 updateFreqDisplay();
 if(tuneTimer){clearTimeout(tuneTimer);tuneTimer=null;}
-const run=()=>{const band=currentBand;commitTune(band,khz);};
-if(immediate)run();else tuneTimer=setTimeout(()=>{tuneTimer=null;run();},300);
+const band=currentBand;
+const run=()=>{tuneTimer=null;commitTune(band,khz,seq);};
+if(immediate)run();else tuneTimer=setTimeout(run,300);
+}
+function cancelPendingTune(){
+if(tuneTimer){clearTimeout(tuneTimer);tuneTimer=null;}
+tunePending=null;
+tunePendingUntil=0;
+tuneSeq++;
 }
 function compatibleDemod(demod,band){
 if(!demod)return false;
@@ -709,9 +725,10 @@ if(!demodBefore||demodBefore==='wfm'||demodBefore==='am')return;
 if(!compatibleDemod(demodBefore,band))return;
 try{await AuthBar.apiPost('/api/tuner-ext',{raw_mode:'off',demod:demodBefore},true);}catch(_e){}
 }
-async function commitTune(band,khz){
+async function commitTune(band,khz,seq){
+if(seq!==tuneSeq)return;
 if(!AuthBar.getToken()){
-pendingTuneAction=()=>commitTune(band,khz);
+pendingTuneAction=()=>scheduleTune(khz,true);
 AuthBar.showLogin(window.location.href,tr('tune_login_required'));
 setMsgKey('tuneMsg','tune_login_required',null,'warn');
 return;
@@ -719,10 +736,15 @@ return;
 const demodBefore=currentDemod;
 try{
 await AuthBar.apiPost('/api/tuner-settings',{band:band,freq_khz:khz},true);
+if(seq!==tuneSeq)return;
 await applyDemodKeep(demodBefore,band);
+if(seq!==tuneSeq)return;
+tunePending=null;tunePendingUntil=0;
 setMsgKey('tuneMsg','',null,'');
 poll();
 }catch(e){
+if(seq!==tuneSeq)return;
+tunePending=null;tunePendingUntil=0;
 if(AuthBar.handleAuthError(e))return;
 setMsgKey('tuneMsg','tune_error',{error:apiErr(e.message)},'err');
 poll();
@@ -730,6 +752,7 @@ poll();
 }
 async function switchBand(band){
 if(band===currentBand)return;
+cancelPendingTune();
 if(lastV3RawMode!=='off'){setMsgKey('tuneMsg','tune_raw_blocked',null,'warn');return;}
 if(!AuthBar.getToken()){
 pendingTuneAction=()=>switchBand(band);
@@ -1072,22 +1095,26 @@ audioBufferMs=Math.round(fb.count*1000/(audioCtx?audioCtx.sampleRate:48000));
 updateAudioStatusLine();
 }
 }
-async function ensureAudioGraph(){
-if(audioCtx)return;
+async function ensureAudioGraph(seq){
+if(audioCtx)return true;
 const Ctor=window.AudioContext||window.webkitAudioContext;
 if(!Ctor)throw new Error('no_audio_context');
-try{audioCtx=new Ctor({sampleRate:48000,latencyHint:'interactive'})}
-catch(_e){audioCtx=new Ctor()}
-if(audioCtx.state==='suspended')await audioCtx.resume();
-audioGain=audioCtx.createGain();
+let ctx;
+try{ctx=new Ctor({sampleRate:48000,latencyHint:'interactive'})}
+catch(_e){ctx=new Ctor()}
+audioCtx=ctx;
+if(ctx.state==='suspended')await ctx.resume();
+if(seq!==audioStartSeq||audioCtx!==ctx){if(audioCtx===ctx)cleanupAudio();return false;}
+audioGain=ctx.createGain();
 audioGain.gain.value=0;
-audioGain.connect(audioCtx.destination);
+audioGain.connect(ctx.destination);
 const source=document.getElementById('tefWorkletSource');
-if(audioCtx.audioWorklet&&source&&window.AudioWorkletNode&&window.Blob&&URL.createObjectURL){
+if(ctx.audioWorklet&&source&&window.AudioWorkletNode&&window.Blob&&URL.createObjectURL){
 try{
 if(!audioWorkletUrl)audioWorkletUrl=URL.createObjectURL(new Blob([source.textContent],{type:'application/javascript'}));
-await audioCtx.audioWorklet.addModule(audioWorkletUrl);
-audioNode=new AudioWorkletNode(audioCtx,'tef-audio-processor',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
+await ctx.audioWorklet.addModule(audioWorkletUrl);
+if(seq!==audioStartSeq||audioCtx!==ctx)return false;
+audioNode=new AudioWorkletNode(ctx,'tef-audio-processor',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
 audioNode.port.onmessage=(e)=>{
 const m=e.data||{};
 if(m.type==='stats')onPlayerStats(m);
@@ -1095,15 +1122,17 @@ if(m.type==='stats')onPlayerStats(m);
 audioNode.connect(audioGain);
 audioUsingWorklet=true;
 updateAudioGain();
-return;
+return true;
 }catch(_err){
+if(seq!==audioStartSeq||audioCtx!==ctx)return false;
 audioUsingWorklet=false;
 if(audioNode){try{audioNode.disconnect()}catch(_e2){}audioNode=null;}
 }
 }
+if(seq!==audioStartSeq||audioCtx!==ctx)return false;
 audioUsingWorklet=false;
 initFallbackPlayer();
-audioScriptNode=audioCtx.createScriptProcessor(1024,1,2);
+audioScriptNode=ctx.createScriptProcessor(1024,1,2);
 audioScriptNode.onaudioprocess=(ev)=>{
 const out=ev.outputBuffer;
 const l=out.getChannelData(0);
@@ -1113,6 +1142,7 @@ fallbackProcess(l,r);
 audioScriptNode.connect(audioGain);
 setAudioMsgKey('audio_worklet_fallback',null,'warn');
 updateAudioGain();
+return true;
 }
 function feedPlayer(samples,raw){
 if(audioUsingWorklet&&audioNode){
@@ -1157,6 +1187,7 @@ const btn=document.getElementById('audioReconnectBtn');
 if(btn)btn.classList.toggle('hidden',!show);
 }
 function stopAudio(clearMessage){
+audioStartSeq++;
 audioPlaying=false;
 audioConnecting=false;
 cleanupAudio();
@@ -1177,6 +1208,7 @@ if(window.AuthBar)AuthBar.showLogin(window.location.href,tr('audio_no_auth'));
 setAudioMsgKey('audio_no_auth',null,'warn');
 return;
 }
+const seq=++audioStartSeq;
 const fmt=(document.getElementById('audioFmt')||{}).value||'pcm';
 audioConnecting=true;
 updateReconnectBtn(false);
@@ -1185,14 +1217,15 @@ setAudioBadge('audio_status_connecting','info');
 setAudioMsgKey('audio_status_connecting',null,'warn');
 cleanupAudio();
 try{
-await ensureAudioGraph();
+const ok=await ensureAudioGraph(seq);
+if(!ok||seq!==audioStartSeq)return;
 const proto=window.location.protocol==='https:'?'wss:':'ws:';
 const url=proto+'//'+window.location.host+'/ws/audio?fmt='+encodeURIComponent(fmt)+'&token='+encodeURIComponent(AuthBar.getToken());
 const ws=new WebSocket(url);
 ws.binaryType='arraybuffer';
 audioWs=ws;
 ws.onopen=()=>{
-if(audioWs!==ws)return;
+if(audioWs!==ws||seq!==audioStartSeq){try{ws.close()}catch(_e){}return;}
 audioConnecting=false;
 audioPlaying=true;
 setAudioBadge('audio_status_playing','good');
@@ -1203,7 +1236,7 @@ updateAudioStatusLine();
 audioUiFrame=requestAnimationFrame(audioLoop);
 };
 ws.onmessage=(ev)=>{
-if(audioWs!==ws)return;
+if(audioWs!==ws||seq!==audioStartSeq)return;
 const data=ev.data;
 if(!(data instanceof ArrayBuffer))return;
 const pkt=decodeAudioPacket(data);
@@ -1231,7 +1264,7 @@ feedPlayer(pkt.samples,pkt.raw);
 };
 ws.onerror=()=>{};
 ws.onclose=(ev)=>{
-if(audioWs!==ws)return;
+if(audioWs!==ws||seq!==audioStartSeq)return;
 const code=ev.code;
 audioPlaying=false;
 audioConnecting=false;
@@ -1252,6 +1285,7 @@ updateReconnectBtn(true);
 }
 };
 }catch(err){
+if(seq!==audioStartSeq)return;
 stopAudio(false);
 setAudioBadge('audio_status_error','bad');
 setAudioMsgKey('audio_error',{error:apiErr((err&&err.message)||'unknown')},'err');
@@ -1279,16 +1313,16 @@ const extBw=(currentExt&&Number.isFinite(currentExt.iq_bw_khz))?currentExt.iq_bw
 const sel=document.getElementById('iqBw');
 return lastV3RawMode==='iq'?extBw:(sel?Number(sel.value):extBw);
 }
+function modeSupported(mode){
+const caps=capabilities||{};
+if(mode==='nfm')return caps.nfm!==false;
+if(mode==='sam')return caps.sam!==false;
+if(mode==='usb'||mode==='lsb'||mode==='cw'||mode==='rtty'||mode==='psk')return caps.ssb!==false;
+return true;
+}
 function applyCaps(){
 const caps=capabilities||{};
-document.querySelectorAll('[data-mode]').forEach(btn=>{
-const m=btn.getAttribute('data-mode');
-let ok=true;
-if(m==='nfm'&&caps.nfm===false)ok=false;
-if(m==='sam'&&caps.sam===false)ok=false;
-if((m==='usb'||m==='lsb'||m==='cw'||m==='rtty'||m==='psk')&&caps.ssb===false)ok=false;
-btn.disabled=!ok;
-});
+document.querySelectorAll('[data-mode]').forEach(btn=>{btn.disabled=!modeSupported(btn.getAttribute('data-mode'));});
 const polar=document.getElementById('polarMode');
 if(polar&&caps.polar!==undefined)polar.disabled=!caps.polar;
 const offsets={8000:'iq_stereo_offset',6000:'iq_stereo_offset',0:'iq_zero_if'};
@@ -1332,7 +1366,8 @@ if(d.raw_mode!==undefined)lastV3RawMode=d.raw_mode||'off';
 if(d.am_filter!==undefined)setSelect('amFilter',d.am_filter);
 if(d.fm_custom_bw_khz!==undefined)setSelect('fmCustomBw',d.fm_custom_bw_khz);
 if(d.step_hz!==undefined)setSelect('stepHzPref',d.step_hz);
-if(d.no_mute_tuning!==undefined){const el=document.getElementById('noMuteTuning');if(el)el.checked=!!d.no_mute_tuning;}
+if(d.mute_while_tuning!==undefined&&!v3Pending){const el=document.getElementById('noMuteTuning');if(el&&document.activeElement!==el)el.checked=!d.mute_while_tuning;}
+if(d.no_mute_tuning!==undefined&&!v3Pending){const el=document.getElementById('noMuteTuning');if(el&&document.activeElement!==el)el.checked=!!d.no_mute_tuning;}
 if(d.ssb_agc_fast!==undefined)setSelect('ssbAgcFast',d.ssb_agc_fast?'1':'0');
 if(d.sam_side!==undefined)setSelect('samSide',d.sam_side);
 if(d.polar!==undefined)setSelect('polarMode',d.polar);
@@ -1428,6 +1463,7 @@ if(window.AuthBar)AuthBar.showLogin(window.location.href,tr('v3_login_required')
 setMsgKey('v3Msg','v3_login_required',null,'warn');
 return;
 }
+v3Pending++;
 AuthBar.apiPost('/api/tuner-ext',body,true)
 .then(d=>{
 if(okKey)setMsgKey('v3Msg',okKey,null,'ok');
@@ -1438,7 +1474,8 @@ poll();
 .catch(e=>{
 if(AuthBar.handleAuthError(e))return;
 setMsgKey('v3Msg','v3_error',{error:apiErr(e.message)},'err');
-});
+})
+.finally(()=>{v3Pending=Math.max(0,v3Pending-1);});
 }
 function enterIq(){
 const bandOk=['LW','MW','SW'].includes(currentBand);
@@ -1456,12 +1493,9 @@ const offset=Number((document.getElementById('iqOffset')||{}).value||12000);
 v3Post({raw_mode:'iq',iq_bw_khz:bw,iq_offset_hz:offset},'v3_iq_set');
 }
 function onModeClick(mode){
-if(!compatibleDemod(mode,currentBand)){
-const caps=capabilities||{};
-if(caps.ssb===false||caps.sam===false||caps.nfm===false){
+if(!modeSupported(mode)){
 setMsgKey('v3Msg','v3_error',{error:apiErr('unsupported')},'err');
 return;
-}
 }
 v3Post({raw_mode:'off',demod:mode},'v3_mode_set');
 }
@@ -1627,7 +1661,12 @@ if(pendingV3Action){const fn=pendingV3Action;pendingV3Action=null;fn();}
 if(pendingTuneAction){const fn=pendingTuneAction;pendingTuneAction=null;fn();}
 poll();
 },
-onLogout(){}
+onLogout(){
+cancelPendingTune();
+pendingAudioPlay=false;pendingV3Action=null;pendingTuneAction=null;
+stopAudio(true);
+setMsgKey('v3Msg','',null,'');
+}
 });
 if(window.I18N){
 I18N.init('status_title');

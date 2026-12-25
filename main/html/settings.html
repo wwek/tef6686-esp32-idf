@@ -12,7 +12,6 @@
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
 <style>
 .settings{display:grid;grid-template-columns:1fr 1fr;gap:9px;align-items:start}
-.settings.hidden,#settingsBox.hidden,.hidden{display:none}
 .wide{grid-column:1/-1}
 .sub-block{background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--radius-sm);padding:9px 11px;display:grid;gap:8px}
 .sub-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -347,6 +346,7 @@ renderLoginState();
 function onLogout(message){
 renderLoginState();
 renderDefaultPwBanner();
+updateNetAudioTestToneBtn();
 }
 function updateTcpPasswordPlaceholder(){
 const el=document.getElementById('tcpPassword');
@@ -367,6 +367,12 @@ document.getElementById('setSoftAm').checked=!!d.softmute_am;
 document.getElementById('setIms').checked=!!d.ims_enabled;
 document.getElementById('setEq').checked=!!d.eq_enabled;
 document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
+}
+function updateNetAudioTestToneBtn(){
+const btn=document.getElementById('netAudioTestToneBtn');
+if(!btn)return;
+const toggle=document.getElementById('netAudioToggle');
+btn.disabled=!(authToken()&&toggle&&toggle.checked);
 }
 function fillDeviceSettings(d){
 document.getElementById('setAntenna').value=String(d.antenna_index??0);
@@ -397,8 +403,8 @@ const naPort=document.getElementById('netAudioPort');
 naPort.value=String(d.net_audio_port??5004);
 naPort.disabled=false;
 document.getElementById('applyNetAudioBtn').disabled=false;
-document.getElementById('netAudioTestToneBtn').disabled=!d.net_audio_running;
 netAudioRunning=!!d.net_audio_running;
+updateNetAudioTestToneBtn();
 renderNetAudioDiag();
 const rtspToggle=document.getElementById('rtspToggle');
 rtspToggle.checked=!!d.rtsp_enabled;
@@ -765,12 +771,14 @@ input.disabled=false;btn.disabled=false;
 async function setNetAudioEnabled(enabled){
 const toggle=document.getElementById('netAudioToggle');
 toggle.disabled=true;
+updateNetAudioTestToneBtn();
 msg('deviceMsg',tr('settings_net_audio_saving'),'warn');
 try{
 const d=await apiPost('/api/net-audio',{enabled:enabled},true);
 toggle.checked=!!d.net_audio_enabled;
 netAudioRunning=!!d.net_audio_running;
 netAudioDiag=null;
+updateNetAudioTestToneBtn();
 renderNetAudioDiag();
 loadNetAudioDiagnostics();
 msg('deviceMsg',tr('settings_net_audio_applied'),'ok');
@@ -779,6 +787,7 @@ toggle.checked=!enabled;
 handleAuthError(e,'deviceMsg');
 }finally{
 toggle.disabled=false;
+updateNetAudioTestToneBtn();
 }
 }
 async function applyNetAudio(){
@@ -795,6 +804,7 @@ hostInput.value=d.net_audio_host||'';
 portInput.value=String(d.net_audio_port??port);
 netAudioRunning=!!d.net_audio_running;
 netAudioDiag=null;
+updateNetAudioTestToneBtn();
 renderNetAudioDiag();
 loadNetAudioDiagnostics();
 msg('deviceMsg',tr('settings_net_audio_applied'),'ok');
@@ -856,7 +866,7 @@ remain--;
 if(remain<=0){
 clearInterval(toneTimer);toneTimer=null;
 btn.textContent=tr('settings_net_audio_test_tone');
-btn.disabled=false;
+updateNetAudioTestToneBtn();
 st.textContent='';
 }else{
 st.textContent=remain+'s';
@@ -897,6 +907,7 @@ renderAudioEnhancer();
 renderNetAudioDiag();
 renderRtspDiag();
 updateTcpPasswordPlaceholder();
+updateNetAudioTestToneBtn();
 renderBusyButtons();
 });
 }
