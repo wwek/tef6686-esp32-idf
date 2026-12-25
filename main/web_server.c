@@ -2273,6 +2273,16 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         if (err != ESP_OK) goto apply_failed;
     }
 
+    {
+        tuner_ext_state_t active_ext = {0};
+        tuner_controller_get_ext_state(&active_ext);
+        if (active_ext.raw_mode != TUNER_RAW_MODE_OFF &&
+            (has_band || has_freq_hz || has_demod)) {
+            err = ESP_ERR_INVALID_STATE;
+            goto apply_failed;
+        }
+    }
+
     if (seek_cmd == 3) {
         if (!tuner_controller_abort_seek()) {
             err = ESP_ERR_TIMEOUT;
@@ -2288,8 +2298,14 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
             err = ESP_ERR_NOT_SUPPORTED;
             goto apply_failed;
         }
-        err = app_settings_switch_band_ext(target_band, NULL);
-        if (err != ESP_OK) goto apply_failed;
+        if (!has_freq_hz || !has_demod) {
+            if (has_demod) {
+                err = app_settings_switch_band_ext_demod(target_band, demod, NULL);
+            } else {
+                err = app_settings_switch_band_ext(target_band, NULL);
+            }
+            if (err != ESP_OK) goto apply_failed;
+        }
     }
 
     if (has_freq_hz) {
@@ -2301,7 +2317,7 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         }
         err = app_settings_tune_ext(freq_hz, target_demod);
         if (err != ESP_OK) goto apply_failed;
-    } else if (has_demod) {
+    } else if (has_demod && !has_band) {
         err = app_settings_set_ext_demod(demod);
         if (err != ESP_OK) goto apply_failed;
     }

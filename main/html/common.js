@@ -285,7 +285,7 @@ badge_iq_draft:"IQ · {off} Hz · Exp.",
 badge_offline:"Offline · reconnecting",
 api_err_iq_am_band_only:"IQ only supports LW / MW / SW bands.",
 api_err_unsupported:"This device or firmware does not support that option.",
-api_err_busy:"Device busy (scanning/seeking). Try again shortly.",
+api_err_busy:"Device busy (scanning, seeking, or DISC / IQ active). Try again shortly.",
 api_err_invalid_arg:"Invalid setting.",
 api_err_invalid_port:"Port must be 1..65535.",
 api_err_invalid_ota_app_image:"Not a valid OTA app image.",
@@ -709,7 +709,7 @@ badge_iq_draft:"IQ · {off} Hz · 实验",
 badge_offline:"已断开 · 重连中",
 api_err_iq_am_band_only:"IQ 仅支持 LW / MW / SW 波段。",
 api_err_unsupported:"当前设备或固件不支持该选项。",
-api_err_busy:"设备正忙（扫台/搜索中），请稍后再试。",
+api_err_busy:"设备正忙（扫台、搜索或 DISC / IQ 输出中），请稍后再试。",
 api_err_invalid_arg:"参数无效。",
 api_err_invalid_port:"端口须为 1..65535。",
 api_err_invalid_ota_app_image:"不是有效的 OTA app 镜像。",
@@ -878,9 +878,7 @@ document.querySelectorAll('[data-lang-toggle]').forEach(el=>el.addEventListener(
 document.addEventListener('i18nchange',()=>{if(titleKey)document.title=this.t(titleKey)});
 }
 };
-
 window.I18N=I18N;
-
 function formatApiError(code){
 const raw=code===undefined||code===null?'':String(code);
 if(!raw)return'unknown';
@@ -889,27 +887,22 @@ const msg=I18N.t(key);
 return msg===key?raw:msg;
 }
 window.formatApiError=formatApiError;
-
 // Shared Web Admin session UI. Protected nav clicks open a common login dialog.
 (function(){
 const TOKEN_KEY='adminToken';
 let memoryToken='';
-
 function storageGet(storageName,key){
 try{return window[storageName].getItem(key)||''}
 catch(e){return''}
 }
-
 function storageSet(storageName,key,value){
 try{window[storageName].setItem(key,value)}
 catch(e){}
 }
-
 function storageRemove(storageName,key){
 try{window[storageName].removeItem(key)}
 catch(e){}
 }
-
 function readStoredToken(){
 const local=storageGet('localStorage',TOKEN_KEY);
 if(local)return local;
@@ -920,19 +913,16 @@ storageRemove('sessionStorage',TOKEN_KEY);
 }
 return session||memoryToken;
 }
-
 function writeStoredToken(token){
 memoryToken=token||'';
 storageSet('localStorage',TOKEN_KEY,memoryToken);
 storageRemove('sessionStorage',TOKEN_KEY);
 }
-
 function clearStoredToken(){
 memoryToken='';
 storageRemove('localStorage',TOKEN_KEY);
 storageRemove('sessionStorage',TOKEN_KEY);
 }
-
 let authToken=readStoredToken();
 let busy=false;
 let requiresAuth=false;
@@ -942,19 +932,15 @@ let modal=null,modalTitle=null,modalPrompt=null,modalPasswordLabel=null,modalPas
 let navLinks=[];
 let onLoginCallback=null,onLogoutCallback=null,onCancelCallback=null;
 let loginFailHandler=null;
-
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
 function el(id){return document.getElementById(id)}
-
 function isLoggedIn(){return !!authToken}
 function getToken(){return authToken}
-
 function isCurrentTarget(href){
 if(!href)return true;
 const target=new URL(href,window.location.href);
 return target.pathname===window.location.pathname&&target.search===window.location.search;
 }
-
 function updateModalText(){
 if(!modal)return;
 if(modalTitle)modalTitle.textContent=tr('auth_title');
@@ -964,7 +950,6 @@ if(modalPassword)modalPassword.placeholder=tr('auth_password_short');
 if(modalLoginBtn&&!busy)modalLoginBtn.textContent=tr('auth_login');
 if(modalCancelBtn)modalCancelBtn.textContent=tr('auth_cancel');
 }
-
 function ensureModal(){
 if(modal)return;
 modal=document.createElement('div');
@@ -997,7 +982,6 @@ if(e.key==='Escape')hideLogin(true);
 modal.addEventListener('click',e=>{if(e.target===modal)hideLogin(true)});
 updateModalText();
 }
-
 function setBusy(on){
 busy=on;
 ensureModal();
@@ -1005,7 +989,6 @@ modalLoginBtn.disabled=on;
 modalLoginBtn.textContent=tr(on?'auth_logging_in':'auth_login');
 modalPassword.disabled=on;
 }
-
 function showLogin(targetHref,message){
 if(isLoggedIn())return;
 pendingHref=targetHref||pendingHref||window.location.href;
@@ -1018,7 +1001,6 @@ modalMsg.className='msg'+(message?' warn':'');
 modal.classList.remove('hidden');
 setTimeout(()=>modalPassword.focus(),0);
 }
-
 function hideLogin(cancelled){
 if(busy)return;
 if(modal)modal.classList.add('hidden');
@@ -1028,7 +1010,6 @@ modalMsg.className='msg';
 }
 if(cancelled===true&&onCancelCallback)onCancelCallback();
 }
-
 function applyState(){
 const logged=isLoggedIn();
 document.querySelectorAll('.auth-bar').forEach(node=>{
@@ -1045,7 +1026,6 @@ const required=node.getAttribute('data-auth-gate')==='required';
 node.classList.toggle('hidden',required&&!logged);
 });
 }
-
 async function login(){
 ensureModal();
 const password=modalPassword.value;
@@ -1081,7 +1061,6 @@ setBusy(false);
 reportLoginFail(e.message);
 }
 }
-
 function logout(message){
 authToken='';
 clearStoredToken();
@@ -1089,11 +1068,9 @@ applyState();
 if(onLogoutCallback)onLogoutCallback(message);
 if(requiresAuth)showLogin(window.location.href,message||tr('auth_login_again'));
 }
-
 function clearSession(message){
 logout(message);
 }
-
 async function apiPost(path,data,useAuth){
 const headers={'Content-Type':'application/json'};
 if(useAuth)headers.Authorization='Bearer '+authToken;
@@ -1102,7 +1079,6 @@ const json=await r.json().catch(()=>({}));
 if(!r.ok)throw new Error(json.error||r.statusText);
 return json;
 }
-
 async function apiGet(path,useAuth){
 const headers={};
 if(useAuth)headers.Authorization='Bearer '+authToken;
@@ -1111,7 +1087,6 @@ const json=await r.json().catch(()=>({}));
 if(!r.ok)throw new Error(json.error||('http_'+r.status));
 return json;
 }
-
 function handleAuthError(e){
 if(e&&(e.message==='auth_required'||e.message==='auth_invalid')){
 clearSession(tr('auth_login_again'));
@@ -1119,7 +1094,6 @@ return true;
 }
 return false;
 }
-
 function bind(){
 logoutBtn=el('authLogoutBtn');
 loginBtn=el('authLoginBtn');
@@ -1143,7 +1117,6 @@ applyState();
 });
 }
 }
-
 function reportLoginFail(message){
 ensureModal();
 if(modalMsg){
@@ -1153,7 +1126,6 @@ modalMsg.className='msg err';
 if(loginFailHandler)loginFailHandler(message);
 else if(window.console)console.warn('login failed:',message);
 }
-
 function init(options){
 options=options||{};
 requiresAuth=!!options.requiresAuth;
@@ -1176,7 +1148,6 @@ applyState();
 if(requiresAuth&&!isLoggedIn())showLogin(window.location.href);
 },0);
 }
-
 window.AuthBar={
 init,
 isLoggedIn,

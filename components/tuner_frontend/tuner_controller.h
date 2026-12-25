@@ -135,6 +135,8 @@ void tuner_controller_seed_band_freq_khz(tef_band_t band, uint32_t freq_khz);
 esp_err_t tuner_controller_tune_ext_hz(uint32_t freq_hz, tef_demod_t demod);
 esp_err_t tuner_controller_set_demod(tef_demod_t demod);
 esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz);
+esp_err_t tuner_controller_switch_band_ext_demod(tef_band_t band, tef_demod_t demod,
+                                                 uint32_t *applied_freq_hz);
 esp_err_t tuner_controller_set_am_filter(uint8_t choice);
 esp_err_t tuner_controller_set_fm_custom_bw(uint16_t bw_khz);
 esp_err_t tuner_controller_set_step_hz(uint32_t step_hz);

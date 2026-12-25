@@ -1792,12 +1792,38 @@ esp_err_t app_settings_set_squelch(int16_t threshold_db)
 
 // ---- V3 extended preferences (Phase 2C) ------------------------------
 
+// OIRT/AIR tuning is session-only and must never desync the frozen 48B legacy blob.
+static bool band_persists_legacy_settings(tef_band_t band)
+{
+    return band == TEF_BAND_FM || band == TEF_BAND_LW ||
+           band == TEF_BAND_MW || band == TEF_BAND_SW;
+}
+
 static esp_err_t persist_ext_locked(const char *reason)
 {
     esp_err_t err = persist_tuner_ext_settings_locked(reason);
     if (err == ESP_OK) {
         s_tuner_ext_loaded = true;
     }
+    return err;
+}
+
+static esp_err_t finish_switch_band_ext(tef_band_t band, uint32_t applied_hz)
+{
+    if (!app_settings_ready() || !band_persists_legacy_settings(band)) {
+        return ESP_OK;
+    }
+    tuner_ext_state_t ext_state;
+    tuner_controller_get_ext_state(&ext_state);
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    uint32_t khz = applied_hz > 0 ? applied_hz / 1000U : default_freq_for_band(band);
+    update_band_frequency_locked(band, khz);
+    esp_err_t err = persist_tuner_settings_locked("switch_band_ext");
+    if (err == ESP_OK) {
+        s_tuner_ext.demod = ext_state.settings.demod;
+        err = persist_ext_locked("switch_band_ext");
+    }
+    xSemaphoreGive(s_settings_mutex);
     return err;
 }
 
@@ -1815,12 +1841,12 @@ esp_err_t app_settings_tune_ext(uint32_t freq_hz, tef_demod_t demod)
         return ESP_OK;
     }
     tuner_state_t state = tuner_controller_get_state();
-    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    if (state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_LW ||
-        state.active_band == TEF_BAND_MW || state.active_band == TEF_BAND_SW) {
-        sync_tuned_frequency_from_state_locked(&state, (freq_hz + 500U) / 1000U);
-        err = persist_tuner_settings_locked("tune_ext");
+    if (!band_persists_legacy_settings(state.active_band)) {
+        return ESP_OK;
     }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    sync_tuned_frequency_from_state_locked(&state, (freq_hz + 500U) / 1000U);
+    err = persist_tuner_settings_locked("tune_ext");
     if (err == ESP_OK && s_tuner_ext.demod != demod) {
         s_tuner_ext.demod = demod;
         err = persist_ext_locked("tune_ext");
@@ -1843,24 +1869,25 @@ esp_err_t app_settings_switch_band_ext(tef_band_t band, uint32_t *applied_freq_h
     if (applied_freq_hz != NULL) {
         *applied_freq_hz = applied_hz;
     }
-    if (!app_settings_ready()) {
-        return ESP_OK;
+    return finish_switch_band_ext(band, applied_hz);
+}
+
+esp_err_t app_settings_switch_band_ext_demod(tef_band_t band, tef_demod_t demod,
+                                             uint32_t *applied_freq_hz)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
     }
-    tuner_ext_state_t ext_state;
-    tuner_controller_get_ext_state(&ext_state);
-    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    if (band == TEF_BAND_FM || band == TEF_BAND_LW ||
-        band == TEF_BAND_MW || band == TEF_BAND_SW) {
-        uint32_t khz = applied_hz > 0 ? applied_hz / 1000U : default_freq_for_band(band);
-        update_band_frequency_locked(band, khz);
-        err = persist_tuner_settings_locked("switch_band_ext");
+    uint32_t applied_hz = 0;
+    err = tuner_controller_switch_band_ext_demod(band, demod, &applied_hz);
+    if (err != ESP_OK) {
+        return err;
     }
-    if (err == ESP_OK) {
-        s_tuner_ext.demod = ext_state.settings.demod;
-        err = persist_ext_locked("switch_band_ext");
+    if (applied_freq_hz != NULL) {
+        *applied_freq_hz = applied_hz;
     }
-    xSemaphoreGive(s_settings_mutex);
-    return err;
+    return finish_switch_band_ext(band, applied_hz);
 }
 
 esp_err_t app_settings_set_ext_demod(tef_demod_t demod)
@@ -1874,6 +1901,10 @@ esp_err_t app_settings_set_ext_demod(tef_demod_t demod)
         return err;
     }
     if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    tuner_state_t state = tuner_controller_get_state();
+    if (!band_persists_legacy_settings(state.active_band)) {
         return ESP_OK;
     }
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);

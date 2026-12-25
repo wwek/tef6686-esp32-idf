@@ -125,6 +125,8 @@ esp_err_t app_settings_set_squelch(int16_t threshold_db);
 // V3 extended preferences stored in the separate tuner_ext NVS namespace.
 esp_err_t app_settings_tune_ext(uint32_t freq_hz, tef_demod_t demod);
 esp_err_t app_settings_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz);
+esp_err_t app_settings_switch_band_ext_demod(tef_band_t band, tef_demod_t demod,
+                                             uint32_t *applied_freq_hz);
 esp_err_t app_settings_set_ext_demod(tef_demod_t demod);
 esp_err_t app_settings_set_ext_am_filter(uint8_t choice);
 esp_err_t app_settings_set_ext_fm_custom_bw(uint16_t bw_khz);

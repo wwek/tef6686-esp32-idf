@@ -117,12 +117,10 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 <a class="nav-link" href="/system" data-auth="required" data-i18n="nav_system">System</a>
 </div>
 </header>
-
 <div class="banner banner-raw hidden" id="rawBanner">
 <span class="num" id="rawBannerText"></span>
 <button class="secondary compact" id="rawBannerExit" type="button" data-i18n="v3_exit_raw"></button>
 </div>
-
 <main class="grid">
 <section class="card hero">
 <div class="band-bar" id="bandBar">
@@ -171,7 +169,6 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 <div class="note" data-i18n="tune_hint"></div>
 <div class="msg" id="tuneMsg" aria-live="polite"></div>
 </section>
-
 <section class="card" id="modeContextCard">
 <div class="section-head"><h2 id="ctxTitle">Mode options</h2></div>
 <div class="ctx-body">
@@ -292,7 +289,6 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 <div class="msg" id="v3Msg" aria-live="polite"></div>
 </div>
 </section>
-
 <section class="card" id="audioCard">
 <div class="section-head">
 <h2 data-i18n="audio_title">Web Audio Stream</h2>
@@ -327,7 +323,6 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 </details>
 <div class="msg" id="audioMsg" aria-live="polite"></div>
 </section>
-
 <section class="card meters" id="signalCard">
 <div class="meter-block">
 <div class="meter-head"><span data-i18n="status_level">Level</span><span class="v" id="levelv">--.- dBf</span></div>
@@ -355,14 +350,11 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 </div>
 </div>
 </section>
-
 </main>
-
 <div class="footer">
 <span data-i18n="status_firmware">Firmware</span> <span id="fw">--</span> · <span id="commit">--</span> · <span id="builddate">--</span> · <span data-i18n="status_uptime">Uptime</span> <span id="uptime">--</span>
 </div>
 </div>
-
 <script id="tefWorkletSource" type="text/plain">
 class TefAudioProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -480,7 +472,6 @@ let msgStates={};
 let audioMsgKey=null,audioMsgVars=null,audioMsgKind='';
 let v3MsgKey=null,v3MsgVars=null,v3MsgKind='';
 let decoderBase='',decoderLastRaw='';
-
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
 function apiErr(code){return window.formatApiError?window.formatApiError(code):String(code||'unknown')}
@@ -529,7 +520,6 @@ function startUptime(){if(uptimeTimer)return;renderUptime();uptimeTimer=setInter
 function stopUptime(){if(!uptimeTimer)return;clearInterval(uptimeTimer);uptimeTimer=null;}
 function pct(value,min,max){if(!Number.isFinite(value))return 0;return Math.max(0,Math.min(100,((value-min)/(max-min))*100));}
 function meterClass(p){if(p<20)return'bad';if(p<45)return'warn';return'';}
-
 function effectiveFreqHz(){
 if(currentFreqHz>0)return currentFreqHz;
 if(currentFreqKhz>0)return currentFreqKhz*1000;
@@ -672,7 +662,6 @@ return;
 badge.className='status-badge hidden';
 badge.textContent='';
 }
-
 // --- Tuning & Seek controls (Hz-accurate across 6 bands) ---
 const BAND_RANGE_HZ={FM:[64000000,108000000],OIRT:[65000000,74000000],AIR:[108000000,137000000],LW:[5000,519000],MW:[520000,1710000],SW:[1711000,32766000]};
 function stepsForBandMode(band,demod){
@@ -804,6 +793,11 @@ if(band==='AIR')return demod==='sam'||demod==='nfm';
 if(demod==='nfm')return band==='SW';
 return band==='LW'||band==='MW'||band==='SW';
 }
+function setTuneFailure(e){
+const raw=lastV3RawMode!=='off'||!!(currentExt&&currentExt.raw_mode&&currentExt.raw_mode!=='off');
+if(e&&e.message==='busy'&&raw){setMsgKey('tuneMsg','tune_raw_blocked',null,'warn');return;}
+setMsgKey('tuneMsg','tune_error',{error:apiErr(e&&e.message)},'err');
+}
 async function commitTuneHz(hz,seq){
 if(seq!==tuneSeq)return;
 if(!AuthBar.getToken()){
@@ -824,7 +818,7 @@ poll();
 if(seq!==tuneSeq)return;
 tunePending=null;tunePendingUntil=0;
 if(AuthBar.handleAuthError(e))return;
-setMsgKey('tuneMsg','tune_error',{error:apiErr(e.message)},'err');
+setTuneFailure(e);
 poll();
 }
 }
@@ -851,7 +845,8 @@ poll();
 return true;
 }catch(e){
 if(AuthBar.handleAuthError(e))return false;
-setMsgKey('tuneMsg','tune_error',{error:apiErr(e.message)},'err');
+setTuneFailure(e);
+poll();
 return false;
 }
 }
@@ -878,7 +873,7 @@ applyExtState(d);
 setMsgKey('tuneMsg','',null,'');
 poll();
 }catch(e){
-if(!AuthBar.handleAuthError(e))setMsgKey('tuneMsg','tune_error',{error:apiErr(e.message)},'err');
+if(!AuthBar.handleAuthError(e))setTuneFailure(e);
 poll();
 }finally{
 seekBusy=false;
@@ -924,7 +919,6 @@ let next=nextSteppedHz(hz,currentStepHz,deltaSteps,currentBand,currentDemod);
 if(r)next=Math.max(r[0],Math.min(r[1],next));
 scheduleTuneHz(next,false);
 }
-
 // --- Polling ---
 async function getJson(path,handler){
 try{const r=await fetch(path);if(r.ok)handler(await r.json());}catch(_e){}
@@ -948,7 +942,6 @@ updateWorkBadge();
 }
 function startPoll(){if(pollTimer)return;poll();pollTimer=setInterval(poll,2000);}
 function stopPoll(){if(!pollTimer)return;clearInterval(pollTimer);pollTimer=null;}
-
 // --- Web Audio player ---
 const IMA_STEP=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
 const IMA_INDEX=[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
@@ -958,7 +951,6 @@ let audioPlaying=false,audioConnecting=false,audioUsingWorklet=false,audioRawAct
 let audioSeqExpected=null,audioSeqGapFrames=0,audioByteLog=[],audioLastKbps=0;
 let audioWorkletDrops=0,audioFallback=null,waveSamples=new Float32Array(512);
 let audioUiFrame=0,audioBufferMs=null,audioMuted=false,lastDropTotal=0;
-
 function loadAudioPrefs(){
 try{
 const vol=Number(localStorage.getItem('tef_audio_vol'));
@@ -1411,7 +1403,6 @@ setAudioMsgKey('audio_error',{error:apiErr((err&&err.message)||'unknown')},'err'
 updateReconnectBtn(true);
 }
 }
-
 // --- Extended modes / context panel / decoder / raw modes ---
 function setSelect(id,value){
 const el=document.getElementById(id);
@@ -1705,7 +1696,6 @@ d.addEventListener('toggle',()=>{
 try{localStorage.setItem('tef_drawer_'+d.id,d.open?'1':'0');}catch(_e){}
 });
 }
-
 // --- Wire up ---
 document.querySelectorAll('.band-btn').forEach(btn=>{
 btn.addEventListener('click',()=>{const b=btn.getAttribute('data-band');if(b)switchBand(b);});
@@ -1812,7 +1802,6 @@ const exitIqBtn=document.getElementById('exitIqBtn');
 if(exitIqBtn)exitIqBtn.addEventListener('click',()=>v3Post({raw_mode:'off'},'v3_raw_exit_ok'));
 const rawBannerExit=document.getElementById('rawBannerExit');
 if(rawBannerExit)rawBannerExit.addEventListener('click',()=>v3Post({raw_mode:'off'},'v3_raw_exit_ok'));
-
 const audioPlayBtn=document.getElementById('audioPlayBtn');
 const audioStopBtn=document.getElementById('audioStopBtn');
 const audioMuteBtn=document.getElementById('audioMuteBtn');
@@ -1845,7 +1834,6 @@ drawAudioWave();
 bindDrawers();
 renderStepOptions(currentBand,currentDemod);
 updateV3UI();
-
 getJson('/api/version',d=>{
 text('fw',d.version||'--');
 text('commit',d.commit||'--');

@@ -1135,16 +1135,10 @@ static uint32_t resolve_seek_start_freq(const band_profile_t *profile, uint32_t 
     return profile->default_freq_khz;
 }
 
-static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq_khz)
+static uint32_t resolve_legacy_switch_freq_khz(const band_profile_t *profile, tef_band_t band)
 {
-    const band_profile_t *profile = band_profile_for(band);
     uint32_t current_freq_khz = 0;
     tef_status_t status = {0};
-    esp_err_t err;
-
-    if (!profile) {
-        return ESP_ERR_INVALID_ARG;
-    }
 
     if (read_live_status(&status) == ESP_OK && status.band == band) {
         current_freq_khz = status.frequency;
@@ -1154,7 +1148,29 @@ static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq
         xSemaphoreGive(s_state_mutex);
     }
 
-    current_freq_khz = resolve_seek_start_freq(profile, current_freq_khz);
+    if (current_freq_khz == 0) {
+        return profile->default_freq_khz;
+    }
+    if (current_freq_khz < profile->min_freq_khz) {
+        return profile->min_freq_khz;
+    }
+    if (current_freq_khz > profile->max_freq_khz) {
+        return profile->max_freq_khz;
+    }
+    return current_freq_khz;
+}
+
+static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq_khz)
+{
+    const band_profile_t *profile = band_profile_for(band);
+    uint32_t current_freq_khz;
+    esp_err_t err;
+
+    if (!profile) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    current_freq_khz = resolve_legacy_switch_freq_khz(profile, band);
 
     if (!band_is_fm(band)) {
         bool polar_was_active;
@@ -2172,6 +2188,47 @@ esp_err_t tuner_controller_set_demod(tef_demod_t demod)
     return tune_ext_hz_internal(target_hz, demod, true);
 }
 
+static uint32_t oirt_switch_target_hz(void)
+{
+    uint32_t saved_hz = EXT_OIRT_DEFAULT_HZ;
+    if (s_state_mutex != NULL) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        saved_hz = s_band_freq_hz[TEF_BAND_OIRT];
+        xSemaphoreGive(s_state_mutex);
+    }
+    if (saved_hz >= 65000000U && saved_hz <= 74000000U) {
+        return align_hz_1k(saved_hz, 65000000U, 74000000U);
+    }
+    return EXT_OIRT_DEFAULT_HZ;
+}
+
+static void read_air_switch_state(tef_demod_t *demod, uint32_t *current_hz, uint32_t *saved_hz)
+{
+    if (s_state_mutex != NULL) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        *demod = s_ext_settings.demod;
+        *current_hz = s_ext_freq_hz;
+        *saved_hz = s_band_freq_hz[TEF_BAND_AIR];
+        xSemaphoreGive(s_state_mutex);
+        return;
+    }
+    *demod = s_ext_settings.demod;
+    *current_hz = s_ext_freq_hz;
+    *saved_hz = s_band_freq_hz[TEF_BAND_AIR];
+}
+
+static uint32_t air_switch_target_hz(tef_demod_t demod, uint32_t current_hz, uint32_t saved_hz)
+{
+    uint32_t target_hz = (current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ)
+        ? current_hz
+        : ((saved_hz >= EXT_AIR_MIN_HZ && saved_hz <= EXT_AIR_MAX_HZ)
+            ? saved_hz : EXT_AIR_DEFAULT_HZ);
+    if (demod == TEF_DEMOD_SAM || demod == TEF_DEMOD_NFM) {
+        target_hz = (target_hz / 10U) * 10U;
+    }
+    return target_hz;
+}
+
 esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz)
 {
     if (raw_mode_active()) {
@@ -2197,15 +2254,7 @@ esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_fr
         return err;
     }
     case TEF_BAND_OIRT: {
-        uint32_t target_hz = EXT_OIRT_DEFAULT_HZ;
-        if (s_state_mutex != NULL) {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            uint32_t saved_hz = s_band_freq_hz[TEF_BAND_OIRT];
-            xSemaphoreGive(s_state_mutex);
-            if (saved_hz >= 65000000U && saved_hz <= 74000000U) {
-                target_hz = align_hz_1k(saved_hz, 65000000U, 74000000U);
-            }
-        }
+        uint32_t target_hz = oirt_switch_target_hz();
         esp_err_t err = tuner_controller_tune_ext_hz(target_hz, TEF_DEMOD_WFM);
         if (err == ESP_OK && applied_freq_hz) {
             *applied_freq_hz = target_hz;
@@ -2215,23 +2264,67 @@ esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_fr
     case TEF_BAND_AIR: {
         tef_demod_t demod;
         uint32_t current_hz;
-        uint32_t saved_air_hz;
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        demod = s_ext_settings.demod;
-        current_hz = s_ext_freq_hz;
-        saved_air_hz = s_band_freq_hz[TEF_BAND_AIR];
-        xSemaphoreGive(s_state_mutex);
+        uint32_t saved_hz;
+        read_air_switch_state(&demod, &current_hz, &saved_hz);
         if (demod != TEF_DEMOD_AM && demod != TEF_DEMOD_SAM &&
             demod != TEF_DEMOD_NFM) {
             demod = TEF_DEMOD_AM;
         }
-        uint32_t target_hz = (current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ)
-            ? current_hz
-            : ((saved_air_hz >= EXT_AIR_MIN_HZ && saved_air_hz <= EXT_AIR_MAX_HZ)
-                ? saved_air_hz : EXT_AIR_DEFAULT_HZ);
-        if (demod == TEF_DEMOD_SAM || demod == TEF_DEMOD_NFM) {
-            target_hz = (target_hz / 10U) * 10U;
+        uint32_t target_hz = air_switch_target_hz(demod, current_hz, saved_hz);
+        esp_err_t err = tuner_controller_tune_ext_hz(target_hz, demod);
+        if (err == ESP_OK && applied_freq_hz) {
+            *applied_freq_hz = target_hz;
         }
+        return err;
+    }
+    default:
+        return ESP_ERR_INVALID_ARG;
+    }
+}
+
+esp_err_t tuner_controller_switch_band_ext_demod(tef_band_t band, tef_demod_t demod,
+                                                 uint32_t *applied_freq_hz)
+{
+    if (demod < TEF_DEMOD_WFM || demod > TEF_DEMOD_NFM) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!tuner_controller_abort_seek()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    switch (band) {
+    case TEF_BAND_FM:
+    case TEF_BAND_LW:
+    case TEF_BAND_MW:
+    case TEF_BAND_SW: {
+        const band_profile_t *profile = band_profile_for(band);
+        if (profile == NULL) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        uint32_t target_hz = resolve_legacy_switch_freq_khz(profile, band) * 1000U;
+        esp_err_t err = tuner_controller_tune_ext_hz(target_hz, demod);
+        if (err == ESP_OK && applied_freq_hz) {
+            *applied_freq_hz = target_hz;
+        }
+        return err;
+    }
+    case TEF_BAND_OIRT: {
+        uint32_t target_hz = oirt_switch_target_hz();
+        esp_err_t err = tuner_controller_tune_ext_hz(target_hz, demod);
+        if (err == ESP_OK && applied_freq_hz) {
+            *applied_freq_hz = target_hz;
+        }
+        return err;
+    }
+    case TEF_BAND_AIR: {
+        tef_demod_t current_demod;
+        uint32_t current_hz;
+        uint32_t saved_hz;
+        read_air_switch_state(&current_demod, &current_hz, &saved_hz);
+        (void)current_demod;
+        uint32_t target_hz = air_switch_target_hz(demod, current_hz, saved_hz);
         esp_err_t err = tuner_controller_tune_ext_hz(target_hz, demod);
         if (err == ESP_OK && applied_freq_hz) {
             *applied_freq_hz = target_hz;
