@@ -1774,6 +1774,11 @@ static void add_iq_state(cJSON *root, const tuner_ext_state_t *ext)
     cJSON_AddStringToObject(root, "iq_mode", tef6686_iq_mode_name(ext->iq_mode));
     cJSON_AddNumberToObject(root, "iq_offset_hz", ext->iq_offset_hz);
     cJSON_AddStringToObject(root, "iq_audio_profile", profile ? profile->name : "unknown");
+    cJSON_AddStringToObject(root, "raw_mode", tuner_raw_mode_name(ext->raw_mode));
+    cJSON_AddStringToObject(root, "disc_profile",
+                            tuner_disc_profile_name(ext->disc_profile));
+    cJSON_AddNumberToObject(root, "iq_bw_khz",
+                            ext->iq_bw_khz ? ext->iq_bw_khz : 12);
 }
 
 static const char *sam_side_name(uint8_t side)
@@ -1917,6 +1922,12 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     bool dec_rev = false;
     bool has_dec_pitch = false;
     int dec_pitch = 700;
+    bool has_raw_mode = false;
+    tuner_raw_mode_t raw_mode = TUNER_RAW_MODE_OFF;
+    bool has_disc_profile = false;
+    tuner_disc_profile_t disc_profile = TUNER_DISC_PROFILE_OFF;
+    bool has_iq_bw = false;
+    int iq_bw = 12;
 
     const char *str_value = NULL;
     bool present = false;
@@ -2070,6 +2081,54 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         dec_pitch = int_value;
         has_dec_pitch = true;
     }
+
+    err = json_read_string(body, "raw_mode", &str_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (!str_value) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        if (strcasecmp(str_value, "off") == 0) raw_mode = TUNER_RAW_MODE_OFF;
+        else if (strcasecmp(str_value, "iq") == 0) raw_mode = TUNER_RAW_MODE_IQ;
+        else if (strcasecmp(str_value, "disc") == 0) raw_mode = TUNER_RAW_MODE_DISC;
+        else {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        has_raw_mode = true;
+    }
+
+    err = json_read_string(body, "disc_profile", &str_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (!str_value ||
+            !tuner_disc_profile_from_name(str_value, &disc_profile)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        has_disc_profile = true;
+    }
+
+    err = json_read_int(body, "iq_bw_khz", &int_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        if (int_value != 12 && int_value != 17) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_arg");
+        }
+        iq_bw = int_value;
+        has_iq_bw = true;
+    }
     cJSON_Delete(body);
 
     if (has_demod) {
@@ -2115,6 +2174,40 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         if (!has_dec_rev) dec_rev = ext.decoder_reverse;
         if (!has_dec_pitch) dec_pitch = ext.decoder_pitch_hz ? (int)ext.decoder_pitch_hz : 700;
         err = tuner_controller_set_decoder(dec_mode, (uint8_t)dec_rtty, dec_rev, (uint32_t)dec_pitch);
+        if (err != ESP_OK) goto apply_failed;
+    }
+
+    if (has_raw_mode) {
+        if (raw_mode == TUNER_RAW_MODE_IQ) {
+            tuner_state_t state = tuner_controller_get_state();
+            if (state.active_band != TEF_BAND_LW &&
+                state.active_band != TEF_BAND_MW &&
+                state.active_band != TEF_BAND_SW) {
+                return send_json_error(req, "400 Bad Request", "iq_am_band_only");
+            }
+            err = tuner_controller_enter_iq_preferred(has_iq_bw ? (uint8_t)iq_bw : 0);
+        } else if (raw_mode == TUNER_RAW_MODE_DISC) {
+            tuner_disc_profile_t target = disc_profile;
+            if (!has_disc_profile || target == TUNER_DISC_PROFILE_OFF) {
+                target = TUNER_DISC_PROFILE_AUTO;
+            }
+            err = tuner_controller_set_disc_profile(target);
+        } else {
+            err = tuner_controller_exit_raw_mode();
+            if (err == ESP_OK && has_iq_bw) {
+                err = tuner_controller_set_iq_bw_preference((uint8_t)iq_bw);
+            }
+        }
+        if (err != ESP_OK) goto apply_failed;
+    } else if (has_disc_profile) {
+        err = tuner_controller_set_disc_profile(disc_profile);
+        if (err != ESP_OK) goto apply_failed;
+        if (has_iq_bw) {
+            err = tuner_controller_set_iq_bw_preference((uint8_t)iq_bw);
+            if (err != ESP_OK) goto apply_failed;
+        }
+    } else if (has_iq_bw) {
+        err = tuner_controller_set_iq_bw_preference((uint8_t)iq_bw);
         if (err != ESP_OK) goto apply_failed;
     }
 

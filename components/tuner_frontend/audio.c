@@ -108,6 +108,24 @@ bool audio_is_raw_iq(void)
     return __atomic_load_n(&s_raw_iq, __ATOMIC_ACQUIRE);
 }
 
+void audio_set_raw_passthrough(bool enabled)
+{
+    audio_set_raw_iq(enabled);
+}
+
+bool audio_is_raw_passthrough(void)
+{
+    return audio_is_raw_iq();
+}
+
+void audio_flush_pipeline(void)
+{
+#if CFG_TUD_AUDIO
+    audio_buffer_reset();
+    (void)tud_audio_clear_ep_in_ff();
+#endif
+}
+
 static void audio_diag_record_loop(uint32_t duration_us)
 {
     taskENTER_CRITICAL(&s_diag_lock);

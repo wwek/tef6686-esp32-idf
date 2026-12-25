@@ -111,12 +111,18 @@ static uint32_t s_ext_freq_hz = EXT_FM_DEFAULT_HZ;
 static bool s_polar_active;
 static bool s_polar_locked;
 
-// Session-only experimental IQ state (never persisted to NVS).
+// Session-only raw output state (IQ/DISC, never persisted to NVS).
 static volatile bool s_iq_active;
 static tef_iq_mode_t s_iq_mode = TEF_IQ_OFF;
 static int32_t s_iq_offset_hz;
 static uint8_t s_iq_am_filter;
 static bool s_iq_draft;
+static uint8_t s_iq_bw_khz = 12;
+static tef_iq_mode_t s_iq_pref_mode = TEF_IQ_LOWIF12;
+static int32_t s_iq_pref_offset_hz = TEF6686_IQ_LOWIF12_OFFSET_HZ;
+static uint8_t s_iq_pref_bw_khz = 12;
+static volatile bool s_disc_active;
+static tuner_disc_profile_t s_disc_profile = TUNER_DISC_PROFILE_OFF;
 
 typedef struct {
     bool valid;
@@ -124,8 +130,11 @@ typedef struct {
     uint32_t freq_hz;
     tuner_ext_settings_t ext_settings;
     tuner_xdr_settings_t xdr_settings;
-} iq_saved_state_t;
-static iq_saved_state_t s_iq_saved;
+} raw_saved_state_t;
+static raw_saved_state_t s_raw_saved;
+
+static bool raw_mode_active(void);
+static esp_err_t raw_exit_and_restore(void);
 
 static cw_decoder_t *s_decoder_ctx;
 static volatile bool s_decoder_task_active;
@@ -205,8 +214,8 @@ static int16_t squelch_open_threshold_for_band_state(tef_band_t band, bool auto_
 
 static esp_err_t apply_effective_mute_locked(void)
 {
-    if (s_iq_active) {
-        // Raw IQ requires TEF audio unmuted at 0 dB; ignore mute requests.
+    if (raw_mode_active()) {
+        // Raw IQ/DISC requires TEF audio unmuted at 0 dB; ignore mute requests.
         return ESP_OK;
     }
     const bool muted = s_user_muted || s_squelch_muted || s_scan_muted;
@@ -234,7 +243,7 @@ static void update_squelch_state(tef_band_t band, bool tuned, const tef_quality_
     int16_t manual_squelch_threshold_db;
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         s_squelch_muted = false;
         xSemaphoreGive(s_state_mutex);
         return;
@@ -468,6 +477,58 @@ bool tuner_demod_from_name(const char *name, tef_demod_t *out)
     for (size_t i = 0; i < sizeof(k_map) / sizeof(k_map[0]); i++) {
         if (strcasecmp(name, k_map[i].name) == 0) {
             *out = k_map[i].demod;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char *tuner_raw_mode_name(tuner_raw_mode_t mode)
+{
+    switch (mode) {
+    case TUNER_RAW_MODE_IQ: return "iq";
+    case TUNER_RAW_MODE_DISC: return "disc";
+    default: return "off";
+    }
+}
+
+const char *tuner_disc_profile_name(tuner_disc_profile_t profile)
+{
+    switch (profile) {
+    case TUNER_DISC_PROFILE_AUTO: return "auto";
+    case TUNER_DISC_PROFILE_NFM12: return "nfm12";
+    case TUNER_DISC_PROFILE_NFM17: return "nfm17";
+    case TUNER_DISC_PROFILE_FM28: return "fm28";
+    case TUNER_DISC_PROFILE_FM32: return "fm32";
+    case TUNER_DISC_PROFILE_FM36: return "fm36";
+    case TUNER_DISC_PROFILE_FM42: return "fm42";
+    case TUNER_DISC_PROFILE_FM48: return "fm48";
+    default: return "off";
+    }
+}
+
+bool tuner_disc_profile_from_name(const char *name, tuner_disc_profile_t *out)
+{
+    if (!name || !out) {
+        return false;
+    }
+    static const struct {
+        const char *name;
+        tuner_disc_profile_t profile;
+    } k_map[] = {
+        {"off", TUNER_DISC_PROFILE_OFF},
+        {"auto", TUNER_DISC_PROFILE_AUTO},
+        {"nfm12", TUNER_DISC_PROFILE_NFM12},
+        {"nfm17", TUNER_DISC_PROFILE_NFM17},
+        {"fm28", TUNER_DISC_PROFILE_FM28},
+        {"fm32", TUNER_DISC_PROFILE_FM32},
+        {"fm36", TUNER_DISC_PROFILE_FM36},
+        {"fm42", TUNER_DISC_PROFILE_FM42},
+        {"fm48", TUNER_DISC_PROFILE_FM48},
+    };
+    for (size_t i = 0; i < sizeof(k_map) / sizeof(k_map[0]); i++) {
+        if (strcasecmp(name, k_map[i].name) == 0) {
+            *out = k_map[i].profile;
             return true;
         }
     }
@@ -822,7 +883,7 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
 esp_err_t tuner_controller_set_decoder(cw_decoder_mode_t mode, uint8_t rtty_mode,
                                        bool reverse, uint32_t pitch_hz)
 {
-    if (s_iq_active && mode != CW_DECODER_MODE_OFF) {
+    if (raw_mode_active() && mode != CW_DECODER_MODE_OFF) {
         return ESP_ERR_INVALID_STATE;
     }
     if (mode != CW_DECODER_MODE_OFF && mode != CW_DECODER_MODE_CW &&
@@ -1280,7 +1341,7 @@ esp_err_t tuner_controller_start_seek(bool up, bool am_mode)
     if (s_seeking) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -1332,8 +1393,11 @@ bool tuner_controller_abort_seek(void)
 
 esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
 {
-    if (s_iq_active) {
-        return ESP_ERR_INVALID_STATE;
+    if (raw_mode_active()) {
+        esp_err_t exit_err = raw_exit_and_restore();
+        if (exit_err != ESP_OK) {
+            return exit_err;
+        }
     }
     if (!tuner_controller_abort_seek()) {
         return ESP_ERR_TIMEOUT;
@@ -1354,8 +1418,11 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
 
 esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
 {
-    if (s_iq_active) {
-        return ESP_ERR_INVALID_STATE;
+    if (raw_mode_active()) {
+        esp_err_t exit_err = raw_exit_and_restore();
+        if (exit_err != ESP_OK) {
+            return exit_err;
+        }
     }
     if (!tuner_controller_abort_seek()) {
         return ESP_ERR_TIMEOUT;
@@ -1393,8 +1460,14 @@ esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
 
 esp_err_t tuner_controller_switch_band(tef_band_t band, uint32_t *applied_freq_khz)
 {
-    if (s_iq_active) {
-        return ESP_ERR_INVALID_STATE;
+    if (raw_mode_active()) {
+        esp_err_t exit_err = raw_exit_and_restore();
+        if (exit_err != ESP_OK) {
+            return exit_err;
+        }
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_ext_settings.polar_mode = 0;
+        xSemaphoreGive(s_state_mutex);
     }
     if (!tuner_controller_abort_seek()) {
         return ESP_ERR_TIMEOUT;
@@ -1410,8 +1483,8 @@ esp_err_t tuner_controller_switch_band(tef_band_t band, uint32_t *applied_freq_k
 
 esp_err_t tuner_controller_set_volume(uint8_t volume)
 {
-    if (s_iq_active) {
-        // IQ mode fixes TEF audio at 0 dB; the saved volume restores on exit.
+    if (raw_mode_active()) {
+        // Raw IQ/DISC fixes TEF audio at 0 dB; saved volume restores on exit.
         return ESP_OK;
     }
     if (volume > VOLUME_PERCENT_MAX) {
@@ -1428,7 +1501,7 @@ esp_err_t tuner_controller_set_volume(uint8_t volume)
 
 esp_err_t tuner_controller_set_mute(bool mute)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_OK;
     }
     const bool previous = s_user_muted;
@@ -1450,7 +1523,7 @@ esp_err_t tuner_controller_set_audio(bool on)
 
 esp_err_t tuner_controller_set_power(bool on)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     if (!tuner_controller_abort_seek()) {
@@ -1463,7 +1536,7 @@ esp_err_t tuner_controller_set_power(bool on)
 
 esp_err_t tuner_controller_set_deemphasis(uint16_t timeconstant)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = tef6686_set_deemphasis(timeconstant);
@@ -1478,7 +1551,7 @@ esp_err_t tuner_controller_set_deemphasis(uint16_t timeconstant)
 // Fix #2: s_xdr_settings writes under mutex
 esp_err_t tuner_controller_set_softmute_fm(bool on)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = tef6686_set_softmute_fm(on);
@@ -1492,7 +1565,7 @@ esp_err_t tuner_controller_set_softmute_fm(bool on)
 
 esp_err_t tuner_controller_set_softmute_am(bool on)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = tef6686_set_softmute_am(on);
@@ -1506,7 +1579,7 @@ esp_err_t tuner_controller_set_softmute_am(bool on)
 
 esp_err_t tuner_controller_set_bandwidth_fm(uint16_t bandwidth_khz)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err;
@@ -1528,7 +1601,7 @@ esp_err_t tuner_controller_set_bandwidth_fm(uint16_t bandwidth_khz)
 
 esp_err_t tuner_controller_set_bandwidth_am(uint16_t bandwidth_khz)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     if (bandwidth_khz == 0) {
@@ -1547,7 +1620,7 @@ esp_err_t tuner_controller_set_bandwidth_am(uint16_t bandwidth_khz)
 
 esp_err_t tuner_controller_set_agc_index(uint8_t index)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     tef_band_t band = s_active_band;
@@ -1574,7 +1647,7 @@ esp_err_t tuner_controller_set_agc_index(uint8_t index)
 
 esp_err_t tuner_controller_set_xdr_audio_mode(tuner_xdr_audio_mode_t mode)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err;
@@ -1769,6 +1842,11 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
         state->iq_active = s_iq_active;
         state->iq_draft = s_iq_active && s_iq_draft;
         state->iq_am_filter = s_iq_am_filter;
+        state->iq_bw_khz = s_iq_bw_khz;
+        state->disc_active = s_disc_active;
+        state->disc_profile = s_disc_active ? s_disc_profile : TUNER_DISC_PROFILE_OFF;
+        state->raw_mode = s_iq_active ? TUNER_RAW_MODE_IQ :
+                          s_disc_active ? TUNER_RAW_MODE_DISC : TUNER_RAW_MODE_OFF;
         return;
     }
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -1786,13 +1864,21 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     state->iq_active = s_iq_active;
     state->iq_draft = s_iq_active && s_iq_draft;
     state->iq_am_filter = s_iq_am_filter;
+    state->iq_bw_khz = s_iq_bw_khz;
+    state->disc_active = s_disc_active;
+    state->disc_profile = s_disc_active ? s_disc_profile : TUNER_DISC_PROFILE_OFF;
+    state->raw_mode = s_iq_active ? TUNER_RAW_MODE_IQ :
+                      s_disc_active ? TUNER_RAW_MODE_DISC : TUNER_RAW_MODE_OFF;
     xSemaphoreGive(s_state_mutex);
 }
 
 static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool sync_decoder)
 {
-    if (s_iq_active) {
-        return ESP_ERR_INVALID_STATE;
+    if (raw_mode_active()) {
+        esp_err_t exit_err = raw_exit_and_restore();
+        if (exit_err != ESP_OK) {
+            return exit_err;
+        }
     }
     if (demod < TEF_DEMOD_WFM || demod > TEF_DEMOD_NFM) {
         return ESP_ERR_INVALID_ARG;
@@ -1933,7 +2019,7 @@ esp_err_t tuner_controller_set_demod(tef_demod_t demod)
 
 esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     switch (band) {
@@ -1989,7 +2075,7 @@ esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_fr
 
 esp_err_t tuner_controller_set_am_filter(uint8_t choice)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     if (choice > TEF6686_AM_FILTER_COUNT) {
@@ -2018,7 +2104,7 @@ esp_err_t tuner_controller_set_am_filter(uint8_t choice)
 
 esp_err_t tuner_controller_set_fm_custom_bw(uint16_t bw_khz)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     if (bw_khz != 0 && bw_khz != 28 && bw_khz != 32 && bw_khz != 36 &&
@@ -2124,7 +2210,7 @@ esp_err_t tuner_controller_set_sam_side(uint8_t side)
 
 esp_err_t tuner_controller_set_polar_mode(uint8_t mode)
 {
-    if (s_iq_active) {
+    if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     if (mode > 2) {
@@ -2281,24 +2367,31 @@ esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settin
     return first_err;
 }
 
-// ---- Experimental IQ over soundcard (Phase 3B) -----------------------
+// ---- Parallel raw modes: IQ and DISC (session-only) --------------------
 
-static void iq_restore_saved_state(void)
+static bool raw_mode_active(void)
 {
-    if (!s_iq_saved.valid) {
+    return s_iq_active || s_disc_active;
+}
+
+static void raw_restore_saved_state(void)
+{
+    if (!s_raw_saved.valid) {
         return;
     }
-    iq_saved_state_t saved = s_iq_saved;
-    s_iq_saved.valid = false;
+    raw_saved_state_t saved = s_raw_saved;
+    s_raw_saved.valid = false;
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_ext_settings = saved.ext_settings;
     s_xdr_settings = saved.xdr_settings;
+    s_squelch_muted = false;
+    s_effective_mute_known = false;
     xSemaphoreGive(s_state_mutex);
 
     esp_err_t err = tune_ext_hz_internal(saved.freq_hz, saved.ext_settings.demod, false);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "IQ restore retune %" PRIu32 " Hz (%s) failed: %s",
+        ESP_LOGW(TAG, "raw restore retune %" PRIu32 " Hz (%s) failed: %s",
                  saved.freq_hz, tuner_demod_name(saved.ext_settings.demod),
                  esp_err_to_name(err));
     }
@@ -2310,7 +2403,7 @@ static void iq_restore_saved_state(void)
                 ? tef6686_set_bandwidth_fm_auto()
                 : tef6686_set_bandwidth_fm(saved.xdr_settings.fm_bandwidth_khz);
             if (err != ESP_OK) {
-                ESP_LOGW(TAG, "IQ restore FM bandwidth failed: %s", esp_err_to_name(err));
+                ESP_LOGW(TAG, "raw restore FM bandwidth failed: %s", esp_err_to_name(err));
             }
         }
     } else if (saved.ext_settings.am_filter == 0) {
@@ -2320,7 +2413,7 @@ static void iq_restore_saved_state(void)
         }
         err = tef6686_set_bandwidth_am(bw);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "IQ restore AM bandwidth failed: %s", esp_err_to_name(err));
+            ESP_LOGW(TAG, "raw restore AM bandwidth failed: %s", esp_err_to_name(err));
         }
     }
     ext_reapply_filters_after_tune();
@@ -2334,20 +2427,51 @@ static void iq_restore_saved_state(void)
     decoder_sync_after_tune();
 }
 
-static esp_err_t iq_exit_and_restore(void)
+// Stop decoder, leave POLAR patch and mute/flush before a raw DSP image load.
+static esp_err_t raw_prepare_enter(raw_saved_state_t *saved)
 {
-    if (!s_iq_active) {
-        audio_set_raw_iq(false);
+    decoder_stop_and_reset();
+    bool polar_was_active = false;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    polar_was_active = s_polar_active;
+    xSemaphoreGive(s_state_mutex);
+    if (polar_was_active) {
+        esp_err_t perr = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+        if (perr != ESP_OK) {
+            return perr;
+        }
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_polar_active = false;
+        s_polar_locked = false;
+        s_ext_settings.polar_mode = 0;
+        saved->ext_settings.polar_mode = 0;
+        xSemaphoreGive(s_state_mutex);
+    }
+    (void)tef6686_set_raw_mute(true);
+    audio_flush_pipeline();
+    return ESP_OK;
+}
+
+static esp_err_t raw_exit_and_restore(void)
+{
+    if (!raw_mode_active()) {
+        audio_set_raw_passthrough(false);
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_iq_mode = TEF_IQ_OFF;
         s_iq_offset_hz = 0;
         s_iq_am_filter = 0;
         s_iq_draft = false;
+        s_disc_profile = TUNER_DISC_PROFILE_OFF;
         xSemaphoreGive(s_state_mutex);
         return ESP_OK;
     }
 
-    esp_err_t err = tef6686_iq_exit();
+    // Mute and flush first so the patch reload cannot pop.
+    (void)tef6686_set_raw_mute(true);
+    audio_flush_pipeline();
+
+    const bool was_iq = s_iq_active;
+    esp_err_t err = was_iq ? tef6686_iq_exit() : tef6686_disc_exit();
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_iq_active = false;
@@ -2355,41 +2479,63 @@ static esp_err_t iq_exit_and_restore(void)
     s_iq_offset_hz = 0;
     s_iq_am_filter = 0;
     s_iq_draft = false;
+    s_disc_active = false;
+    s_disc_profile = TUNER_DISC_PROFILE_OFF;
     s_squelch_muted = false;
+    s_effective_mute_known = false;
     xSemaphoreGive(s_state_mutex);
 
-    iq_restore_saved_state();
+    raw_restore_saved_state();
     // Raw passthrough is disabled last so restored settings are applied first.
-    audio_set_raw_iq(false);
+    audio_set_raw_passthrough(false);
     return err;
 }
 
-esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
-                                       uint8_t am_filter_choice)
+esp_err_t tuner_controller_exit_raw_mode(void)
 {
     if (!s_state_mutex) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (mode == TEF_IQ_OFF) {
-        return iq_exit_and_restore();
+    return raw_exit_and_restore();
+}
+
+static esp_err_t iq_enter_internal(tef_iq_mode_t mode, int32_t offset_hz,
+                                   uint8_t am_filter_choice, uint8_t bw_khz,
+                                   bool allow_demod_switch)
+{
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
     }
-    if ((unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
+    if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
         return ESP_ERR_INVALID_ARG;
     }
     if (am_filter_choice > TEF6686_AM_FILTER_COUNT) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (bw_khz != 0 && bw_khz != 12 && bw_khz != 17) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (s_seeking) {
         return ESP_ERR_INVALID_STATE;
     }
+
+    uint8_t choice = am_filter_choice;
+    uint8_t bw = 0;
+    if (bw_khz != 0) {
+        bw = bw_khz;
+        choice = (bw == 17) ? 14 : 13;
+    } else if (choice == 0) {
+        choice = 13;
+        bw = 12;
+    } else {
+        bw = (choice == 14) ? 17 : 12;
+    }
+
+    const bool reenter_active_iq = s_iq_active;
     if (s_iq_active) {
         if (s_iq_mode == mode && s_iq_offset_hz == offset_hz &&
-            s_iq_am_filter == am_filter_choice) {
+            s_iq_am_filter == choice && s_iq_bw_khz == bw) {
             return ESP_OK;
-        }
-        esp_err_t exit_err = iq_exit_and_restore();
-        if (exit_err != ESP_OK) {
-            return exit_err;
         }
     }
 
@@ -2436,53 +2582,62 @@ esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
         return ESP_ERR_INVALID_ARG;
     }
 
-    iq_saved_state_t saved;
+    if (s_iq_active || s_disc_active) {
+        esp_err_t exit_err = raw_exit_and_restore();
+        if (exit_err != ESP_OK) {
+            return exit_err;
+        }
+    }
+
+    raw_saved_state_t saved;
     memset(&saved, 0, sizeof(saved));
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    bool plain_am = band_is_am(s_active_band) && s_ext_settings.demod == TEF_DEMOD_AM;
-    if (plain_am) {
-        saved.valid = true;
-        saved.band = s_active_band;
-        saved.freq_hz = s_ext_freq_hz;
-        saved.ext_settings = s_ext_settings;
-        saved.xdr_settings = s_xdr_settings;
-    }
+    bool band_am = band_is_am(s_active_band);
+    bool plain_am = band_am && s_ext_settings.demod == TEF_DEMOD_AM;
+    saved.valid = true;
+    saved.band = s_active_band;
+    saved.freq_hz = s_ext_freq_hz;
+    saved.ext_settings = s_ext_settings;
+    saved.xdr_settings = s_xdr_settings;
     xSemaphoreGive(s_state_mutex);
-    if (!plain_am) {
+    if (!band_am) {
+        ESP_LOGW(TAG, "IQ requires LW/MW/SW band");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!plain_am && !allow_demod_switch && !reenter_active_iq) {
         ESP_LOGW(TAG, "IQ requires plain AM demod on LW/MW/SW");
         return ESP_ERR_INVALID_STATE;
     }
 
-    // Stop decoder and polar before touching the DSP image.
-    decoder_stop_and_reset();
-    bool polar_was_active = false;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    polar_was_active = s_polar_active;
-    xSemaphoreGive(s_state_mutex);
-    if (polar_was_active) {
-        esp_err_t perr = tef6686_patch_load(TEF_PATCH_NORMAL, true);
-        if (perr != ESP_OK) {
-            return perr;
+    err = raw_prepare_enter(&saved);
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_raw_saved = saved;
+
+    if (!plain_am) {
+        err = tune_ext_hz_internal(saved.freq_hz, TEF_DEMOD_AM, false);
+        if (err != ESP_OK) {
+            raw_restore_saved_state();
+            return err;
         }
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        s_polar_active = false;
-        s_polar_locked = false;
-        s_ext_settings.polar_mode = 0;
-        xSemaphoreGive(s_state_mutex);
     }
 
-    s_iq_saved = saved;
+    // Re-mute/flush after any helper tuning so the DSP image load starts clean.
+    (void)tef6686_set_raw_mute(true);
+    audio_flush_pipeline();
+
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_iq_active = true;
     s_iq_mode = mode;
     s_iq_offset_hz = offset_hz;
-    s_iq_am_filter = am_filter_choice;
+    s_iq_am_filter = choice;
+    s_iq_bw_khz = bw;
     s_iq_draft = false;
     s_squelch_muted = false;
     xSemaphoreGive(s_state_mutex);
 
-    audio_set_raw_iq(true);
-    err = tef6686_iq_enter(mode, offset_hz, am_filter_choice);
+    err = tef6686_iq_enter(mode, offset_hz, choice);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "IQ enter failed: %s; restoring saved state", esp_err_to_name(err));
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -2492,8 +2647,8 @@ esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
         s_iq_am_filter = 0;
         s_iq_draft = false;
         xSemaphoreGive(s_state_mutex);
-        audio_set_raw_iq(false);
-        iq_restore_saved_state();
+        audio_set_raw_passthrough(false);
+        raw_restore_saved_state();
         return err;
     }
 
@@ -2501,8 +2656,237 @@ esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
     (void)tef6686_iq_get_status(&status);
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_iq_draft = status.draft;
+    s_iq_pref_mode = mode;
+    s_iq_pref_offset_hz = offset_hz;
+    s_iq_pref_bw_khz = bw;
     xSemaphoreGive(s_state_mutex);
-    ESP_LOGI(TAG, "IQ mode %s active (offset=%" PRId32 " Hz, experimental=%d)",
-             tef6686_iq_mode_name(mode), offset_hz, status.draft ? 1 : 0);
+
+    audio_set_raw_passthrough(true);
+    ESP_LOGI(TAG, "IQ mode %s active (offset=%" PRId32 " Hz, bw=%u kHz, experimental=%d)",
+             tef6686_iq_mode_name(mode), offset_hz, (unsigned)bw,
+             status.draft ? 1 : 0);
+    return ESP_OK;
+}
+
+esp_err_t tuner_controller_set_iq_mode_bw(tef_iq_mode_t mode, int32_t offset_hz,
+                                          uint8_t am_filter_choice, uint8_t bw_khz)
+{
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (mode == TEF_IQ_OFF) {
+        if (s_iq_active) {
+            return raw_exit_and_restore();
+        }
+        return ESP_OK;
+    }
+    return iq_enter_internal(mode, offset_hz, am_filter_choice, bw_khz, false);
+}
+
+esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
+                                       uint8_t am_filter_choice)
+{
+    return tuner_controller_set_iq_mode_bw(mode, offset_hz, am_filter_choice, 0);
+}
+
+esp_err_t tuner_controller_enter_iq_preferred(uint8_t bw_khz)
+{
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (bw_khz != 0 && bw_khz != 12 && bw_khz != 17) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    const uint8_t target_bw = bw_khz ? bw_khz : s_iq_pref_bw_khz;
+    if (s_iq_active && s_iq_mode == s_iq_pref_mode &&
+        s_iq_offset_hz == s_iq_pref_offset_hz && s_iq_bw_khz == target_bw) {
+        return ESP_OK;
+    }
+    return iq_enter_internal(s_iq_pref_mode, s_iq_pref_offset_hz, 0,
+                             target_bw, true);
+}
+
+esp_err_t tuner_controller_set_iq_bw_preference(uint8_t bw_khz)
+{
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (bw_khz != 12 && bw_khz != 17) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_iq_active) {
+        return iq_enter_internal(s_iq_mode, s_iq_offset_hz, 0, bw_khz, true);
+    }
+    s_iq_pref_bw_khz = bw_khz;
+    s_iq_bw_khz = bw_khz;
+    return ESP_OK;
+}
+
+static esp_err_t disc_driver_enter(tuner_disc_profile_t profile)
+{
+    const audio_profile_config_t *audio_profile = audio_profile_get_active();
+    if (audio_profile && audio_profile->id == AUDIO_INPUT_PROFILE_EXTERNAL_I2S) {
+        ESP_LOGW(TAG, "DISC on analog profile %s: coupling caps may attenuate "
+                 "low-frequency 4FSK; prefer tef-digital-i2s", audio_profile->name);
+    }
+    switch (profile) {
+    case TUNER_DISC_PROFILE_NFM12:
+        return tef6686_disc_enter(false, 13U);
+    case TUNER_DISC_PROFILE_NFM17:
+        return tef6686_disc_enter(false, 14U);
+    case TUNER_DISC_PROFILE_FM28:
+        return tef6686_disc_enter(true, 0U);
+    case TUNER_DISC_PROFILE_FM32:
+    case TUNER_DISC_PROFILE_FM36:
+    case TUNER_DISC_PROFILE_FM42:
+    case TUNER_DISC_PROFILE_FM48: {
+        const uint16_t bw = profile == TUNER_DISC_PROFILE_FM32 ? 32U :
+                            profile == TUNER_DISC_PROFILE_FM36 ? 36U :
+                            profile == TUNER_DISC_PROFILE_FM42 ? 42U : 48U;
+        esp_err_t err = tef6686_disc_enter(true, 0U);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef6686_disc_set_fm_bw(bw);
+        if (err != ESP_OK) {
+            (void)tef6686_disc_exit();
+        }
+        return err;
+    }
+    default:
+        return ESP_ERR_INVALID_ARG;
+    }
+}
+
+static tuner_disc_profile_t disc_resolve_auto(void)
+{
+    tef_band_t band = s_active_band;
+    uint32_t freq_hz = s_ext_freq_hz;
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        band = s_active_band;
+        freq_hz = s_ext_freq_hz;
+        xSemaphoreGive(s_state_mutex);
+    }
+    if (band == TEF_BAND_FM || band == TEF_BAND_OIRT) {
+        return TUNER_DISC_PROFILE_FM28;
+    }
+    if (band == TEF_BAND_AIR || band == TEF_BAND_LW ||
+        band == TEF_BAND_MW || band == TEF_BAND_SW) {
+        return TUNER_DISC_PROFILE_NFM17;
+    }
+    if (freq_hz >= EXT_AIR_MIN_HZ) {
+        return TUNER_DISC_PROFILE_NFM17;
+    }
+    if (freq_hz >= EXT_FM_MIN_HZ) {
+        return TUNER_DISC_PROFILE_FM28;
+    }
+    return TUNER_DISC_PROFILE_NFM17;
+}
+
+esp_err_t tuner_controller_set_disc_profile(tuner_disc_profile_t profile)
+{
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if ((unsigned)profile > (unsigned)TUNER_DISC_PROFILE_FM48) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (profile == TUNER_DISC_PROFILE_OFF) {
+        if (!s_disc_active) {
+            return ESP_OK;
+        }
+        return raw_exit_and_restore();
+    }
+    if (profile == TUNER_DISC_PROFILE_AUTO) {
+        profile = disc_resolve_auto();
+    }
+    if (s_disc_active && s_disc_profile == profile) {
+        return ESP_OK;
+    }
+    if (s_seeking) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_iq_active) {
+        esp_err_t exit_err = raw_exit_and_restore();
+        if (exit_err != ESP_OK) {
+            return exit_err;
+        }
+    }
+
+    if (s_disc_active) {
+        // Hot profile switch inside DISC: keep the saved pre-DISC state.
+        (void)tef6686_set_raw_mute(true);
+        audio_flush_pipeline();
+        esp_err_t exit_err = tef6686_disc_exit();
+        if (exit_err != ESP_OK) {
+            ESP_LOGE(TAG, "DISC profile switch exit failed: %s", esp_err_to_name(exit_err));
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            s_disc_active = false;
+            s_disc_profile = TUNER_DISC_PROFILE_OFF;
+            xSemaphoreGive(s_state_mutex);
+            raw_restore_saved_state();
+            audio_set_raw_passthrough(false);
+            return exit_err;
+        }
+        (void)tef6686_set_raw_mute(true);
+        esp_err_t err = disc_driver_enter(profile);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "DISC profile %s enter failed: %s; restoring saved state",
+                     tuner_disc_profile_name(profile), esp_err_to_name(err));
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            s_disc_active = false;
+            s_disc_profile = TUNER_DISC_PROFILE_OFF;
+            xSemaphoreGive(s_state_mutex);
+            raw_restore_saved_state();
+            audio_set_raw_passthrough(false);
+            return err;
+        }
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_disc_active = true;
+        s_disc_profile = profile;
+        s_squelch_muted = false;
+        xSemaphoreGive(s_state_mutex);
+        ESP_LOGI(TAG, "DISC profile switched to %s", tuner_disc_profile_name(profile));
+        return ESP_OK;
+    }
+
+    raw_saved_state_t saved;
+    memset(&saved, 0, sizeof(saved));
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    saved.valid = true;
+    saved.band = s_active_band;
+    saved.freq_hz = s_ext_freq_hz;
+    saved.ext_settings = s_ext_settings;
+    saved.xdr_settings = s_xdr_settings;
+    xSemaphoreGive(s_state_mutex);
+
+    esp_err_t err = raw_prepare_enter(&saved);
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_raw_saved = saved;
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_disc_active = true;
+    s_disc_profile = profile;
+    s_squelch_muted = false;
+    xSemaphoreGive(s_state_mutex);
+
+    err = disc_driver_enter(profile);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "DISC %s enter failed: %s; restoring saved state",
+                 tuner_disc_profile_name(profile), esp_err_to_name(err));
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_disc_active = false;
+        s_disc_profile = TUNER_DISC_PROFILE_OFF;
+        xSemaphoreGive(s_state_mutex);
+        audio_set_raw_passthrough(false);
+        raw_restore_saved_state();
+        return err;
+    }
+
+    audio_set_raw_passthrough(true);
+    ESP_LOGI(TAG, "DISC active profile=%s", tuner_disc_profile_name(profile));
     return ESP_OK;
 }

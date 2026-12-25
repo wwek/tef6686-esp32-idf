@@ -59,6 +59,12 @@ void audio_get_diagnostics(audio_diagnostics_t *diag);
 // Default false and never persisted.
 void audio_set_raw_iq(bool enabled);
 bool audio_is_raw_iq(void);
+// Semantic alias for DISC/IQ raw passthrough.
+void audio_set_raw_passthrough(bool enabled);
+bool audio_is_raw_passthrough(void);
+// Drop queued USB audio frames and stale endpoint samples before a raw mode
+// switch so no pre-switch audio leaks into the new stream.
+void audio_flush_pipeline(void);
 
 typedef void (*audio_data_cb_t)(const uint8_t *data, size_t len, void *ctx);
 

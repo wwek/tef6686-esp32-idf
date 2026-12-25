@@ -280,11 +280,11 @@ typedef struct {
 
 // Enter the exclusive PATCH_IQ image for the current AM/LW/MW/SW frequency.
 // Validates chip capability, fast-reloads the IQ image, disables TEF audio
-// post-processing, sets 0 dB/unmuted, loads the 12 kHz (or requested custom)
-// AM filter, writes the detector LUT entry, configures the phase shift and
-// routes audio pointers. Any failure rolls back to TEF_PATCH_NORMAL and
-// returns the specific error. Stereo modes on V205 are experimental/draft.
-// Does not persist anything to NVS.
+// post-processing, sets 0 dB/unmuted, loads the requested AM filter (0 = 12
+// kHz row choice 13; 13 = 12 kHz, 14 = 17 kHz), writes the detector LUT
+// entry, configures the phase shift and routes audio pointers. Any failure
+// rolls back to TEF_PATCH_NORMAL and returns the specific error. Stereo
+// modes on V205 are experimental/draft. Does not persist anything to NVS.
 esp_err_t tef6686_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t am_filter_choice);
 // Leave IQ: restore default audio pointers and reload TEF_PATCH_NORMAL.
 esp_err_t tef6686_iq_exit(void);
@@ -293,6 +293,26 @@ esp_err_t tef6686_iq_get_status(tef_iq_status_t *out);
 // Re-assert the IQ stereo audio source pointers if firmware overwrote them.
 // No-op for lowif12, off, or unsupported chips.
 esp_err_t tef6686_iq_poll_ptrs(void);
+
+// --- Discriminator tap over soundcard (DISC) ---
+
+// Lightweight DISC state helpers. DISC is an exclusive session-only mode
+// parallel to IQ: it never persists to NVS and all failures roll back to
+// TEF_PATCH_NORMAL.
+//
+// use_fm_28k_path=false selects the narrowband NFM path (VHF/AIR
+// PATCH_AIR|PATCH_NFM at 108..327.1 MHz, or AM/HF PATCH_NORMAL|PATCH_NFM at
+// 5 kHz..32.766 MHz) and loads the custom 12/17 kHz AM filter.
+//   am_bw_choice uses tef6686_set_am_filter() numbering: 0 defaults to 13
+//   (12 kHz row); 13 = 12 kHz, 14 = 17 kHz.
+// use_fm_28k_path=true selects the FM front-end PATCH_NORMAL path
+// (46..327.1 MHz, 1 kHz steps) and loads the custom 28 kHz FM filter. Use
+// tef6686_disc_set_fm_bw() while active for 32/36/42/48 kHz.
+// All TEF audio post-processing is bypassed and audio is left 0 dB/unmuted.
+esp_err_t tef6686_disc_enter(bool use_fm_28k_path, uint16_t am_bw_choice);
+esp_err_t tef6686_disc_set_fm_bw(uint16_t fm_bw_khz);
+esp_err_t tef6686_disc_exit(void);
+bool tef6686_is_disc_active(void);
 
 // --- Raw post-processing controls (Phase 3 IQ bypass helpers) ---
 

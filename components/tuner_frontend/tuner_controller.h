@@ -20,6 +20,27 @@ typedef enum {
     TUNER_XDR_AUDIO_MODE_MPX,
 } tuner_xdr_audio_mode_t;
 
+// Session-only raw output modes parallel to the normal demod modes. These
+// are never persisted to NVS and always boot off.
+typedef enum {
+    TUNER_RAW_MODE_OFF = 0,
+    TUNER_RAW_MODE_IQ,
+    TUNER_RAW_MODE_DISC,
+} tuner_raw_mode_t;
+
+// DISC profile names match @DISC / @CAP disc_bw_options.
+typedef enum {
+    TUNER_DISC_PROFILE_OFF = 0,
+    TUNER_DISC_PROFILE_AUTO,
+    TUNER_DISC_PROFILE_NFM12,
+    TUNER_DISC_PROFILE_NFM17,
+    TUNER_DISC_PROFILE_FM28,
+    TUNER_DISC_PROFILE_FM32,
+    TUNER_DISC_PROFILE_FM36,
+    TUNER_DISC_PROFILE_FM42,
+    TUNER_DISC_PROFILE_FM48,
+} tuner_disc_profile_t;
+
 typedef struct {
     // V3 extended preferences. Defaults keep legacy FM/AM behavior unchanged.
     tef_demod_t demod;
@@ -48,6 +69,11 @@ typedef struct {
     bool iq_active;
     bool iq_draft;
     uint8_t iq_am_filter;
+    uint8_t iq_bw_khz;
+    // Discriminator tap state (session-only, never persisted).
+    bool disc_active;
+    tuner_disc_profile_t disc_profile;
+    tuner_raw_mode_t raw_mode;
 } tuner_ext_state_t;
 
 typedef struct {
@@ -121,6 +147,24 @@ esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settin
 // the current band/demod is not plain AM.
 esp_err_t tuner_controller_set_iq_mode(tef_iq_mode_t mode, int32_t offset_hz,
                                        uint8_t am_filter_choice);
+// Explicit IQ entry with 12/17 kHz bandwidth (0 = keep old/default behavior).
+esp_err_t tuner_controller_set_iq_mode_bw(tef_iq_mode_t mode, int32_t offset_hz,
+                                          uint8_t am_filter_choice, uint8_t bw_khz);
+// @MODE,iq path: uses the remembered submode (default lowif12/12 kHz), allows
+// switching a non-AM demod on an LW/MW/SW band to plain AM and saves the
+// original state for restore. Returns ESP_ERR_INVALID_STATE on non-AM bands.
+esp_err_t tuner_controller_enter_iq_preferred(uint8_t bw_khz);
+// Store the IQ bandwidth preference and retune an active IQ session when
+// switching between 12 and 17 kHz.
+esp_err_t tuner_controller_set_iq_bw_preference(uint8_t bw_khz);
+const char *tuner_raw_mode_name(tuner_raw_mode_t mode);
+const char *tuner_disc_profile_name(tuner_disc_profile_t profile);
+bool tuner_disc_profile_from_name(const char *name, tuner_disc_profile_t *out);
+// DISC profile switch. OFF exits DISC, AUTO picks fm28 on FM/OIRT or nfm17 on
+// AM/AIR. Raw state is restored and raw passthrough disabled on exit/failure.
+esp_err_t tuner_controller_set_disc_profile(tuner_disc_profile_t profile);
+// Mute, exit IQ/DISC, restore saved settings and disable raw passthrough.
+esp_err_t tuner_controller_exit_raw_mode(void);
 esp_err_t tuner_controller_set_decoder(cw_decoder_mode_t mode, uint8_t rtty_mode,
                                        bool reverse, uint32_t pitch_hz);
 uint32_t tuner_controller_decoder_line_seq(void);

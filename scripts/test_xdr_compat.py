@@ -308,6 +308,39 @@ def static_checks(checker):
     checker.check("default:" in proto and "ignored" in proto,
                   "protocol.js: unknown frames ignored without throwing")
 
+    # ---- parallel DISC/IQ raw mode protocol surface ----
+    checker.check('strcasecmp(cmd, "@DISC") == 0' in core,
+                  "xdr_core: @DISC dispatch registered")
+    checker.check('strcasecmp(arg, "disc") == 0' in core
+                  and 'strcasecmp(arg, "iq") == 0' in core,
+                  "xdr_core: @MODE disc/iq parallel modes")
+    checker.check('"@MODE,disc\\n"' in core and '"@MODE,iq\\n"' in core,
+                  "xdr_core: @MODE disc/iq echoes")
+    checker.check('iq_am_band_only' in core,
+                  "xdr_core: @MODE,iq AM band guard error")
+    checker.check('strcasecmp(sub, "lowif12") == 0' in core
+                  and "parse_iq_bw_token" in core
+                  and "tuner_controller_set_iq_mode_bw" in core,
+                  "xdr_core: @IQ 12/17 kHz bandwidth parsing")
+    checker.check("disc_supported=1" in core
+                  and "mode_parallel_disc_iq=1" in core
+                  and "iq_bw_options=12,17" in core
+                  and "disc_bw_options=nfm12,nfm17,fm28,fm32,fm36,fm42,fm48" in core,
+                  "xdr_core: @CAP disc/iq parallel capability fields")
+    checker.check('tuner_controller_set_disc_profile' in core
+                  and 'tuner_controller_enter_iq_preferred' in core,
+                  "xdr_core: raw mode controller wiring")
+    checker.check('raw_control_cmd' in core and 'xdr_raw_mode_active' in core,
+                  "xdr_core: raw mode command guard")
+    web = (REPO_ROOT / "main" / "web_server.c").read_text(encoding="utf-8")
+    checker.check('"raw_mode"' in web and '"disc_profile"' in web
+                  and '"iq_bw_khz"' in web,
+                  "web_server: /api/state raw_mode/disc_profile/iq_bw_khz appended")
+    checker.check('"raw_mode"' in web and '"disc_profile"' in web
+                  and '"iq_bw_khz"' in web and "tuner_controller_set_disc_profile" in web
+                  and "tuner_controller_enter_iq_preferred" in web,
+                  "web_server: /api/tuner-ext raw mode controls")
+
     return core_path, usb_path, proto_path
 
 
@@ -421,9 +454,18 @@ const ignored = [
   '@DEC,PSK31,CQ 73',
   '@DECODER,on',
   '@MODE,cw',
+  '@MODE,disc',
+  '@MODE,iq',
+  '@MODE,iq,17',
+  '@DISC,nfm17',
+  '@DISC,fm28',
+  '@DISC,off',
   '@TUNE,14074000',
   '@IQ,off',
   '@IQ,lowif12',
+  '@IQ,lowif12,17',
+  '@IQ,iq0,12',
+  '@ERR,iq_am_band_only',
   '@ERR,range',
   '@T,DONE',
   '@ERR,unsupported_profile',
@@ -451,6 +493,10 @@ for (let i = 0; i < expected.length; i++) {
     mixed.push('@CAP,version=0.1.4,decoder=1,iq_supported=0');
     mixed.push(`@DEC,CW,CQ DE TEF ${i}`);
     if (i % 4 === 0) mixed.push('@IQ,off');
+    if (i % 3 === 0) mixed.push('@MODE,disc');
+    if (i % 3 === 1) mixed.push('@DISC,nfm17');
+    if (i % 5 === 0) mixed.push('@IQ,lowif12,17');
+    if (i % 5 === 1) mixed.push('@MODE,iq');
   }
 }
 const env = makeSink();

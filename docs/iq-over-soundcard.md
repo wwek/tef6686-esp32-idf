@@ -1,6 +1,6 @@
 # IQ over 声卡：TEF6686 AM IQ 输出设计与使用指南
 
-本文档对应 Phase 3A/3B（`tef6686_iq_patch.{h,c}`、`tef6686.{c,h}`、`tuner_controller.{c,h}`、`audio.{c,h}`、`main/xdr_core.c`、`scripts/host_iq_sim.py` 与 `docs/iq-over-soundcard.md`），描述 TEF6686 V205/V102 在 AM/LW/MW/SW 下把解调器基带送到声卡的理论设计、固件入口、接线、软件配置、验证与回滚流程。固件已接线 `PATCH_IQ`、`@IQ` 安全开关和 ESP32 raw passthrough，但全部新路径默认关闭、不持久化到 NVS，且 IQ 真机/硅片验证仍需按下文台架清单执行。
+本文档对应 Phase 3A/3B 及并列 DISC（`tef6686_iq_patch.{h,c}`、`tef6686.{c,h}`、`tuner_controller.{c,h}`、`audio.{c,h}`、`main/xdr_core.c`、`scripts/host_iq_sim.py` 与 `docs/iq-over-soundcard.md`），描述 TEF6686 V205/V102 在 AM/LW/MW/SW 下把解调器基带送到声卡的理论设计、固件入口、接线、软件配置、验证与回滚流程，并补充并列 **`DISC` 鉴频器原始基带直出** 与 **`IQ` 12/17 kHz 带宽切换**。固件已接线 `PATCH_IQ`、`@IQ`/`@MODE,iq`、`@DISC`/`@MODE,disc` 安全开关和 ESP32 raw passthrough，但全部新路径默认关闭、不持久化到 NVS，且 IQ/DISC 真机信号验证仍需按下文台架清单执行。
 
 > 重要状态说明（先看这里）
 >
@@ -48,6 +48,56 @@ mirrored = true 时取 -offset_hz
 | 12,000 Hz（`lowif12` / 可选 `stereo_offset`） | 19364 | −0.324 | −116.6 |
 
 > 残差来自 16-bit 相位字长截断，表现为整个频谱的微小中心频偏，**不会**在共享同一 NCO 的 I/Q 两路之间产生镜像（镜像来自两路幅度/相位失配、模拟器件误差和重采样差异）。主机 SDR 可按实际中心微调 LO；如果 Phase 3B 需要更小残差，可在保持 `shift` 为整数的前提下做四舍五入或由主机软件校正，但应与上游 SSB 行为回归。
+
+---
+
+## 1.4 并列模式 `WFM | NFM | AM | SAM | USB | LSB | CW | RTTY | PSK31 | DISC | IQ`
+
+`DISC` 与 `IQ` 是与普通解调模式并列的会话级动态热切换模式，默认关闭、**绝不写入 NVS**，重启固定回到普通 FM/旧配置恢复路径。任意时刻在 `DISC`/`IQ` 下切回 `@MODE,wfm|nfm|am|sam|usb|lsb|cw|rtty|psk` 或旧 `M0/M1`（以及旧 `T`）时，固件按顺序执行：**静音并清音频缓冲 → 退出 `DISC`/`IQ` 重载 `TEF_PATCH_NORMAL` → 恢复原后处理/滤波/音量/静音 → 关闭 raw passthrough → 切入目标模式**。
+
+### 1.4.1 `DISC`（鉴频器原始基带直出）
+
+`DISC` 复用 TEF6686 已有解调/滤波路径，全旁路 TEF 音频后处理（Deemphasis=0、Softmute=0、HighCut Max/Min=0、LowCut Max/Min=0、NoiseBlanker=0、CoChannel=0、Set_Specials=0，音量 0 dB、取消静音），并在 ESP32 侧开启与 IQ 相同的 raw passthrough（跳过 enhancer/音量/静音/软限幅，48 kHz S16_LE 立体声 UAC 直通）。
+
+| Profile | 前端/补丁路径 | 频率范围 | 自定义滤波 | 推荐用途 | 芯片支持 |
+|---|---|---|---|---|---|
+| `nfm12` | VHF/AIR `PATCH_AIR\|PATCH_NFM` 或 AM `PATCH_NORMAL\|PATCH_NFM` | 108–327.1 MHz（含 2 米段 144–148 MHz）或 5 kHz–32.766 MHz | 12 kHz AM 行（choice 13） | 6.25/12.5 kHz DMR / P25 / NXDN / C4FM / D-STAR | V102/V205 |
+| `nfm17` | 同上 | 同上 | 17 kHz AM 行（choice 14，最大 DMR/12.5k 带宽） | 12.5 kHz 数字信号余量更大、部分 AIS/APRS/POCSAG | V102/V205 |
+| `fm28` | FM 前端 `PATCH_NORMAL`（108–327 MHz 也走 VHF/FM 前端） | 46–327.1 MHz（FM 1 kHz 步进） | 28 kHz 自研 FM 滤波器 | 25 kHz NFM、9600 bps APRS、162 MHz 海事 AIS、POCSAG | V102/V205 |
+| `fm32` / `fm36` / `fm42` / `fm48` | 同上 | 同上 | 32/36/42/48 kHz 自研 FM 滤波器 | 更宽宽带数字/寻呼/模拟音频余量 | V102/V205 |
+
+- 命令：`@MODE,disc`（自动优选：FM/OIRT 选 `fm28`，AM/HF 或 AIR/VHF 选 `nfm17`）、`@MODE,disc,<profile>`、`@DISC,<off|nfm12|nfm17|fm28|fm32|fm36|fm42|fm48>`；退出用 `@DISC,off`、`@IQ,off` 或直接切回普通 `@MODE`/旧 `M0/M1`。
+- 驱动入口：`tef6686_disc_enter(bool use_fm_28k_path, uint16_t am_bw_choice)`、`tef6686_disc_set_fm_bw()`、`tef6686_disc_exit()`、`tef6686_is_disc_active()`；任一步失败自动回滚 `TEF_PATCH_NORMAL` 并返回具体 `esp_err_t`。
+- `tef-analog-adc` 下允许进入 `DISC`，但模拟隔直/耦合电容会衰减极低频 4FSK 分量，建议 4FSK 数字模式优先使用 `tef-digital-i2s`。
+- **诚实标记**：`DISC` 复用的是上游已硅片验证的 `nfmPatch` 与 `28 kHz` 自研 FM 滤波器（V102/V205 均可支持），但本固件集成及解调链路仍**待真机信号台架验证**，未上板前不得宣称“实测通过”。
+
+### 1.4.2 `DISC` 对接 DSD-FME / DSD+ / Direwolf / Multimon-NG
+
+主机应把 `TEF668X Audio` 当普通 48 kHz / S16_LE / 2ch 声卡输入，固件 raw passthrough 已保证无 ESP32 音效/增益/静音处理；可将 L/R 混为单声道或取 L 声道送入解码器：
+
+1. 先用 `@TUNE,<hz>` 或旧 `T<khz>` 调谐到目标中心频率（例如 2 米 DMR / P25 / AIS / POCSAG / APRS）。
+2. 进入 `DISC`：数字窄带 6.25/12.5 kHz 优先 `@DISC,nfm12` 或 `@DISC,nfm17`；25 kHz NFM / 9600 bps APRS / AIS / POCSAG 优先 `@MODE,disc`（FM 波段自动 `fm28`）或 `@DISC,fm28`。检查 `/api/state` 的 `raw_mode="disc"`、`disc_profile`。
+3. 采集示例（设备名按 `arecord -l` 实际替换）：
+   ```bash
+   arecord -D plughw:CARD=TEF668X,DEV=0 -f S16_LE -r 48000 -c 2 -d 600 capture_disc.wav
+   ```
+   - **DSD-FME**：输入选声卡/PulseAudio 的 `TEF668X Audio`（或把采集流按 48 kHz S16_LE 单声道喂给其音频输入），协议选对应模式（DMR / P25 / NXDN / C4FM / D-STAR），关闭主机侧 AGC/降噪；若解调反转，尝试 Swap/Invert 或调换极性后记录结果。
+   - **DSD+（Fast Lane）**：输入设备选 `TEF668X Audio`，采样率 48000，按 DMR/P25/NXDN/C4FM/D-STAR 选择解码模式；`nfm12`/`nfm17` 用于窄带数字，出现频谱/极性反转时在软件内切换 Invert/极性。
+   - **Direwolf（APRS）**：调谐到本地 APRS 频率（如 144.390 MHz）；9600 bps G3RUH 推荐 `@DISC,fm28`，1200 bps AFSK 可用 `nfm17`/`fm28`。将 `TEF668X Audio`（或 `arecord` 管道/虚拟声卡）设为 Direwolf `ADEVICE` 音频输入，配置 `MODEM 9600`（或 1200）、`AUDIO 48000 1`；必要时在 Direwolf 中启用/关闭反相以匹配鉴频极性。
+   - **Multimon-NG（POCSAG / AFSK 等）**：可直接从 `arecord` 管道送入标准输入，例如：
+     ```bash
+     arecord -D plughw:CARD=TEF668X,DEV=0 -f S16_LE -r 48000 -c 1 \
+       | multimon-ng -t raw -a POCSAG512 -a POCSAG1200 -a POCSAG2400 -a AFSK1200 -a AFSK2400 -
+     ```
+     162 MHz 海事 AIS 建议 `@DISC,fm28` 后按 9600 bps GMSK 输入 AIS 解码器（或先录 WAV 离线验证再实时对接）。
+4. 结束后发 `@DISC,off` 或 `@MODE,wfm`，确认 `/api/state` 的 `raw_mode="off"`、旧音频/音量/静音/滤波器恢复；UAC 声卡名仍为 `TEF668X Audio`，描述符未变。
+
+### 1.4.3 `IQ` 12 kHz / 17 kHz 带宽切换
+
+- IQ 带宽映射到 AM 自定义滤波行：**`12` kHz = choice 13（默认）**，**`17` kHz = choice 14（最大 DMR/12.5k 带宽）**。
+- 兼容旧参数并新增可选带宽：`@IQ,lowif12`（默认 12）、`@IQ,lowif12,17`、`@IQ,iq0,17`、`@IQ,offset,8000,17`；`@MODE,iq` 默认使用最近一次显式 `@IQ` 子模式与带宽（初始 `lowif12` + `12 kHz`），也支持 `@MODE,iq,12` / `@MODE,iq,17`。
+- 已处于 IQ 时切换带宽/子模式会走热切换：静音 → 退出 → 恢复 → 重入新档位；`/api/state` 追加 `iq_bw_khz`（`12|17`），`@CAP` 追加 `iq_bw_options=12,17`。
+- 带宽选择建议：12 kHz 为最稳默认（复用上游 SSB 检测器 + 12 kHz AM 滤波行）；17 kHz 给更宽抗混叠/时延余量与最大 12.5k DMR 带宽，OOB 抑制会略弱（见第 3 节仿真表）。
 
 ---
 
@@ -252,11 +302,14 @@ AM 滤波器：`lowif12` 推荐 `tef6686_set_am_filter(13)`（12 kHz 行，choic
 Phase 3B 已把 `tef6686_iq_patch.c` 注册到 `components/tef6686/CMakeLists.txt`，在 `tef6686_patch.c` 接通独占 `TEF_PATCH_IQ` 层合并，在 `tef6686.c` 实现 `tef6686_iq_enter/exit/get_status/poll_ptrs`，并在 `tuner_controller`、`audio`、`xdr_core` 接入安全开关与 raw passthrough：
 
 ```text
-@CAP                         -> iq_supported / iq_lowif12 / iq_stereo_offset / iq_zero_if / iq_draft_q / iq_modes / iq_offset_choices
+@CAP                         -> iq_supported / iq_lowif12 / iq_stereo_offset / iq_zero_if / iq_draft_q / iq_modes / iq_offset_choices / disc_supported=1 / mode_parallel_disc_iq=1 / iq_bw_options=12,17 / disc_bw_options=...
+@MODE,iq[,12|17]             -> 走 IQ（非 LW/MW/SW 返回 @ERR,iq_am_band_only）；默认 lowif12 + 12 kHz，保持显式 @IQ 子模式
+@MODE,disc[,profile]         -> 进入 DISC（默认自动优选 FM->fm28 / VHF/AM->nfm17）；失败回滚 NORMAL
+@DISC,<off|nfm12|nfm17|fm28|fm32|fm36|fm42|fm48> -> DISC 精细切换/退出，回显 @DISC,<profile>
 @IQ,off                      -> 退出 IQ，重载 TEF_PATCH_NORMAL 并恢复进入前状态；回显 @IQ,off,offset=0,experimental=0,draft=0
-@IQ,lowif12                  -> V205/V102 可用；偏移固定 +12 kHz；回显 experimental=0,draft=0
-@IQ,offset,<hz>              -> 仅 V205，<hz> 仅 6000/8000/12000；DRAFT，回显 experimental=1,draft=1
-@IQ,iq0                      -> 仅 V205 zero_if；DRAFT；tef-analog-adc 下返回 @ERR,unsupported_profile
+@IQ,lowif12[,12|17]          -> V205/V102 可用；偏移固定 +12 kHz；可选 12/17 kHz 带宽；回显 experimental=0,draft=0
+@IQ,offset,<hz>[,12|17]      -> 仅 V205，<hz> 仅 6000/8000/12000；DRAFT，回显 experimental=1,draft=1
+@IQ,iq0[,12|17]              -> 仅 V205 zero_if；DRAFT；tef-analog-adc 下返回 @ERR,unsupported_profile
 ```
 
 **进入前置条件与失败恢复**（当前实现）：
@@ -428,7 +481,9 @@ python3 host/tef_control.py PORT --mgmt-command 'VI'
 ## 8. 文件与验证入口
 
 - `components/tef6686/tef6686_iq_patch.h/.c`：独占 `PATCH_IQ` 设计、能力/单元查询、shift 计算、V205/V102 有序补丁层（含 DRAFT 标注）。
+- `components/tef6686/tef6686.c/.h`：`tef6686_iq_enter/exit/...` 与并列 `tef6686_disc_enter/set_fm_bw/exit/is_disc_active`，共享 raw 后处理旁路与 NORMAL 回滚。
+- `components/tuner_frontend/tuner_controller.c/.h`：并列 `tuner_raw_mode_t` / `tuner_disc_profile_t` 状态机、IQ 12/17 kHz 带宽与 DISC 热切换/恢复；`audio.c/.h`：raw passthrough 与 `audio_flush_pipeline()`。
 - `scripts/host_iq_sim.py`：纯标准库主机仿真 + `--bench-wav` 台架 WAV 自动验收。
 - `docs/iq-over-soundcard.md`：本文档。
 
-Phase 3B/4 已完成接线：`tef6686_iq_patch.c` 已注册进 `components/tef6686/CMakeLists.txt`；`tef6686_patch.c` 放开独占 `TEF_PATCH_IQ` 并合并有序层；`tef6686.c` 提供 `tef6686_iq_enter/exit/get_status/poll_ptrs`、LUT 使能、后处理旁路与失败回滚；`tuner_controller.c`/`audio.c` 提供状态保存恢复、raw passthrough 与保护；`xdr_core.c`（握手前后共用）注册 `@IQ` 与 `@CAP` 字段，`web_server.c` 在 `/api/state` 追加 `iq_mode`/`iq_offset_hz`/`iq_audio_profile`；`scripts/check_patch_tables.py` 校验 IQ overlay 索引与互斥。真机硅片验收与 V205 DRAFT Q 路校准仍按第 7.3/7.4 节执行。
+Phase 3B/4 及并列 DISC/IQ 已完成接线：`tef6686_iq_patch.c` 已注册进 `components/tef6686/CMakeLists.txt`；`tef6686_patch.c` 放开独占 `TEF_PATCH_IQ` 并合并有序层；`tef6686.c` 提供 `tef6686_iq_enter/exit/get_status/poll_ptrs`、`tef6686_disc_enter/set_fm_bw/exit/is_disc_active`、LUT 使能、后处理旁路与失败回滚；`tuner_controller.c`/`audio.c` 提供状态保存恢复、raw passthrough、缓冲清空与保护；`xdr_core.c`（握手前后共用）注册 `@IQ`、`@DISC`、`@MODE,disc|iq` 与 `@CAP` 字段，`web_server.c` 在 `/api/state` 追加 `iq_mode`/`iq_offset_hz`/`iq_audio_profile`/`raw_mode`/`disc_profile`/`iq_bw_khz` 并让 `/api/tuner-ext` 支持切换；`scripts/check_patch_tables.py` 校验 IQ overlay 索引与互斥，`scripts/test_xdr_compat.py` 覆盖 DISC/IQ 混合流对旧解析器的隔离。真机硅片/信号验收与 V205 DRAFT Q 路校准仍按第 7.3/7.4 节执行。

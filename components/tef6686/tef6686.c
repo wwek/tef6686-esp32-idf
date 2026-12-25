@@ -161,6 +161,7 @@ static bool s_sam_mode;
 static bool s_mirrored;
 static uint8_t s_sam_side;
 static bool s_ssb_agc_fast;
+static uint32_t s_current_freq_hz;
 
 // Experimental IQ mode state. Never persisted; off after every boot.
 static bool s_iq_active;
@@ -169,6 +170,12 @@ static int32_t s_iq_offset_hz;
 static uint8_t s_iq_am_filter_choice;
 static int32_t s_iq_shift;
 static bool s_iq_draft;
+
+// Discriminator tap state. Never persisted; off after every boot.
+static bool s_disc_active;
+static bool s_disc_fm_path;
+static uint16_t s_disc_fm_bw_khz;
+static uint16_t s_disc_am_filter_choice;
 
 // Polar stereo decoder state.
 typedef struct {
@@ -703,6 +710,17 @@ esp_err_t tef6686_init(const tef_config_t *config)
     s_volume_db10 = 0;
     s_i2s_output_rate = 0;
     s_specials_value = 0;
+    s_current_freq_hz = 87500U * 1000U;
+    s_iq_active = false;
+    s_iq_mode = TEF_IQ_OFF;
+    s_iq_offset_hz = 0;
+    s_iq_am_filter_choice = 0;
+    s_iq_shift = 0;
+    s_iq_draft = false;
+    s_disc_active = false;
+    s_disc_fm_path = false;
+    s_disc_fm_bw_khz = 0;
+    s_disc_am_filter_choice = 0;
 
     err = tef_patch_load_raw(TEF_PATCH_NORMAL, false);
     if (err != ESP_OK) {
@@ -829,7 +847,7 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (s_iq_active) {
+    if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = tef_patch_variant_check((uint16_t)s_patch_version, variant);
@@ -896,7 +914,7 @@ esp_err_t tef6686_patch_mode(tef_patch_variant_t variant)
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (s_iq_active) {
+    if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = tef_patch_variant_check((uint16_t)s_patch_version, variant);
@@ -1111,7 +1129,7 @@ esp_err_t tef6686_get_op_status(uint8_t *bootstatus)
 
 esp_err_t tef6686_tune_fm(uint32_t freq_khz)
 {
-    if (s_iq_active) {
+    if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
     if (!s_mute_on_tune) {
@@ -1126,6 +1144,7 @@ esp_err_t tef6686_tune_fm(uint32_t freq_khz)
     if (err == ESP_OK) {
         s_current_band = TEF_BAND_FM;
         s_current_freq = freq_khz;
+        s_current_freq_hz = freq_khz * 1000U;
         s_tuned_am = 0;
         s_sam_mode = false;
         s_lower_side = false;
@@ -1136,7 +1155,7 @@ esp_err_t tef6686_tune_fm(uint32_t freq_khz)
 
 esp_err_t tef6686_tune_am(uint32_t freq_khz)
 {
-    if (s_iq_active) {
+    if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
     if (!s_mute_on_tune) {
@@ -1149,6 +1168,7 @@ esp_err_t tef6686_tune_am(uint32_t freq_khz)
     if (err == ESP_OK) {
         s_current_band = tef_infer_am_band(freq_khz);
         s_current_freq = freq_khz;
+        s_current_freq_hz = freq_khz * 1000U;
         s_tuned_am = (uint16_t)freq_khz;
         s_sam_mode = false;
         s_lower_side = false;
@@ -1394,7 +1414,7 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (s_iq_active) {
+    if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
     if (demod < TEF_DEMOD_WFM || demod > TEF_DEMOD_NFM) {
@@ -1431,6 +1451,7 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         s_sam_mode = false;
         s_lower_side = false;
         s_mirrored = false;
+        s_current_freq_hz = freq_hz;
         s_demod = demod;
         return ESP_OK;
     }
@@ -1447,6 +1468,7 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
             }
             s_current_band = TEF_BAND_AIR;
             s_current_freq = freq_hz / 1000U;
+            s_current_freq_hz = freq_hz;
             s_demod = demod;
             s_sam_mode = false;
             s_lower_side = false;
@@ -1482,6 +1504,7 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         }
         s_current_band = TEF_BAND_AIR;
         s_current_freq = freq_khz;
+        s_current_freq_hz = freq_hz;
         s_demod = demod;
         return ESP_OK;
     }
@@ -1505,6 +1528,7 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         }
         s_current_band = tef_infer_am_band(freq_khz);
         s_current_freq = freq_khz;
+        s_current_freq_hz = freq_hz;
         s_demod = demod;
         s_sam_mode = false;
         s_lower_side = false;
@@ -1526,6 +1550,7 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
     }
     s_current_band = tef_infer_am_band(freq_khz);
     s_current_freq = freq_khz;
+    s_current_freq_hz = freq_hz;
     s_demod = demod;
     return ESP_OK;
 }
@@ -1538,7 +1563,7 @@ esp_err_t tef6686_set_fm_khz_offset(uint8_t khz)
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (s_iq_active) {
+    if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
     return tef_set_fm_khz_internal(khz, true);
@@ -2300,7 +2325,10 @@ static esp_err_t tef_iq_enable_detector(const tef_iq_cells_t *cells)
     return ESP_OK;
 }
 
-static esp_err_t tef_iq_disable_postprocessing(void)
+// Shared by IQ and DISC: bypass all TEF audio post-processing, set 0 dB and
+// leave audio unmuted. Raw writes are used for volume/mute/specials so the
+// tracked legacy state survives for the NORMAL reload on exit.
+static esp_err_t tef_disable_postprocessing_for_raw(void)
 {
     esp_err_t err;
 
@@ -2360,7 +2388,7 @@ esp_err_t tef6686_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t am_fil
         (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205)) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (s_iq_active) {
+    if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
     if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
@@ -2423,7 +2451,7 @@ esp_err_t tef6686_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t am_fil
         return err;
     }
 
-    err = tef_iq_disable_postprocessing();
+    err = tef_disable_postprocessing_for_raw();
     if (err == ESP_OK) {
         err = tef_iq_enable_detector(&cells);
     }
@@ -2550,6 +2578,174 @@ esp_err_t tef6686_iq_poll_ptrs(void)
         return ESP_OK;
     }
     return tef6686_set_audio_source_ptrs(cells.iq_out_l, cells.iq_out_r);
+}
+
+// --- Discriminator tap (DISC) ---
+
+static esp_err_t tef_disc_rollback_normal(void)
+{
+    esp_err_t err = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "DISC rollback fast NORMAL reload failed (%s), retrying slow",
+                 esp_err_to_name(err));
+        err = tef6686_patch_load(TEF_PATCH_NORMAL, false);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "DISC rollback NORMAL reload failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+static bool tef_disc_fm_bw_valid(uint16_t bw_khz)
+{
+    return bw_khz == 28 || bw_khz == 32 || bw_khz == 36 ||
+           bw_khz == 42 || bw_khz == 48;
+}
+
+esp_err_t tef6686_disc_enter(bool use_fm_28k_path, uint16_t am_bw_choice)
+{
+    if (!s_initialized ||
+        (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_iq_active || s_disc_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const uint32_t freq_hz = s_current_freq_hz ? s_current_freq_hz
+                                               : s_current_freq * 1000U;
+    if (freq_hz == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const uint16_t am_choice = am_bw_choice ? am_bw_choice : 13U;
+    if (!use_fm_28k_path) {
+        if (am_choice < 1 || am_choice > TEF6686_AM_FILTER_COUNT) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        const bool air = freq_hz >= TEF_FREQ_AIR_MIN_HZ &&
+                         freq_hz <= TEF_FREQ_AIR_MAX_HZ;
+        const bool am = freq_hz >= TEF_FREQ_AM_MIN_HZ &&
+                        freq_hz <= TEF_FREQ_AM_MAX_HZ;
+        if (!air && !am) {
+            ESP_LOGE(TAG, "DISC NFM path unsupported for %" PRIu32 " Hz", freq_hz);
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (!air && (freq_hz % 10U) != 0) {
+            return ESP_ERR_INVALID_ARG;
+        }
+    } else {
+        if (freq_hz < TEF_FREQ_FM_MIN_HZ || freq_hz > TEF_FREQ_FM_MAX_HZ ||
+            (freq_hz % 1000U) != 0) {
+            ESP_LOGE(TAG, "DISC FM path unsupported for %" PRIu32 " Hz", freq_hz);
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
+
+    esp_err_t err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, 1);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, 0);
+    if (err != ESP_OK) {
+        goto fail;
+    }
+    if ((s_patch_variant & TEF_PATCH_POLAR) != 0) {
+        err = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+        if (err != ESP_OK) {
+            goto fail;
+        }
+    }
+
+    if (!use_fm_28k_path) {
+        err = tef6686_tune_hz(freq_hz, TEF_DEMOD_NFM, 0, false, 0);
+        if (err != ESP_OK) {
+            goto fail;
+        }
+        err = tef_disable_postprocessing_for_raw();
+        if (err != ESP_OK) {
+            goto fail;
+        }
+        err = tef6686_set_am_filter(am_choice);
+        if (err != ESP_OK) {
+            goto fail;
+        }
+    } else {
+        err = tef6686_tune_hz(freq_hz, TEF_DEMOD_WFM, 0, false, 0);
+        if (err != ESP_OK) {
+            goto fail;
+        }
+        err = tef6686_set_fm_filter_custom(28);
+        if (err != ESP_OK) {
+            goto fail;
+        }
+        err = tef_disable_postprocessing_for_raw();
+        if (err != ESP_OK) {
+            goto fail;
+        }
+    }
+
+    s_disc_active = true;
+    s_disc_fm_path = use_fm_28k_path;
+    s_disc_fm_bw_khz = use_fm_28k_path ? 28U : 0U;
+    s_disc_am_filter_choice = use_fm_28k_path ? 0U : am_choice;
+    ESP_LOGI(TAG, "DISC entered: path=%s bw=%u kHz freq=%" PRIu32 " Hz",
+             use_fm_28k_path ? "fm" : "nfm",
+             use_fm_28k_path ? 28U
+                             : (unsigned)(tef6686_get_am_filter_width(am_choice) / 10U),
+             freq_hz);
+    return ESP_OK;
+
+fail:
+    ESP_LOGE(TAG, "DISC enter failed (%s path, freq=%" PRIu32 " Hz): %s; rolling back NORMAL",
+             use_fm_28k_path ? "fm" : "nfm", freq_hz, esp_err_to_name(err));
+    (void)tef_disc_rollback_normal();
+    return err;
+}
+
+esp_err_t tef6686_disc_set_fm_bw(uint16_t fm_bw_khz)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!s_disc_active || !s_disc_fm_path) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!tef_disc_fm_bw_valid(fm_bw_khz)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = tef6686_set_fm_filter_custom(fm_bw_khz);
+    if (err == ESP_OK) {
+        s_disc_fm_bw_khz = fm_bw_khz;
+        ESP_LOGI(TAG, "DISC FM filter set to %u kHz", fm_bw_khz);
+    }
+    return err;
+}
+
+esp_err_t tef6686_disc_exit(void)
+{
+    if (!s_disc_active) {
+        return ESP_OK;
+    }
+    s_disc_active = false;
+    esp_err_t err = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "DISC exit fast NORMAL reload failed (%s), retrying slow",
+                 esp_err_to_name(err));
+        err = tef6686_patch_load(TEF_PATCH_NORMAL, false);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "DISC exit NORMAL reload failed: %s", esp_err_to_name(err));
+    }
+    s_disc_fm_path = false;
+    s_disc_fm_bw_khz = 0;
+    s_disc_am_filter_choice = 0;
+    ESP_LOGI(TAG, "DISC exited: restored NORMAL patch (err=%s)", esp_err_to_name(err));
+    return err;
+}
+
+bool tef6686_is_disc_active(void)
+{
+    return s_disc_active;
 }
 
 // --- Public API: FM signal processing ---
