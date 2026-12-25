@@ -7,21 +7,20 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="color-scheme" content="dark">
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230e1114'/%3E%3Cg%20fill='none'%20stroke='%234a90e2'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M9%2017a7%207%200%200%201%2014%200'/%3E%3Cpath%20d='M12%2017a4%204%200%200%201%208%200'/%3E%3C/g%3E%3Ccircle%20cx='16'%20cy='17'%20r='1.8'%20fill='%233ad29f'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230e1114'/%3E%3Cg%20fill='none'%20stroke='%234a90e2'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M9%2017a7%207%200%200%201%2014%200'/%3E%3Cpath%20d='M12%2017a4%204%200%200%201%208%200'/%3E%3C/g%3E%3Ccircle%20cx='16'%20cy='17'%20r='1.8'%20fill='%233ad29f'/%3E%3C/svg%3E">
 <title>TEF6686 System</title>
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
 <style>
-/* System page overrides on top of common.css. */
 #systemInfo{display:block}
 #systemInfo.hidden{display:none}
 #systemInfo .grid-2{gap:9px;align-items:start}
 #systemInfo .card{display:grid;gap:4px}
-.note-card{padding:9px 12px}
-.progress{height:8px;background:#0d0f11;border:1px solid var(--line-soft);border-radius:var(--radius-pill);overflow:hidden;margin:3px 0 8px}
-.progress-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--accent) 0%,var(--good) 100%);border-radius:inherit;transition:width .25s var(--ease)}
+.note-card{padding:9px 12px;display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .file-label,.text-label{display:grid;gap:4px;color:var(--muted);font-size:.85em;margin:0}
 button{width:auto;margin-top:6px}
 #systemLoginBtn,#otaUploadBtn,#changePasswordBtn,#systemRebootBtn,#otaRebootBtn{width:100%}
+.region-title{margin:4px 0 2px;color:var(--muted);font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.actions-grid{margin-top:9px}
 @media(max-width:760px){
   #systemInfo .grid-2{grid-template-columns:1fr}
 }
@@ -32,12 +31,13 @@ button{width:auto;margin-top:6px}
 <header class="site">
 <div class="brand">
 <h1 data-i18n="system_title">TEF6686 System</h1>
-<div class="top" data-i18n="system_admin_section">System, Security and OTA</div>
+<div class="top" data-i18n="system_admin_section"></div>
 </div>
 <div class="links">
 <div class="auth-bar">
 <span id="authState" class="auth-state"></span>
-<button id="authLogoutBtn" class="secondary compact hidden" data-i18n="settings_logout">Log out</button>
+<button id="authLoginBtn" class="secondary compact" type="button" data-auth-open data-i18n="auth_login">Log in</button>
+<button id="authLogoutBtn" class="secondary compact hidden" type="button" data-i18n="settings_logout">Log out</button>
 </div>
 <span class="divider"></span>
 <button class="lang-btn" type="button" data-lang-toggle>中文</button>
@@ -49,10 +49,15 @@ button{width:auto;margin-top:6px}
 
 <main>
 <div id="systemInfo" class="hidden" data-auth-gate="required">
+<div class="banner banner-warn hidden" id="defaultPwBanner">
+<span data-i18n="system_default_pw_banner"></span>
+<a href="#securityBox" data-i18n="system_go_security">Go to Security →</a>
+</div>
+<div class="region-title" data-i18n="system_status_readonly">Status</div>
 <div class="grid-2">
 <section class="card">
 <div class="section-head"><h2 data-i18n="system_firmware">Firmware</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
-<div class="section-copy" data-i18n="system_firmware_note">Current image and OTA slot state.</div>
+<div class="section-copy" data-i18n="system_firmware_note"></div>
 <div class="kv"><span class="label" data-i18n="system_version">Version</span><span class="value" id="version">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_running">Running</span><span class="value" id="running">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_boot">Boot</span><span class="value" id="boot">--</span></div>
@@ -60,35 +65,8 @@ button{width:auto;margin-top:6px}
 </section>
 
 <section class="card">
-<div class="section-head"><h2 data-i18n="system_wifi">Wi-Fi</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
-<div class="section-copy" data-i18n="system_wifi_note">Network mode and address currently used by the device.</div>
-<div class="kv"><span class="label" data-i18n="system_wifi_mode">Mode</span><span class="value" id="wifi_mode">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_wifi_connected">Connected</span><span class="value" id="wifi_connected">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_wifi_ip">IP</span><span class="value" id="wifi_ip">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_wifi_ap_ssid">AP SSID</span><span class="value" id="wifi_ap_ssid">--</span></div>
-</section>
-
-<section class="card">
-<div class="section-head"><h2 data-i18n="system_runtime">Runtime</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
-<div class="section-copy" data-i18n="system_runtime_note">Memory and uptime diagnostics for HTTP and audio troubleshooting.</div>
-<div class="kv"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_largest_free_block">Largest Free Block</span><span class="value" id="largest_free_block">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_internal_free">Internal RAM Free</span><span class="value" id="internal_free">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_psram_free">PSRAM Free</span><span class="value" id="psram_free">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
-</section>
-
-<section class="card">
-<div class="section-head"><h2 data-i18n="system_audio">Audio</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
-<div class="section-copy" data-i18n="system_audio_note">Active input profile and DSP enhancement state.</div>
-<div class="kv"><span class="label" data-i18n="system_audio_profile">Input profile</span><span class="value" id="audio_profile">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
-</section>
-
-<section class="card">
 <div class="section-head"><h2 data-i18n="system_hardware">Hardware</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
-<div class="section-copy" data-i18n="system_hardware_note">Board capabilities and TEF crystal currently in use.</div>
+<div class="section-copy" data-i18n="system_hardware_note"></div>
 <div class="kv"><span class="label" data-i18n="system_chip_model">Chip Model</span><span class="value" id="chip_model">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_chip_revision">Revision</span><span class="value" id="chip_revision">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_cpu_cores">CPU Cores</span><span class="value" id="cpu_cores">--</span></div>
@@ -97,55 +75,111 @@ button{width:auto;margin-top:6px}
 <div class="kv"><span class="label" data-i18n="system_tef_xtal">TEF crystal</span><span class="value" id="tef_xtal">--</span></div>
 </section>
 
+<section class="card">
+<div class="section-head"><h2 data-i18n="system_wifi">Wi-Fi</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
+<div class="section-copy" data-i18n="system_wifi_note"></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_mode">Mode</span><span class="value" id="wifi_mode">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_connected">Connected</span><span class="value" id="wifi_connected">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_ip">IP</span><span class="value" id="wifi_ip">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_ap_ssid">AP SSID</span><span class="value" id="wifi_ap_ssid">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_rssi">RSSI</span><span class="value" id="wifi_rssi">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_channel">Primary channel</span><span class="value" id="wifi_channel">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_wifi_disconnects">Disconnects</span><span class="value" id="wifi_disconnects">--</span></div>
+</section>
+
+<section class="card">
+<div class="section-head"><h2 data-i18n="system_audio">Audio</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
+<div class="section-copy" data-i18n="system_audio_note"></div>
+<div class="kv"><span class="label" data-i18n="system_audio_profile">Input profile</span><span class="value" id="audio_profile">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_audio_sample_rate">Sample rate</span><span class="value" id="audio_sample_rate">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_audio_i2s_role">I2S role</span><span class="value" id="audio_i2s_role">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_audio_enhancer_preset">DSP preset</span><span class="value" id="audio_enhancer_preset">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_audio_digital_gain">Digital gain</span><span class="value" id="audio_digital_gain">--</span></div>
+</section>
+
+<section class="card">
+<div class="section-head"><h2 data-i18n="system_runtime">Runtime</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
+<div class="section-copy" data-i18n="system_runtime_note"></div>
+<div class="kv"><span class="label" data-i18n="system_free_heap">Free Heap</span><span class="value" id="free_heap">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_minimum_free_heap">Minimum Free Heap</span><span class="value" id="minimum_free_heap">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_largest_free_block"></span><span class="value" id="largest_free_block">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_internal_free">Internal RAM Free</span><span class="value" id="internal_free">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_psram_free">PSRAM Free</span><span class="value" id="psram_free">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_uptime">Uptime</span><span class="value" id="uptime">--</span></div>
+</section>
+
 <section class="card" id="nvsDiagCard">
 <div class="section-head"><h2 data-i18n="system_nvs_health">NVS Storage Health</h2><span class="pill info" id="nvsHealthPill">--</span></div>
-<div class="section-copy" data-i18n="system_nvs_health_note">Flash entries, wear counters, and pending debounced writes since boot.</div>
-<div class="kv"><span class="label" data-i18n="system_nvs_used">Used / total entries</span><span class="value" id="nvsUsed">--</span></div>
+<div class="section-copy" data-i18n="system_nvs_health_note"></div>
+<div class="bar"><span id="nvsBarFill"></span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_used"></span><span class="value" id="nvsUsed">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_nvs_free">Free space</span><span class="value" id="nvsFreePercent">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_nvs_commits">Commits this boot</span><span class="value" id="nvsCommits">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_nvs_skipped">Dedup skipped writes</span><span class="value" id="nvsSkipped">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_nvs_dirty">Pending debounced write</span><span class="value" id="nvsDirty">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_skipped"></span><span class="value" id="nvsSkipped">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_dirty"></span><span class="value" id="nvsDirty">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_nvs_last_error">Last error</span><span class="value" id="nvsLastError">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_nvs_stats_label">Stats error</span><span class="value" id="nvsStatsError">--</span></div>
+<div class="note" data-i18n="system_nvs_hint"></div>
 </section>
 
 <section class="card" id="fanoutDiagCard">
 <div class="section-head"><h2 data-i18n="system_fanout">Audio Fanout</h2><span class="pill info" id="fanoutActivePill">--</span></div>
-<div class="section-copy" data-i18n="system_fanout_note">Shared PCM bus consumers and browser stream tasks.</div>
+<div class="section-copy" data-i18n="system_fanout_note"></div>
 <div class="kv"><span class="label" data-i18n="system_fanout_clients">Browser streams</span><span class="value" id="fanoutClients">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_fanout_total"></span><span class="value" id="fanoutTotal">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_fanout_codec">Codec</span><span class="value" id="fanoutCodec">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_fanout_ring">Ring / written frames</span><span class="value" id="fanoutRing">--</span></div>
-<div class="kv"><span class="label" data-i18n="system_fanout_rejected">Rejected capacity / auth</span><span class="value" id="fanoutRejected">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_fanout_ring"></span><span class="value" id="fanoutRing">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_fanout_rejected"></span><span class="value" id="fanoutRejected">--</span></div>
 <div id="fanoutConsumers" class="diag-list"></div>
 </section>
 
-<section class="card" id="otaBox">
+<details class="drawer span-all" id="diagDrawer">
+<summary data-i18n="system_diag_title"></summary>
+<div class="drawer-body">
+<div class="kv"><span class="label" data-i18n="system_diag_http_clients"></span><span class="value" id="diag_http_clients">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_diag_audio_running"></span><span class="value" id="diag_audio_running">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_diag_loop"></span><span class="value" id="diag_audio_loop">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_diag_i2s_timeout">I2S read timeouts</span><span class="value" id="diag_i2s_timeout">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_diag_i2s_error">I2S read errors</span><span class="value" id="diag_i2s_error">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_diag_http_asset"></span><span class="value" id="diag_http_asset">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_diag_ota_recv_fail">OTA recv failures</span><span class="value" id="diag_ota_fail">--</span></div>
+</div>
+</details>
+</div>
+
+<div class="region-title" data-i18n="system_actions_title"></div>
+<div class="grid-2 actions-grid">
+<section class="card span-all" id="otaBox">
 <div class="section-head"><h2 data-i18n="system_ota_upgrade">OTA Upgrade</h2><span class="pill" data-i18n="system_action_admin">Action</span></div>
-<div class="section-copy" data-i18n="system_ota_note">Upload an app image, then reboot into the upgraded slot.</div>
+<div class="section-copy" data-i18n="system_ota_note"></div>
 <div class="kv"><span class="label" data-i18n="system_ota_current">Current firmware</span><span class="value" id="otaCurrent">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_ota_target">Target slot</span><span class="value" id="otaTarget">--</span></div>
 <label class="field"><span data-i18n="system_ota_file">OTA app image</span><input id="otaFile" type="file" accept=".bin,application/octet-stream"></label>
-<div class="note" data-i18n="system_ota_choose">Choose *_app.bin or a raw app image built for this device. Do not upload *_flash.bin.</div>
-<button id="otaUploadBtn" data-i18n="system_ota_upload">Upload and install</button>
+<div class="note" data-i18n="system_ota_choose"></div>
+<div class="note" id="otaFileInfo" data-i18n="system_ota_file_none">No file selected.</div>
+<div class="note warn-text" data-i18n="system_ota_warning"></div>
+<button id="otaUploadBtn" data-i18n="system_ota_upload"></button>
 <div class="kv"><span class="label" data-i18n="system_ota_progress">Progress</span><span class="value" id="otaProgress">--</span></div>
-<div class="progress"><div class="progress-fill" id="otaProgressFill"></div></div>
-<div class="msg" id="otaMsg" aria-live="polite" data-i18n="system_ota_idle">No upgrade in progress.</div>
-<button class="danger hidden" id="otaRebootBtn" data-i18n="system_ota_reboot">Reboot to upgraded slot</button>
+<div class="bar"><span id="otaProgressFill"></span></div>
+<div class="msg" id="otaMsg" aria-live="polite" data-i18n="system_ota_idle"></div>
+<button class="danger hidden" id="otaRebootBtn" data-i18n="system_ota_reboot"></button>
 </section>
 
 <section class="card" id="securityBox">
 <div class="section-head"><h2 data-i18n="system_security">Security</h2><span class="pill" data-i18n="system_action_admin">Action</span></div>
-<div class="section-copy" data-i18n="system_security_note">Change the shared Web Admin password for Settings and System.</div>
+<div class="section-copy" data-i18n="system_security_note"></div>
 <div class="kv"><span class="label" data-i18n="system_password_state">Password</span><span class="value" id="adminPasswordState">--</span></div>
 <label class="field"><span data-i18n="system_new_password">New password</span><input id="newPassword" type="password" autocomplete="new-password"></label>
 <label class="field"><span data-i18n="system_confirm_password">Confirm password</span><input id="confirmPassword" type="password" autocomplete="new-password"></label>
 <button id="changePasswordBtn" data-i18n="system_change_password">Change password</button>
-<div class="note" data-i18n="system_usb_reset">USB CDC can reset the Web Admin password.</div>
+<div class="note" data-i18n="system_usb_reset"></div>
 <div class="msg" id="passwordMsg" aria-live="polite"></div>
 </section>
 
 <section class="card" id="maintenanceBox">
 <div class="section-head"><h2 data-i18n="system_maintenance">Maintenance</h2><span class="pill" data-i18n="system_action_admin">Action</span></div>
-<div class="section-copy" data-i18n="system_maintenance_note">Restart the ESP32 without changing persistent configuration.</div>
+<div class="section-copy" data-i18n="system_maintenance_note"></div>
 <div class="kv"><span class="label" data-i18n="system_restart">Restart</span><span class="value" data-i18n="system_soft_reboot">Soft reboot</span></div>
 <button class="danger" id="systemRebootBtn" data-i18n="system_reboot_device">Reboot device</button>
 <div class="msg" id="systemRebootMsg" aria-live="polite"></div>
@@ -153,8 +187,10 @@ button{width:auto;margin-top:6px}
 </div>
 
 <div class="card note-card">
-<div class="note" data-i18n="system_note">This page shows system status and handles local firmware upgrades.</div>
+<div class="note" data-i18n="system_note"></div>
+<button class="secondary compact" id="copyDiagBtn" type="button" data-i18n="system_copy_diag"></button>
 </div>
+<div class="msg" id="copyMsg" aria-live="polite"></div>
 </div>
 </main>
 </div>
@@ -165,7 +201,9 @@ let currentSystemState=null;
 let currentAuthStatus=null;
 let otaMessage={key:'system_ota_idle',vars:null,kind:''};
 let rebootMessage={key:'',vars:null,kind:''};
+let copyMessage={key:'',kind:''};
 let otaUploadBusy=false;
+let currentOtaFile=null;
 const busyButtons={};
 let uptimeBaseSeconds=null;
 let uptimeBaseMillis=0;
@@ -176,18 +214,17 @@ let diagTimer=null;
 
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
 function authToken(){return AuthBar.getToken()}
+function apiErr(code){return window.formatApiError?window.formatApiError(code):String(code||'unknown')}
 
 function setText(id,value){
 document.getElementById(id).textContent=value===undefined||value===null||value===''?'--':String(value);
 }
-
 function setMessage(key,vars,kind){
 otaMessage={key,vars:vars||null,kind:kind||''};
 const el=document.getElementById('otaMsg');
 el.textContent=tr(key,vars);
 el.className='msg'+(kind?' '+kind:'');
 }
-
 function setPasswordMessage(value,kind){
 const el=document.getElementById('passwordMsg');
 el.textContent=value||'';
@@ -199,13 +236,18 @@ const el=document.getElementById('systemRebootMsg');
 el.textContent=key?tr(key,vars):'';
 el.className='msg'+(kind?' '+kind:'');
 }
-
+function setCopyMessage(key,kind){
+copyMessage={key:key||'',kind:kind||''};
+const el=document.getElementById('copyMsg');
+if(!el)return;
+el.textContent=key?tr(key):'';
+el.className='msg'+(kind?' '+kind:'');
+}
 function setProgress(percent){
 const value=Math.max(0,Math.min(100,percent));
 document.getElementById('otaProgressFill').style.width=value+'%';
 setText('otaProgress',value.toFixed(0)+'%');
 }
-
 function setBusy(id,on,busyKey){
 const btn=document.getElementById(id);
 btn.disabled=on;
@@ -213,21 +255,24 @@ if(on)busyButtons[id]=busyKey;
 else delete busyButtons[id];
 btn.textContent=on?tr(busyKey):tr(btn.getAttribute('data-i18n')||'');
 }
-
 function renderBusyButtons(){
 Object.keys(busyButtons).forEach(id=>{
 const btn=document.getElementById(id);
 if(btn)btn.textContent=tr(busyButtons[id]);
 });
 }
-
 function setOtaBusy(on){
 otaUploadBusy=on;
 const btn=document.getElementById('otaUploadBtn');
 btn.disabled=on;
 btn.textContent=on?tr('system_ota_uploading'):tr('system_ota_upload');
 }
-
+function renderOtaFileInfo(){
+const el=document.getElementById('otaFileInfo');
+if(!el)return;
+if(!currentOtaFile){el.textContent=tr('system_ota_file_none');return;}
+el.textContent=tr('system_ota_file_selected',{name:currentOtaFile.name||'--',size:formatBytes(currentOtaFile.size)});
+}
 function onLogin(){
 loadSystem();
 loadAuthStatus();
@@ -243,34 +288,25 @@ currentFanout=null;
 }
 function apiPost(path,data,auth){return AuthBar.apiPost(path,data,auth)}
 function handleAuthError(e,setter){
-setter(e.message,'err');
+setter(apiErr(e.message),'err');
 AuthBar.handleAuthError(e);
 }
 function clearAuthSession(message){
 AuthBar.clearSession(message);
 }
-
 function formatBytes(bytes){
 const num=Number(bytes);
 if(!Number.isFinite(num)||num<=0)return'--';
 const units=['B','KiB','MiB','GiB'];
-let value=num;
-let unit=0;
-while(value>=1024&&unit<units.length-1){
-value/=1024;
-unit++;
-}
+let value=num,unit=0;
+while(value>=1024&&unit<units.length-1){value/=1024;unit++;}
 const digits=value>=100||unit===0?0:value>=10?1:2;
 return value.toFixed(digits)+' '+units[unit];
 }
-
 function formatUptime(seconds){
 const total=Math.floor(Number(seconds));
 if(!Number.isFinite(total)||total<0)return'--';
-const days=Math.floor(total/86400);
-const hours=Math.floor(total%86400/3600);
-const minutes=Math.floor(total%3600/60);
-const secs=total%60;
+const days=Math.floor(total/86400),hours=Math.floor(total%86400/3600),minutes=Math.floor(total%3600/60),secs=total%60;
 const parts=[];
 if(days)parts.push(days+'d');
 if(hours||parts.length)parts.push(hours+'h');
@@ -278,34 +314,14 @@ if(minutes||parts.length)parts.push(minutes+'m');
 parts.push(secs+'s');
 return parts.join(' ');
 }
-function setUptime(seconds){
-uptimeBaseSeconds=Math.floor(Number(seconds));
-uptimeBaseMillis=Date.now();
-renderUptime();
-}
+function setUptime(seconds){uptimeBaseSeconds=Math.floor(Number(seconds));uptimeBaseMillis=Date.now();renderUptime();}
 function renderUptime(){
-if(uptimeBaseSeconds===null||!Number.isFinite(uptimeBaseSeconds)){
-setText('uptime','--');
-return;
+if(uptimeBaseSeconds===null||!Number.isFinite(uptimeBaseSeconds)){setText('uptime','--');return;}
+setText('uptime',formatUptime(uptimeBaseSeconds+Math.floor((Date.now()-uptimeBaseMillis)/1000)));
 }
-const elapsed=Math.floor((Date.now()-uptimeBaseMillis)/1000);
-setText('uptime',formatUptime(uptimeBaseSeconds+elapsed));
-}
-function startUptime(){
-if(uptimeTimer)return;
-renderUptime();
-uptimeTimer=setInterval(renderUptime,1000);
-}
-function stopUptime(){
-if(!uptimeTimer)return;
-clearInterval(uptimeTimer);
-uptimeTimer=null;
-}
-
-function formatYesNo(value){
-return value?tr('yes'):tr('no');
-}
-
+function startUptime(){if(uptimeTimer)return;renderUptime();uptimeTimer=setInterval(renderUptime,1000);}
+function stopUptime(){if(!uptimeTimer)return;clearInterval(uptimeTimer);uptimeTimer=null;}
+function formatYesNo(value){return value?tr('yes'):tr('no');}
 function formatPsram(enabled,sizeBytes){
 if(!enabled)return tr('disabled');
 const size=formatBytes(sizeBytes);
@@ -315,7 +331,22 @@ function formatTefXtal(type,hz){
 const labels={0:'4 MHz',1:'9.216 MHz',2:'12 MHz',3:'55 MHz'};
 return type===undefined||type===null?'--':(labels[type]||(hz?String(Number(hz)/1000000).replace(/\.?0+$/,'')+' MHz':'--'))+' ('+String(type)+')';
 }
+function fmtNum(value){
+if(value===undefined||value===null)return'--';
+const n=Number(value);
+if(!Number.isFinite(n))return String(value);
+return Number.isInteger(n)?String(n):n.toFixed(1);
+}
 
+function renderDiag(d){
+setText('diag_http_clients',fmtNum(d.diag_http_client_count));
+setText('diag_audio_running',d.diag_audio_running!==undefined?formatYesNo(d.diag_audio_running):'--');
+setText('diag_audio_loop',fmtNum(d.diag_audio_loop_avg_us)+' / '+fmtNum(d.diag_audio_loop_max_us));
+setText('diag_i2s_timeout',fmtNum(d.diag_audio_i2s_timeout_count));
+setText('diag_i2s_error',fmtNum(d.diag_audio_i2s_error_count));
+setText('diag_http_asset',fmtNum(d.diag_http_asset_avg_us)+' / '+fmtNum(d.diag_http_asset_max_us));
+setText('diag_ota_fail',fmtNum(d.diag_http_ota_recv_failures));
+}
 function renderSystem(data){
 currentSystemState=data;
 setText('version','v'+data.version+' ('+data.commit+'@'+data.branch+' '+data.date+')');
@@ -338,36 +369,52 @@ setText('psram_free',data.psram_enabled?formatBytes(data.psram_free_bytes):tr('s
 setUptime(data.uptime_seconds);
 startUptime();
 setText('audio_profile',data.audio_profile||'--');
+setText('audio_sample_rate',Number.isFinite(Number(data.audio_sample_rate))?data.audio_sample_rate+' Hz':'--');
+setText('audio_i2s_role',data.audio_i2s_role||'--');
 setText('audio_enhancer_state',data.audio_enhancer_enabled!==undefined?formatYesNo(data.audio_enhancer_enabled):'--');
+setText('audio_enhancer_preset',data.audio_enhancer_preset||'--');
+setText('audio_digital_gain',Number.isFinite(Number(data.audio_digital_gain_db))?data.audio_digital_gain_db+' dB':'--');
 setText('wifi_mode',data.wifi_mode||'--');
 setText('wifi_connected',data.wifi_connected!==undefined?formatYesNo(data.wifi_connected):'--');
 setText('wifi_ip',data.wifi_ip||'--');
 setText('wifi_ap_ssid',data.wifi_ap_active&&data.wifi_ap_ssid?data.wifi_ap_ssid:'--');
+setText('wifi_rssi',data.wifi_link_available&&Number.isFinite(Number(data.wifi_rssi_dbm))?data.wifi_rssi_dbm+' dBm':'--');
+setText('wifi_channel',data.wifi_primary_channel?String(data.wifi_primary_channel):'--');
+setText('wifi_disconnects',Number.isFinite(Number(data.wifi_disconnect_count))?String(data.wifi_disconnect_count):'--');
+renderDiag(data);
 }
-
 function renderAuthStatus(){
+const banner=document.getElementById('defaultPwBanner');
 if(!currentAuthStatus)return;
 setText('adminPasswordState',tr(currentAuthStatus.default_password_active?'system_default_password_active':'system_user_password_active'));
+if(banner)banner.classList.toggle('hidden',!currentAuthStatus.default_password_active);
 }
-
 function renderNvsHealth(d){
 if(!d)return;
 setText('nvsUsed',String(d.used_entries)+' / '+String(d.total_entries));
 setText('nvsFreePercent',String(d.free_percent)+'%');
 const freeEl=document.getElementById('nvsFreePercent');
 if(freeEl)freeEl.className='value'+(d.health_ok?'':' bad-text');
+const bar=document.getElementById('nvsBarFill');
+if(bar){
+bar.style.width=Math.max(0,Math.min(100,Number(d.free_percent)||0))+'%';
+bar.className=d.health_ok?'':'bad';
+}
 setText('nvsCommits',String(d.commit_count));
 setText('nvsSkipped',String(d.skipped_unchanged_count));
 setText('nvsDirty',formatYesNo(d.dirty));
 const lastErr=Number(d.last_error_code)===0?tr('system_nvs_none'):((d.last_error||'ERR')+' ('+String(d.last_error_code)+')');
 setText('nvsLastError',lastErr);
+const statsErr=(d.stats_error&&d.stats_error!=='ESP_OK')?tr('system_nvs_stats_error',{error:d.stats_error}):tr('system_nvs_none');
+setText('nvsStatsError',statsErr);
+const statsEl=document.getElementById('nvsStatsError');
+if(statsEl)statsEl.className='value'+((d.stats_error&&d.stats_error!=='ESP_OK')?' bad-text':'');
 const pill=document.getElementById('nvsHealthPill');
 if(pill){
 if(d.health_ok){pill.textContent=tr('system_nvs_ok');pill.className='pill good';}
 else{pill.textContent=tr('system_nvs_warn');pill.className='pill bad';}
 }
 }
-
 function clearNode(node){while(node&&node.firstChild)node.removeChild(node.firstChild)}
 function appendDiagRow(list,name,stats){
 const row=document.createElement('div');
@@ -382,7 +429,6 @@ row.appendChild(nameEl);
 row.appendChild(statsEl);
 list.appendChild(row);
 }
-
 function renderFanout(d){
 if(!d)return;
 const pill=document.getElementById('fanoutActivePill');
@@ -392,6 +438,7 @@ if(!d.available){pill.textContent=tr('system_fanout_unavailable');pill.className
 else{pill.textContent=String(active)+' / 2';pill.className='pill '+(active>0?'good':'info');}
 }
 setText('fanoutClients',String(active)+' / 2');
+setText('fanoutTotal',String(d.total_clients_served||0));
 setText('fanoutCodec',d.codec||'none');
 setText('fanoutRing',formatBytes(d.ring_bytes)+' / '+String(d.written_frames||0));
 setText('fanoutRejected',String(d.rejected_capacity||0)+' / '+String(d.rejected_auth||0));
@@ -408,7 +455,7 @@ rows++;
 }
 const consumers=Array.isArray(d.consumers)?d.consumers:[];
 consumers.forEach(c=>{
-appendDiagRow(list,c.name||'consumer',tr('system_fanout_consumer_line',{
+appendDiagRow(list,'bus · '+(c.name||'consumer'),tr('system_fanout_consumer_line',{
 read:c.read_frames||0,drop:c.dropped_frames||0,overrun:c.overrun_events||0,buf:c.buffered_frames||0
 }));
 rows++;
@@ -416,7 +463,7 @@ rows++;
 const clients=Array.isArray(d.clients)?d.clients:[];
 clients.forEach(c=>{
 if(!c.active)return;
-appendDiagRow(list,'web client '+(Number(c.slot)+1),tr('system_fanout_client_line',{
+appendDiagRow(list,tr('system_fanout_clients')+' · '+(Number(c.slot)+1),tr('system_fanout_client_line',{
 slot:Number(c.slot)+1,codec:c.codec||'--',seq:c.seq||0,frames:c.frames_sent||0,err:c.send_errors||0
 }));
 rows++;
@@ -428,7 +475,6 @@ empty.textContent=tr('system_fanout_no_clients');
 list.appendChild(empty);
 }
 }
-
 async function loadDiagnostics(){
 if(!authToken())return;
 const headers={Authorization:'Bearer '+authToken()};
@@ -461,7 +507,6 @@ if(!diagTimer)return;
 clearInterval(diagTimer);
 diagTimer=null;
 }
-
 async function loadSystem(){
 if(!authToken())return;
 try{
@@ -475,14 +520,56 @@ const d=await r.json();
 renderSystem(d);
 }catch(_e){}
 }
-
+function buildDiagSummary(){
+const lines=[];
+if(currentSystemState){
+const s=currentSystemState;
+lines.push('TEF6686 v'+s.version+' ('+s.commit+'@'+s.branch+' '+s.date+')');
+lines.push('Chip: '+(s.chip_model||'--')+' rev '+(s.chip_revision??'--')+' cores '+(s.cpu_cores??'--')+' flash '+formatBytes(s.flash_size_bytes));
+lines.push('Wi-Fi: '+(s.wifi_mode||'--')+' connected '+(s.wifi_connected?'yes':'no')+' ip '+(s.wifi_ip||'--')+' rssi '+(s.wifi_link_available&&Number.isFinite(Number(s.wifi_rssi_dbm))?s.wifi_rssi_dbm+' dBm':'--')+' ch '+(s.wifi_primary_channel||'--')+' disconnects '+(s.wifi_disconnect_count??'--'));
+lines.push('Heap free/min/largest: '+formatBytes(s.free_heap_bytes)+' / '+formatBytes(s.minimum_free_heap_bytes)+' / '+formatBytes(s.largest_free_block_bytes));
+lines.push('Audio: profile '+(s.audio_profile||'--')+' rate '+(s.audio_sample_rate??'--')+' Hz i2s '+(s.audio_i2s_role||'--')+' dsp '+(s.audio_enhancer_enabled?'on':'off')+' preset '+(s.audio_enhancer_preset||'--')+' gain '+(s.audio_digital_gain_db??'--')+' dB');
+lines.push('OTA: running '+(s.running_partition||'--')+' next '+(s.next_partition||'--')+' uptime '+(s.uptime_seconds??'--')+'s');
+}
+if(currentNvsHealth){
+const n=currentNvsHealth;
+lines.push('NVS: used '+n.used_entries+'/'+n.total_entries+' ('+n.free_percent+'% free) commits '+n.commit_count+' dedup '+n.skipped_unchanged_count+' dirty '+(n.dirty?'yes':'no')+' stats '+(n.stats_error||'--'));
+}
+if(currentFanout){
+const f=currentFanout;
+lines.push('Fanout: active '+f.active_clients+'/2 total '+(f.total_clients_served||0)+' codec '+(f.codec||'--')+' rejected '+f.rejected_capacity+'/'+f.rejected_auth);
+}
+return lines.join('\n');
+}
+async function copyDiagSummary(){
+const summary=buildDiagSummary();
+let ok=false;
+try{
+if(navigator.clipboard&&navigator.clipboard.writeText){
+await navigator.clipboard.writeText(summary);
+ok=true;
+}
+}catch(_e){ok=false;}
+if(!ok){
+try{
+const ta=document.createElement('textarea');
+ta.value=summary;
+ta.style.position='fixed';
+ta.style.opacity='0';
+document.body.appendChild(ta);
+ta.select();
+ok=document.execCommand('copy');
+document.body.removeChild(ta);
+}catch(_e2){ok=false;}
+}
+setCopyMessage(ok?'system_copy_diag_ok':'system_copy_diag_fail',ok?'ok':'err');
+}
 function uploadOta(){
 if(otaUploadBusy)return;
 if(!authToken()){
 clearAuthSession(tr('system_ota_login_hint'));
 return;
 }
-
 const input=document.getElementById('otaFile');
 const file=input.files&&input.files[0];
 if(!file){
@@ -493,11 +580,9 @@ if(/_flash\.bin$/i.test(file.name||'')){
 setMessage('system_ota_flash_file',null,'err');
 return;
 }
-
 setOtaBusy(true);
 setProgress(0);
 setMessage('system_ota_uploading',null,'warn');
-
 const xhr=new XMLHttpRequest();
 xhr.open('POST','/api/ota');
 xhr.setRequestHeader('Authorization','Bearer '+authToken());
@@ -520,7 +605,7 @@ if(body.error==='auth_required'){
 clearAuthSession(tr('system_login_again'));
 return;
 }
-setMessage('system_ota_failed',{error:body.error||xhr.statusText||String(xhr.status)},'err');
+setMessage('system_ota_failed',{error:apiErr(body.error||xhr.statusText||String(xhr.status))},'err');
 };
 xhr.onerror=()=>{
 setOtaBusy(false);
@@ -528,9 +613,8 @@ setMessage('system_ota_failed',{error:'network'},'err');
 };
 xhr.send(file);
 }
-
 async function rebootDevice(){
-if(!confirm(tr('system_ota_reboot_confirm')))return;
+if(!confirm(tr('system_reboot_confirm')))return;
 if(!authToken()){
 clearAuthSession(tr('system_ota_login_hint'));
 return;
@@ -550,9 +634,8 @@ if(body.error==='auth_required'){
 clearAuthSession(tr('system_login_again'));
 return;
 }
-setMessage('system_ota_failed',{error:body.error||r.statusText},'err');
+setMessage('system_ota_failed',{error:apiErr(body.error||r.statusText)},'err');
 }
-
 async function rebootSystem(){
 if(!confirm(tr('system_reboot_confirm')))return;
 if(!authToken()){
@@ -576,14 +659,13 @@ if(body.error==='auth_required'){
 clearAuthSession(tr('system_login_again'));
 return;
 }
-setSystemRebootMessage('system_reboot_failed',{error:body.error||r.statusText},'err');
+setSystemRebootMessage('system_reboot_failed',{error:apiErr(body.error||r.statusText)},'err');
 setBusy('systemRebootBtn',false);
 }catch(_e){
 setSystemRebootMessage('system_reboot_failed',{error:'network'},'err');
 setBusy('systemRebootBtn',false);
 }
 }
-
 async function loadAuthStatus(){
 try{
 const r=await fetch('/api/auth/status');
@@ -592,7 +674,6 @@ currentAuthStatus=await r.json();
 renderAuthStatus();
 }catch(_e){}
 }
-
 async function changePassword(){
 const newPassword=document.getElementById('newPassword').value;
 const confirmPassword=document.getElementById('confirmPassword').value;
@@ -628,15 +709,23 @@ if(currentNvsHealth)renderNvsHealth(currentNvsHealth);
 if(currentFanout)renderFanout(currentFanout);
 setMessage(otaMessage.key,otaMessage.vars,otaMessage.kind);
 setSystemRebootMessage(rebootMessage.key,rebootMessage.vars,rebootMessage.kind);
+if(copyMessage.key)setCopyMessage(copyMessage.key,copyMessage.kind);
+renderOtaFileInfo();
 setOtaBusy(otaUploadBusy);
 renderBusyButtons();
 });
 }
 
+document.getElementById('otaFile').addEventListener('change',e=>{
+const file=e.target.files&&e.target.files[0];
+currentOtaFile=file||null;
+renderOtaFileInfo();
+});
 document.getElementById('otaUploadBtn').addEventListener('click',uploadOta);
 document.getElementById('otaRebootBtn').addEventListener('click',rebootDevice);
 document.getElementById('systemRebootBtn').addEventListener('click',rebootSystem);
 document.getElementById('changePasswordBtn').addEventListener('click',changePassword);
+document.getElementById('copyDiagBtn').addEventListener('click',copyDiagSummary);
 document.addEventListener('visibilitychange',()=>{
 if(document.hidden){stopUptime();stopDiagnostics();}
 else{startUptime();if(authToken())startDiagnostics();}
