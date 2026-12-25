@@ -88,7 +88,7 @@ button{width:auto;margin-top:6px}
 <section class="card">
 <div class="section-head"><h2 data-i18n="system_audio">Audio</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
 <div class="section-copy" data-i18n="system_audio_note"></div>
-<div class="kv"><span class="label" data-i18n="system_audio_profile">Input profile</span><span class="value" id="audio_profile">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_audio_profile">Input mode</span><span class="value" id="audio_profile">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_sample_rate">Sample rate</span><span class="value" id="audio_sample_rate">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_i2s_role">I2S role</span><span class="value" id="audio_i2s_role">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
@@ -108,7 +108,7 @@ button{width:auto;margin-top:6px}
 </section>
 
 <section class="card" id="nvsDiagCard">
-<div class="section-head"><h2 data-i18n="system_nvs_health">NVS Storage Health</h2><span class="pill info" id="nvsHealthPill">--</span></div>
+<div class="section-head"><h2 data-i18n="system_nvs_health">Storage Health</h2><span class="pill info" id="nvsHealthPill">--</span></div>
 <div class="section-copy" data-i18n="system_nvs_health_note"></div>
 <div class="bar"><span id="nvsBarFill"></span></div>
 <div class="kv"><span class="label" data-i18n="system_nvs_used"></span><span class="value" id="nvsUsed">--</span></div>
@@ -122,7 +122,7 @@ button{width:auto;margin-top:6px}
 </section>
 
 <section class="card" id="fanoutDiagCard">
-<div class="section-head"><h2 data-i18n="system_fanout">Audio Fanout</h2><span class="pill info" id="fanoutActivePill">--</span></div>
+<div class="section-head"><h2 data-i18n="system_fanout">Audio Streams</h2><span class="pill info" id="fanoutActivePill">--</span></div>
 <div class="section-copy" data-i18n="system_fanout_note"></div>
 <div class="kv"><span class="label" data-i18n="system_fanout_clients">Browser streams</span><span class="value" id="fanoutClients">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_fanout_total"></span><span class="value" id="fanoutTotal">--</span></div>
@@ -535,7 +535,7 @@ lines.push('NVS: used '+n.used_entries+'/'+n.total_entries+' ('+n.free_percent+'
 }
 if(currentFanout){
 const f=currentFanout;
-lines.push('Fanout: active '+f.active_clients+'/2 total '+(f.total_clients_served||0)+' codec '+(f.codec||'--')+' rejected '+f.rejected_capacity+'/'+f.rejected_auth);
+lines.push('Audio streams: active '+f.active_clients+'/2 total '+(f.total_clients_served||0)+' codec '+(f.codec||'--')+' rejected '+f.rejected_capacity+'/'+f.rejected_auth);
 }
 return lines.join('\n');
 }

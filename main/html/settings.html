@@ -161,7 +161,7 @@
 
 <div class="card form wide">
 <div class="section-head">
-<h2 data-i18n="settings_rtp_section">Network Audio Streaming &amp; Control Ports</h2>
+<h2 data-i18n="settings_rtp_section">Network Audio &amp; Control Ports</h2>
 </div>
 
 <div class="sub-block">
@@ -247,8 +247,8 @@
 <div class="sub-block">
 <div class="sub-title" data-i18n="settings_audio_input">Audio Input</div>
 <div class="row">
-<label class="field"><span data-i18n="settings_input_profile">Input profile</span><select id="setInputProfile"><option value="default" data-i18n="settings_default">Default</option><option value="tef-digital-i2s" data-i18n="settings_tef_digital_i2s">TEF digital I2S</option><option value="tef-analog-adc" data-i18n="settings_external_adc">External ADC</option></select></label>
-<div class="action-align"><button class="secondary" id="saveProfileBtn" data-i18n="settings_save_profile">Save profile</button></div>
+<label class="field"><span data-i18n="settings_input_profile">Input mode</span><select id="setInputProfile"><option value="default" data-i18n="settings_default">Default</option><option value="tef-digital-i2s" data-i18n="settings_tef_digital_i2s">TEF digital I2S</option><option value="tef-analog-adc" data-i18n="settings_external_adc">External ADC</option></select></label>
+<div class="action-align"><button class="secondary" id="saveProfileBtn" data-i18n="settings_save_profile">Save input</button></div>
 </div>
 <div class="msg" id="profileMsg" aria-live="polite"></div>
 <a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
@@ -282,6 +282,7 @@ let netAudioRunning=false;
 let netAudioDiag=null;
 let currentRtsp={listening:false,playing:false};
 const busyButtons={};
+let toneTimer=null,toneRemain=0;
 
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
@@ -370,6 +371,11 @@ document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
 function updateNetAudioTestToneBtn(){
 const btn=document.getElementById('netAudioTestToneBtn');
 if(!btn)return;
+if(toneRemain>0){
+btn.disabled=true;
+btn.textContent=tr('settings_net_audio_playing');
+return;
+}
 const toggle=document.getElementById('netAudioToggle');
 btn.disabled=!(authToken()&&toggle&&toggle.checked);
 }
@@ -849,29 +855,30 @@ handleAuthError(e,'deviceMsg');
 input.disabled=false;btn.disabled=false;
 }
 }
-let toneTimer=null;
 async function toggleTestTone(){
 const btn=document.getElementById('netAudioTestToneBtn');
 const st=document.getElementById('netAudioToneState');
 btn.disabled=true;
 try{
 await apiPost('/api/net-audio',{test_tone:true},true);
-let remain=8;
+toneRemain=8;
 btn.textContent=tr('settings_net_audio_playing');
-st.textContent=remain+'s';
+st.textContent=toneRemain+'s';
 if(toneTimer)clearInterval(toneTimer);
 toneTimer=setInterval(()=>{
-remain--;
-if(remain<=0){
+toneRemain--;
+if(toneRemain<=0){
+toneRemain=0;
 clearInterval(toneTimer);toneTimer=null;
 btn.textContent=tr('settings_net_audio_test_tone');
 updateNetAudioTestToneBtn();
 st.textContent='';
 }else{
-st.textContent=remain+'s';
+st.textContent=toneRemain+'s';
 }
 },1000);
 }catch(e){
+toneRemain=0;
 handleAuthError(e,'deviceMsg');
 btn.disabled=false;
 }
