@@ -135,3 +135,5 @@ esp_err_t app_settings_set_ext_no_mute_tuning(bool no_mute);
 esp_err_t app_settings_set_ext_ssb_agc_fast(bool fast);
 esp_err_t app_settings_set_ext_sam_side(uint8_t side);
 esp_err_t app_settings_set_ext_polar_mode(uint8_t mode);
+bool app_settings_get_fmsi(void);
+esp_err_t app_settings_set_fmsi(bool enabled);

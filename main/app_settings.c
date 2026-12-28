@@ -21,6 +21,7 @@
 #define TUNER_EXT_SETTINGS_NVS_NAMESPACE "tuner_ext"
 #define TUNER_EXT_SETTINGS_NVS_KEY_BLOB  "ext"
 #define TUNER_EXT_SETTINGS_NVS_KEY_CRC   "ext_crc"
+#define TUNER_EXT_SETTINGS_NVS_KEY_FMSI  "fmsi"
 
 // Coalesce high-frequency tuning/slider updates into one flash commit.
 #define APP_SETTINGS_PERSIST_DEBOUNCE_US (2500 * 1000)
@@ -63,6 +64,10 @@ static esp_timer_handle_t s_persist_timer;
 static TaskHandle_t s_persist_task;
 static bool s_tuner_dirty;
 static bool s_ext_dirty;
+static bool s_fmsi_enabled = true;
+static bool s_fmsi_dirty;
+static bool s_fmsi_persisted;
+static bool s_fmsi_persisted_valid;
 static const char *s_tuner_reason;
 static const char *s_ext_reason;
 static tuner_settings_blob_t s_tuner_persisted;
@@ -489,6 +494,39 @@ static esp_err_t write_tuner_ext_if_changed_locked(const char *reason)
     return ESP_OK;
 }
 
+static esp_err_t write_fmsi_if_changed_locked(const char *reason)
+{
+    if (s_fmsi_persisted_valid && s_fmsi_persisted == s_fmsi_enabled) {
+        s_skipped_unchanged_count++;
+        ESP_LOGD(TAG, "fmsi unchanged for %s; skipping NVS write", reason);
+        return ESP_OK;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open tuner_ext NVS for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    err = nvs_set_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_FMSI, s_fmsi_enabled ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "persist fmsi for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    s_fmsi_persisted = s_fmsi_enabled;
+    s_fmsi_persisted_valid = true;
+    s_commit_count++;
+    s_last_persist_error = ESP_OK;
+    ESP_LOGD(TAG, "fmsi persisted: %s (%d)", reason, s_fmsi_enabled ? 1 : 0);
+    return ESP_OK;
+}
+
 static esp_err_t flush_pending_locked(const char *reason)
 {
     esp_err_t first_err = ESP_OK;
@@ -504,6 +542,13 @@ static esp_err_t flush_pending_locked(const char *reason)
         const char *why = s_ext_reason != NULL ? s_ext_reason : reason;
         s_ext_dirty = false;
         esp_err_t err = write_tuner_ext_if_changed_locked(why);
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_fmsi_dirty) {
+        s_fmsi_dirty = false;
+        esp_err_t err = write_fmsi_if_changed_locked(reason != NULL ? reason : "set_fmsi");
         if (first_err == ESP_OK && err != ESP_OK) {
             first_err = err;
         }
@@ -587,6 +632,17 @@ static esp_err_t persist_tuner_ext_settings_locked(const char *reason)
     }
     s_ext_dirty = false;
     return write_tuner_ext_if_changed_locked(s_ext_reason);
+}
+
+static esp_err_t persist_fmsi_locked(const char *reason)
+{
+    s_fmsi_dirty = true;
+    esp_err_t err = arm_persist_timer_locked();
+    if (err == ESP_OK) {
+        return ESP_OK;
+    }
+    s_fmsi_dirty = false;
+    return write_fmsi_if_changed_locked(reason != NULL ? reason : "set_fmsi");
 }
 
 static esp_err_t erase_settings_key(const char *namespace_name, const char *key_name)
@@ -827,6 +883,8 @@ esp_err_t app_settings_init(void)
     }
 
     app_tuner_ext_settings_set_defaults(&loaded_ext);
+    bool loaded_fmsi = true;
+    bool fmsi_cache_valid = false;
     s_tuner_ext_loaded = false;
     err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
@@ -834,6 +892,18 @@ esp_err_t app_settings_init(void)
         size_t ext_len = sizeof(ext_blob);
         uint32_t stored_crc = 0;
         bool has_crc = false;
+        uint8_t stored_fmsi = 1U;
+        esp_err_t fmsi_err = nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_FMSI, &stored_fmsi);
+        if (fmsi_err == ESP_OK) {
+            if (stored_fmsi <= 1U) {
+                loaded_fmsi = stored_fmsi != 0;
+                fmsi_cache_valid = true;
+            } else {
+                ESP_LOGW(TAG, "invalid saved fmsi=%u; using default on", (unsigned)stored_fmsi);
+            }
+        } else if (fmsi_err != ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGE(TAG, "read fmsi setting failed: %s", esp_err_to_name(fmsi_err));
+        }
         err = nvs_get_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &ext_blob, &ext_len);
         if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
             ext_blob.version == TUNER_EXT_SETTINGS_VERSION &&
@@ -903,8 +973,12 @@ esp_err_t app_settings_init(void)
     s_device_persisted_valid = device_cache_valid;
     s_ext_persisted = loaded_ext_blob;
     s_ext_persisted_valid = ext_cache_valid;
+    s_fmsi_enabled = loaded_fmsi;
+    s_fmsi_persisted = loaded_fmsi;
+    s_fmsi_persisted_valid = fmsi_cache_valid;
     s_tuner_dirty = false;
     s_ext_dirty = false;
+    s_fmsi_dirty = false;
     s_busy_owner = APP_SETTINGS_BUSY_OWNER_NONE;
     s_initialized = true;
     xSemaphoreGive(s_settings_mutex);
@@ -1023,6 +1097,12 @@ esp_err_t app_settings_apply(void)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "apply tuner_ext settings returned: %s", esp_err_to_name(err));
     }
+    if (tef6686_fmsi_supported()) {
+        esp_err_t fmsi_err = tuner_controller_set_fmsi(app_settings_get_fmsi());
+        if (fmsi_err != ESP_OK) {
+            ESP_LOGW(TAG, "apply fmsi setting returned: %s", esp_err_to_name(fmsi_err));
+        }
+    }
     return apply_device_settings(device_settings(&settings));
 }
 
@@ -1059,7 +1139,7 @@ esp_err_t app_settings_get_nvs_health(app_nvs_health_t *out)
     out->commit_count = s_commit_count;
     out->skipped_unchanged_count = s_skipped_unchanged_count;
     out->last_error = s_last_persist_error;
-    out->dirty = s_tuner_dirty || s_ext_dirty;
+    out->dirty = s_tuner_dirty || s_ext_dirty || s_fmsi_dirty;
 
     nvs_stats_t stats = {0};
     esp_err_t err = nvs_get_stats(NULL, &stats);
@@ -1157,6 +1237,9 @@ esp_err_t app_settings_reset_all(void)
     if (err == ESP_OK) {
         err = apply_ext_settings(&ext_defaults, false);
     }
+    if (err == ESP_OK && tef6686_fmsi_supported()) {
+        err = tuner_controller_set_fmsi(true);
+    }
     if (err == ESP_OK) {
         err = apply_device_settings(&defaults.device);
     }
@@ -1173,11 +1256,14 @@ esp_err_t app_settings_reset_all(void)
     }
     s_tuner_dirty = false;
     s_ext_dirty = false;
+    s_fmsi_dirty = false;
     s_tuner_persisted_valid = false;
     s_device_persisted_valid = false;
     s_ext_persisted_valid = false;
+    s_fmsi_persisted_valid = false;
     s_settings = defaults;
     s_tuner_ext = ext_defaults;
+    s_fmsi_enabled = true;
     s_tuner_ext_loaded = false;
 
     // Hold the settings mutex across all key erases so a concurrent setter
@@ -1191,6 +1277,9 @@ esp_err_t app_settings_reset_all(void)
     }
     if (err == ESP_OK) {
         err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_CRC);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_FMSI);
     }
     xSemaphoreGive(s_settings_mutex);
     return err;
@@ -2050,6 +2139,37 @@ esp_err_t app_settings_set_ext_polar_mode(uint8_t mode)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_tuner_ext.polar_mode = mode;
     err = persist_ext_locked("set_ext_polar_mode");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+bool app_settings_get_fmsi(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return true;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    bool enabled = s_fmsi_enabled;
+    xSemaphoreGive(s_settings_mutex);
+    return enabled;
+}
+
+esp_err_t app_settings_set_fmsi(bool enabled)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_fmsi(enabled);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_fmsi_enabled = enabled;
+    err = persist_fmsi_locked("set_fmsi");
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

@@ -12,6 +12,8 @@ typedef struct {
     tef_quality_t quality;
     tef_band_t active_band;
     bool seeking;
+    bool sweeping;
+    uint16_t deviation_khz10; // FM peak deviation in 0.1 kHz (0 when unavailable)
 } tuner_state_t;
 
 typedef enum {
@@ -58,6 +60,7 @@ typedef struct {
     uint32_t freq_hz;
     bool polar_active;
     bool polar_locked;
+    bool fmsi_enabled;
     cw_decoder_mode_t decoder_mode;
     bool decoder_running;
     uint8_t decoder_rtty_mode;
@@ -144,6 +147,8 @@ esp_err_t tuner_controller_set_no_mute_tuning(bool no_mute);
 esp_err_t tuner_controller_set_ssb_agc_fast(bool fast);
 esp_err_t tuner_controller_set_sam_side(uint8_t side);
 esp_err_t tuner_controller_set_polar_mode(uint8_t mode);
+esp_err_t tuner_controller_set_fmsi(bool enabled);
+bool tuner_controller_get_fmsi(void);
 esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settings, bool apply_demod);
 // Experimental IQ over soundcard. mode=TEF_IQ_OFF exits and restores the saved
 // tuning/audio/filter state. Never writes NVS. Rejects while seeking or when

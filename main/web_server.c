@@ -8,6 +8,7 @@
 #include "rtsp_audio.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
+#include "tuner_spectrum.h"
 #include "web_audio_stream.h"
 #include "wifi_manager.h"
 #include "version.h"
@@ -29,6 +30,7 @@
 #include "lwip/sockets.h"
 #include "cJSON.h"
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -772,6 +774,7 @@ static void add_tuner_state(cJSON *root, const tuner_state_t *state)
     cJSON_AddNumberToObject(root, "level", state->status.level / 10.0);
     cJSON_AddNumberToObject(root, "snr", state->status.snr);
     cJSON_AddBoolToObject(root, "seeking", state->seeking);
+    cJSON_AddBoolToObject(root, "sweeping", state->sweeping);
 }
 
 static void add_quality_state(cJSON *root, const tef_quality_t *quality)
@@ -895,6 +898,12 @@ static void add_system_state(cJSON *root)
     cJSON_AddBoolToObject(root, "tef_xtal_saved", has_saved_xtal);
     cJSON_AddNumberToObject(root, "tef_xtal_saved_type", next_xtal);
     cJSON_AddStringToObject(root, "tef_xtal_saved_name", tef6686_xtal_type_name(next_xtal));
+    tef_capabilities_t tef_caps = {0};
+    (void)tef6686_get_capabilities(&tef_caps);
+    cJSON_AddStringToObject(root, "tef_chip_model", tef6686_chip_model_name(tef_caps.chip_model));
+    cJSON_AddBoolToObject(root, "tef_fmsi_supported", tef_caps.supports_fmsi);
+    cJSON_AddBoolToObject(root, "tef_fmsi_unlocked", tef_caps.fmsi_unlocked);
+    cJSON_AddBoolToObject(root, "tef_fmsi_enabled", tuner_controller_get_fmsi());
     cJSON_AddStringToObject(root, "wifi_mode", wifi_mode_name(wifi_mode));
     cJSON_AddBoolToObject(root, "wifi_connected", wifi_manager_is_connected());
     cJSON_AddBoolToObject(root, "wifi_power_save", wifi_manager_is_power_save_enabled());
@@ -1799,6 +1808,12 @@ static void add_ext_capabilities(cJSON *root)
         return;
     }
     cJSON_AddNumberToObject(caps_obj, "chip_version", (double)caps.patch_version);
+    cJSON_AddStringToObject(caps_obj, "chip_model", tef6686_chip_model_name(caps.chip_model));
+    cJSON_AddBoolToObject(caps_obj, "fmsi", caps.supports_fmsi);
+    cJSON_AddBoolToObject(caps_obj, "fmsi_unlocked", caps.fmsi_unlocked);
+    cJSON_AddBoolToObject(caps_obj, "mpx_spectrum", caps.supports_mpx_spectrum);
+    cJSON_AddBoolToObject(caps_obj, "band_sweep", true);
+    cJSON_AddBoolToObject(caps_obj, "deviation", caps.supports_mpx_spectrum);
     cJSON_AddBoolToObject(caps_obj, "oirt", caps.oirt_max_khz > 0);
     cJSON_AddBoolToObject(caps_obj, "air", caps.supports_air_band);
     cJSON_AddBoolToObject(caps_obj, "ssb", caps.supports_ssb);
@@ -1874,6 +1889,7 @@ static void add_tuner_ext_state_for(cJSON *root, const tuner_state_t *tuner_stat
     cJSON_AddStringToObject(root, "polar", polar_mode_name(ext.settings.polar_mode));
     cJSON_AddBoolToObject(root, "polar_active", ext.polar_active);
     cJSON_AddBoolToObject(root, "polar_locked", ext.polar_locked);
+    cJSON_AddBoolToObject(root, "fmsi", ext.fmsi_enabled);
     cJSON_AddStringToObject(root, "decoder", tuner_decoder_mode_name(ext.decoder_mode));
     cJSON_AddBoolToObject(root, "decoder_running", ext.decoder_running);
     cJSON_AddNumberToObject(root, "decoder_rtty_mode", ext.decoder_rtty_mode);
@@ -1976,6 +1992,8 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     uint8_t sam_side = 0;
     bool has_polar = false;
     uint8_t polar = 0;
+    bool has_fmsi = false;
+    bool fmsi_enabled = true;
     bool has_decoder = false;
     cw_decoder_mode_t dec_mode = CW_DECODER_MODE_OFF;
     bool has_dec_rtty = false;
@@ -2141,6 +2159,16 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
             return send_json_error(req, "400 Bad Request", "invalid_arg");
         }
         has_polar = true;
+    }
+
+    err = json_read_bool(body, "fmsi", &bool_value, &present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+    if (present) {
+        fmsi_enabled = bool_value;
+        has_fmsi = true;
     }
 
     err = json_read_string(body, "decoder", &str_value, &present);
@@ -2352,6 +2380,10 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         err = app_settings_set_ext_polar_mode(polar);
         if (err != ESP_OK) goto apply_failed;
     }
+    if (has_fmsi) {
+        err = app_settings_set_fmsi(fmsi_enabled);
+        if (err != ESP_OK) goto apply_failed;
+    }
     if (has_decoder || has_dec_rtty || has_dec_rev || has_dec_pitch) {
         tuner_ext_state_t ext = {0};
         tuner_controller_get_ext_state(&ext);
@@ -2467,6 +2499,7 @@ static esp_err_t h_get_state(httpd_req_t *req)
 
     add_tuner_state(status, &state);
     add_quality_state(quality, &state.quality);
+    cJSON_AddNumberToObject(quality, "dev_khz10", state.deviation_khz10);
     add_rds_state(rds);
 
     cJSON_AddItemToObject(root, "status", status);
@@ -2815,6 +2848,267 @@ static esp_err_t h_get_audio_fanout(httpd_req_t *req)
     return err;
 }
 
+static bool parse_spectrum_band(const char *s, tef_band_t *out)
+{
+    if (!s || !out) {
+        return false;
+    }
+    if (strcasecmp(s, "FM") == 0) { *out = TEF_BAND_FM; return true; }
+    if (strcasecmp(s, "OIRT") == 0) { *out = TEF_BAND_OIRT; return true; }
+    if (strcasecmp(s, "LW") == 0) { *out = TEF_BAND_LW; return true; }
+    if (strcasecmp(s, "MW") == 0) { *out = TEF_BAND_MW; return true; }
+    if (strcasecmp(s, "SW") == 0) { *out = TEF_BAND_SW; return true; }
+    return false;
+}
+
+static esp_err_t h_get_spectrum_mpx(httpd_req_t *req)
+{
+    bool reset = false;
+    char query[64] = {0};
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+        char val[16] = {0};
+        if (httpd_query_key_value(query, "reset", val, sizeof(val)) == ESP_OK &&
+            (strcmp(val, "1") == 0 || strcasecmp(val, "true") == 0)) {
+            reset = true;
+        }
+    }
+
+    tuner_mpx_spectrum_t *spec = (tuner_mpx_spectrum_t *)heap_caps_calloc(
+        1, sizeof(tuner_mpx_spectrum_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!spec) {
+        spec = (tuner_mpx_spectrum_t *)calloc(1, sizeof(tuner_mpx_spectrum_t));
+    }
+    if (!spec) {
+        return send_json_error(req, "500 Internal Server Error", "out of memory");
+    }
+
+    esp_err_t cap_err = tuner_spectrum_capture_mpx(reset, spec);
+    if (cap_err != ESP_OK) {
+        free(spec);
+        if (cap_err == ESP_ERR_INVALID_STATE) {
+            return send_json_error(req, "409 Conflict",
+                                   "MPX spectrum requires normal FM/OIRT WFM mode");
+        }
+        if (cap_err == ESP_ERR_TIMEOUT) {
+            return send_json_error(req, "503 Service Unavailable", "MPX capture timed out");
+        }
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(cap_err));
+    }
+
+    const size_t buf_cap = 2048U;
+    char *buf = (char *)heap_caps_malloc(buf_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = (char *)malloc(buf_cap);
+    }
+    if (!buf) {
+        free(spec);
+        return send_json_error(req, "500 Internal Server Error", "out of memory");
+    }
+
+    char mpx_pwr_buf[24];
+    if (isnan(spec->mpx_power_dbr) || isinf(spec->mpx_power_dbr)) {
+        snprintf(mpx_pwr_buf, sizeof(mpx_pwr_buf), "null");
+    } else {
+        snprintf(mpx_pwr_buf, sizeof(mpx_pwr_buf), "%.2f", spec->mpx_power_dbr);
+    }
+
+    int pos = snprintf(
+        buf, buf_cap,
+        "{\"ok\":true,\"polar\":%s,\"freq_hz\":%" PRIu32 ",\"rate_hz\":%" PRIu32 ","
+        "\"peak_dev_khz10\":%u,\"pilot_khz\":%.2f,\"rds_khz\":%.2f,"
+        "\"mpx_power_dbr\":%s,\"range_db\":%u,\"bins\":[",
+        spec->polar ? "true" : "false",
+        spec->freq_hz,
+        spec->sample_rate_hz,
+        (unsigned)spec->peak_dev_khz10,
+        spec->pilot_khz,
+        spec->rds_khz,
+        mpx_pwr_buf,
+        (unsigned)spec->range_db);
+
+    for (uint32_t i = 0; i < TUNER_MPX_DISPLAY_BINS && pos > 0 && (size_t)pos + 8U < buf_cap; i++) {
+        pos += snprintf(buf + pos, buf_cap - (size_t)pos, "%s%u",
+                        i ? "," : "", (unsigned)spec->bins[i]);
+    }
+    if (pos > 0 && (size_t)pos + 3U < buf_cap) {
+        buf[pos++] = ']';
+        buf[pos++] = '}';
+        buf[pos] = '\0';
+    } else {
+        free(buf);
+        free(spec);
+        return send_json_error(req, "500 Internal Server Error", "mpx buffer overflow");
+    }
+
+    free(spec);
+    esp_err_t err = set_short_response_headers(req);
+    if (err == ESP_OK) {
+        err = httpd_resp_set_type(req, "application/json");
+    }
+    if (err == ESP_OK) {
+        err = httpd_resp_send(req, buf, pos);
+    }
+    free(buf);
+    return err;
+}
+
+static esp_err_t h_get_spectrum_sweep(httpd_req_t *req)
+{
+    tuner_sweep_snapshot_t *snap = (tuner_sweep_snapshot_t *)heap_caps_malloc(
+        sizeof(tuner_sweep_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!snap) {
+        snap = (tuner_sweep_snapshot_t *)malloc(sizeof(tuner_sweep_snapshot_t));
+    }
+    if (!snap) {
+        return send_json_error(req, "500 Internal Server Error", "out of memory");
+    }
+    tuner_spectrum_get_sweep(snap);
+
+    const size_t buf_cap = 4608U;
+    char *buf = (char *)heap_caps_malloc(buf_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = (char *)malloc(buf_cap);
+    }
+    if (!buf) {
+        free(snap);
+        return send_json_error(req, "500 Internal Server Error", "out of memory");
+    }
+
+    int pos = snprintf(
+        buf, buf_cap,
+        "{\"ok\":true,\"running\":%s,\"completed\":%s,\"generation\":%" PRIu32 ","
+        "\"band\":\"%s\",\"start_khz\":%" PRIu32 ",\"end_khz\":%" PRIu32 ","
+        "\"step_khz\":%" PRIu32 ",\"total\":%u,\"scanned\":%u,\"levels\":[",
+        snap->running ? "true" : "false",
+        snap->completed ? "true" : "false",
+        snap->generation,
+        tef_band_name(snap->band),
+        snap->start_khz,
+        snap->end_khz,
+        snap->step_khz,
+        (unsigned)snap->total_points,
+        (unsigned)snap->scanned_points);
+
+    uint16_t count = snap->total_points;
+    if (count > TUNER_SWEEP_MAX_POINTS) {
+        count = TUNER_SWEEP_MAX_POINTS;
+    }
+    for (uint16_t i = 0; i < count && pos > 0 && (size_t)pos + 10U < buf_cap; i++) {
+        if (snap->levels_db10[i] == TUNER_SWEEP_LEVEL_NONE) {
+            pos += snprintf(buf + pos, buf_cap - (size_t)pos, "%snull", i ? "," : "");
+        } else {
+            pos += snprintf(buf + pos, buf_cap - (size_t)pos, "%s%d",
+                            i ? "," : "", (int)snap->levels_db10[i]);
+        }
+    }
+    if (pos > 0 && (size_t)pos + 3U < buf_cap) {
+        buf[pos++] = ']';
+        buf[pos++] = '}';
+        buf[pos] = '\0';
+    } else {
+        free(buf);
+        free(snap);
+        return send_json_error(req, "500 Internal Server Error", "sweep buffer overflow");
+    }
+
+    free(snap);
+    esp_err_t err = set_short_response_headers(req);
+    if (err == ESP_OK) {
+        err = httpd_resp_set_type(req, "application/json");
+    }
+    if (err == ESP_OK) {
+        err = httpd_resp_send(req, buf, pos);
+    }
+    free(buf);
+    return err;
+}
+
+static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *action_item = cJSON_GetObjectItem(body, "action");
+    const char *action = (cJSON_IsString(action_item) && action_item->valuestring)
+                             ? action_item->valuestring
+                             : "start";
+
+    if (strcasecmp(action, "stop") == 0) {
+        cJSON_Delete(body);
+        tuner_spectrum_sweep_stop();
+        cJSON *root = cJSON_CreateObject();
+        cJSON_AddBoolToObject(root, "ok", true);
+        cJSON_AddBoolToObject(root, "running", false);
+        err = send_json_response(req, root);
+        cJSON_Delete(root);
+        return err;
+    }
+
+    if (strcasecmp(action, "start") != 0) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid action");
+    }
+
+    if (app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE) != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "409 Conflict", "tuner busy with another scan");
+    }
+
+    tuner_state_t cur_state = tuner_controller_get_state();
+    tef_band_t band = cur_state.active_band;
+    cJSON *band_item = cJSON_GetObjectItem(body, "band");
+    if (cJSON_IsString(band_item) && band_item->valuestring) {
+        if (!parse_spectrum_band(band_item->valuestring, &band)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "unsupported sweep band");
+        }
+    }
+
+    uint32_t start_khz = 0;
+    uint32_t end_khz = 0;
+    uint32_t step_khz = 0;
+    cJSON *start_item = cJSON_GetObjectItem(body, "start_khz");
+    cJSON *end_item = cJSON_GetObjectItem(body, "end_khz");
+    cJSON *step_item = cJSON_GetObjectItem(body, "step_khz");
+    if (cJSON_IsNumber(start_item) && start_item->valuedouble > 0) {
+        start_khz = (uint32_t)llround(start_item->valuedouble);
+    }
+    if (cJSON_IsNumber(end_item) && end_item->valuedouble > 0) {
+        end_khz = (uint32_t)llround(end_item->valuedouble);
+    }
+    if (cJSON_IsNumber(step_item) && step_item->valuedouble > 0) {
+        step_khz = (uint32_t)llround(step_item->valuedouble);
+    }
+    cJSON_Delete(body);
+
+    err = tuner_spectrum_sweep_start(band, start_khz, end_khz, step_khz);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_INVALID_STATE) {
+            return send_json_error(req, "409 Conflict",
+                                   "cannot sweep during seek or raw IQ/DISC mode");
+        }
+        if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_NOT_SUPPORTED) {
+            return send_json_error(req, "400 Bad Request", "invalid sweep range or band");
+        }
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "running", true);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 // --- Registration ---
 
 typedef struct {
@@ -2854,6 +3148,9 @@ static const uri_entry_t s_uris[] = {
     { "/ws/audio",      HTTP_GET,  web_audio_stream_handler, true },
     { "/api/nvs-health",  HTTP_GET, h_get_nvs_health  , false },
     { "/api/audio-fanout", HTTP_GET, h_get_audio_fanout , false },
+    { "/api/spectrum/mpx", HTTP_GET, h_get_spectrum_mpx , false },
+    { "/api/spectrum/sweep", HTTP_GET, h_get_spectrum_sweep , false },
+    { "/api/spectrum/sweep", HTTP_POST, h_post_spectrum_sweep , false },
     { "/api/ota",       HTTP_POST, h_post_ota      , false },
     { "/api/reboot",    HTTP_POST, h_post_reboot   , false },
     { "/api/version",   HTTP_GET,  h_get_version   , false },
@@ -2928,6 +3225,8 @@ esp_err_t web_server_start(void)
 void web_server_stop(void)
 {
     if (!s_server) return;
+
+    tuner_spectrum_sweep_stop();
 
     // Stop audio sender tasks before stopping httpd so they never touch a
     // torn-down httpd handle or socket table.

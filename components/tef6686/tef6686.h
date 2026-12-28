@@ -60,6 +60,11 @@ typedef struct {
     bool supports_rds2;
     bool rds2_mutex_with_polar;
     bool supports_iq; // Mirrors tef6686_iq_get_caps() for the detected patch version.
+    bool supports_fmsi;
+    bool fmsi_unlocked;
+    bool supports_mpx_spectrum;
+    uint16_t chip_model;       // Original silicon ID before Tuner_Enable_All unlock.
+    uint16_t active_device_id; // Active device ID reported after patch/unlock.
     uint8_t am_filter_count;
     uint8_t am_filter_stock_count;
     uint8_t fm_filter_custom_count;
@@ -155,6 +160,9 @@ esp_err_t tef6686_patch_mode(tef_patch_variant_t variant);
 esp_err_t tef6686_set_power(bool on);
 esp_err_t tef6686_get_op_status(uint8_t *bootstatus);
 esp_err_t tef6686_get_capabilities(tef_capabilities_t *out);
+const char *tef6686_chip_model_name(uint16_t device_id);
+bool tef6686_fmsi_supported(void);
+bool tef6686_fmsi_unlocked(void);
 
 // --- DSP data-memory access ---
 
@@ -210,6 +218,21 @@ esp_err_t tef6686_get_tone_cell(uint16_t *addr);
 // OIRT band (<= 74 MHz) and conflicts with RDS2.
 esp_err_t tef6686_polar_start(bool mono);
 esp_err_t tef6686_polar_poll(bool *locked);
+bool tef6686_is_polar_locked(void);
+
+// --- FM peak deviation and MPX baseband capture (PE5PVB v3.0.0) ---
+
+#define TEF6686_MPX_SAMPLES 512
+
+// Arm the FM frame hook (X[0EA0]) used by peak deviation and MPX capture.
+// Valid on TEF_PATCH_NORMAL and TEF_PATCH_POLAR outside IQ/DISC modes.
+esp_err_t tef6686_deviation_start(void);
+// Read FM peak deviation since the previous call in 0.1 kHz units (750 = 75.0 kHz)
+// and reset the DSP min/max trackers for the next window.
+esp_err_t tef6686_get_deviation(uint16_t *deviation_khz10);
+// Capture TEF6686_MPX_SAMPLES signed 8-bit averaged MPX samples (~3.2 ms DSP capture
+// plus I2C readout) and report the effective sample rate in Hz (162500 or 168750).
+esp_err_t tef6686_mpx_capture(int8_t *samples, uint32_t *sample_rate_hz);
 
 // --- Audio control ---
 
@@ -246,6 +269,8 @@ esp_err_t tef6686_set_st_hi_blend_offset(uint8_t start);
 esp_err_t tef6686_set_mph_suppression(bool on);
 esp_err_t tef6686_set_channel_eq(bool on);
 esp_err_t tef6686_set_stereo_improvement(uint8_t mode);
+esp_err_t tef6686_set_fmsi(bool enabled);
+bool tef6686_get_fmsi(void);
 esp_err_t tef6686_set_si_blend_time(uint16_t attack, uint16_t decay);
 esp_err_t tef6686_set_si_blend_gain(uint16_t b1, uint16_t b2, uint16_t b3, uint16_t b4);
 esp_err_t tef6686_set_si_blend_bias(int16_t b1, int16_t b2, int16_t b3, int16_t b4);

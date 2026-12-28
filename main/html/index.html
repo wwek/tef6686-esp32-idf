@@ -100,6 +100,7 @@
 <option value="48">48 kHz</option>
 </select>
 </label>
+<button class="mode-btn pill-btn hidden" id="fmsiBtn" type="button">FMSI</button>
 <button class="mode-btn pill-btn hidden" id="polarModeBtn" type="button">Polar off</button>
 <label class="field hidden" id="amFilterField"><span data-i18n="v3_am_filter">AM filter</span>
 <select id="amFilter">
@@ -245,6 +246,7 @@
 <div class="stat"><div class="label" data-i18n="status_usn">USN</div><div class="value mono" id="usn">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_wam">WAM</div><div class="value mono" id="wam">--</div></div>
 <div class="stat"><div class="label" data-i18n="status_offset">Offset</div><div class="value mono" id="offset">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_dev">Deviation</div><div class="value mono" id="dev">--</div></div>
 </div>
 <div class="rds-box" id="rdsBox">
 <div class="rds-ps empty" id="rdsps">--------</div>
@@ -258,6 +260,64 @@
 <span id="rdsta">TA</span>
 </div>
 </div>
+</section>
+<section class="card" id="spectrumCard">
+<div class="section-head">
+<div class="spec-tabs">
+<h2 data-i18n="spec_title">Spectrum Analyzer</h2>
+<button class="mode-btn pill-btn active" id="specTabMpx" type="button" data-i18n="spec_tab_mpx">FM MPX</button>
+<button class="mode-btn pill-btn" id="specTabSweep" type="button" data-i18n="spec_tab_sweep">Band Sweep</button>
+</div>
+<span class="pill info" id="specBadge" data-i18n="spec_idle">Idle</span>
+</div>
+<div class="spec-controls" id="specMpxControls">
+<button id="specMpxToggle" type="button" class="compact" data-i18n="spec_start">Start</button>
+<button id="specMpxHold" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
+<button id="specMpxReset" type="button" class="secondary compact" data-i18n="spec_reset">Reset</button>
+</div>
+<div class="spec-controls hidden" id="specSweepControls">
+<label class="field"><span data-i18n="spec_band">Band</span>
+<select id="specSweepBand">
+<option value="CUR" data-i18n="spec_band_cur">Current band</option>
+<option value="FM">FM</option>
+<option value="OIRT">OIRT</option>
+<option value="LW">LW</option>
+<option value="MW">MW</option>
+<option value="SW">SW</option>
+</select>
+</label>
+<label class="field hidden" id="specSwBandField"><span data-i18n="spec_sw_band">SW meter band</span>
+<select id="specSwBand"></select>
+</label>
+<label class="field"><span data-i18n="spec_zoom">Zoom</span>
+<select id="specSweepZoom">
+<option value="0" data-i18n="spec_zoom_full">Full band</option>
+<option value="1">×1</option>
+<option value="2">×2</option>
+<option value="3">×3</option>
+</select>
+</label>
+<button id="specSweepBtn" type="button" class="compact" data-i18n="spec_sweep_once">Sweep</button>
+<button id="specSweepAutoBtn" type="button" class="secondary compact" data-i18n="spec_sweep_auto">Auto Sweep</button>
+<button id="specSweepStopBtn" type="button" class="secondary compact" data-i18n="spec_stop" disabled>Stop</button>
+<button id="specSweepScaleBtn" type="button" class="secondary compact" data-i18n="spec_scale_auto">Auto scale</button>
+<button id="specSweepHoldBtn" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
+</div>
+<div class="spec-canvas-wrap">
+<canvas class="spec-canvas" id="specCanvas" width="880" height="190"></canvas>
+</div>
+<div class="spec-metrics" id="specMpxMetrics">
+<div class="stat"><div class="label" data-i18n="spec_mpx_peak">Peak Dev</div><div class="value mono" id="mpxPeakDev">--</div></div>
+<div class="stat"><div class="label" id="mpxPilotLabel" data-i18n="spec_mpx_pilot">Pilot</div><div class="value mono" id="mpxPilotVal">--</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_rds">RDS Dev</div><div class="value mono" id="mpxRdsVal">--</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_power">MPX Power</div><div class="value mono" id="mpxPowerVal">--</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_range">Range</div><div class="value mono" id="mpxRangeVal">-60 dB</div></div>
+</div>
+<div class="spec-foot">
+<span id="specHint" data-i18n="spec_mpx_hint"></span>
+<span class="mono" id="specCursor"></span>
+</div>
+<div class="msg" id="specMsg" aria-live="polite"></div>
 </section>
 </main>
 <div class="footer">
@@ -514,6 +574,9 @@ text('bwPill',d.bw?('BW '+d.bw+' kHz'):'BW --');
 text('usn',Number.isFinite(d.usn)?String(d.usn):'--');
 text('wam',Number.isFinite(d.wam)?String(d.wam):'--');
 text('offset',Number.isFinite(d.offset)?String(d.offset):'--');
+const isFmDev=(currentBand==='FM'||currentBand==='OIRT')&&currentDemod==='wfm'&&lastV3RawMode==='off';
+text('dev',isFmDev&&Number.isFinite(d.dev_khz10)?((d.dev_khz10/10).toFixed(1)+' kHz'):'--');
+if(typeof specRedrawCurrent==='function')specRedrawCurrent();
 }
 function updateLevel(value){
 const p=pct(value,0,80),fill=document.getElementById('levelfill');
@@ -1288,9 +1351,10 @@ const DECODER_MODES={cw:1,rtty:1,psk:1};
 const SV=['both','usb','lsb'],PV=['0','1','mono'],TV=[0,1,2],KV=[400,500,600,700,800,900,1000],P=id=>document.getElementById(id),I=(a,v)=>Math.max(0,a.indexOf(v));
 function setPill(i,t,a){const e=P(i);e.textContent=t;e.classList.toggle('active',a);}
 function renderPills(){
-const x=currentExt||{},a=!!x.ssb_agc_fast,s=I(SV,String(x.sam_side||'both').toLowerCase()),p=I(PV,String(x.polar===undefined?'0':x.polar)),n=x.no_mute_tuning??x.mute_while_tuning===false,r=I(TV,Number(x.decoder_rtty_mode)||0),k=Number(x.decoder_pitch_hz)||700;
+const x=currentExt||{},a=!!x.ssb_agc_fast,s=I(SV,String(x.sam_side||'both').toLowerCase()),p=I(PV,String(x.polar===undefined?'0':x.polar)),f=!!x.fmsi,n=x.no_mute_tuning??x.mute_while_tuning===false,r=I(TV,Number(x.decoder_rtty_mode)||0),k=Number(x.decoder_pitch_hz)||700;
 setPill('ssbAgcBtn',tr('v3_agc_'+(a?'fast':'slow')),a);
 setPill('samSideBtn','SAM '+(s?SV[s].toUpperCase():tr('v3_side_both')),s);
+setPill('fmsiBtn',tr(f?'v3_fmsi_on':'v3_fmsi_off'),f);
 setPill('polarModeBtn',tr('v3_polar_'+['off','stereo','mono'][p]),p);
 setPill('noMuteBtn',tr('v3_no_mute'),n);
 setPill('decoderToggleBtn',tr('v3_decoder_switch'),String(x.decoder||'off').toLowerCase()!=='off');
@@ -1369,6 +1433,8 @@ function applyCaps(){
 const caps=capabilities||{};
 const polar=document.getElementById('polarModeBtn');
 if(polar&&caps.polar!==undefined)polar.disabled=!caps.polar;
+const fmsi=document.getElementById('fmsiBtn');
+if(fmsi&&caps.fmsi!==undefined)fmsi.disabled=!caps.fmsi;
 const sel=document.getElementById('iqOffset');
 if(sel){
 for(let i=0;i<sel.options.length;i++){
@@ -1462,6 +1528,7 @@ const title=document.getElementById('ctxTitle');
 if(title)title.textContent=tr(CTX_TITLE[mode]||'ctx_title_fm');
 showEl('ctxCommonRow',!rawActive);
 showEl('fmBwField',mode==='wfm');
+showEl('fmsiBtn',mode==='wfm');
 showEl('polarModeBtn',mode==='wfm'&&polarVisible());
 showEl('polarState',mode==='wfm'&&polarVisible());
 showEl('amFilterField',mode==='am'||mode==='sam'||mode==='nfm'||isSsb);
@@ -1642,6 +1709,7 @@ const i=e.target.id,old=currentExt?{...currentExt}:null,x=currentExt||(currentEx
 if(i==='ssbAgcBtn')x[k='ssb_agc_fast']=!x[k];
 else if(i==='samSideBtn')x[k='sam_side']=SV[(I(SV,String(x.sam_side||'both').toLowerCase())+1)%3];
 else if(i==='polarModeBtn')x[k='polar']=PV[(I(PV,String(x.polar===undefined?'0':x.polar))+1)%3];
+else if(i==='fmsiBtn')x[k='fmsi']=!x[k];
 else if(i==='noMuteBtn'){x[k='no_mute_tuning']=!(x.no_mute_tuning??x.mute_while_tuning===false);x.mute_while_tuning=!x.no_mute_tuning;}
 else if(i==='decoderToggleBtn'){const m=activeMode();x[k='decoder']=String(x.decoder||'off').toLowerCase()==='off'?(DECODER_MODES[m]?m:'cw'):'off';}
 else if(i==='decoderPitchBtn')x[k='decoder_pitch_hz']=KV[(I(KV,Number(x.decoder_pitch_hz)||700)+1)%7];
@@ -1706,7 +1774,555 @@ stopAudio(false);
 startAudio();
 }else updateAudioStatusLine();
 });
-window.addEventListener('beforeunload',()=>{if(audioWs||audioCtx)cleanupAudio()});
+window.addEventListener('beforeunload',()=>{if(audioWs||audioCtx)cleanupAudio();if(typeof specStopTimers==='function')specStopTimers();});
+// --- Spectrum Analyzer (FM MPX & Band Sweep, ported from PE5PVB v3.0.0) ---
+const SW_METER_BANDS=[
+{m:'120m',lo:2300,hi:2495,am:false},{m:'90m',lo:3200,hi:3400,am:false},{m:'80m',lo:3500,hi:4000,am:true},
+{m:'75m',lo:3900,hi:4000,am:false},{m:'60m',lo:4750,hi:5060,am:false},{m:'49m',lo:5900,hi:6200,am:false},
+{m:'41m',lo:7200,hi:7450,am:false},{m:'40m',lo:7000,hi:7300,am:true},{m:'31m',lo:9400,hi:9900,am:false},
+{m:'30m',lo:10100,hi:10150,am:true},{m:'25m',lo:11600,hi:12100,am:false},{m:'22m',lo:13570,hi:13870,am:false},
+{m:'20m',lo:14000,hi:14350,am:true},{m:'19m',lo:15100,hi:15800,am:false},{m:'17m',lo:18068,hi:18168,am:true},
+{m:'16m',lo:17480,hi:17900,am:false},{m:'15m',lo:18900,hi:19020,am:false},{m:'15m HAM',lo:21000,hi:21450,am:true},
+{m:'13m',lo:21450,hi:21850,am:false},{m:'12m',lo:24890,hi:24990,am:true},{m:'11m',lo:25670,hi:26100,am:false},
+{m:'CB',lo:26965,hi:27405,am:false},{m:'10m',lo:28000,hi:29700,am:true},{m:'160m',lo:1800,hi:2000,am:true}
+];
+let specMode='mpx';
+let mpxRunning=false,mpxInFlight=false,mpxTimer=null,mpxResetNext=false;
+let mpxPeakHold=false,mpxPeakBins=null,mpxLastData=null,mpxLastRange=60;
+let sweepAuto=false,sweepPollTimer=null,sweepAutoTimer=null,sweepInFlight=false;
+let sweepAutoScale=true,sweepPeakHold=false,sweepPeakLevels=null,sweepLastData=null,sweepLastGen=0;
+let specHoverX=-1,pendingSweepAction=null;
+function specStopTimers(){
+if(mpxTimer){clearTimeout(mpxTimer);mpxTimer=null;}
+if(sweepPollTimer){clearTimeout(sweepPollTimer);sweepPollTimer=null;}
+if(sweepAutoTimer){clearTimeout(sweepAutoTimer);sweepAutoTimer=null;}
+}
+function specPopulateSwBands(){
+const sel=document.getElementById('specSwBand');
+if(!sel)return;
+const prev=sel.value;
+sel.textContent='';
+const o0=document.createElement('option');
+o0.value='WINDOW';
+o0.textContent=tr('spec_sw_window');
+sel.appendChild(o0);
+SW_METER_BANDS.forEach((b,idx)=>{
+const opt=document.createElement('option');
+opt.value=String(idx);
+opt.textContent=b.m+' ('+b.lo+'-'+b.hi+' kHz)'+(b.am?' ★':'');
+sel.appendChild(opt);
+});
+if(prev&&Array.from(sel.options).some(o=>o.value===prev))sel.value=prev;
+}
+function specResolveSweepBand(){
+const sel=document.getElementById('specSweepBand');
+const v=sel?sel.value:'CUR';
+if(v==='CUR'){
+if(currentBand==='FM'||currentBand==='OIRT'||currentBand==='LW'||currentBand==='MW'||currentBand==='SW')return currentBand;
+return 'FM';
+}
+return v;
+}
+function specComputeSweepParams(){
+const band=specResolveSweepBand();
+const zoomEl=document.getElementById('specSweepZoom');
+const zoom=zoomEl?Number(zoomEl.value)||0:0;
+const isFm=(band==='FM'||band==='OIRT');
+let lo,hi,step;
+if(band==='FM'){lo=87500;hi=108000;step=100;}
+else if(band==='OIRT'){lo=65000;hi=74000;step=50;}
+else if(band==='LW'){lo=144;hi=288;step=3;}
+else if(band==='MW'){lo=522;hi=1710;step=9;}
+else{
+const swEl=document.getElementById('specSwBand');
+const swVal=swEl?swEl.value:'WINDOW';
+if(swVal!=='WINDOW'&&SW_METER_BANDS[Number(swVal)]){
+const b=SW_METER_BANDS[Number(swVal)];
+lo=b.lo;hi=b.hi;step=5;
+}else{
+const c=(currentBand==='SW'&&currentFreqKhz>=1711&&currentFreqKhz<=29999)?currentFreqKhz:6050;
+lo=Math.max(1711,c-500);hi=Math.min(29999,lo+1000);lo=Math.max(1711,hi-1000);step=5;
+}
+}
+if(zoom>0){
+const w=isFm?(zoom===1?10000:zoom===2?4000:2000):(zoom===1?200:zoom===2?100:50);
+const st=isFm?(zoom===1?50:zoom===2?20:10):1;
+if(hi-lo>w){
+const center=(currentBand===band&&currentFreqKhz>=lo&&currentFreqKhz<=hi)?currentFreqKhz:Math.round((lo+hi)/2);
+let a=Math.round(center-w/2);
+if(a<lo)a=lo;
+if(a>hi-w)a=hi-w;
+lo=a;hi=a+w;
+}
+step=st;
+}
+return {band,start_khz:lo,end_khz:hi,step_khz:step};
+}
+function specFormatFreq(band,khz){
+return (band==='FM'||band==='OIRT')?(khz/1000).toFixed(2)+' MHz':Math.round(khz)+' kHz';
+}
+function specInkRgb(t){
+const stops=[[0,34,118],[6,155,255],[11,208,92],[46,204,113],[231,226,0],[253,160,0],[249,32,0]];
+const at=[0,0.13,0.29,0.45,0.66,0.82,1];
+const v=Math.max(0,Math.min(1,t));
+for(let i=1;i<stops.length;i++){
+if(v<=at[i]){
+const f=(v-at[i-1])/(at[i]-at[i-1]);
+const a=stops[i-1],b=stops[i];
+const r=Math.round(a[0]+(b[0]-a[0])*f);
+const g=Math.round(a[1]+(b[1]-a[1])*f);
+const bl=Math.round(a[2]+(b[2]-a[2])*f);
+return 'rgb('+r+','+g+','+bl+')';
+}
+}
+return 'rgb(249,32,0)';
+}
+function specUpdateBadge(){
+const b=document.getElementById('specBadge');
+if(!b)return;
+if(specMode==='mpx'){
+b.textContent=tr(mpxRunning?'spec_live':'spec_idle');
+b.className='pill '+(mpxRunning?'good':'info');
+}else{
+const run=!!(sweepLastData&&sweepLastData.running);
+b.textContent=tr(run?'spec_sweeping':'spec_idle');
+b.className='pill '+(run?'warn':'info');
+}
+}
+function specUpdateButtons(){
+const tMpx=document.getElementById('specTabMpx');
+const tSwp=document.getElementById('specTabSweep');
+if(tMpx)tMpx.classList.toggle('active',specMode==='mpx');
+if(tSwp)tSwp.classList.toggle('active',specMode==='sweep');
+showEl('specMpxControls',specMode==='mpx');
+showEl('specMpxMetrics',specMode==='mpx');
+showEl('specSweepControls',specMode==='sweep');
+const swField=document.getElementById('specSwBandField');
+if(swField)swField.classList.toggle('hidden',specResolveSweepBand()!=='SW');
+const mpxTog=document.getElementById('specMpxToggle');
+if(mpxTog){mpxTog.textContent=tr(mpxRunning?'spec_stop':'spec_start');mpxTog.className=mpxRunning?'danger compact':'compact';}
+const mpxH=document.getElementById('specMpxHold');
+if(mpxH)mpxH.classList.toggle('active',mpxPeakHold);
+const swRun=!!(sweepLastData&&sweepLastData.running);
+const swStop=document.getElementById('specSweepStopBtn');
+if(swStop)swStop.disabled=!swRun&&!sweepAuto;
+const swAutoBtn=document.getElementById('specSweepAutoBtn');
+if(swAutoBtn)swAutoBtn.classList.toggle('active',sweepAuto);
+const swScale=document.getElementById('specSweepScaleBtn');
+if(swScale){swScale.textContent=tr(sweepAutoScale?'spec_scale_auto':'spec_scale_fixed');swScale.classList.toggle('active',sweepAutoScale);}
+const swHold=document.getElementById('specSweepHoldBtn');
+if(swHold)swHold.classList.toggle('active',sweepPeakHold);
+const hint=document.getElementById('specHint');
+if(hint){
+if(specMode==='mpx')hint.textContent=tr('spec_mpx_hint');
+else if(sweepLastData&&sweepLastData.running&&sweepLastData.total>0){
+const pctVal=Math.round((sweepLastData.scanned*100)/sweepLastData.total);
+hint.textContent=tr('spec_sweep_progress',{pct:pctVal,scanned:sweepLastData.scanned,total:sweepLastData.total});
+}else if(sweepLastData&&sweepLastData.total>0){
+hint.textContent=tr('spec_sweep_done',{lo:specFormatFreq(sweepLastData.band,sweepLastData.start_khz),hi:specFormatFreq(sweepLastData.band,sweepLastData.end_khz),count:sweepLastData.total});
+}else hint.textContent=tr('spec_sweep_hint');
+}
+specUpdateBadge();
+}
+function specPrepCanvas(){
+const canvas=document.getElementById('specCanvas');
+if(!canvas)return null;
+const dpr=Math.min(window.devicePixelRatio||1,2);
+const cw=Math.max(300,Math.floor(canvas.clientWidth||880));
+const ch=Math.max(150,Math.floor(canvas.clientHeight||190));
+if(canvas.width!==Math.floor(cw*dpr)||canvas.height!==Math.floor(ch*dpr)){
+canvas.width=Math.floor(cw*dpr);
+canvas.height=Math.floor(ch*dpr);
+}
+const ctx=canvas.getContext('2d');
+if(!ctx)return null;
+ctx.setTransform(dpr,0,0,dpr,0,0);
+return {ctx,w:cw,h:ch};
+}
+function specDrawMpx(){
+const g=specPrepCanvas();
+if(!g)return;
+const {ctx,w,h}=g;
+const padL=40,padR=10,padT=12,padB=22;
+const pw=w-padL-padR,ph=h-padT-padB;
+ctx.fillStyle='#0b0d0f';
+ctx.fillRect(0,0,w,h);
+const rangeDb=(mpxLastData&&mpxLastData.range_db)||mpxLastRange||60;
+const polar=!!(mpxLastData&&mpxLastData.polar);
+ctx.font='11px SFMono-Regular,Consolas,monospace';
+ctx.textAlign='right';
+ctx.textBaseline='middle';
+for(let i=0;i<=4;i++){
+const y=padT+(ph*i)/4;
+ctx.strokeStyle='#1f252c';
+ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(padL+pw,y);ctx.stroke();
+if(i%2===0){
+ctx.fillStyle='#8c97a2';
+ctx.fillText(String(-Math.round(rangeDb*i/4)),padL-6,y);
+}
+}
+const markers=polar?[{f:31.25,t:'31.25k'},{f:57,t:'57k'}]:[{f:19,t:'19k'},{f:38,t:'38k'},{f:57,t:'57k'}];
+ctx.save();
+ctx.setLineDash([3,3]);
+ctx.strokeStyle='rgba(241,196,15,0.45)';
+ctx.textAlign='center';
+ctx.textBaseline='top';
+markers.forEach(m=>{
+const x=padL+(m.f/73)*pw;
+ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+ph);ctx.stroke();
+ctx.fillStyle='#f1c40f';
+ctx.fillText(m.t,x,padT+ph+5);
+});
+ctx.restore();
+ctx.fillStyle='#8c97a2';
+ctx.textAlign='left';ctx.textBaseline='top';ctx.fillText('0',padL,padT+ph+5);
+ctx.textAlign='right';ctx.fillText('73 kHz',padL+pw,padT+ph+5);
+if(!mpxLastData||!Array.isArray(mpxLastData.bins)||!mpxLastData.bins.length)return;
+const bins=mpxLastData.bins,n=bins.length;
+const grad=ctx.createLinearGradient(0,padT,0,padT+ph);
+grad.addColorStop(0,'rgba(74,144,226,0.68)');
+grad.addColorStop(1,'rgba(58,210,159,0.12)');
+ctx.beginPath();
+ctx.moveTo(padL,padT+ph);
+for(let i=0;i<n;i++){
+const x=padL+(i/(n-1))*pw;
+const norm=Math.max(0,Math.min(1,(bins[i]-1)/200));
+const y=padT+ph-norm*ph;
+ctx.lineTo(x,y);
+}
+ctx.lineTo(padL+pw,padT+ph);
+ctx.closePath();
+ctx.fillStyle=grad;
+ctx.fill();
+ctx.beginPath();
+for(let i=0;i<n;i++){
+const x=padL+(i/(n-1))*pw;
+const norm=Math.max(0,Math.min(1,(bins[i]-1)/200));
+const y=padT+ph-norm*ph;
+if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+}
+ctx.strokeStyle='#69b4ff';
+ctx.lineWidth=1.4;
+ctx.stroke();
+if(mpxPeakHold&&mpxPeakBins&&mpxPeakBins.length===n){
+ctx.beginPath();
+for(let i=0;i<n;i++){
+const x=padL+(i/(n-1))*pw;
+const norm=Math.max(0,Math.min(1,(mpxPeakBins[i]-1)/200));
+const y=padT+ph-norm*ph;
+if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+}
+ctx.strokeStyle='rgba(241,196,15,0.85)';
+ctx.lineWidth=1;
+ctx.stroke();
+}
+if(specHoverX>=padL&&specHoverX<=padL+pw){
+const frac=(specHoverX-padL)/pw;
+const fKhz=(frac*73).toFixed(2);
+const idx=Math.max(0,Math.min(n-1,Math.round(frac*(n-1))));
+const db=-((201-bins[idx])/200)*rangeDb;
+ctx.strokeStyle='rgba(255,255,255,0.35)';
+ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(specHoverX,padT);ctx.lineTo(specHoverX,padT+ph);ctx.stroke();
+text('specCursor',tr('spec_sweep_hover',{freq:fKhz+' kHz',level:db.toFixed(1)+' dB'}));
+}
+}
+function specDrawSweep(){
+const g=specPrepCanvas();
+if(!g)return;
+const {ctx,w,h}=g;
+const padL=40,padR=10,padT=12,padB=22;
+const pw=w-padL-padR,ph=h-padT-padB;
+ctx.fillStyle='#0b0d0f';
+ctx.fillRect(0,0,w,h);
+let loDb=0,hiDb=80;
+const data=sweepLastData;
+const levels=(data&&Array.isArray(data.levels))?data.levels:[];
+if(sweepAutoScale&&levels.length){
+let mn=999,mx=-999;
+for(let i=0;i<levels.length;i++){
+if(levels[i]!==null&&Number.isFinite(levels[i])){
+const v=levels[i]/10;
+if(v<mn)mn=v;
+if(v>mx)mx=v;
+}
+}
+if(mx>mn){
+if(mx-mn<10){const mid=(mn+mx)/2;mn=mid-5;mx=mid+5;}
+loDb=Math.max(-20,Math.floor(mn-2));
+hiDb=Math.min(110,Math.ceil(mx+2));
+}
+}
+ctx.font='11px SFMono-Regular,Consolas,monospace';
+ctx.textAlign='right';ctx.textBaseline='middle';
+for(let i=0;i<=4;i++){
+const y=padT+(ph*i)/4;
+ctx.strokeStyle='#1f252c';ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(padL+pw,y);ctx.stroke();
+if(i%2===0){
+const dbVal=Math.round(hiDb-(hiDb-loDb)*i/4);
+ctx.fillStyle=sweepAutoScale?'#69b4ff':'#8c97a2';
+ctx.fillText(String(dbVal),padL-6,y);
+}
+}
+if(!data||!data.total)return;
+const total=data.total;
+ctx.fillStyle='#8c97a2';
+ctx.textAlign='left';ctx.textBaseline='top';
+ctx.fillText(specFormatFreq(data.band,data.start_khz),padL,padT+ph+5);
+ctx.textAlign='center';
+ctx.fillText(specFormatFreq(data.band,Math.round((data.start_khz+data.end_khz)/2)),padL+pw/2,padT+ph+5);
+ctx.textAlign='right';
+ctx.fillText(specFormatFreq(data.band,data.end_khz),padL+pw,padT+ph+5);
+const barW=Math.max(1.5,pw/Math.max(1,total));
+for(let i=0;i<total;i++){
+const lv=levels[i];
+if(lv===null||!Number.isFinite(lv))continue;
+const db=lv/10;
+const norm=Math.max(0,Math.min(1,(db-loDb)/Math.max(1,hiDb-loDb)));
+const x=padL+(total>1?(i/(total-1))*pw:0);
+const bh=norm*ph;
+const y=padT+ph-bh;
+ctx.fillStyle=specInkRgb(norm);
+ctx.fillRect(x-barW/2,y,barW,bh);
+}
+if(sweepPeakHold&&sweepPeakLevels&&sweepPeakLevels.length===total){
+ctx.beginPath();
+let started=false;
+for(let i=0;i<total;i++){
+const lv=sweepPeakLevels[i];
+if(lv===null||!Number.isFinite(lv)){started=false;continue;}
+const norm=Math.max(0,Math.min(1,((lv/10)-loDb)/Math.max(1,hiDb-loDb)));
+const x=padL+(total>1?(i/(total-1))*pw:0);
+const y=padT+ph-norm*ph;
+if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);
+}
+ctx.strokeStyle='rgba(241,196,15,0.9)';
+ctx.lineWidth=1.2;
+ctx.stroke();
+}
+if(data.running&&data.scanned>0&&data.scanned<total){
+const sx=padL+(data.scanned/(Math.max(1,total-1)))*pw;
+ctx.strokeStyle='#f1c40f';
+ctx.lineWidth=1.5;
+ctx.beginPath();ctx.moveTo(sx,padT);ctx.lineTo(sx,padT+ph);ctx.stroke();
+}
+if(currentBand===data.band&&currentFreqKhz>=data.start_khz&&currentFreqKhz<=data.end_khz&&data.end_khz>data.start_khz){
+const cx=padL+((currentFreqKhz-data.start_khz)/(data.end_khz-data.start_khz))*pw;
+ctx.strokeStyle='rgba(255,255,255,0.85)';
+ctx.lineWidth=1.5;
+ctx.beginPath();ctx.moveTo(cx,padT);ctx.lineTo(cx,padT+ph);ctx.stroke();
+}
+if(specHoverX>=padL&&specHoverX<=padL+pw&&data.end_khz>data.start_khz){
+const frac=(specHoverX-padL)/pw;
+const rawF=data.start_khz+frac*(data.end_khz-data.start_khz);
+const idx=Math.max(0,Math.min(total-1,Math.round(frac*(total-1))));
+const lv=levels[idx];
+const lvTxt=(lv!==null&&Number.isFinite(lv))?((lv/10).toFixed(1)+' dBµV'):'--';
+ctx.strokeStyle='rgba(255,255,255,0.35)';
+ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(specHoverX,padT);ctx.lineTo(specHoverX,padT+ph);ctx.stroke();
+text('specCursor',tr('spec_sweep_hover',{freq:specFormatFreq(data.band,rawF),level:lvTxt}));
+}
+}
+function specRedrawCurrent(){
+if(specMode==='mpx')specDrawMpx();else specDrawSweep();
+}
+function specUpdateMpxMetrics(d){
+if(!d)return;
+text('mpxPeakDev',Number.isFinite(d.peak_dev_khz10)?((d.peak_dev_khz10/10).toFixed(1)+' kHz'):'--');
+const pl=document.getElementById('mpxPilotLabel');
+if(pl)pl.textContent=tr(d.polar?'spec_mpx_polar':'spec_mpx_pilot');
+text('mpxPilotVal',Number.isFinite(d.pilot_khz)?(d.pilot_khz.toFixed(1)+' kHz'):'--');
+text('mpxRdsVal',Number.isFinite(d.rds_khz)?(d.rds_khz.toFixed(1)+' kHz'):'--');
+text('mpxPowerVal',(d.mpx_power_dbr!==null&&Number.isFinite(d.mpx_power_dbr))?((d.mpx_power_dbr>=0?'+':'')+d.mpx_power_dbr.toFixed(1)+' dBr'):'--');
+text('mpxRangeVal','-'+((d.range_db)||60)+' dB');
+}
+async function specMpxTick(){
+if(!mpxRunning||specMode!=='mpx'||document.hidden||mpxInFlight)return;
+mpxInFlight=true;
+const url=mpxResetNext?'/api/spectrum/mpx?reset=1':'/api/spectrum/mpx';
+mpxResetNext=false;
+try{
+const r=await fetch(url);
+const d=await r.json().catch(()=>({}));
+if(!r.ok||!d.ok){
+if(r.status===409){
+setMsgKey('specMsg','spec_mpx_fm_only',null,'warn');
+mpxRunning=false;
+specUpdateButtons();
+return;
+}
+setMsgKey('specMsg','spec_err',{err:d.error||('HTTP '+r.status)},'err');
+}else{
+if(mpxLastData&&mpxLastData.range_db!==d.range_db)mpxPeakBins=null;
+mpxLastData=d;
+mpxLastRange=d.range_db||60;
+if(Array.isArray(d.bins)){
+if(!mpxPeakBins||mpxPeakBins.length!==d.bins.length)mpxPeakBins=d.bins.slice();
+else for(let i=0;i<d.bins.length;i++)if(d.bins[i]>mpxPeakBins[i])mpxPeakBins[i]=d.bins[i];
+}
+specUpdateMpxMetrics(d);
+specDrawMpx();
+setMsgKey('specMsg','',null,'');
+}
+}catch(e){
+setMsgKey('specMsg','spec_err',{err:e.message||'network'},'err');
+}finally{
+mpxInFlight=false;
+if(mpxRunning&&specMode==='mpx'&&!document.hidden){
+mpxTimer=setTimeout(specMpxTick,160);
+}
+}
+}
+function specSetMpxRunning(on){
+mpxRunning=!!on;
+if(mpxTimer){clearTimeout(mpxTimer);mpxTimer=null;}
+specUpdateButtons();
+if(mpxRunning)specMpxTick();
+}
+async function specSweepPoll(){
+if(sweepInFlight)return;
+sweepInFlight=true;
+try{
+const r=await fetch('/api/spectrum/sweep');
+const d=await r.json().catch(()=>({}));
+if(r.ok&&d.ok){
+const prevRange=sweepLastData?(sweepLastData.band+':'+sweepLastData.start_khz+':'+sweepLastData.end_khz+':'+sweepLastData.step_khz):'';
+const nextRange=d.band+':'+d.start_khz+':'+d.end_khz+':'+d.step_khz;
+if(prevRange!==nextRange)sweepPeakLevels=null;
+sweepLastData=d;
+sweepLastGen=d.generation||0;
+if(Array.isArray(d.levels)){
+if(!sweepPeakLevels||sweepPeakLevels.length!==d.levels.length)sweepPeakLevels=d.levels.slice();
+else for(let i=0;i<d.levels.length;i++){
+if(d.levels[i]!==null&&(sweepPeakLevels[i]===null||d.levels[i]>sweepPeakLevels[i]))sweepPeakLevels[i]=d.levels[i];
+}
+}
+specUpdateButtons();
+if(specMode==='sweep')specDrawSweep();
+if(d.running&&!document.hidden){
+sweepPollTimer=setTimeout(specSweepPoll,150);
+}else if(!d.running&&sweepAuto&&!document.hidden){
+sweepAutoTimer=setTimeout(()=>specStartSweep(true),350);
+}
+}
+}catch(_e){
+}finally{
+sweepInFlight=false;
+}
+}
+async function specStartSweep(keepAuto){
+if(!keepAuto)sweepAuto=false;
+if(sweepAutoTimer){clearTimeout(sweepAutoTimer);sweepAutoTimer=null;}
+if(mpxRunning)specSetMpxRunning(false);
+if(!AuthBar.getToken()){
+pendingSweepAction=()=>specStartSweep(keepAuto);
+AuthBar.showLogin(window.location.href,tr('spec_sweep_no_auth'));
+setMsgKey('specMsg','spec_sweep_no_auth',null,'warn');
+return;
+}
+const params=specComputeSweepParams();
+try{
+await AuthBar.apiPost('/api/spectrum/sweep',{action:'start',...params},true);
+setMsgKey('specMsg','',null,'');
+specSweepPoll();
+}catch(e){
+sweepAuto=false;
+specUpdateButtons();
+if(AuthBar.handleAuthError(e))return;
+if(e&&e.status===409)setMsgKey('specMsg','spec_sweep_busy',null,'warn');
+else setMsgKey('specMsg','spec_err',{err:(e&&e.message)||'failed'},'err');
+}
+}
+async function specStopSweep(){
+sweepAuto=false;
+if(sweepAutoTimer){clearTimeout(sweepAutoTimer);sweepAutoTimer=null;}
+if(sweepPollTimer){clearTimeout(sweepPollTimer);sweepPollTimer=null;}
+if(AuthBar.getToken()){
+try{await AuthBar.apiPost('/api/spectrum/sweep',{action:'stop'},true);}catch(_e){}
+}
+specSweepPoll();
+specUpdateButtons();
+}
+function specSwitchTab(mode){
+specMode=mode;
+specHoverX=-1;
+text('specCursor','');
+setMsgKey('specMsg','',null,'');
+if(mode==='sweep'){
+if(mpxRunning)specSetMpxRunning(false);
+specSweepPoll();
+}
+specUpdateButtons();
+specRedrawCurrent();
+}
+async function specClickTune(clientX){
+if(specMode!=='sweep'||!sweepLastData||!sweepLastData.total||sweepLastData.end_khz<=sweepLastData.start_khz)return;
+const canvas=document.getElementById('specCanvas');
+if(!canvas)return;
+const rect=canvas.getBoundingClientRect();
+const padL=40,padR=10,pw=rect.width-padL-padR;
+const x=clientX-rect.left;
+if(x<padL||x>padL+pw)return;
+const frac=(x-padL)/pw;
+const rawKhz=sweepLastData.start_khz+frac*(sweepLastData.end_khz-sweepLastData.start_khz);
+const band=sweepLastData.band;
+const isFm=(band==='FM'||band==='OIRT');
+const snapStep=isFm?(band==='OIRT'?30:100):(band==='SW'?5:9);
+const snappedKhz=Math.max(sweepLastData.start_khz,Math.min(sweepLastData.end_khz,Math.round(rawKhz/snapStep)*snapStep));
+if(sweepAuto){sweepAuto=false;if(sweepAutoTimer){clearTimeout(sweepAutoTimer);sweepAutoTimer=null;}}
+if(!AuthBar.getToken()){
+pendingSweepAction=()=>specClickTune(clientX);
+AuthBar.showLogin(window.location.href,tr('tune_login_required'));
+setMsgKey('specMsg','tune_login_required',null,'warn');
+return;
+}
+const body={band:band,freq_hz:snappedKhz*1000};
+if(isFm&&currentDemod!=='wfm')body.demod='wfm';
+else if(!isFm&&currentDemod==='wfm')body.demod='am';
+try{
+const d=await AuthBar.apiPost('/api/tuner-ext',body,true);
+applyExtState(d);
+updateBandButtons();
+updateV3UI();
+setMsgKey('specMsg','spec_sweep_tuned',{freq:specFormatFreq(band,snappedKhz)},'ok');
+poll();
+specDrawSweep();
+}catch(e){
+if(AuthBar.handleAuthError(e))return;
+setMsgKey('specMsg','spec_err',{err:(e&&e.message)||'tune failed'},'err');
+}
+}
+(function initSpectrumUI(){
+specPopulateSwBands();
+const bind=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el.addEventListener(ev,fn);};
+bind('specTabMpx','click',()=>specSwitchTab('mpx'));
+bind('specTabSweep','click',()=>specSwitchTab('sweep'));
+bind('specMpxToggle','click',()=>specSetMpxRunning(!mpxRunning));
+bind('specMpxHold','click',()=>{mpxPeakHold=!mpxPeakHold;if(mpxPeakHold&&mpxLastData&&Array.isArray(mpxLastData.bins))mpxPeakBins=mpxLastData.bins.slice();specUpdateButtons();specDrawMpx();});
+bind('specMpxReset','click',()=>{mpxPeakBins=null;mpxResetNext=true;if(mpxRunning)specMpxTick();else specDrawMpx();});
+bind('specSweepBand','change',()=>specUpdateButtons());
+bind('specSweepBtn','click',()=>specStartSweep(false));
+bind('specSweepAutoBtn','click',()=>{if(sweepAuto){specStopSweep();}else{sweepAuto=true;specUpdateButtons();specStartSweep(true);}});
+bind('specSweepStopBtn','click',()=>specStopSweep());
+bind('specSweepScaleBtn','click',()=>{sweepAutoScale=!sweepAutoScale;specUpdateButtons();specDrawSweep();});
+bind('specSweepHoldBtn','click',()=>{sweepPeakHold=!sweepPeakHold;if(sweepPeakHold&&sweepLastData&&Array.isArray(sweepLastData.levels))sweepPeakLevels=sweepLastData.levels.slice();specUpdateButtons();specDrawSweep();});
+const canvas=document.getElementById('specCanvas');
+if(canvas){
+canvas.addEventListener('mousemove',e=>{
+const rect=canvas.getBoundingClientRect();
+specHoverX=e.clientX-rect.left;
+specRedrawCurrent();
+});
+canvas.addEventListener('mouseleave',()=>{specHoverX=-1;text('specCursor','');specRedrawCurrent();});
+canvas.addEventListener('click',e=>specClickTune(e.clientX));
+}
+window.addEventListener('resize',()=>specRedrawCurrent());
+specUpdateButtons();
+specRedrawCurrent();
+})();
 loadAudioPrefs();
 updateAudioButtons();
 updateAudioGain();
@@ -1724,8 +2340,8 @@ startUptime();
 });
 refreshExt();
 document.addEventListener('visibilitychange',()=>{
-if(document.hidden){stopPoll();stopUptime();}
-else{startPoll();startUptime();}
+if(document.hidden){stopPoll();stopUptime();if(typeof specStopTimers==='function')specStopTimers();}
+else{startPoll();startUptime();if(typeof mpxRunning!=='undefined'&&mpxRunning&&specMode==='mpx')specMpxTick();}
 });
 if(window.AuthBar)AuthBar.init({
 onLogin(){
@@ -1733,11 +2349,12 @@ refreshExt();
 if(pendingAudioPlay){pendingAudioPlay=false;startAudio();}
 if(pendingV3Action){const fn=pendingV3Action;pendingV3Action=null;fn();}
 if(pendingTuneAction){const fn=pendingTuneAction;pendingTuneAction=null;fn();}
+if(pendingSweepAction){const fn=pendingSweepAction;pendingSweepAction=null;fn();}
 poll();
 },
 onCancel(){
 cancelPendingTune();
-pendingTuneAction=null;pendingV3Action=null;pendingAudioPlay=false;
+pendingTuneAction=null;pendingV3Action=null;pendingAudioPlay=false;pendingSweepAction=null;
 setMsgKey('tuneMsg','',null,'');
 setMsgKey('v3Msg','',null,'');
 if(audioMsgKey==='audio_no_auth'||audioMsgKey==='audio_closed_auth'||(!audioPlaying&&!audioConnecting))setAudioMsg('','');
@@ -1776,6 +2393,7 @@ updateAudioStatusLine();
 updateV3UI();
 updateSeekButtons();
 updateWorkBadge();
+if(typeof specPopulateSwBands==='function'){specPopulateSwBands();specUpdateButtons();specRedrawCurrent();}
 });
 }
 startPoll();

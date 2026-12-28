@@ -17,6 +17,7 @@
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
+#include "tuner_spectrum.h"
 #include "version.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -791,7 +792,9 @@ static void ext_handle_cap(xdr_ext_ctx_t *e)
     const char *off_choices = !iq_supported ? "0" :
                               iq_stereo ? "6000|8000|12000" : "12000";
     ext_printf(e,
-               "@CAP,version=%s,chip_version=%u,air=%d,ssb=%d,sam=%d,nfm=%d,polar=%d,"
+               "@CAP,version=%s,chip_version=%u,chip_model=%s,fmsi=%d,fmsi_unlocked=%d,"
+               "mpx_spectrum=%d,band_sweep=1,deviation=%d,"
+               "air=%d,ssb=%d,sam=%d,nfm=%d,polar=%d,"
                "am_filters=%u,fm_own_filters=%u,decoder=1,iq_supported=%d,"
                "iq_lowif12=%d,iq_stereo_offset=%d,iq_zero_if=%d,iq_draft_q=%d,"
                "iq_modes=%s,iq_offset_choices=%s,"
@@ -799,6 +802,11 @@ static void ext_handle_cap(xdr_ext_ctx_t *e)
                "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48\n",
                FIRMWARE_VERSION,
                (unsigned)caps.patch_version,
+               tef6686_chip_model_name(caps.chip_model),
+               caps.supports_fmsi ? 1 : 0,
+               caps.fmsi_unlocked ? 1 : 0,
+               caps.supports_mpx_spectrum ? 1 : 0,
+               caps.supports_mpx_spectrum ? 1 : 0,
                caps.supports_air_band ? 1 : 0,
                caps.supports_ssb ? 1 : 0,
                caps.supports_sam ? 1 : 0,
@@ -1160,6 +1168,35 @@ static void ext_handle_polar(xdr_ext_ctx_t *e, const char *arg)
     ext_printf(e, "@POLAR,%s\n", mode == 0 ? "0" : mode == 1 ? "1" : "mono");
 }
 
+static void ext_handle_fmsi(xdr_ext_ctx_t *e, const char *arg)
+{
+    if (!arg) {
+        ext_printf(e, "@FMSI,%d\n", tuner_controller_get_fmsi() ? 1 : 0);
+        return;
+    }
+    bool enabled = false;
+    if (strcmp(arg, "0") == 0 || strcasecmp(arg, "off") == 0) {
+        enabled = false;
+    } else if (strcmp(arg, "1") == 0 || strcasecmp(arg, "on") == 0) {
+        enabled = true;
+    } else {
+        ext_send_error(e, "arg");
+        return;
+    }
+    esp_err_t err = app_settings_set_fmsi(enabled);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_NOT_SUPPORTED) {
+            ext_send_error(e, "unsupported");
+        } else if (err == ESP_ERR_INVALID_STATE) {
+            ext_send_error(e, "state");
+        } else {
+            ext_send_esp_error(e, err);
+        }
+        return;
+    }
+    ext_printf(e, "@FMSI,%d\n", enabled ? 1 : 0);
+}
+
 static void ext_handle_decoder(xdr_ext_ctx_t *e, char **tokens, int count)
 {
     if (count < 2) {
@@ -1463,6 +1500,8 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
         ext_handle_sam_side(e, arg);
     } else if (strcasecmp(cmd, "@POLAR") == 0) {
         ext_handle_polar(e, arg);
+    } else if (strcasecmp(cmd, "@FMSI") == 0) {
+        ext_handle_fmsi(e, arg);
     } else if (strcasecmp(cmd, "@DECODER") == 0) {
         ext_handle_decoder(e, tokens, count);
     } else {
@@ -1973,6 +2012,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             if (xdr_raw_mode_active()) {
                 (void)xdr_client_tx_str(c, "E_BUSY\n");
                 break;
+            }
+            if (tuner_spectrum_is_sweeping()) {
+                tuner_spectrum_sweep_stop();
             }
             if (app_settings_begin_busy(APP_SETTINGS_BUSY_OWNER_XDR_SCAN) != ESP_OK) {
                 (void)xdr_client_tx_str(c, "E_BUSY\n");

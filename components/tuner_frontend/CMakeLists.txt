@@ -12,6 +12,7 @@ idf_component_register(
         "quality_history.c"
         "rds_decoder.c"
         "tuner_controller.c"
+        "tuner_spectrum.c"
     INCLUDE_DIRS
         "."
     REQUIRES

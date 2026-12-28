@@ -71,6 +71,7 @@ button{width:auto;margin-top:6px}
 <div class="kv"><span class="label" data-i18n="system_flash_size">Flash Size</span><span class="value" id="flash_size">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_psram">PSRAM</span><span class="value" id="psram">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_tef_xtal">TEF crystal</span><span class="value" id="tef_xtal">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_tef_tuner">TEF tuner</span><span class="value" id="tef_tuner">--</span></div>
 </section>
 
 <section class="card">
@@ -359,6 +360,8 @@ setText('cpu_cores',data.cpu_cores!==undefined?String(data.cpu_cores):'--');
 setText('flash_size',formatBytes(data.flash_size_bytes));
 setText('psram',formatPsram(data.psram_enabled,data.psram_size_bytes));
 setText('tef_xtal',formatTefXtal(data.tef_xtal_type,data.tef_xtal_hz));
+const fmsiTag=data.tef_fmsi_unlocked?tr('system_tef_fmsi_unlocked'):(data.tef_fmsi_supported?tr('system_tef_fmsi_native'):'');
+setText('tef_tuner',(data.tef_chip_model||'--')+(fmsiTag?' ('+fmsiTag+')':''));
 setText('free_heap',formatBytes(data.free_heap_bytes));
 setText('minimum_free_heap',formatBytes(data.minimum_free_heap_bytes));
 setText('largest_free_block',formatBytes(data.largest_free_block_bytes));

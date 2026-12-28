@@ -454,6 +454,24 @@ def static_checks(checker):
         f"c={c_index} js={js_index}",
     )
 
+    tef_c = (REPO_ROOT / "components" / "tef6686" / "tef6686.c").read_text(
+        encoding="utf-8"
+    )
+    checker.check(
+        "tef_enable_all" in tef_c
+        and "0xF0, 0x39, 0xCC, 0x1C" in tef_c
+        and "0xA1, 0xEC, 0x50, 0xF6" in tef_c
+        and "0xFA, 0x01, 0x01, 0x00, 0x00, 0x00, 0x03" in tef_c
+        and "700, 600, 500, 400" in tef_c
+        and "100, 75, 50, 25" in tef_c,
+        "tef6686: PE5PVB v3.0.0 FMSI unlock codes and 4-band blend parameters present",
+    )
+    checker.check(
+        '"@FMSI"' in core and "app_settings_set_fmsi" in core
+        and '"fmsi"' in web and "app_settings_set_fmsi" in web,
+        "fmsi: @FMSI XDR command and /api/tuner-ext fmsi wiring present",
+    )
+
     return core_path, usb_path, proto_path
 
 

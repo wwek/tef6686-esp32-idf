@@ -140,6 +140,13 @@ static bool s_muted;
 static int16_t s_volume_db10;
 static uint32_t s_i2s_output_rate;
 static uint16_t s_specials_value;
+static uint16_t s_original_device_id;
+static uint16_t s_active_device_id;
+static bool s_fmsi_supported;
+static bool s_fmsi_unlocked;
+static bool s_fmsi_enabled;
+static bool s_stereo_level_configured;
+static uint8_t s_stereo_level_start;
 
 // Extended tuning and filter state.
 static tef_demod_t s_demod = TEF_DEMOD_WFM;
@@ -203,6 +210,7 @@ static const uint16_t TEF_POLAR_OUT = 0x1A50 + 14;
 static bool s_polar_active;
 static bool s_polar_mono;
 static bool s_polar_routed;
+static bool s_polar_locked;
 static uint8_t s_polar_period;
 static uint8_t s_polar_cycles;
 static uint8_t s_table_cycles;
@@ -210,6 +218,18 @@ static uint8_t s_polar_count;
 static float s_polar_noise;
 static float s_polar_level;
 static float s_polar_blend;
+
+typedef struct {
+    uint16_t control;
+    uint16_t rate;
+    uint16_t hook;
+    uint8_t sub;
+} tef_mpx_tuner_t;
+
+static const tef_mpx_tuner_t s_mpx205 = {0x1D30, 0x0CA6, 0x998E, 0x00};
+static const tef_mpx_tuner_t s_mpx102 = {0x1ECB, 0x0BF8, 0x5753, 0x10};
+static bool s_mpx_hook_armed;
+static int64_t s_deviation_quiet_until_us;
 
 static const char *band_names[] = {"FM", "LW", "MW", "SW", "OIRT", "AIR"};
 
@@ -350,6 +370,7 @@ static void tef_polar_reset_state(void)
     s_polar_tuner = NULL;
     s_polar_active = false;
     s_polar_routed = false;
+    s_polar_locked = false;
     s_polar_period = 0;
     s_polar_cycles = 5;
     s_table_cycles = 0;
@@ -357,6 +378,46 @@ static void tef_polar_reset_state(void)
     s_polar_noise = 0.0f;
     s_polar_level = 0.0f;
     s_polar_blend = 0.0f;
+}
+
+static const tef_mpx_tuner_t *tef_mpx_tuner_for_chip(void)
+{
+    if (s_patch_version == TEF_VERSION_V205) {
+        return &s_mpx205;
+    }
+    if (s_patch_version == TEF_VERSION_V102) {
+        return &s_mpx102;
+    }
+    return NULL;
+}
+
+static esp_err_t tef_mpx_hook_arm_locked(void)
+{
+    const tef_mpx_tuner_t *mpx = tef_mpx_tuner_for_chip();
+    if (!mpx || s_iq_active || s_disc_active ||
+        (s_patch_variant != TEF_PATCH_NORMAL && s_patch_variant != TEF_PATCH_POLAR)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t err = tef_write_memory_now((uint16_t)(mpx->control - 2U), 0x8000);
+    if (err == ESP_OK) err = tef_write_memory_now((uint16_t)(mpx->control - 1U), 0x7FFF);
+    if (err == ESP_OK) err = tef_write_memory_now(mpx->control, 0);
+    if (err == ESP_OK) err = tef_write_memory_now((uint16_t)(mpx->control + 1U), 0);
+    if (err == ESP_OK && s_patch_version == TEF_VERSION_V205) {
+        // Point FA 81 vector to 4-word block read routine.
+        err = tef_write_memory_now(0x1923, 0x63A7);
+    }
+    if (err == ESP_OK && s_patch_version == TEF_VERSION_V102) {
+        // Keep V102 RDS2 ring disabled so MPX capture owns the shared RAM.
+        err = tef_write_memory_now(0x1D71, 0);
+    }
+    if (err == ESP_OK) {
+        err = tef_write_memory_now(0x0EA0, mpx->hook);
+    }
+    if (err == ESP_OK) {
+        s_mpx_hook_armed = true;
+    }
+    return err;
 }
 
 static tef_band_t tef_infer_am_band(uint32_t freq_khz)
@@ -440,6 +501,65 @@ static void tef_patch_transport_delay(void *ctx, uint32_t ms)
     vTaskDelay(pdMS_TO_TICKS(ms));
 }
 
+static esp_err_t tef_apply_stereo_level_hw(void);
+static esp_err_t tef_apply_fmsi_hw(bool enabled);
+
+// One ROM serves every TEF668x and TEA685x; the model ID selects which DSP
+// commands are accepted. Ported from PE5PVB/TEF6686_ESP32 v3.0.0
+// Tuner_Enable_All(): unlocks TEF6689 (0x0903) feature set (including FMSI)
+// between patch activation (state 1) and clock setup.
+static esp_err_t tef_enable_all(void)
+{
+    uint16_t ident[3] = {0};
+    esp_err_t err = tef_read_cmd(MOD_APPL, APPL_GET_IDENT, ident, 3);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "TEF pre-unlock identification failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    uint8_t type = (uint8_t)(ident[0] >> 8);
+    uint16_t detected = (uint16_t)((uint8_t)(ident[1] >> 8) * 100U +
+                                   (uint8_t)(ident[2] >> 8));
+    if ((type != 9U && type != 7U) || detected != (uint16_t)s_patch_version) {
+        ESP_LOGW(TAG, "Skip TEF unlock: unexpected ident device=%04X detected=%u expected=%u",
+                 ident[0], detected, (unsigned)s_patch_version);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (s_original_device_id == 0) {
+        s_original_device_id = ident[0];
+    }
+    if (ident[0] == 0x0903U) {
+        return ESP_OK;
+    }
+
+    static const uint8_t codes102[2][7] = {
+        {0x40, 0x02, 0x01, 0x8B, 0x9D, 0xF1, 0xCE},
+        {0x40, 0x02, 0x01, 0xF0, 0x39, 0xCC, 0x1C},
+    };
+    static const uint8_t codes205[2][7] = {
+        {0x40, 0x02, 0x01, 0x36, 0xC9, 0xAF, 0x64},
+        {0x40, 0x02, 0x01, 0xA1, 0xEC, 0x50, 0xF6},
+    };
+    static const uint8_t set_tef6689[7] = {0xFA, 0x01, 0x01, 0x00, 0x00, 0x00, 0x03};
+
+    const uint8_t (*codes)[7] = (s_patch_version == TEF_VERSION_V102) ? codes102 : codes205;
+    for (int i = 0; i < 2; i++) {
+        err = tef_write_raw(codes[i], sizeof(codes[i]));
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "TEF unlock code %d failed: %s", i, esp_err_to_name(err));
+            return err;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    err = tef_write_raw(set_tef6689, sizeof(set_tef6689));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "TEF set TEF6689 model failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+    return ESP_OK;
+}
+
 static esp_err_t tef_init_clock(uint8_t xtal_type, bool fast)
 {
     esp_err_t err;
@@ -459,9 +579,8 @@ static esp_err_t tef_init_clock(uint8_t xtal_type, bool fast)
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 
-    // Unlock data-memory writes only in this state, then load the verified
-    // upstream start values before configuring the clock. Tuner_Enable_All()
-    // is intentionally NOT called here.
+    // Unlock data-memory writes and TEF6689 feature set (FMSI) only in state 1,
+    // following the exact upstream PE5PVB v3.0.0 V102/V205 ordering before clock init.
     if (s_patch_version == TEF_VERSION_V102) {
         static const uint8_t unlock102[] = {0x40, 0x02, 0x01, 0x78, 0xE7, 0x88, 0x73};
         err = tef_write_raw(unlock102, sizeof(unlock102));
@@ -505,6 +624,10 @@ static esp_err_t tef_init_clock(uint8_t xtal_type, bool fast)
             }
         }
 
+        // Unlock FMSI after startValues102, then re-send unlock102 + getset102
+        // so data-memory write and FA 81 block read remain active.
+        (void)tef_enable_all();
+
         err = tef_write_raw(unlock102, sizeof(unlock102));
         if (err != ESP_OK) {
             return err;
@@ -516,6 +639,8 @@ static esp_err_t tef_init_clock(uint8_t xtal_type, bool fast)
         }
         vTaskDelay(pdMS_TO_TICKS(5));
     } else if (s_patch_version == TEF_VERSION_V205) {
+        (void)tef_enable_all();
+
         static const uint8_t unlock205[] = {0x40, 0x02, 0x01, 0x57, 0xB2, 0x2B, 0xD9};
         static const uint8_t block205[] = {0x40, 0x02, 0x01, 0x36, 0xC9, 0xAF, 0x64};
         err = tef_write_raw(unlock205, sizeof(unlock205));
@@ -631,11 +756,11 @@ static esp_err_t tef_detect_patch_version(tef_version_t *version)
     ESP_LOGI(TAG, "TEF pre-patch identification device=%04X hw=%04X sw=%04X detected=%u",
              device, hw_ver, sw_ver, detected);
 
-    if (type == 9 && detected == TEF_VERSION_V102) {
+    if ((type == 9 || type == 7) && detected == TEF_VERSION_V102) {
         *version = TEF_VERSION_V102;
         return ESP_OK;
     }
-    if (type == 9 && detected == TEF_VERSION_V205) {
+    if ((type == 9 || type == 7) && detected == TEF_VERSION_V205) {
         *version = TEF_VERSION_V205;
         return ESP_OK;
     }
@@ -728,6 +853,13 @@ esp_err_t tef6686_init(const tef_config_t *config)
     s_volume_db10 = 0;
     s_i2s_output_rate = 0;
     s_specials_value = 0;
+    s_original_device_id = 0;
+    s_active_device_id = 0;
+    s_fmsi_supported = false;
+    s_fmsi_unlocked = false;
+    s_fmsi_enabled = false;
+    s_stereo_level_configured = false;
+    s_stereo_level_start = 0;
     s_current_freq_hz = 87500U * 1000U;
     s_iq_active = false;
     s_iq_mode = TEF_IQ_OFF;
@@ -767,15 +899,58 @@ esp_err_t tef6686_init(const tef_config_t *config)
     }
 
     s_initialized = true;
+    s_mpx_hook_armed = false;
+    s_deviation_quiet_until_us = 0;
+
+    esp_err_t dev_err = tef6686_deviation_start();
+    if (dev_err != ESP_OK) {
+        ESP_LOGW(TAG, "Initial FM deviation/MPX hook arm skipped: %s", esp_err_to_name(dev_err));
+    }
 
     uint16_t device, hw_ver, sw_ver;
     if (tef6686_get_identification(&device, &hw_ver, &sw_ver) == ESP_OK) {
-        ESP_LOGI(TAG, "TEF device=%04X hw=%04X sw=%04X", device, hw_ver, sw_ver);
+        s_active_device_id = device;
+        if (s_original_device_id == 0) {
+            s_original_device_id = device;
+        }
+        uint8_t active_lo = (uint8_t)(device & 0xFFU);
+        uint8_t orig_lo = (uint8_t)(s_original_device_id & 0xFFU);
+        s_fmsi_supported = (active_lo == 0x01U || active_lo == 0x03U);
+        s_fmsi_unlocked = s_fmsi_supported && !(orig_lo == 0x01U || orig_lo == 0x03U);
+        ESP_LOGI(TAG, "TEF chip=%s (orig=%04X active=%04X) hw=%04X sw=%04X fmsi=%s",
+                 tef6686_chip_model_name(s_original_device_id),
+                 s_original_device_id, device, hw_ver, sw_ver,
+                 s_fmsi_unlocked ? "unlocked" : (s_fmsi_supported ? "native" : "unavailable"));
     }
 
     ESP_LOGI(TAG, "Initialized (I2C port %d, SDA=%d, SCL=%d, patch V%d)",
              config->i2c_port, config->sda_pin, config->scl_pin, s_patch_version);
     return ESP_OK;
+}
+
+const char *tef6686_chip_model_name(uint16_t device_id)
+{
+    switch (device_id) {
+    case 0x090EU: return "TEF6686";
+    case 0x0901U: return "TEF6687";
+    case 0x0909U: return "TEF6688";
+    case 0x0903U: return "TEF6689";
+    default:
+        if ((device_id >> 8) == 0x07U) {
+            return "TEA685x";
+        }
+        return "unknown";
+    }
+}
+
+bool tef6686_fmsi_supported(void)
+{
+    return s_fmsi_supported;
+}
+
+bool tef6686_fmsi_unlocked(void)
+{
+    return s_fmsi_unlocked;
 }
 
 tef_version_t tef6686_get_patch_version(void)
@@ -820,6 +995,7 @@ static esp_err_t tef_patch_load_raw(tef_patch_variant_t variant, bool fast)
     s_patch_shared = (variant != TEF_PATCH_NORMAL && variant != TEF_PATCH_POLAR);
     tef_own_filters_gone();
     tef_polar_reset_state();
+    s_mpx_hook_armed = false;
     s_tuned_am = 0;
     s_last_fine_tuned = 0;
     s_station_fine = 0;
@@ -857,6 +1033,13 @@ static void tef_restore_audio_after_reload(void)
     err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, s_muted ? 1 : 0);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Restore mute failed: %s", esp_err_to_name(err));
+    }
+    if (!s_iq_active && !s_disc_active && s_patch_variant == TEF_PATCH_NORMAL &&
+        s_fmsi_enabled && s_fmsi_supported) {
+        err = tef_apply_fmsi_hw(true);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Restore FMSI after patch reload failed: %s", esp_err_to_name(err));
+        }
     }
 }
 
@@ -921,6 +1104,13 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
     } else {
         tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, 1, 10000);
         vTaskDelay(pdMS_TO_TICKS(30));
+        if (variant == TEF_PATCH_NORMAL) {
+            esp_err_t dev_err = tef_mpx_hook_arm_locked();
+            if (dev_err != ESP_OK) {
+                ESP_LOGW(TAG, "Post-reload FM deviation/MPX hook failed: %s",
+                         esp_err_to_name(dev_err));
+            }
+        }
     }
     tef_restore_audio_after_reload();
     ESP_LOGI(TAG, "Loaded patch V%d variant=0x%X fast=%d",
@@ -1170,6 +1360,7 @@ esp_err_t tef6686_tune_fm(uint32_t freq_khz)
         s_sam_mode = false;
         s_lower_side = false;
         s_mirrored = false;
+        s_deviation_quiet_until_us = esp_timer_get_time() + 150000LL;
     }
     return err;
 }
@@ -1275,7 +1466,11 @@ static esp_err_t tef_tune_fm_common(uint32_t freq_khz)
         return err;
     }
     uint16_t tef_freq = (uint16_t)(freq_khz / 10U);
-    return tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, 1, tef_freq);
+    err = tef_send_cmd(MOD_FM, RADIO_TUNE_TO, 2, 1, tef_freq);
+    if (err == ESP_OK) {
+        s_deviation_quiet_until_us = esp_timer_get_time() + 150000LL;
+    }
+    return err;
 }
 
 // Air band AM encoding: 5 kHz step count plus X[17BA]/X[07FA] in 100 Hz.
@@ -1910,6 +2105,7 @@ esp_err_t tef6686_polar_start(bool mono)
         return err;
     }
     s_polar_active = true;
+    s_mpx_hook_armed = true;
     return ESP_OK;
 }
 
@@ -1949,6 +2145,7 @@ esp_err_t tef6686_polar_poll(bool *locked)
         s_polar_count = (s_polar_count > 0) ? (uint8_t)(s_polar_count - 1) : 0;
     }
     bool lock = (s_polar_count == 3) || (s_polar_routed && s_polar_count > 0);
+    s_polar_locked = lock;
     bool route = lock && !s_polar_mono;
     if (route || s_polar_routed) {
         uint16_t left = route ? tef_polar_cell(TEF_POLAR_OUT) : s_polar_tuner->sound;
@@ -1999,6 +2196,184 @@ esp_err_t tef6686_polar_poll(bool *locked)
     return ESP_OK;
 }
 
+bool tef6686_is_polar_locked(void)
+{
+    return s_polar_active && s_polar_locked;
+}
+
+esp_err_t tef6686_deviation_start(void)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    tef_i2c_lock();
+    esp_err_t err = tef_mpx_hook_arm_locked();
+    tef_i2c_unlock();
+    return err;
+}
+
+esp_err_t tef6686_get_deviation(uint16_t *deviation_khz10)
+{
+    if (!deviation_khz10) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *deviation_khz10 = 0;
+
+    if (!s_initialized || s_iq_active || s_disc_active ||
+        (s_patch_variant != TEF_PATCH_NORMAL && s_patch_variant != TEF_PATCH_POLAR)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const tef_mpx_tuner_t *mpx = tef_mpx_tuner_for_chip();
+    if (!mpx) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    uint16_t high = 0;
+    uint16_t low = 0;
+    uint16_t speed = 0;
+
+    tef_i2c_lock();
+    if (!s_mpx_hook_armed) {
+        esp_err_t arm_err = tef_mpx_hook_arm_locked();
+        if (arm_err != ESP_OK) {
+            tef_i2c_unlock();
+            return arm_err;
+        }
+    }
+    esp_err_t err = tef6686_read_memory_now((uint16_t)(mpx->control - 2U), &high);
+    if (err == ESP_OK) {
+        err = tef6686_read_memory_now((uint16_t)(mpx->control - 1U), &low);
+    }
+    if (err == ESP_OK) {
+        err = tef6686_read_memory_now(mpx->rate, &speed);
+    }
+    if (err == ESP_OK) {
+        (void)tef_write_memory_now((uint16_t)(mpx->control - 2U), 0x8000);
+        (void)tef_write_memory_now((uint16_t)(mpx->control - 1U), 0x7FFF);
+    }
+    tef_i2c_unlock();
+
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    if (esp_timer_get_time() < s_deviation_quiet_until_us) {
+        *deviation_khz10 = 0;
+        return ESP_OK;
+    }
+
+    int32_t span = (int32_t)(int16_t)high - (int32_t)(int16_t)low;
+    if (span <= 0 || speed == 0) {
+        *deviation_khz10 = 0;
+        return ESP_OK;
+    }
+
+    // Calibrated with a signal generator on V205 by PE5PVB v3.0.0:
+    // 75.0 kHz peak deviation corresponds to 14540 at speed=0x4B00.
+    int64_t dev = ((int64_t)span * 750LL / (2LL * 14540LL)) * (int64_t)speed / 0x4B00LL;
+    if (dev < 0) dev = 0;
+    if (dev > 2500) dev = 2500;
+    *deviation_khz10 = (uint16_t)dev;
+    return ESP_OK;
+}
+
+esp_err_t tef6686_mpx_capture(int8_t *samples, uint32_t *sample_rate_hz)
+{
+    if (!samples || !sample_rate_hz) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *sample_rate_hz = 0;
+
+    if (!s_initialized || s_iq_active || s_disc_active ||
+        (s_patch_variant != TEF_PATCH_NORMAL && s_patch_variant != TEF_PATCH_POLAR)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const tef_mpx_tuner_t *mpx = tef_mpx_tuner_for_chip();
+    if (!mpx) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    // Arm the frame hook if needed and trigger a single 512-sample (~3.2 ms) capture.
+    tef_i2c_lock();
+    esp_err_t err = ESP_OK;
+    if (!s_mpx_hook_armed) {
+        err = tef_mpx_hook_arm_locked();
+    }
+    if (err == ESP_OK) {
+        err = tef_write_memory_now(mpx->control, (uint16_t)(mpx->control + 2U));
+    }
+    if (err == ESP_OK) {
+        err = tef_write_memory_now((uint16_t)(mpx->control + 1U),
+                                   (uint16_t)(TEF6686_MPX_SAMPLES / 4U));
+    }
+    tef_i2c_unlock();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    // Capture takes ~3.2 ms in the DSP; wait without holding the I2C mutex.
+    vTaskDelay(pdMS_TO_TICKS(4));
+
+    bool ready = false;
+    uint16_t speed = 0;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        uint16_t left = 0xFFFF;
+        err = tef6686_read_memory_now((uint16_t)(mpx->control + 1U), &left);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (left == 0) {
+            err = tef6686_read_memory_now(mpx->rate, &speed);
+            if (err != ESP_OK) {
+                return err;
+            }
+            ready = true;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+
+    if (!ready) {
+        // Re-arm hook in case the tuner was restarted externally.
+        tef_i2c_lock();
+        (void)tef_mpx_hook_arm_locked();
+        tef_i2c_unlock();
+        return ESP_ERR_TIMEOUT;
+    }
+
+    uint32_t rate = (uint32_t)(((uint64_t)speed * 1125ULL) / 128ULL);
+    if (rate <= 150000U || rate >= 180000U) {
+        ESP_LOGW(TAG, "Unexpected MPX sample rate: %" PRIu32 " Hz (speed=0x%04X)",
+                 rate, speed);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    // Read 512 samples in 64 blocks of 8 bytes (4 DSP words) via 0xFA 0x81.
+    // Release the I2C mutex per block so tuning/status commands are never starved.
+    for (uint16_t i = 0; i < TEF6686_MPX_SAMPLES; i += 8U) {
+        const uint16_t addr = (uint16_t)(mpx->control + 2U + (i / 2U));
+        uint8_t cmd[7] = {
+            0xFA, 0x81, 0x01, 0x00, mpx->sub,
+            (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
+        };
+        tef_i2c_lock();
+        err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), pdMS_TO_TICKS(100));
+        if (err == ESP_OK) {
+            err = i2c_master_receive(s_dev, (uint8_t *)(samples + i), 8, pdMS_TO_TICKS(100));
+        }
+        tef_i2c_unlock();
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (((i >> 3) & 0x0FU) == 0x0FU) {
+            taskYIELD();
+        }
+    }
+
+    *sample_rate_hz = rate;
+    return ESP_OK;
+}
+
 esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
 {
     if (!out) {
@@ -2030,6 +2405,11 @@ esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
     } else {
         out->supports_iq = false;
     }
+    out->supports_fmsi = s_fmsi_supported;
+    out->fmsi_unlocked = s_fmsi_unlocked;
+    out->supports_mpx_spectrum = valid;
+    out->chip_model = s_original_device_id;
+    out->active_device_id = s_active_device_id;
     out->am_filter_count = TEF6686_AM_FILTER_COUNT;
     out->am_filter_stock_count = 4;
     out->fm_filter_custom_count = TEF6686_FM_FILTER_CUSTOM_COUNT;
@@ -2250,6 +2630,7 @@ static esp_err_t tef_iq_patch_load_raw(tef_iq_mode_t mode, bool fast)
     s_patch_shared = false;
     tef_own_filters_gone();
     tef_polar_reset_state();
+    s_mpx_hook_armed = false;
     s_tuned_am = 0;
     s_last_fine_tuned = 0;
     s_station_fine = 0;
@@ -2390,11 +2771,16 @@ static esp_err_t tef_disable_postprocessing_for_raw(void)
     if (err != ESP_OK) return err;
     err = tef6686_set_high_cut_offset(0);
     if (err != ESP_OK) return err;
-    err = tef6686_set_stereo_level(0);
+    // Bypass stereo blend and FMSI directly without overwriting tracked state.
+    err = tef_send_cmd(MOD_FM, RADIO_SET_ST_LEVEL, 3, 0, 0, 60);
+    if (err != ESP_OK) return err;
+    err = tef_send_cmd(MOD_FM, RADIO_SET_ST_NOISE, 3, 0, 240, 200);
+    if (err != ESP_OK) return err;
+    err = tef_send_cmd(MOD_FM, RADIO_SET_ST_MPH, 3, 0, 240, 200);
     if (err != ESP_OK) return err;
     err = tef6686_set_st_hi_blend_offset(0);
     if (err != ESP_OK) return err;
-    err = tef6686_set_stereo_improvement(0);
+    err = tef_send_cmd(MOD_FM, RADIO_SET_SI, 1, 0);
     if (err != ESP_OK) return err;
     err = tef6686_set_deemphasis(0);
     if (err != ESP_OK) return err;
@@ -2939,12 +3325,66 @@ esp_err_t tef6686_set_high_cut_offset(uint8_t start)
     return tef_send_cmd(MOD_FM, RADIO_SET_HC_MPH, 3, mode, 360, 300);
 }
 
+static esp_err_t tef_apply_stereo_level_hw(void)
+{
+    uint8_t mode;
+    int start_param;
+    if (s_fmsi_enabled) {
+        // FMSI performs 4-band stereo blending; disable full-band stereo blend
+        // so weak signals are not collapsed to mono before FMSI engages.
+        mode = 0;
+        start_param = s_stereo_level_configured ? (int)(s_stereo_level_start * 10U) : 0;
+    } else if (s_stereo_level_configured) {
+        mode = (s_stereo_level_start == 0) ? 0 : 3;
+        start_param = (int)(s_stereo_level_start * 10U);
+    } else {
+        // Chip reset default: automatic stereo blend from 40.0 dBuV, slope 6.0 dB.
+        mode = 3;
+        start_param = 400;
+    }
+    esp_err_t err = tef_send_cmd(MOD_FM, RADIO_SET_ST_LEVEL, 3, mode, start_param, 60);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tef_send_cmd(MOD_FM, RADIO_SET_ST_NOISE, 3, mode, 240, 200);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return tef_send_cmd(MOD_FM, RADIO_SET_ST_MPH, 3, mode, 240, 200);
+}
+
+static esp_err_t tef_apply_fmsi_hw(bool enabled)
+{
+    esp_err_t err = tef_send_cmd(MOD_FM, RADIO_SET_SI, 1, enabled ? 1 : 0);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (enabled) {
+        // PE5PVB v3.0.0 FMSI 4-band stereo blend parameters.
+        err = tef_send_cmd(MOD_FM, RADIO_SET_STB_TIME, 2, 10, 10);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_send_cmd(MOD_FM, RADIO_SET_STB_GAIN, 4, 700, 600, 500, 400);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = tef_send_cmd(MOD_FM, RADIO_SET_STB_BIAS, 4, 100, 75, 50, 25);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    return tef_apply_stereo_level_hw();
+}
+
 esp_err_t tef6686_set_stereo_level(uint8_t start)
 {
-    uint8_t mode = (start == 0) ? 0 : 3;
-    tef_send_cmd(MOD_FM, RADIO_SET_ST_LEVEL, 3, mode, (int)(start * 10), 60);
-    tef_send_cmd(MOD_FM, RADIO_SET_ST_NOISE, 3, mode, 240, 200);
-    return tef_send_cmd(MOD_FM, RADIO_SET_ST_MPH, 3, mode, 240, 200);
+    tef_i2c_lock();
+    s_stereo_level_configured = true;
+    s_stereo_level_start = start;
+    esp_err_t err = tef_apply_stereo_level_hw();
+    tef_i2c_unlock();
+    return err;
 }
 
 esp_err_t tef6686_set_st_hi_blend_level(uint16_t limit)
@@ -2976,6 +3416,36 @@ esp_err_t tef6686_set_stereo_improvement(uint8_t mode)
         return tef_send_cmd(MOD_FM, RADIO_SET_SI, 1, 1);
     }
     return tef_send_cmd(MOD_FM, RADIO_SET_SI, 1, 0);
+}
+
+esp_err_t tef6686_set_fmsi(bool enabled)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (enabled && !s_fmsi_supported) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    tef_i2c_lock();
+    bool prev = s_fmsi_enabled;
+    s_fmsi_enabled = enabled;
+    esp_err_t err = ESP_OK;
+    if (!s_iq_active && !s_disc_active && s_patch_variant == TEF_PATCH_NORMAL) {
+        err = tef_apply_fmsi_hw(enabled);
+        if (err != ESP_OK) {
+            s_fmsi_enabled = prev;
+        }
+    }
+    tef_i2c_unlock();
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "FMSI %s", enabled ? "enabled" : "disabled");
+    }
+    return err;
+}
+
+bool tef6686_get_fmsi(void)
+{
+    return s_fmsi_enabled;
 }
 
 esp_err_t tef6686_set_si_blend_time(uint16_t attack, uint16_t decay)

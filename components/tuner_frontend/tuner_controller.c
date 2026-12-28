@@ -1,4 +1,5 @@
 #include "tuner_controller.h"
+#include "tuner_spectrum.h"
 
 #include "audio.h"
 #include "audio_profile.h"
@@ -84,6 +85,7 @@ static TaskHandle_t s_event_task;
 static volatile bool s_started;
 static volatile bool s_seeking;
 static volatile bool s_seek_abort;
+static volatile uint16_t s_last_deviation_khz10;
 static tef_band_t s_active_band = TEF_BAND_FM;
 static bool s_seek_up;
 static bool s_seek_am_mode;
@@ -122,6 +124,7 @@ static uint32_t s_band_freq_hz[6] = {
 };
 static bool s_polar_active;
 static bool s_polar_locked;
+static bool s_fmsi_enabled;
 
 // Session-only filter memory: band (LW/MW/SW/AIR) x mode class
 // (AM/SSB/TEXT/NFM), plus custom FM bandwidth per FM/OIRT band.
@@ -1348,6 +1351,10 @@ static void event_task(void *arg)
     uint32_t tone_refresh_ms = 0;
 
     while (1) {
+        if (tuner_spectrum_is_sweeping()) {
+            vTaskDelay(pdMS_TO_TICKS(EVENT_POLL_INTERVAL_MS));
+            continue;
+        }
         // Keep squelch state updated from the same quality sample.
         tef_quality_t quality = {0};
         tef_band_t band = s_active_band;
@@ -1373,6 +1380,16 @@ static void event_task(void *arg)
         demod = s_ext_settings.demod;
         polar_active = s_polar_active;
         xSemaphoreGive(s_state_mutex);
+
+        if (demod == TEF_DEMOD_WFM && !s_seeking && !raw_mode_active() &&
+            (band == TEF_BAND_FM || band == TEF_BAND_OIRT)) {
+            uint16_t dev_khz10 = 0;
+            if (tef6686_get_deviation(&dev_khz10) == ESP_OK) {
+                s_last_deviation_khz10 = dev_khz10;
+            }
+        } else {
+            s_last_deviation_khz10 = 0;
+        }
 
         if (demod == TEF_DEMOD_SAM) {
             esp_err_t sam_err = tef6686_sam_follow_carrier();
@@ -1592,6 +1609,8 @@ tuner_state_t tuner_controller_get_state(void)
     }
     state.active_band = s_active_band;
     state.seeking = s_seeking;
+    state.sweeping = tuner_spectrum_is_sweeping();
+    state.deviation_khz10 = s_last_deviation_khz10;
     return state;
 }
 
@@ -1607,6 +1626,9 @@ esp_err_t tuner_controller_start_seek(bool up, bool am_mode)
     }
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (tuner_spectrum_is_sweeping()) {
+        tuner_spectrum_sweep_stop();
     }
 
     if (!am_mode) {
@@ -1657,6 +1679,9 @@ bool tuner_controller_abort_seek(void)
 
 esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
 {
+    if (tuner_spectrum_is_sweeping()) {
+        tuner_spectrum_sweep_abort_for_tune();
+    }
     if (raw_mode_active()) {
         esp_err_t exit_err = raw_exit_and_restore();
         if (exit_err != ESP_OK) {
@@ -1705,6 +1730,9 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
 
 esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
 {
+    if (tuner_spectrum_is_sweeping()) {
+        tuner_spectrum_sweep_abort_for_tune();
+    }
     if (raw_mode_active()) {
         esp_err_t exit_err = raw_exit_and_restore();
         if (exit_err != ESP_OK) {
@@ -2122,6 +2150,7 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     memset(state, 0, sizeof(*state));
     if (!s_state_mutex) {
         state->settings = s_ext_settings;
+        state->fmsi_enabled = s_fmsi_enabled && tef6686_fmsi_supported();
         state->decoder_mode = s_decoder_requested_mode;
         state->decoder_rtty_mode = s_decoder_rtty_mode;
         state->decoder_reverse = s_decoder_reverse;
@@ -2143,6 +2172,7 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     state->freq_hz = s_ext_freq_hz;
     state->polar_active = s_polar_active;
     state->polar_locked = s_polar_locked;
+    state->fmsi_enabled = s_fmsi_enabled && tef6686_fmsi_supported();
     state->decoder_mode = s_decoder_requested_mode;
     state->decoder_running = s_decoder_task_active;
     state->decoder_rtty_mode = s_decoder_rtty_mode;
@@ -2206,6 +2236,9 @@ static uint32_t air_align_12500_hz(uint32_t freq_hz, bool up)
 
 static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool sync_decoder)
 {
+    if (tuner_spectrum_is_sweeping()) {
+        tuner_spectrum_sweep_abort_for_tune();
+    }
     bool raw_active_on_entry = raw_mode_active();
     if (raw_active_on_entry) {
         esp_err_t exit_err = raw_exit_and_restore();
@@ -2778,6 +2811,42 @@ esp_err_t tuner_controller_set_polar_mode(uint8_t mode)
     return ESP_OK;
 }
 
+esp_err_t tuner_controller_set_fmsi(bool enabled)
+{
+    if (raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (enabled && !tef6686_fmsi_supported()) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    esp_err_t err = tef6686_set_fmsi(enabled);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_fmsi_enabled = enabled;
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        s_fmsi_enabled = enabled;
+    }
+    return ESP_OK;
+}
+
+bool tuner_controller_get_fmsi(void)
+{
+    if (!tef6686_fmsi_supported()) {
+        return false;
+    }
+    if (!s_state_mutex) {
+        return s_fmsi_enabled;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool enabled = s_fmsi_enabled;
+    xSemaphoreGive(s_state_mutex);
+    return enabled;
+}
+
 esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settings, bool apply_demod)
 {
     if (!settings) {
@@ -2920,6 +2989,12 @@ static void raw_restore_saved_state(void)
     (void)tuner_controller_set_agc_index(saved.xdr_settings.agc_index);
     (void)tuner_controller_set_xdr_eq(saved.xdr_settings.ims_enabled,
                                       saved.xdr_settings.eq_enabled);
+    if (tef6686_fmsi_supported()) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        bool restore_fmsi = s_fmsi_enabled;
+        xSemaphoreGive(s_state_mutex);
+        (void)tef6686_set_fmsi(restore_fmsi);
+    }
     (void)tuner_controller_set_antenna(saved.xdr_settings.antenna_index);
     (void)refresh_squelch_state_now();
     decoder_sync_after_tune();
@@ -3015,6 +3090,9 @@ static esp_err_t iq_enter_internal(tef_iq_mode_t mode, int32_t offset_hz,
     }
     if (s_seeking) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (tuner_spectrum_is_sweeping()) {
+        tuner_spectrum_sweep_stop();
     }
 
     uint8_t choice = am_filter_choice;
@@ -3321,6 +3399,9 @@ esp_err_t tuner_controller_set_disc_profile(tuner_disc_profile_t profile)
     }
     if (s_seeking) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (tuner_spectrum_is_sweeping()) {
+        tuner_spectrum_sweep_stop();
     }
     {
         bool fm_path = (profile == TUNER_DISC_PROFILE_FM28 ||

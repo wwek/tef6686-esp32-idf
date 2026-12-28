@@ -310,11 +310,12 @@ header.site .links{gap:4px}
 }
 
 /* Status page */
-main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"hero hero" "context context" "audio signal";gap:9px;align-items:start}
+main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"hero hero" "context context" "audio signal" "spectrum spectrum";gap:9px;align-items:start}
 .card.hero{grid-area:hero;display:grid;gap:9px;align-content:center;min-height:150px;text-align:center}
 #modeContextCard{grid-area:context}
 #audioCard{grid-area:audio}
 #signalCard{grid-area:signal}
+#spectrumCard{grid-area:spectrum}
 .freq{
   position:relative;cursor:text;font-family:var(--font-mono);font-size:clamp(2.2rem,8vw,4.2rem);
   line-height:1.05;letter-spacing:.01em;font-weight:600;
@@ -372,11 +373,20 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
 .meter .fill{height:100%;width:0%;background:var(--good);border-radius:inherit;transition:width .3s var(--ease),background .3s var(--ease)}
 .meter .fill.warn{background:var(--warn)}
 .meter .fill.bad{background:var(--bad)}
-.quality{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:3px}
+.quality{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:3px}
+.spec-tabs{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.spec-controls{display:flex;gap:6px 8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px}
+.spec-controls .field{flex:0 1 140px;min-width:110px}
+.spec-canvas-wrap{position:relative;border:1px solid var(--line-soft);border-radius:var(--radius-sm);background:#0b0d0f;overflow:hidden}
+.spec-canvas{display:block;width:100%;height:190px;cursor:crosshair;touch-action:pan-y}
+.spec-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+.spec-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;color:var(--muted);font-size:.75rem}
 .wave-drawer .drawer-body{padding:0 0 2px}
 .wave-drawer > summary{min-height:34px;padding:5px 9px;font-size:.76rem;font-weight:500;color:var(--muted)}
 @media(max-width:760px){
-  main.grid{grid-template-columns:1fr;grid-template-areas:"hero" "context" "audio" "signal"}
+  main.grid{grid-template-columns:1fr;grid-template-areas:"hero" "context" "audio" "signal" "spectrum"}
+  .spec-metrics{grid-template-columns:repeat(3,1fr)}
+  .spec-canvas{height:170px}
   .freq{font-size:2.55rem}
   .band-bar{gap:4px}
   .band-btn{padding:6px 9px;min-width:46px}
@@ -387,7 +397,8 @@ main.grid{display:grid;grid-template-columns:1.35fr 1fr;grid-template-areas:"her
   .ctx-row .field{flex:1 1 140px;min-width:0;max-width:none}
 }
 @media(max-width:520px){
-  .quality{grid-template-columns:repeat(3,1fr)}
+  .quality{grid-template-columns:repeat(2,1fr)}
+  .spec-metrics{grid-template-columns:repeat(2,1fr)}
   .freq{font-size:2.35rem}
   .hero-row{display:grid;grid-template-columns:repeat(4,48px);justify-content:center;gap:8px 10px}
   .hero-row .freq-wrap{grid-column:1/-1;order:-1}
