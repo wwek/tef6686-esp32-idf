@@ -288,10 +288,12 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.rds_has_rt = rds.has_rt;
     vm->radio.rds_has_pty = rds.has_pty;
     vm->radio.rds_has_ms = rds.has_ms;
+    vm->radio.rds_has_ecc = rds.has_ecc;
     memcpy(vm->radio.rds_pi, rds.pi, sizeof(vm->radio.rds_pi));
     memcpy(vm->radio.rds_ps, rds.ps, sizeof(vm->radio.rds_ps));
     memcpy(vm->radio.rds_rt, rds.rt, sizeof(vm->radio.rds_rt));
     vm->radio.rds_pty = rds.pty;
+    vm->radio.rds_ecc = rds.ecc;
     vm->radio.rds_tp = rds.tp;
     vm->radio.rds_ta = rds.ta;
     vm->radio.rds_ms = rds.ms;
@@ -423,6 +425,7 @@ static void ui_task_fn(void *arg)
             }
         } else if (vm->force_redraw || (now_ms - last_render_ms) >= UI_RENDER_INTERVAL_MS) {
             snapshot_shared_state(vm);
+            ui_presenter_update_peak(vm, now_ms);
             render_frame(vm, now_ms);
             vm->force_redraw = false;
             last_render_ms = now_ms;

@@ -47,6 +47,8 @@ void ui_gfx_pixel(ui_gfx_t *g, int16_t x, int16_t y, uint16_t color);
 void ui_gfx_fill_rect(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color);
 void ui_gfx_draw_rect(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color);
 void ui_gfx_hline(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, uint16_t color);
+void ui_gfx_hline_dashed(ui_gfx_t *g, int16_t x, int16_t y, int16_t w,
+                         int16_t dash_len, int16_t gap_len, uint16_t color);
 void ui_gfx_vline(ui_gfx_t *g, int16_t x, int16_t y, int16_t h, uint16_t color);
 
 void ui_gfx_draw_char(ui_gfx_t *g, int16_t x, int16_t y, char c, uint16_t fg, uint8_t scale);
@@ -63,6 +65,13 @@ int16_t ui_gfx_draw_big_freq(ui_gfx_t *g, int16_t x, int16_t y, const char *freq
 void ui_gfx_draw_segmented_bar(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
                                uint8_t segments, uint8_t active_segments,
                                uint16_t col_low, uint16_t col_mid, uint16_t col_high);
+
+// Segmented signal/meter bar with optional 1-based peak-hold marker segment.
+void ui_gfx_draw_segmented_bar_peak(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
+                                    uint8_t segments, uint8_t active_segments,
+                                    uint8_t peak_segment,
+                                    uint16_t col_low, uint16_t col_mid, uint16_t col_high,
+                                    uint16_t col_peak);
 
 // Pill badge with centered text.
 void ui_gfx_draw_badge(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,

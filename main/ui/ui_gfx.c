@@ -2,8 +2,8 @@
 
 #include <string.h>
 
-// Compact 5x7 ASCII bitmap font (0x20..0x7E), 5 bytes per glyph, column-major
-// LSB = top row (bit 0..6).
+// Compact 5x7(+1 descender row) ASCII bitmap font (0x20..0x7E), 5 bytes per glyph,
+// column-major, LSB = top row (bit 0..6 regular, bit 7 descender for g/p/q/y).
 static const uint8_t s_font5x7[95][5] = {
     {0x00,0x00,0x00,0x00,0x00}, // ' '
     {0x00,0x00,0x5F,0x00,0x00}, // '!'
@@ -76,7 +76,7 @@ static const uint8_t s_font5x7[95][5] = {
     {0x38,0x44,0x44,0x48,0x7F}, // 'd'
     {0x38,0x54,0x54,0x54,0x18}, // 'e'
     {0x08,0x7E,0x09,0x01,0x02}, // 'f'
-    {0x0C,0x52,0x52,0x52,0x3E}, // 'g'
+    {0x18,0xA4,0xA4,0xA4,0x7C}, // 'g'
     {0x7F,0x08,0x04,0x04,0x78}, // 'h'
     {0x00,0x44,0x7D,0x40,0x00}, // 'i'
     {0x20,0x40,0x44,0x3D,0x00}, // 'j'
@@ -85,8 +85,8 @@ static const uint8_t s_font5x7[95][5] = {
     {0x7C,0x04,0x18,0x04,0x78}, // 'm'
     {0x7C,0x08,0x04,0x04,0x78}, // 'n'
     {0x38,0x44,0x44,0x44,0x38}, // 'o'
-    {0x7C,0x14,0x14,0x14,0x08}, // 'p'
-    {0x08,0x14,0x14,0x18,0x7C}, // 'q'
+    {0xFC,0x24,0x24,0x24,0x18}, // 'p'
+    {0x18,0x24,0x24,0x24,0xFC}, // 'q'
     {0x7C,0x08,0x04,0x04,0x08}, // 'r'
     {0x48,0x54,0x54,0x54,0x20}, // 's'
     {0x04,0x3F,0x44,0x40,0x20}, // 't'
@@ -94,7 +94,7 @@ static const uint8_t s_font5x7[95][5] = {
     {0x1C,0x20,0x40,0x20,0x1C}, // 'v'
     {0x3C,0x40,0x30,0x40,0x3C}, // 'w'
     {0x44,0x28,0x10,0x28,0x44}, // 'x'
-    {0x0C,0x50,0x50,0x50,0x3C}, // 'y'
+    {0x1C,0xA0,0xA0,0xA0,0x7C}, // 'y'
     {0x44,0x64,0x54,0x4C,0x44}, // 'z'
     {0x00,0x08,0x36,0x41,0x00}, // '{'
     {0x00,0x00,0x7F,0x00,0x00}, // '|'
@@ -176,6 +176,23 @@ void ui_gfx_hline(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, uint16_t color)
     ui_gfx_fill_rect(g, x, y, w, 1, color);
 }
 
+void ui_gfx_hline_dashed(ui_gfx_t *g, int16_t x, int16_t y, int16_t w,
+                         int16_t dash_len, int16_t gap_len, uint16_t color)
+{
+    if (g == NULL || w <= 0 || dash_len <= 0 || gap_len < 0) {
+        return;
+    }
+    int16_t step = (int16_t)(dash_len + gap_len);
+    int16_t end_x = (int16_t)(x + w);
+    for (int16_t cx = x; cx < end_x; cx = (int16_t)(cx + step)) {
+        int16_t seg = dash_len;
+        if (cx + seg > end_x) {
+            seg = (int16_t)(end_x - cx);
+        }
+        ui_gfx_fill_rect(g, cx, y, seg, 1, color);
+    }
+}
+
 void ui_gfx_vline(ui_gfx_t *g, int16_t x, int16_t y, int16_t h, uint16_t color)
 {
     ui_gfx_fill_rect(g, x, y, 1, h, color);
@@ -197,7 +214,7 @@ void ui_gfx_draw_char(ui_gfx_t *g, int16_t x, int16_t y, char c, uint16_t fg, ui
     if (g == NULL || scale == 0U) {
         return;
     }
-    if (y + 7 * (int16_t)scale <= g->band_y || y >= g->band_y + g->band_h) {
+    if (y + 8 * (int16_t)scale <= g->band_y || y >= g->band_y + g->band_h) {
         return;
     }
     uint8_t uc = (uint8_t)c;
@@ -210,7 +227,7 @@ void ui_gfx_draw_char(ui_gfx_t *g, int16_t x, int16_t y, char c, uint16_t fg, ui
         if (bits == 0U) {
             continue;
         }
-        for (int row = 0; row < 7; row++) {
+        for (int row = 0; row < 8; row++) {
             if ((bits & (1U << row)) != 0U) {
                 ui_gfx_fill_rect(g,
                                  (int16_t)(x + col * scale),
@@ -338,9 +355,11 @@ int16_t ui_gfx_draw_big_freq(ui_gfx_t *g, int16_t x, int16_t y, const char *freq
     return (int16_t)(cx - x);
 }
 
-void ui_gfx_draw_segmented_bar(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
-                               uint8_t segments, uint8_t active_segments,
-                               uint16_t col_low, uint16_t col_mid, uint16_t col_high)
+void ui_gfx_draw_segmented_bar_peak(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
+                                    uint8_t segments, uint8_t active_segments,
+                                    uint8_t peak_segment,
+                                    uint16_t col_low, uint16_t col_mid, uint16_t col_high,
+                                    uint16_t col_peak)
 {
     if (g == NULL || segments == 0U || w <= 0 || h <= 0) {
         return;
@@ -357,7 +376,10 @@ void ui_gfx_draw_segmented_bar(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int
 
     for (uint8_t i = 0; i < segments; i++) {
         uint16_t col = UI_COL_BAR_OFF;
-        if (i < active_segments) {
+        if (peak_segment > 0U && peak_segment <= segments &&
+            (uint8_t)(i + 1U) == peak_segment && peak_segment > active_segments) {
+            col = col_peak;
+        } else if (i < active_segments) {
             uint8_t pct = (uint8_t)(((uint32_t)(i + 1U) * 100U) / segments);
             if (pct <= 55U) {
                 col = col_low;
@@ -370,6 +392,14 @@ void ui_gfx_draw_segmented_bar(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int
         int16_t sx = (int16_t)(x + (int16_t)i * (seg_w + gap));
         ui_gfx_fill_rect(g, sx, y, seg_w, h, col);
     }
+}
+
+void ui_gfx_draw_segmented_bar(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
+                               uint8_t segments, uint8_t active_segments,
+                               uint16_t col_low, uint16_t col_mid, uint16_t col_high)
+{
+    ui_gfx_draw_segmented_bar_peak(g, x, y, w, h, segments, active_segments, 0U,
+                                   col_low, col_mid, col_high, UI_COL_FREQ);
 }
 
 void ui_gfx_draw_badge(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,

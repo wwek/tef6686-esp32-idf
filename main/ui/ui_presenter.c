@@ -53,6 +53,246 @@ void ui_format_freq_str(uint8_t band, uint32_t freq_khz, char *buf, size_t len)
     }
 }
 
+int8_t ui_freq_step_digit_index(uint8_t band, const char *freq_str, uint32_t step_khz)
+{
+    if (freq_str == NULL || freq_str[0] == '\0') {
+        return -1;
+    }
+    size_t len = strlen(freq_str);
+    if (len > 15U) {
+        return -1;
+    }
+
+    if (ui_band_is_fm_like(band)) {
+        const char *dot_ptr = strchr(freq_str, '.');
+        if (dot_ptr == NULL) {
+            return (int8_t)(len - 1U);
+        }
+        size_t dot = (size_t)(dot_ptr - freq_str);
+        if (step_khz <= 10U) {
+            return (int8_t)(len - 1U);
+        }
+        if (step_khz < 1000U) {
+            return (dot + 1U < len) ? (int8_t)(dot + 1U) : (int8_t)(len - 1U);
+        }
+        return (dot > 0U) ? (int8_t)(dot - 1U) : 0;
+    }
+
+    // AM / LW / MW / SW integer kHz string
+    if (step_khz < 10U) {
+        return (int8_t)(len - 1U);
+    }
+    if (step_khz < 100U) {
+        return (len >= 2U) ? (int8_t)(len - 2U) : 0;
+    }
+    return (len >= 3U) ? (int8_t)(len - 3U) : 0;
+}
+
+const char *ui_am_sw_meter_band_name(uint8_t band, uint32_t freq_khz)
+{
+    if (ui_band_is_fm_like(band)) {
+        return NULL;
+    }
+    if (band == 1U) {
+        if (freq_khz >= 148U && freq_khz <= 283U) {
+            return "LW Broadcast (148-283 kHz)";
+        }
+        return "LW Band (144-513 kHz)";
+    }
+    if (band == 2U) {
+        return "MW Broadcast (520-1720 kHz)";
+    }
+
+    // Shortwave ITU broadcast & amateur allocations
+    if (freq_khz >= 1800U && freq_khz <= 2000U)   return "160m Amateur (1800-2000 kHz)";
+    if (freq_khz >= 2300U && freq_khz <= 2495U)   return "120m Tropical (2300-2495 kHz)";
+    if (freq_khz >= 3200U && freq_khz <= 3400U)   return "90m Tropical (3200-3400 kHz)";
+    if (freq_khz >= 3500U && freq_khz < 3900U)    return "80m Amateur (3500-3900 kHz)";
+    if (freq_khz >= 3900U && freq_khz <= 4000U)   return "75m Broadcast (3900-4000 kHz)";
+    if (freq_khz >= 4750U && freq_khz <= 5060U)   return "60m Tropical (4750-5060 kHz)";
+    if (freq_khz >= 5900U && freq_khz <= 6200U)   return "49m Broadcast (5900-6200 kHz)";
+    if (freq_khz >= 7000U && freq_khz <= 7200U)   return "40m Amateur (7000-7200 kHz)";
+    if (freq_khz > 7200U && freq_khz <= 7450U)    return "41m Broadcast (7200-7450 kHz)";
+    if (freq_khz >= 9400U && freq_khz <= 9900U)   return "31m Broadcast (9400-9900 kHz)";
+    if (freq_khz >= 10100U && freq_khz <= 10150U) return "30m Amateur (10100-10150 kHz)";
+    if (freq_khz >= 11600U && freq_khz <= 12100U) return "25m Broadcast (11600-12100 kHz)";
+    if (freq_khz >= 13570U && freq_khz <= 13870U) return "22m Broadcast (13570-13870 kHz)";
+    if (freq_khz >= 14000U && freq_khz <= 14350U) return "20m Amateur (14000-14350 kHz)";
+    if (freq_khz >= 15100U && freq_khz <= 15830U) return "19m Broadcast (15100-15830 kHz)";
+    if (freq_khz >= 17480U && freq_khz <= 17900U) return "16m Broadcast (17480-17900 kHz)";
+    if (freq_khz >= 18068U && freq_khz <= 18168U) return "17m Amateur (18068-18168 kHz)";
+    if (freq_khz >= 18900U && freq_khz <= 19020U) return "15m Broadcast (18900-19020 kHz)";
+    if (freq_khz >= 21000U && freq_khz <= 21450U) return "15m Amateur (21000-21450 kHz)";
+    if (freq_khz > 21450U && freq_khz <= 21850U)  return "13m Broadcast (21450-21850 kHz)";
+    if (freq_khz >= 24890U && freq_khz <= 24990U) return "12m Amateur (24890-24990 kHz)";
+    if (freq_khz >= 25670U && freq_khz <= 26100U) return "11m Broadcast (25670-26100 kHz)";
+    return "SW Utility / General";
+}
+
+static int hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    return -1;
+}
+
+const char *ui_rds_ecc_country_code(const char *pi_hex, bool has_ecc, uint8_t ecc)
+{
+    if (!has_ecc || ecc == 0x00U || pi_hex == NULL || pi_hex[0] == '\0') {
+        return NULL;
+    }
+    int cc = hex_nibble(pi_hex[0]);
+    if (cc <= 0) {
+        return NULL;
+    }
+
+    switch (ecc) {
+    case 0xA0U:
+        return "US";
+    case 0xA1U:
+        return "CA";
+    case 0xA2U:
+        return "MX";
+    case 0xE0U:
+        switch (cc) {
+        case 0x1: case 0xD: return "DE";
+        case 0x5: return "IT";
+        case 0x6: return "BE";
+        case 0x7: return "RU";
+        case 0xA: return "AT";
+        case 0xB: return "HU";
+        case 0xE: return "ES";
+        default:  return NULL;
+        }
+    case 0xE1U:
+        switch (cc) {
+        case 0x1: return "GR";
+        case 0x4: return "CH";
+        case 0x6: return "FI";
+        case 0x9: return "DK";
+        case 0xC: return "GB";
+        case 0xE: return "RO";
+        case 0xF: return "FR";
+        default:  return NULL;
+        }
+    case 0xE2U:
+        switch (cc) {
+        case 0x2: return "CZ";
+        case 0x3: return "PL";
+        case 0x5: return "SK";
+        case 0x8: return "PT";
+        case 0x9: return "SI";
+        case 0xC: return "LT";
+        case 0xD: return "RS";
+        case 0xE: return "SE";
+        case 0xF: return "NO";
+        default:  return NULL;
+        }
+    case 0xE3U:
+        switch (cc) {
+        case 0x2: return "IE";
+        case 0x3: return "TR";
+        case 0x8: return "NL";
+        case 0x9: return "LV";
+        case 0xC: return "HR";
+        case 0xE: return "IS";
+        case 0xF: return "BY";
+        default:  return NULL;
+        }
+    case 0xE4U:
+        switch (cc) {
+        case 0x2: return "EE";
+        case 0x6: return "UA";
+        default:  return NULL;
+        }
+    case 0xF0U:
+        if (cc >= 0x1 && cc <= 0x8) return "AU";
+        switch (cc) {
+        case 0xC: return "CN";
+        case 0xF: return "MY";
+        default:  return NULL;
+        }
+    case 0xF1U:
+        switch (cc) {
+        case 0x4: return "ID";
+        case 0x5: return "IN";
+        case 0x6: return "MO";
+        case 0x7: return "VN";
+        case 0x9: return "NZ";
+        case 0xA: return "SG";
+        case 0xB: return "TH";
+        case 0xC: return "TW";
+        case 0xD: return "PH";
+        case 0xE: return "KR";
+        case 0xF: return "HK";
+        default:  return NULL;
+        }
+    case 0xF2U:
+        if (cc == 0x9 || cc == 0xF) return "JP";
+        return NULL;
+    default:
+        return NULL;
+    }
+}
+
+int8_t ui_presenter_find_preset(const ui_preset_bank_t *presets, uint8_t band, uint32_t freq_khz)
+{
+    if (presets == NULL || freq_khz == 0U) {
+        return -1;
+    }
+    for (uint8_t i = 0; i < UI_PRESET_SLOTS; i++) {
+        const ui_preset_t *slot = &presets->slots[i];
+        if (ui_storage_preset_is_valid(slot) && slot->band == band && slot->freq_khz == freq_khz) {
+            return (int8_t)i;
+        }
+    }
+    return -1;
+}
+
+void ui_presenter_update_peak(ui_vm_t *vm, uint32_t now_ms)
+{
+    if (vm == NULL) {
+        return;
+    }
+
+    int16_t cur = vm->radio.level_db10;
+    if (!vm->peak_valid ||
+        vm->peak_last_band != vm->radio.band ||
+        vm->peak_last_freq_khz != vm->radio.freq_khz) {
+        vm->peak_valid = true;
+        vm->peak_level_db10 = cur;
+        vm->peak_hold_until_ms = now_ms + UI_PEAK_HOLD_MS;
+        vm->peak_decay_next_ms = vm->peak_hold_until_ms;
+        vm->peak_last_band = vm->radio.band;
+        vm->peak_last_freq_khz = vm->radio.freq_khz;
+        return;
+    }
+
+    if (cur >= vm->peak_level_db10) {
+        vm->peak_level_db10 = cur;
+        vm->peak_hold_until_ms = now_ms + UI_PEAK_HOLD_MS;
+        vm->peak_decay_next_ms = vm->peak_hold_until_ms;
+        return;
+    }
+
+    if (ui_time_reached(now_ms, vm->peak_hold_until_ms) &&
+        ui_time_reached(now_ms, vm->peak_decay_next_ms)) {
+        uint32_t elapsed = now_ms - vm->peak_decay_next_ms;
+        uint32_t steps = (elapsed / UI_PEAK_DECAY_STEP_MS) + 1U;
+        if (steps > 64U) {
+            steps = 64U;
+        }
+        int32_t drop = (int32_t)steps * (int32_t)UI_PEAK_DECAY_DB10;
+        int32_t next_peak = (int32_t)vm->peak_level_db10 - drop;
+        if (next_peak < (int32_t)cur) {
+            next_peak = (int32_t)cur;
+        }
+        vm->peak_level_db10 = (int16_t)next_peak;
+        vm->peak_decay_next_ms = now_ms + UI_PEAK_DECAY_STEP_MS;
+    }
+}
+
 // Parse direct numeric keypad entry into kHz within the active band bounds.
 // FM/OIRT/AIR conventions:
 //   "98"    -> 98.00 MHz (98000 kHz)
@@ -752,6 +992,8 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
     if (vm == NULL) {
         return;
     }
+
+    ui_presenter_update_peak(vm, now_ms);
 
     if (vm->vol_adjust_mode && ui_time_reached(now_ms, vm->vol_mode_until_ms)) {
         vm->vol_adjust_mode = false;

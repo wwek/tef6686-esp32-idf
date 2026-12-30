@@ -15,6 +15,9 @@
 #define UI_DIRECT_MAX_DIGITS    6U
 #define UI_DIRECT_TIMEOUT_MS    4000U
 #define UI_VOL_MODE_TIMEOUT_MS  3500U
+#define UI_PEAK_HOLD_MS         1500U
+#define UI_PEAK_DECAY_STEP_MS   100U
+#define UI_PEAK_DECAY_DB10      30
 
 typedef enum {
     UI_VIEW_MAIN = 0,
@@ -77,10 +80,12 @@ typedef struct {
     bool rds_has_rt;
     bool rds_has_pty;
     bool rds_has_ms;
+    bool rds_has_ecc;
     char rds_pi[5];
     char rds_ps[33];
     char rds_rt[193];
     uint8_t rds_pty;
+    uint8_t rds_ecc;
     bool rds_tp;
     bool rds_ta;
     bool rds_ms;
@@ -128,6 +133,13 @@ typedef struct {
     uint16_t spec_cursor_idx;
     uint16_t rt_scroll_offset;
     uint32_t rt_scroll_tick;
+    // S-Meter 1.5s peak-hold state (32-bit tick wrap-safe)
+    bool peak_valid;
+    int16_t peak_level_db10;
+    uint32_t peak_hold_until_ms;
+    uint32_t peak_decay_next_ms;
+    uint8_t peak_last_band;
+    uint32_t peak_last_freq_khz;
     char toast[36];
     uint32_t toast_until_ms;
     bool force_redraw;
@@ -175,6 +187,16 @@ const char *ui_band_short_name(uint8_t band);
 void ui_band_limits_khz(uint8_t band, uint32_t *min_khz, uint32_t *max_khz);
 void ui_format_freq_str(uint8_t band, uint32_t freq_khz, char *buf, size_t len);
 bool ui_direct_freq_parse(uint8_t band, const char *digits, uint32_t *out_khz);
+// Return character index in freq_str corresponding to the active tuning step, or -1.
+int8_t ui_freq_step_digit_index(uint8_t band, const char *freq_str, uint32_t step_khz);
+// Return broadcast/amateur meter-band label for LW/MW/SW frequencies (or NULL for FM-like).
+const char *ui_am_sw_meter_band_name(uint8_t band, uint32_t freq_khz);
+// Return 2-letter ISO/DXCC country code from IEC 62106 (PI country nibble + ECC), or NULL.
+const char *ui_rds_ecc_country_code(const char *pi_hex, bool has_ecc, uint8_t ecc);
+// Find first valid preset matching (band, freq_khz); returns 0..UI_PRESET_SLOTS-1 or -1.
+int8_t ui_presenter_find_preset(const ui_preset_bank_t *presets, uint8_t band, uint32_t freq_khz);
+// Update S-Meter 1.5s peak-hold tracker from vm->radio (wrap-safe).
+void ui_presenter_update_peak(ui_vm_t *vm, uint32_t now_ms);
 
 // Presenter lifecycle & event processing
 void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,

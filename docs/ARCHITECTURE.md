@@ -145,3 +145,13 @@ Only **4 small steps** are required — no changes to Layer 1 Radio Core or Laye
 2. Implement the input adapter in Layer 2 (`main/ui/ui_input_<type>.c`) translating physical keys/touch/encoder into the standard poll/event struct consumed by Layer 3.
 3. If the screen resolution differs from `320×240`, add a Layer 4 layout file (`ui_layout_<w>x<h>.c`) reusing `ui_gfx.*` and `ui_app` view state — **never** duplicate tuner tuning, RDS decoding, or NVS storage code.
 4. Add host C unit tests to `scripts/test_board_ui.c` covering the new input mapping or layout bounds.
+
+### Host-Side Zero-Hardware UI Pixel Preview
+
+Because Layers 3 and 4 are pure C with zero ESP-IDF dependencies, you can render pixel-accurate `320×240` screenshots (5 individual 3× PNGs + 1 overview contact sheet `dp666_ui_overview.png`) directly from `main/ui/*.c` on your host machine with no hardware or third-party Python packages:
+
+```bash
+python3 scripts/render_ui_preview.py --out-dir /tmp/dp666_ui_preview
+```
+
+> Rendered `.png` previews are local inspection artifacts and should not be committed to Git.

@@ -349,6 +349,17 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
         }
         break;
     }
+    case 2: {
+        // Group 1A (version A) Slow Labeling Code variant 0 carries Extended Country Code (ECC).
+        if (c_ok && (((raw->block_c >> 12) & 0x07U) == 0U)) {
+            uint8_t ecc = (uint8_t)(raw->block_c & 0xFFU);
+            if (ecc != 0x00U) {
+                decoder->state.ecc = ecc;
+                decoder->state.has_ecc = true;
+            }
+        }
+        break;
+    }
     case 4: {
         if (!c_ok || !d_ok) {
             break;

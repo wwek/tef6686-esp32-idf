@@ -26,12 +26,14 @@ typedef struct {
     bool has_tp;
     bool has_ta;
     bool has_ms;
+    bool has_ecc;
     char pi[5];
     char ps[33];
     char rt[193];
     char ptyn[33];
     char ct[26];
     uint8_t pty;
+    uint8_t ecc;
     int16_t ct_offset_minutes;
     bool tp;
     bool ta;

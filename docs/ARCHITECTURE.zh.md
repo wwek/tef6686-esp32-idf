@@ -145,3 +145,13 @@
 2. 在 Layer 2 新增输入适配器 `main/ui/ui_input_<type>.c`，将物理按键、I2C 矩阵或触摸手势统一映射为 Layer 3 消费的逻辑输入事件。
 3. 若新屏幕分辨率不是 `320×240`，在 Layer 4 新增对应布局文件 `ui_layout_<w>x<h>.c`，复用 `ui_gfx.*` 与 `ui_app` 视图状态——**绝不**复制任何调谐、RDS 解码或 NVS 存储逻辑。
 4. 在 `scripts/test_board_ui.c` 中补充新输入映射或新分辨率裁切边界的 Host 侧单元测试。
+
+### 零硬件主机端 UI 像素预览工具
+
+得益于 Layer 3 与 Layer 4 纯 C、零 ESP-IDF 依赖的架构，无需开发板、无需烧录，也无需安装任何第三方 Python 包，即可直接编译仓库真实的 `main/ui/*.c` 在主机端一键输出 5 张 3× 锐利分屏图与 1 张总览图 `dp666_ui_overview.png`：
+
+```bash
+python3 scripts/render_ui_preview.py --out-dir /tmp/dp666_ui_preview
+```
+
+> 生成的 `.png` 预览图仅供本地视觉核验，请勿提交进 Git 仓库。

@@ -591,6 +591,140 @@ static int test_clock_and_rtc_menu(void)
     return 0;
 }
 
+static int test_dx_polish_features(void)
+{
+    // 1) S-Meter 1.5s peak hold, smooth decay, retune reset & 32-bit wrap safety
+    ui_vm_t vm;
+    ui_presenter_init(&vm, NULL, NULL, 100U);
+    vm.radio.band = 0;
+    vm.radio.freq_khz = 103900U;
+    vm.radio.level_db10 = 680;
+    uint32_t t0 = 0xFFFFFF00U; // 256 ms before uint32_t wrap
+    ui_presenter_update_peak(&vm, t0);
+    CHECK(vm.peak_valid);
+    CHECK(vm.peak_level_db10 == 680);
+
+    // Signal drops across uint32_t wrap; within 1500 ms peak must hold steady
+    vm.radio.level_db10 = 400;
+    uint32_t t_hold = t0 + 1200U;
+    CHECK(t_hold < t0);
+    ui_presenter_update_peak(&vm, t_hold);
+    CHECK(vm.peak_level_db10 == 680);
+
+    // After 1500 ms hold expires, peak decays smoothly toward current level
+    ui_presenter_update_peak(&vm, t0 + 1500U);
+    CHECK(vm.peak_level_db10 < 680);
+    CHECK(vm.peak_level_db10 >= 400);
+
+    // Sufficiently later, peak settles at current signal floor (never below)
+    ui_presenter_update_peak(&vm, t0 + 4000U);
+    CHECK(vm.peak_level_db10 == 400);
+
+    // Retuning immediately resets peak to the new station's level
+    vm.radio.level_db10 = 700;
+    ui_presenter_update_peak(&vm, t0 + 4100U);
+    CHECK(vm.peak_level_db10 == 700);
+    vm.radio.freq_khz = 98500U;
+    vm.radio.level_db10 = 250;
+    ui_presenter_update_peak(&vm, t0 + 4200U);
+    CHECK(vm.peak_level_db10 == 250);
+
+    // 2) AM/SW meter-band lookup
+    CHECK(ui_am_sw_meter_band_name(0, 98500U) == NULL);
+    CHECK(strstr(ui_am_sw_meter_band_name(1, 198U), "LW Broadcast") != NULL);
+    CHECK(strstr(ui_am_sw_meter_band_name(2, 1008U), "MW Broadcast") != NULL);
+    CHECK(strstr(ui_am_sw_meter_band_name(3, 9550U), "31m Broadcast") != NULL);
+    CHECK(strstr(ui_am_sw_meter_band_name(3, 7050U), "40m Amateur") != NULL);
+    CHECK(strstr(ui_am_sw_meter_band_name(3, 6000U), "49m Broadcast") != NULL);
+    CHECK(strstr(ui_am_sw_meter_band_name(3, 15180U), "19m Broadcast") != NULL);
+    CHECK(strstr(ui_am_sw_meter_band_name(3, 8123U), "Utility") != NULL);
+
+    // 3) IEC 62106 ECC region code lookup & RDS Group 1A variant-0 decoding
+    CHECK(ui_rds_ecc_country_code("C001", false, 0xF0U) == NULL);
+    CHECK(ui_rds_ecc_country_code("C001", true, 0x00U) == NULL);
+    CHECK(ui_rds_ecc_country_code("0001", true, 0xF0U) == NULL);
+    CHECK(strcmp(ui_rds_ecc_country_code("C001", true, 0xF0U), "CN") == 0);
+    CHECK(strcmp(ui_rds_ecc_country_code("9001", true, 0xF2U), "JP") == 0);
+    CHECK(strcmp(ui_rds_ecc_country_code("54A1", true, 0xA0U), "US") == 0);
+    CHECK(strcmp(ui_rds_ecc_country_code("D3A1", true, 0xE0U), "DE") == 0);
+    CHECK(strcmp(ui_rds_ecc_country_code("C201", true, 0xE1U), "GB") == 0);
+    CHECK(strcmp(ui_rds_ecc_country_code("F201", true, 0xE1U), "FR") == 0);
+    CHECK(strcmp(ui_rds_ecc_country_code("E101", true, 0xF1U), "KR") == 0);
+    CHECK(strcmp(ui_rds_ecc_country_code("7001", true, 0xE0U), "RU") == 0);
+
+    tuner_rds_decoder_t dec;
+    tuner_rds_decoder_reset(&dec);
+    tef_rds_raw_t g1a = {
+        .status = (uint16_t)((1U << 15) | (1U << 9)),
+        .block_a = 0xC001U,
+        .block_b = (uint16_t)(2U << 11), // Group 1A
+        .block_c = 0x00F0U,              // Variant 0, ECC = 0xF0 (CN)
+        .block_d = 0x0000U,
+        .dec_error = 0U,
+    };
+    tuner_rds_decoder_process(&dec, &g1a);
+    tuner_rds_state_t rstate;
+    tuner_rds_decoder_snapshot(&dec, &rstate);
+    CHECK(rstate.has_pi && strcmp(rstate.pi, "C001") == 0);
+    CHECK(rstate.has_ecc && rstate.ecc == 0xF0U);
+    CHECK(strcmp(ui_rds_ecc_country_code(rstate.pi, rstate.has_ecc, rstate.ecc), "CN") == 0);
+
+    // 4) Step-digit underline index for FM & AM/SW
+    CHECK(ui_freq_step_digit_index(0, "103.90", 10U) == 5);   // '0'
+    CHECK(ui_freq_step_digit_index(0, "103.90", 100U) == 4);  // '9'
+    CHECK(ui_freq_step_digit_index(0, "103.90", 50U) == 4);   // '9'
+    CHECK(ui_freq_step_digit_index(0, "103.90", 1000U) == 2); // '3'
+    CHECK(ui_freq_step_digit_index(3, "9550", 5U) == 3);      // '0'
+    CHECK(ui_freq_step_digit_index(3, "9550", 10U) == 2);     // '5'
+    CHECK(ui_freq_step_digit_index(3, "9550", 100U) == 1);    // '5'
+    CHECK(ui_freq_step_digit_index(0, "", 100U) == -1);
+
+    // 5) Preset slot matching & AM/SW DX card + Spectrum MEM rendering sanity
+    ui_preset_bank_t bank;
+    ui_storage_default_presets(&bank);
+    bank.slots[3].band = 3;
+    bank.slots[3].freq_khz = 9550U;
+    strcpy(bank.slots[3].label, "CNR-1 SW");
+    CHECK(ui_presenter_find_preset(&bank, 3, 9550U) == 3);
+    CHECK(ui_presenter_find_preset(&bank, 2, 9550U) == -1);
+    CHECK(ui_presenter_find_preset(&bank, 3, 9555U) == -1);
+
+    // Verify SW DX bottom card renders differently when preset matches vs VFO,
+    // and font descender row (bit 7) emits pixels for 'g'/'p'/'q'/'y'.
+    static uint16_t band_a[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    static uint16_t band_b[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    ui_gfx_t g;
+    ui_gfx_begin_band(&g, band_a, UI_GFX_SCREEN_W, 0, UI_GFX_BAND_H);
+    ui_gfx_clear(&g, UI_COL_BG);
+    ui_gfx_draw_text(&g, 4, 2, "gpqy", UI_COL_TEXT, 1);
+    size_t desc_px = 0;
+    for (int x = 0; x < 32; x++) {
+        if (band_a[9 * UI_GFX_SCREEN_W + x] == UI_COL_TEXT) { // y=2 + row=7 = 9
+            desc_px++;
+        }
+    }
+    CHECK(desc_px >= 6U);
+
+    vm.presets = bank;
+    vm.view = UI_VIEW_MAIN;
+    vm.radio.band = 3;
+    vm.radio.freq_khz = 9550U;
+    vm.radio.am_bw_khz = 4;
+    ui_gfx_begin_band(&g, band_a, UI_GFX_SCREEN_W, 166, UI_GFX_BAND_H);
+    ui_layout_render_band(&vm, &g, 1000U);
+    vm.radio.freq_khz = 9555U; // VFO (unmatched)
+    ui_gfx_begin_band(&g, band_b, UI_GFX_SCREEN_W, 166, UI_GFX_BAND_H);
+    ui_layout_render_band(&vm, &g, 1000U);
+    size_t diff_px = 0;
+    for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
+        if (band_a[i] != band_b[i]) diff_px++;
+    }
+    CHECK(diff_px > 200U);
+
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -605,6 +739,7 @@ int main(void)
     if (test_gfx_and_layout_320x240() != 0) return 1;
     if (test_clock_and_rtc_menu() != 0) return 1;
     if (test_rds_ms_and_af_count() != 0) return 1;
+    if (test_dx_polish_features() != 0) return 1;
 
     printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;
