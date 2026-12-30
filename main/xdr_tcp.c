@@ -453,3 +453,13 @@ void xdr_tcp_stop(void)
     }
     // Task self-deletes on next loop iteration.
 }
+
+bool xdr_tcp_is_running(void)
+{
+    return s_running;
+}
+
+bool xdr_tcp_is_client_connected(void)
+{
+    return s_running && s_conn_fd >= 0;
+}

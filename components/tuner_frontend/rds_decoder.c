@@ -226,6 +226,24 @@ static void decode_clock_time(tuner_rds_decoder_t *decoder, const tef_rds_raw_t 
     decoder->state.has_ct = true;
 }
 
+static void record_af_code(tuner_rds_decoder_t *decoder, uint8_t code)
+{
+    // IEC 62106 FM AF codes: 1..204 map to 87.6..107.9 MHz.
+    if (code < 1U || code > 204U) {
+        return;
+    }
+    uint8_t count = decoder->state.af_count;
+    for (uint8_t i = 0; i < count; i++) {
+        if (decoder->af_codes[i] == code) {
+            return;
+        }
+    }
+    if (count < sizeof(decoder->af_codes)) {
+        decoder->af_codes[count] = code;
+        decoder->state.af_count = (uint8_t)(count + 1U);
+    }
+}
+
 void tuner_rds_decoder_reset(tuner_rds_decoder_t *decoder)
 {
     if (decoder == NULL) {
@@ -286,8 +304,16 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
         decoder->state.has_pty = true;
         decoder->state.ta = (raw->block_b & (1U << 4)) != 0;
         decoder->state.has_ta = true;
+        decoder->state.ms = (raw->block_b & (1U << 3)) != 0;
+        decoder->state.has_ms = true;
         decoder->state.tp = (raw->block_b & (1U << 10)) != 0;
         decoder->state.has_tp = true;
+
+        // Group 0A (group == 0) carries two AF codes in block C.
+        if (group == 0 && c_ok) {
+            record_af_code(decoder, (uint8_t)(raw->block_c >> 8));
+            record_af_code(decoder, (uint8_t)(raw->block_c & 0xFFU));
+        }
 
         if (d_ok) {
             uint8_t offset = (uint8_t)(raw->block_b & 0x03U);

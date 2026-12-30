@@ -1,0 +1,416 @@
+#include "ui_gfx.h"
+
+#include <string.h>
+
+// Compact 5x7 ASCII bitmap font (0x20..0x7E), 5 bytes per glyph, column-major
+// LSB = top row (bit 0..6).
+static const uint8_t s_font5x7[95][5] = {
+    {0x00,0x00,0x00,0x00,0x00}, // ' '
+    {0x00,0x00,0x5F,0x00,0x00}, // '!'
+    {0x00,0x07,0x00,0x07,0x00}, // '"'
+    {0x14,0x7F,0x14,0x7F,0x14}, // '#'
+    {0x24,0x2A,0x7F,0x2A,0x12}, // '$'
+    {0x23,0x13,0x08,0x64,0x62}, // '%'
+    {0x36,0x49,0x55,0x22,0x50}, // '&'
+    {0x00,0x05,0x03,0x00,0x00}, // '''
+    {0x00,0x1C,0x22,0x41,0x00}, // '('
+    {0x00,0x41,0x22,0x1C,0x00}, // ')'
+    {0x14,0x08,0x3E,0x08,0x14}, // '*'
+    {0x08,0x08,0x3E,0x08,0x08}, // '+'
+    {0x00,0x50,0x30,0x00,0x00}, // ','
+    {0x08,0x08,0x08,0x08,0x08}, // '-'
+    {0x00,0x60,0x60,0x00,0x00}, // '.'
+    {0x20,0x10,0x08,0x04,0x02}, // '/'
+    {0x3E,0x51,0x49,0x45,0x3E}, // '0'
+    {0x00,0x42,0x7F,0x40,0x00}, // '1'
+    {0x42,0x61,0x51,0x49,0x46}, // '2'
+    {0x21,0x41,0x45,0x4B,0x31}, // '3'
+    {0x18,0x14,0x12,0x7F,0x10}, // '4'
+    {0x27,0x45,0x45,0x45,0x39}, // '5'
+    {0x3C,0x4A,0x49,0x49,0x30}, // '6'
+    {0x01,0x71,0x09,0x05,0x03}, // '7'
+    {0x36,0x49,0x49,0x49,0x36}, // '8'
+    {0x06,0x49,0x49,0x29,0x1E}, // '9'
+    {0x00,0x36,0x36,0x00,0x00}, // ':'
+    {0x00,0x56,0x36,0x00,0x00}, // ';'
+    {0x08,0x14,0x22,0x41,0x00}, // '<'
+    {0x14,0x14,0x14,0x14,0x14}, // '='
+    {0x00,0x41,0x22,0x14,0x08}, // '>'
+    {0x02,0x01,0x51,0x09,0x06}, // '?'
+    {0x32,0x49,0x79,0x41,0x3E}, // '@'
+    {0x7E,0x11,0x11,0x11,0x7E}, // 'A'
+    {0x7F,0x49,0x49,0x49,0x36}, // 'B'
+    {0x3E,0x41,0x41,0x41,0x22}, // 'C'
+    {0x7F,0x41,0x41,0x22,0x1C}, // 'D'
+    {0x7F,0x49,0x49,0x49,0x41}, // 'E'
+    {0x7F,0x09,0x09,0x09,0x01}, // 'F'
+    {0x3E,0x41,0x49,0x49,0x7A}, // 'G'
+    {0x7F,0x08,0x08,0x08,0x7F}, // 'H'
+    {0x00,0x41,0x7F,0x41,0x00}, // 'I'
+    {0x20,0x40,0x41,0x3F,0x01}, // 'J'
+    {0x7F,0x08,0x14,0x22,0x41}, // 'K'
+    {0x7F,0x40,0x40,0x40,0x40}, // 'L'
+    {0x7F,0x02,0x0C,0x02,0x7F}, // 'M'
+    {0x7F,0x04,0x08,0x10,0x7F}, // 'N'
+    {0x3E,0x41,0x41,0x41,0x3E}, // 'O'
+    {0x7F,0x09,0x09,0x09,0x06}, // 'P'
+    {0x3E,0x41,0x51,0x21,0x5E}, // 'Q'
+    {0x7F,0x09,0x19,0x29,0x46}, // 'R'
+    {0x46,0x49,0x49,0x49,0x31}, // 'S'
+    {0x01,0x01,0x7F,0x01,0x01}, // 'T'
+    {0x3F,0x40,0x40,0x40,0x3F}, // 'U'
+    {0x1F,0x20,0x40,0x20,0x1F}, // 'V'
+    {0x3F,0x40,0x38,0x40,0x3F}, // 'W'
+    {0x63,0x14,0x08,0x14,0x63}, // 'X'
+    {0x07,0x08,0x70,0x08,0x07}, // 'Y'
+    {0x61,0x51,0x49,0x45,0x43}, // 'Z'
+    {0x00,0x7F,0x41,0x41,0x00}, // '['
+    {0x02,0x04,0x08,0x10,0x20}, // '\'
+    {0x00,0x41,0x41,0x7F,0x00}, // ']'
+    {0x04,0x02,0x01,0x02,0x04}, // '^'
+    {0x40,0x40,0x40,0x40,0x40}, // '_'
+    {0x00,0x01,0x02,0x04,0x00}, // '`'
+    {0x20,0x54,0x54,0x54,0x78}, // 'a'
+    {0x7F,0x48,0x44,0x44,0x38}, // 'b'
+    {0x38,0x44,0x44,0x44,0x20}, // 'c'
+    {0x38,0x44,0x44,0x48,0x7F}, // 'd'
+    {0x38,0x54,0x54,0x54,0x18}, // 'e'
+    {0x08,0x7E,0x09,0x01,0x02}, // 'f'
+    {0x0C,0x52,0x52,0x52,0x3E}, // 'g'
+    {0x7F,0x08,0x04,0x04,0x78}, // 'h'
+    {0x00,0x44,0x7D,0x40,0x00}, // 'i'
+    {0x20,0x40,0x44,0x3D,0x00}, // 'j'
+    {0x7F,0x10,0x28,0x44,0x00}, // 'k'
+    {0x00,0x41,0x7F,0x40,0x00}, // 'l'
+    {0x7C,0x04,0x18,0x04,0x78}, // 'm'
+    {0x7C,0x08,0x04,0x04,0x78}, // 'n'
+    {0x38,0x44,0x44,0x44,0x38}, // 'o'
+    {0x7C,0x14,0x14,0x14,0x08}, // 'p'
+    {0x08,0x14,0x14,0x18,0x7C}, // 'q'
+    {0x7C,0x08,0x04,0x04,0x08}, // 'r'
+    {0x48,0x54,0x54,0x54,0x20}, // 's'
+    {0x04,0x3F,0x44,0x40,0x20}, // 't'
+    {0x3C,0x40,0x40,0x20,0x7C}, // 'u'
+    {0x1C,0x20,0x40,0x20,0x1C}, // 'v'
+    {0x3C,0x40,0x30,0x40,0x3C}, // 'w'
+    {0x44,0x28,0x10,0x28,0x44}, // 'x'
+    {0x0C,0x50,0x50,0x50,0x3C}, // 'y'
+    {0x44,0x64,0x54,0x4C,0x44}, // 'z'
+    {0x00,0x08,0x36,0x41,0x00}, // '{'
+    {0x00,0x00,0x7F,0x00,0x00}, // '|'
+    {0x00,0x41,0x36,0x08,0x00}, // '}'
+    {0x08,0x04,0x08,0x10,0x08}, // '~'
+};
+
+void ui_gfx_begin_band(ui_gfx_t *g, uint16_t *buf, int16_t width, int16_t band_y, int16_t band_h)
+{
+    if (g == NULL) {
+        return;
+    }
+    g->buf = buf;
+    g->width = width;
+    g->band_y = band_y;
+    g->band_h = band_h;
+}
+
+void ui_gfx_clear(ui_gfx_t *g, uint16_t color)
+{
+    if (g == NULL || g->buf == NULL || g->width <= 0 || g->band_h <= 0) {
+        return;
+    }
+    size_t count = (size_t)g->width * (size_t)g->band_h;
+    for (size_t i = 0; i < count; i++) {
+        g->buf[i] = color;
+    }
+}
+
+void ui_gfx_pixel(ui_gfx_t *g, int16_t x, int16_t y, uint16_t color)
+{
+    if (g == NULL || g->buf == NULL) {
+        return;
+    }
+    if (x < 0 || x >= g->width) {
+        return;
+    }
+    int16_t ly = (int16_t)(y - g->band_y);
+    if (ly < 0 || ly >= g->band_h) {
+        return;
+    }
+    g->buf[(size_t)ly * (size_t)g->width + (size_t)x] = color;
+}
+
+void ui_gfx_fill_rect(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color)
+{
+    if (g == NULL || g->buf == NULL || w <= 0 || h <= 0) {
+        return;
+    }
+    int16_t x0 = x < 0 ? 0 : x;
+    int16_t x1 = (int16_t)(x + w);
+    if (x1 > g->width) {
+        x1 = g->width;
+    }
+    if (x0 >= x1) {
+        return;
+    }
+
+    int16_t y0 = y < g->band_y ? g->band_y : y;
+    int16_t y1 = (int16_t)(y + h);
+    int16_t band_end = (int16_t)(g->band_y + g->band_h);
+    if (y1 > band_end) {
+        y1 = band_end;
+    }
+    if (y0 >= y1) {
+        return;
+    }
+
+    for (int16_t py = y0; py < y1; py++) {
+        uint16_t *row = g->buf + (size_t)(py - g->band_y) * (size_t)g->width + (size_t)x0;
+        for (int16_t px = x0; px < x1; px++) {
+            *row++ = color;
+        }
+    }
+}
+
+void ui_gfx_hline(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, uint16_t color)
+{
+    ui_gfx_fill_rect(g, x, y, w, 1, color);
+}
+
+void ui_gfx_vline(ui_gfx_t *g, int16_t x, int16_t y, int16_t h, uint16_t color)
+{
+    ui_gfx_fill_rect(g, x, y, 1, h, color);
+}
+
+void ui_gfx_draw_rect(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color)
+{
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    ui_gfx_hline(g, x, y, w, color);
+    ui_gfx_hline(g, x, (int16_t)(y + h - 1), w, color);
+    ui_gfx_vline(g, x, y, h, color);
+    ui_gfx_vline(g, (int16_t)(x + w - 1), y, h, color);
+}
+
+void ui_gfx_draw_char(ui_gfx_t *g, int16_t x, int16_t y, char c, uint16_t fg, uint8_t scale)
+{
+    if (g == NULL || scale == 0U) {
+        return;
+    }
+    if (y + 7 * (int16_t)scale <= g->band_y || y >= g->band_y + g->band_h) {
+        return;
+    }
+    uint8_t uc = (uint8_t)c;
+    if (uc < 0x20U || uc > 0x7EU) {
+        uc = '?';
+    }
+    const uint8_t *cols = s_font5x7[uc - 0x20U];
+    for (int col = 0; col < 5; col++) {
+        uint8_t bits = cols[col];
+        if (bits == 0U) {
+            continue;
+        }
+        for (int row = 0; row < 7; row++) {
+            if ((bits & (1U << row)) != 0U) {
+                ui_gfx_fill_rect(g,
+                                 (int16_t)(x + col * scale),
+                                 (int16_t)(y + row * scale),
+                                 (int16_t)scale,
+                                 (int16_t)scale,
+                                 fg);
+            }
+        }
+    }
+}
+
+void ui_gfx_draw_text(ui_gfx_t *g, int16_t x, int16_t y, const char *text, uint16_t fg, uint8_t scale)
+{
+    if (g == NULL || text == NULL || scale == 0U) {
+        return;
+    }
+    int16_t adv = (int16_t)(6 * scale);
+    int16_t cx = x;
+    while (*text != '\0') {
+        ui_gfx_draw_char(g, cx, y, *text, fg, scale);
+        cx = (int16_t)(cx + adv);
+        text++;
+    }
+}
+
+void ui_gfx_draw_text_clipped(ui_gfx_t *g, int16_t x, int16_t y, int16_t max_w,
+                              const char *text, uint16_t fg, uint8_t scale)
+{
+    if (g == NULL || text == NULL || scale == 0U || max_w <= 0) {
+        return;
+    }
+    int16_t adv = (int16_t)(6 * scale);
+    int16_t limit = (int16_t)(x + max_w);
+    int16_t cx = x;
+    while (*text != '\0' && (cx + 5 * (int16_t)scale) <= limit) {
+        ui_gfx_draw_char(g, cx, y, *text, fg, scale);
+        cx = (int16_t)(cx + adv);
+        text++;
+    }
+}
+
+// Segment bitmask: a=0x01, b=0x02, c=0x04, d=0x08, e=0x10, f=0x20, g=0x40.
+static uint8_t seg_mask_for_char(char c)
+{
+    switch (c) {
+    case '0': return 0x3FU;
+    case '1': return 0x06U;
+    case '2': return 0x5BU;
+    case '3': return 0x4FU;
+    case '4': return 0x66U;
+    case '5': return 0x6DU;
+    case '6': return 0x7DU;
+    case '7': return 0x07U;
+    case '8': return 0x7FU;
+    case '9': return 0x6FU;
+    case '-': return 0x40U;
+    default:  return 0x00U;
+    }
+}
+
+int16_t ui_gfx_draw_big_freq(ui_gfx_t *g, int16_t x, int16_t y, const char *freq_str,
+                             int16_t digit_w, int16_t digit_h, int16_t thick, uint16_t fg)
+{
+    if (g == NULL || freq_str == NULL || digit_w < 8 || digit_h < 14 || thick < 2) {
+        return 0;
+    }
+    int16_t cx = x;
+    int16_t half_h = (int16_t)(digit_h / 2);
+    int16_t gap = (int16_t)(thick + 2);
+    int16_t inset = 1;
+
+    while (*freq_str != '\0') {
+        char c = *freq_str++;
+        if (c == '.') {
+            int16_t dot = (int16_t)(thick + 1);
+            ui_gfx_fill_rect(g, (int16_t)(cx + 1), (int16_t)(y + digit_h - dot), dot, dot, fg);
+            cx = (int16_t)(cx + dot + 4);
+            continue;
+        }
+        if (c == ' ') {
+            cx = (int16_t)(cx + digit_w / 2);
+            continue;
+        }
+
+        uint8_t mask = seg_mask_for_char(c);
+        // a (top)
+        if (mask & 0x01U) {
+            ui_gfx_fill_rect(g, (int16_t)(cx + inset), y, (int16_t)(digit_w - 2 * inset), thick, fg);
+        }
+        // b (top-right)
+        if (mask & 0x02U) {
+            ui_gfx_fill_rect(g, (int16_t)(cx + digit_w - thick), (int16_t)(y + inset),
+                             thick, (int16_t)(half_h - inset), fg);
+        }
+        // c (bottom-right)
+        if (mask & 0x04U) {
+            ui_gfx_fill_rect(g, (int16_t)(cx + digit_w - thick), (int16_t)(y + half_h),
+                             thick, (int16_t)(digit_h - half_h - inset), fg);
+        }
+        // d (bottom)
+        if (mask & 0x08U) {
+            ui_gfx_fill_rect(g, (int16_t)(cx + inset), (int16_t)(y + digit_h - thick),
+                             (int16_t)(digit_w - 2 * inset), thick, fg);
+        }
+        // e (bottom-left)
+        if (mask & 0x10U) {
+            ui_gfx_fill_rect(g, cx, (int16_t)(y + half_h),
+                             thick, (int16_t)(digit_h - half_h - inset), fg);
+        }
+        // f (top-left)
+        if (mask & 0x20U) {
+            ui_gfx_fill_rect(g, cx, (int16_t)(y + inset),
+                             thick, (int16_t)(half_h - inset), fg);
+        }
+        // g (middle)
+        if (mask & 0x40U) {
+            ui_gfx_fill_rect(g, (int16_t)(cx + inset), (int16_t)(y + half_h - thick / 2),
+                             (int16_t)(digit_w - 2 * inset), thick, fg);
+        }
+
+        cx = (int16_t)(cx + digit_w + gap);
+    }
+
+    return (int16_t)(cx - x);
+}
+
+void ui_gfx_draw_segmented_bar(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
+                               uint8_t segments, uint8_t active_segments,
+                               uint16_t col_low, uint16_t col_mid, uint16_t col_high)
+{
+    if (g == NULL || segments == 0U || w <= 0 || h <= 0) {
+        return;
+    }
+    int16_t gap = 2;
+    int16_t seg_w = (int16_t)((w - (int16_t)(segments - 1U) * gap) / (int16_t)segments);
+    if (seg_w < 2) {
+        gap = 1;
+        seg_w = (int16_t)((w - (int16_t)(segments - 1U) * gap) / (int16_t)segments);
+    }
+    if (seg_w < 1) {
+        seg_w = 1;
+    }
+
+    for (uint8_t i = 0; i < segments; i++) {
+        uint16_t col = UI_COL_BAR_OFF;
+        if (i < active_segments) {
+            uint8_t pct = (uint8_t)(((uint32_t)(i + 1U) * 100U) / segments);
+            if (pct <= 55U) {
+                col = col_low;
+            } else if (pct <= 80U) {
+                col = col_mid;
+            } else {
+                col = col_high;
+            }
+        }
+        int16_t sx = (int16_t)(x + (int16_t)i * (seg_w + gap));
+        ui_gfx_fill_rect(g, sx, y, seg_w, h, col);
+    }
+}
+
+void ui_gfx_draw_badge(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
+                       const char *label, uint16_t bg, uint16_t fg, uint16_t border)
+{
+    ui_gfx_fill_rect(g, x, y, w, h, bg);
+    ui_gfx_draw_rect(g, x, y, w, h, border);
+    if (label != NULL) {
+        int16_t text_w = (int16_t)(strlen(label) * 6U);
+        int16_t tx = (int16_t)(x + (w - text_w) / 2);
+        int16_t ty = (int16_t)(y + (h - 7) / 2);
+        if (tx < x + 2) {
+            tx = (int16_t)(x + 2);
+        }
+        ui_gfx_draw_text_clipped(g, tx, ty, (int16_t)(w - 4), label, fg, 1);
+    }
+}
+
+void ui_gfx_draw_battery(ui_gfx_t *g, int16_t x, int16_t y, uint8_t pct, bool valid)
+{
+    uint16_t frame_col = valid ? UI_COL_TEXT : UI_COL_MUTED;
+    ui_gfx_draw_rect(g, x, y, 22, 11, frame_col);
+    ui_gfx_fill_rect(g, (int16_t)(x + 22), (int16_t)(y + 3), 2, 5, frame_col);
+
+    if (!valid) {
+        // USB/external power indicator inside battery frame
+        ui_gfx_draw_text(g, (int16_t)(x + 3), (int16_t)(y + 2), "AC", UI_COL_ACCENT, 1);
+        return;
+    }
+
+    if (pct > 100U) {
+        pct = 100U;
+    }
+    uint16_t fill_col = UI_COL_GREEN;
+    if (pct <= 15U) {
+        fill_col = UI_COL_RED;
+    } else if (pct <= 35U) {
+        fill_col = UI_COL_AMBER;
+    }
+    int16_t fill_w = (int16_t)(((uint32_t)pct * 18U + 50U) / 100U);
+    if (fill_w > 0) {
+        ui_gfx_fill_rect(g, (int16_t)(x + 2), (int16_t)(y + 2), fill_w, 7, fill_col);
+    }
+}

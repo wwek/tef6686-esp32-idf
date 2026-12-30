@@ -1,0 +1,190 @@
+#include "ui_input_logic.h"
+
+#include <string.h>
+
+#define UI_BTN_DEBOUNCE_MS      25U
+#define UI_BTN_LONG_PRESS_MS    650U
+#define UI_ROT_ACCEL_FAST_MS    35U
+#define UI_ROT_ACCEL_MED_MS     80U
+
+// Standard 16-state quadrature gray-code transition table:
+// index = (prev_ab << 2) | curr_ab.
+static const int8_t s_quad_table[16] = {
+     0, -1, +1,  0,
+    +1,  0,  0, -1,
+    -1,  0,  0, +1,
+     0, +1, -1,  0,
+};
+
+void ui_rotary_sm_init(ui_rotary_sm_t *sm, uint8_t initial_ab)
+{
+    if (sm == NULL) {
+        return;
+    }
+    memset(sm, 0, sizeof(*sm));
+    sm->prev_ab = (uint8_t)(initial_ab & 0x03U);
+}
+
+int8_t ui_rotary_sm_step(ui_rotary_sm_t *sm, uint8_t ab)
+{
+    if (sm == NULL) {
+        return 0;
+    }
+    uint8_t cur = (uint8_t)(ab & 0x03U);
+    uint8_t idx = (uint8_t)((sm->prev_ab << 2) | cur);
+    sm->prev_ab = cur;
+
+    int8_t delta = s_quad_table[idx];
+    if (delta == 0) {
+        return 0;
+    }
+
+    int16_t next = (int16_t)sm->quarter_accum + delta;
+    if (next >= 4) {
+        sm->quarter_accum = 0;
+        return +1;
+    }
+    if (next <= -4) {
+        sm->quarter_accum = 0;
+        return -1;
+    }
+    sm->quarter_accum = (int8_t)next;
+    return 0;
+}
+
+int16_t ui_rotary_sm_accelerate(ui_rotary_sm_t *sm, int8_t detent, uint32_t now_ms)
+{
+    if (sm == NULL || detent == 0) {
+        return 0;
+    }
+
+    int16_t mult = 1;
+    if (sm->last_detent_ms != 0U) {
+        uint32_t dt = now_ms - sm->last_detent_ms;
+        if (dt <= UI_ROT_ACCEL_FAST_MS) {
+            mult = 5;
+        } else if (dt <= UI_ROT_ACCEL_MED_MS) {
+            mult = 2;
+        }
+    }
+    sm->last_detent_ms = (now_ms == 0U) ? 1U : now_ms;
+    return (int16_t)(detent * mult);
+}
+
+void ui_button_sm_init(ui_button_sm_t *sm)
+{
+    if (sm == NULL) {
+        return;
+    }
+    memset(sm, 0, sizeof(*sm));
+}
+
+ui_btn_event_t ui_button_sm_update(ui_button_sm_t *sm, bool pressed_now, uint32_t now_ms)
+{
+    if (sm == NULL) {
+        return UI_BTN_EVENT_NONE;
+    }
+
+    if (pressed_now != sm->raw_pressed) {
+        sm->raw_pressed = pressed_now;
+        sm->debounce_start_ms = now_ms;
+    }
+
+    if ((now_ms - sm->debounce_start_ms) >= UI_BTN_DEBOUNCE_MS) {
+        if (sm->raw_pressed != sm->stable_pressed) {
+            sm->stable_pressed = sm->raw_pressed;
+            if (sm->stable_pressed) {
+                sm->press_start_ms = now_ms;
+                sm->long_fired = false;
+            } else if (!sm->long_fired) {
+                return UI_BTN_EVENT_SHORT;
+            }
+        }
+    }
+
+    if (sm->stable_pressed && !sm->long_fired) {
+        if ((now_ms - sm->press_start_ms) >= UI_BTN_LONG_PRESS_MS) {
+            sm->long_fired = true;
+            return UI_BTN_EVENT_LONG;
+        }
+    }
+
+    return UI_BTN_EVENT_NONE;
+}
+
+void ui_battery_filter_init(ui_battery_filter_t *flt)
+{
+    if (flt == NULL) {
+        return;
+    }
+    memset(flt, 0, sizeof(*flt));
+}
+
+uint8_t ui_battery_mv_to_percent(uint16_t mv)
+{
+    // Piecewise Li-Ion discharge table (3.00V .. 4.20V).
+    static const struct {
+        uint16_t mv;
+        uint8_t pct;
+    } k_curve[] = {
+        { 3000U,   0U },
+        { 3450U,  10U },
+        { 3650U,  25U },
+        { 3780U,  50U },
+        { 3920U,  75U },
+        { 4080U,  90U },
+        { 4200U, 100U },
+    };
+
+    if (mv <= k_curve[0].mv) {
+        return 0U;
+    }
+    const size_t n = sizeof(k_curve) / sizeof(k_curve[0]);
+    if (mv >= k_curve[n - 1U].mv) {
+        return 100U;
+    }
+
+    for (size_t i = 0; i + 1U < n; i++) {
+        if (mv >= k_curve[i].mv && mv <= k_curve[i + 1U].mv) {
+            uint32_t span_mv = (uint32_t)(k_curve[i + 1U].mv - k_curve[i].mv);
+            uint32_t span_pct = (uint32_t)(k_curve[i + 1U].pct - k_curve[i].pct);
+            uint32_t delta = (uint32_t)(mv - k_curve[i].mv);
+            return (uint8_t)(k_curve[i].pct + (delta * span_pct + span_mv / 2U) / span_mv);
+        }
+    }
+    return 100U;
+}
+
+void ui_battery_filter_push_adc_mv(ui_battery_filter_t *flt, uint16_t adc_mv,
+                                   uint16_t div_num, uint16_t div_den)
+{
+    if (flt == NULL || div_den == 0U) {
+        return;
+    }
+
+    uint32_t scaled = ((uint32_t)adc_mv * (uint32_t)div_num) / (uint32_t)div_den;
+    if (scaled > 65535U) {
+        scaled = 65535U;
+    }
+    // Below 500 mV means battery divider is floating / not fitted (USB powered).
+    if (scaled < 500U) {
+        flt->valid = false;
+        flt->filtered_mv = (uint16_t)scaled;
+        flt->percent = 0U;
+        return;
+    }
+
+    flt->history_mv[flt->head] = (uint16_t)scaled;
+    flt->head = (uint8_t)((flt->head + 1U) % UI_BAT_FILTER_SAMPLES);
+    if (flt->count < UI_BAT_FILTER_SAMPLES) {
+        flt->count++;
+    }
+
+    uint32_t sum = 0U;
+    for (uint8_t i = 0; i < flt->count; i++) {
+        sum += flt->history_mv[i];
+    }
+    flt->filtered_mv = (uint16_t)(sum / flt->count);
+    flt->percent = ui_battery_mv_to_percent(flt->filtered_mv);
+    flt->valid = true;
+}

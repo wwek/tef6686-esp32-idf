@@ -1,8 +1,19 @@
 #pragma once
 
-#include "tef6686.h"
 #include <stdbool.h>
 #include <stdint.h>
+#ifdef ESP_PLATFORM
+#include "tef6686.h"
+#else
+typedef struct {
+    uint16_t status;
+    uint16_t block_a;
+    uint16_t block_b;
+    uint16_t block_c;
+    uint16_t block_d;
+    uint16_t dec_error;
+} tef_rds_raw_t;
+#endif
 
 typedef struct {
     bool synced;
@@ -14,6 +25,7 @@ typedef struct {
     bool has_pty;
     bool has_tp;
     bool has_ta;
+    bool has_ms;
     char pi[5];
     char ps[33];
     char rt[193];
@@ -23,6 +35,8 @@ typedef struct {
     int16_t ct_offset_minutes;
     bool tp;
     bool ta;
+    bool ms;
+    uint8_t af_count;
 } tuner_rds_state_t;
 
 typedef struct {
@@ -44,6 +58,7 @@ typedef struct {
     uint16_t previous_b;
     uint16_t previous_c;
     uint16_t previous_d;
+    uint8_t af_codes[25];
 } tuner_rds_decoder_t;
 
 void tuner_rds_decoder_reset(tuner_rds_decoder_t *decoder);

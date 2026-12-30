@@ -6,6 +6,9 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
 
 esp_err_t xdr_tcp_start(void);
 void xdr_tcp_stop(void);
+bool xdr_tcp_is_running(void);
+bool xdr_tcp_is_client_connected(void);
