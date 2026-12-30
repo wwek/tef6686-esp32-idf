@@ -1,0 +1,147 @@
+# Multi-Board Firmware & UI Architecture
+
+**English** | [简体中文](ARCHITECTURE.zh.md)
+
+This document defines the **4-layer decoupled architecture** used by `tef6686-esp32-idf` to support both **headless USB/network receivers** (`headless_esp32s3`) and **portable/desktop display+encoder radios** (`pe5pvb_esp32_ili9341` and future boards) from one shared ESP-IDF codebase — with zero Arduino dependencies and zero UI bloat on headless targets.
+
+---
+
+## 1. Design Principles & Dependency Rule
+
+- **Strict One-Way Dependencies (Never Reverse)**: Upper presentation layers may depend on lower hardware/radio layers, and **Layer 1 (Radio Core) must never include or depend on any UI, display, or input header**.
+- **Single Source of Truth**: Local physical controls (rotary encoder, buttons, touch) and remote protocols (`USB CDC`, `XDR-TCP` / `TEFDeck`, `BLE SPP`, `HTTP Web UI`) all mutate tuner state through `app_settings_*` / `tuner_controller_*` and read consistent snapshots — eliminating split-brain state and lock-order deadlocks.
+- **Zero Overhead When Disabled**: When `CONFIG_TEF_UI_ENABLED=n` (all headless boards), Layers 2–4 UI sources and `esp_lcd` / `esp_adc` dependencies are completely excluded at CMake level (0 object files compiled).
+- **Host-Testable Logic**: Input state machines, battery discharge curves, NVS config sanitization, RDS decoding, and band-buffered rendering are written in pure C without ESP-IDF headers so they compile and run natively on the host with `-Wall -Wextra -Werror`.
+
+```
++---------------------------------------------------------------------------------+
+|  Layer 4: Screen Profile / Resolution Layout Templates                          |
+|  - Small set of layout templates: 320x240 TFT / 240x240 Square / 128x64 OLED    |
+|  - Owns coordinates, font scale, color theme, and information density only      |
++----------------------------------------+----------------------------------------+
+                                         | calls widgets & state getters
+                                         v
++---------------------------------------------------------------------------------+
+|  Layer 3: Common UI Logic & Radio Widgets (Board- & Panel-Agnostic Pure C)      |
+|  - Views & state machines: Main, Memory Presets, Spectrum Sweep, Settings Menu  |
+|  - Reusable radio widgets: Big Freq, Segmented S-Meter/WAM/USN/DEV, RDS, Sweep  |
+|  - Logic modules: ui_gfx, ui_input_logic, ui_storage (dedicated "board_ui" NVS) |
++----------------------------------------+----------------------------------------+
+                                         | reads/writes via HAL & controller APIs
+                  +----------------------+----------------------+
+                  v                                             v
++-------------------------------------------+   +---------------------------------+
+|  Layer 2: Board BSP & Peripheral HAL      |   |  Layer 1: Radio Core            |
+|  - boards/<board_id>/ (cmake, defaults)   |   |  - tef6686 I2C & V102/V205 DSP  |
+|  - main/board_config.h capability gates   |   |  - tuner_controller (threadsafe)|
+|  - Panel drivers: ILI9341 / ST7789 / OLED |   |  - rds_decoder / tuner_spectrum |
+|    (esp_lcd + ping-pong DMA sync)         |   |  - XDR-GTK / V3 @ / Web / TCP   |
+|  - Input HAL: encoder / keys / touch ->   |   |  - Wi-Fi / USB CDC+UAC / BLE    |
+|    unified logical events (UI_EVT_*)      |   |  - app_settings (NVS v1 frozen) |
+|  - Power HAL: Battery ADC, BL PWM, Mute   |   |  *** 100% UI-INDEPENDENT ***    |
++-------------------------------------------+   +---------------------------------+
+```
+
+> **Hard boundary**: Arrows **never** point from Layer 1 upward into Layer 2 UI, Layer 3, or Layer 4.
+
+---
+
+## 2. The Four Layers in Detail
+
+### Layer 1: Radio Core (100% UI-Decoupled)
+
+| Responsibility | Current Modules |
+| --- | --- |
+| TEF668x Silicon & DSP Driver | `components/tef6686/` (`tef6686.c`, V102/V205/IQ/FMSI patches, crystal NVS) |
+| Unified Receiver Controller | `components/tuner_frontend/tuner_controller.*`, `rds_decoder.*`, `tuner_spectrum.*`, `cw_decoder.*` |
+| Audio Pipeline (I2S-capable boards) | `components/tuner_frontend/audio.*`, `audio_profile.*`, `audio_fanout.*`, `net_audio.*`, `rtsp_audio.*` |
+| Control Transports & Persistence | `main/app_settings.*`, `main/xdr_core.*`, `main/xdr_usb.*`, `main/xdr_tcp.*`, `main/xdr_ble.*`, `main/wifi_manager.*`, `main/web_server.*` |
+
+**Contract**:
+- Owns the I2C bus mutex, tuner state snapshots (`tuner_controller_get_state()`, `tuner_controller_get_rds_state()`), seek/sweep lifecycle, and `tuner_cfg` / `tuner_ext` NVS namespaces.
+- Exposes safe, non-UI-specific C APIs consumed identically by USB CDC, XDR-TCP (`TEFDeck`), HTTP Web UI, and optional local UI tasks.
+- Must remain buildable and verifiable with `CONFIG_TEF_UI_ENABLED=n`.
+
+### Layer 2: Board BSP & Peripheral HAL
+
+| Responsibility | Current & Target Design |
+| --- | --- |
+| Board Selection & Build Matrix | `boards/<board_id>/{board.cmake, sdkconfig.defaults, partitions-*.csv}`, `CMakeLists.txt` (`-DBOARD=<id>`), `scripts/build_board.sh` |
+| Capability Gates & Pin Mapping | `main/board_config.h` (`BOARD_HAS_USB_OTG`, `BOARD_HAS_I2S_AUDIO`, `BOARD_HAS_UI`, `BOARD_HAS_BLE`, GPIO pins) + `main/Kconfig.projbuild` |
+| Display Panel Drivers | Native `esp_lcd` SPI/I2C drivers (`main/ui/ui_display_ili9341.*`; planned `ST7789`, `SSD1306/SH1106` OLED) with ping-pong DMA completion sync (`on_color_trans_done`) |
+| Input Drivers -> Logical Events | Rotary encoder (IRAM ISR with `gpio_ll_get_level` + DRAM gray-code table), GPIO buttons, and future I2C keypads/touch panels normalized into logical events (`UI_EVT_TUNE_DELTA`, `UI_EVT_NAV_DELTA`, `UI_EVT_CONFIRM`, `UI_EVT_BACK`, `UI_EVT_BAND`, `UI_EVT_BW`, `UI_EVT_MODE`, `UI_EVT_MUTE`, `UI_EVT_SEEK`) |
+| Power & Auxiliary Peripherals | Battery ADC (`esp_adc/adc_oneshot` + calibration), backlight LEDC PWM, hardware amp mute/standby GPIO |
+
+**Contract**:
+- Shields Layer 3 from MCU differences (`ESP32` vs `ESP32-S3`), SPI/I2C bus numbers, active-low vs I2C-expander buttons, and panel init sequences.
+- Any ISR handler must remain 100% IRAM/DRAM-safe so NVS flash writes never trigger Flash Cache panics.
+
+### Layer 3: Common UI Logic & Radio Widgets
+
+| Responsibility | Current Modules |
+| --- | --- |
+| View & Interaction State Machine | `main/ui/ui_app.c` (`UI_VIEW_MAIN`, `UI_VIEW_PRESETS`, `UI_VIEW_SPECTRUM`, `UI_VIEW_MENU`, dual-control snapshot sync) |
+| Pure-C Input & Battery Algorithms | `main/ui/ui_input_logic.*` (quadrature debouncer, 1x/2x/5x velocity acceleration, 25 ms/650 ms short/long press detector, Li-Ion piecewise curve + moving average) |
+| Pure-C Radio Widgets & Band Renderer | `main/ui/ui_gfx.*` (clipped strip renderer, 5×7 font, 7-segment precision frequency digits, segmented S-Meter/WAM/USN/DEV bars, badges, battery icon) |
+| UI-Only NVS Storage | `main/ui/ui_storage.*` (isolated `"board_ui"` namespace for backlight, rotation, step index, and 16 memory presets — zero interference with `tuner_cfg`) |
+
+**Contract**:
+- Consumes only logical input events and Layer 1 snapshots; issues changes only via Layer 1 `app_settings_*` / `tuner_controller_*` / `tuner_spectrum_*` / `wifi_manager_*` / `xdr_tcp_*` APIs.
+- Never talks to GPIO, SPI, I2C, or panel registers directly.
+
+### Layer 4: Screen Profile / Resolution Layout Templates
+
+Rather than maintaining separate UI codebases for every commercial radio clone, boards map to a **small set of resolution profiles**:
+
+| Screen Profile | Target Resolution & Color | Typical Boards | Layout Strategy |
+| --- | --- | --- | --- |
+| `SCREEN_PROFILE_320x240_RGB565` | 320×240 Landscape Color TFT | `pe5pvb_esp32_ili9341`, `dp666_esp32_ili9341`, `attaky_esp32s3_st7789` | Full instrument layout: top status bar, large 7-seg frequency + DSP flags, 24-seg S-Meter + WAM/USN/DEV row, full RDS card (PI/PS/PTY/TP/TA/MS/AF/scrolling RT), 8-row preset/menu lists, 300 px spectrum plot |
+| `SCREEN_PROFILE_240x240_RGB565` *(Planned)* | 240×240 Square Color TFT | Compact ST7789 pocket tuners | Condensed 2-row meter + compact RDS ticker; 6-row lists |
+| `SCREEN_PROFILE_128x64_MONO` *(Planned)* | 128×64 Monochrome OLED | Minimalist SSD1306/SH1106 desktop tuners | High-contrast frequency + PS/PI + compact bar S-Meter; single-column 4-row menu |
+
+**Contract**:
+- A Screen Profile chooses pixel coordinates, font metrics, strip buffer height, and color palette — **never** RF tuning rules, band limits, or protocol logic.
+
+---
+
+## 3. Current Decoupling Status & Roadmap (Honest Assessment)
+
+We intentionally avoid premature over-abstraction until a second display board needs it. Here is the exact boundary state in the current codebase:
+
+| Layer | Current Status | What Is Already Decoupled | Planned Next Evolution (When Adding 2nd Display Board) |
+| --- | --- | --- | --- |
+| **Layer 1: Radio Core** | **Complete (100%)** | Zero UI includes, zero UI objects on `headless_esp32s3`, thread-safe `tuner_controller`, PSRAM-optional `xdr_tcp`, `BOARD_HAS_I2S_AUDIO` Web API gating | Keep invariant enforced via CI build & `test_nvs_guard.py` |
+| **Layer 2: Board BSP & HAL** | **Implemented for 2 boards (`headless_esp32s3`, `pe5pvb_esp32_ili9341`)** | `boards/<id>/`, `board_config.h`, `scripts/build_board.sh`, native `esp_lcd` ILI9341 ping-pong DMA driver, IRAM-safe rotary ISR + buttons + ADC battery | Extract a tiny `ui_display_ops_t` interface (so `ui_display_st7789.c` / `ui_display_ssd1306.c` plug in cleanly) and unify GPIO/I2C-keypad/touch outputs into a formal `ui_event_t` (`UI_EVT_*`) queue |
+| **Layer 3: Common UI Logic** | **Mostly Decoupled** | `ui_input_logic.*`, `ui_gfx.*`, `ui_storage.*` are pure C and covered by host unit tests (`scripts/test_board_ui.c`); `ui_app.c` cleanly separates input handling from rendering | Split `ui_app.c` controller/view-model state from the concrete `320×240` drawing functions |
+| **Layer 4: Screen Profiles** | **Implicit (`320×240` in `ui_app.c`)** | All `320×240` instrument views (Main, Presets, Spectrum, Menu) work on `UI_GFX_SCREEN_W x UI_GFX_SCREEN_H` strip rendering | Move `render_*_view()` into `main/ui/layouts/ui_layout_320x240.c`, then add `ui_layout_240x240.c` / `ui_layout_128x64.c` selected via `CONFIG_TEF_UI_LAYOUT_*` |
+
+---
+
+## 4. How to Add a New Board (or New Screen)
+
+### Scenario A: Add a New Board Using an Existing Display & Layout (e.g., another ESP32/ESP32-S3 + ILI9341 320×240 board)
+
+Only **4 small steps** are required — no changes to Layer 1 Radio Core or Layer 3 UI logic:
+
+1. **Create `boards/<new_board_id>/`**:
+   - `board.cmake`: set `IDF_TARGET` (`esp32` or `esp32s3`), `TEF_BOARD_ID`, `TEF_BOARD_HAS_USB_OTG`, `TEF_BOARD_HAS_UI`.
+   - `sdkconfig.defaults`: set `CONFIG_TEF_BOARD_<NEW_BOARD>=y`, `CONFIG_TEF_UI_ENABLED=y/n`, flash size/mode, partition table path, I2C pins, and TFT/encoder/button/battery GPIOs.
+   - Optional `partitions-*.csv` if flash size differs from existing 4 MB / 8 MB / 16 MB layouts.
+2. **Register the Kconfig choice & capability flags**:
+   - Add `config TEF_BOARD_<NEW_BOARD>` in `main/Kconfig.projbuild`.
+   - Map `BOARD_ID_STR`, `BOARD_DISPLAY_NAME`, `BOARD_HAS_USB_OTG`, `BOARD_HAS_I2S_AUDIO`, `BOARD_HAS_UI`, `BOARD_HAS_BLE` in `main/board_config.h`.
+3. **Build & verify**:
+   ```bash
+   ./scripts/build_board.sh <new_board_id>
+   python3 scripts/test_nvs_guard.py --check
+   python3 scripts/test_xdr_compat.py
+   ```
+4. **Document it**:
+   - Add a row to the **Hardware Board Support Matrix** in `README.md` and `README_zh.md` with honest status (`Beta` until verified on physical hardware).
+
+### Scenario B: Add a New Panel Driver (e.g., ST7789 / SSD1306 OLED) or New Input Bus (e.g., I2C Keypad / Touch)
+
+1. Implement the panel driver in Layer 2 (`main/ui/ui_display_<panel>.c`) behind the display flush/rotation/backlight API (`ui_display_init`, `ui_display_flush_band`, `ui_display_wait_done`, `ui_display_set_rotation`, `ui_display_set_backlight`) using native `esp_lcd`.
+2. Implement the input adapter in Layer 2 (`main/ui/ui_input_<type>.c`) translating physical keys/touch/encoder into the standard poll/event struct consumed by Layer 3.
+3. If the screen resolution differs from `320×240`, add a Layer 4 layout file (`ui_layout_<w>x<h>.c`) reusing `ui_gfx.*` and `ui_app` view state — **never** duplicate tuner tuning, RDS decoding, or NVS storage code.
+4. Add host C unit tests to `scripts/test_board_ui.c` covering the new input mapping or layout bounds.

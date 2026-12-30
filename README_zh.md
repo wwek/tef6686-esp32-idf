@@ -52,6 +52,8 @@
          +-----------------------------------------------------------------------------------+
 ```
 
+> **四层解耦架构设计**：详见 [docs/ARCHITECTURE.zh.md](docs/ARCHITECTURE.zh.md)（[English Architecture](docs/ARCHITECTURE.md)），包含 Radio Core / Board BSP & HAL / 通用 UI 逻辑 / 分辨率布局模板的单向依赖边界，以及 **「如何新增一块新板级/新屏幕」** 分步指南。
+
 ---
 
 ## 板级硬件适配清单与状态

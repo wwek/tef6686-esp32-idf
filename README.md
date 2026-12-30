@@ -52,6 +52,8 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / T
          +-----------------------------------------------------------------------------------+
 ```
 
+> **4-Layer Decoupled Architecture**: See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ([中文架构设计](docs/ARCHITECTURE.zh.md)) for the strict one-way boundaries across Radio Core, Board BSP/HAL, Common UI Logic, and Screen Profiles, plus the step-by-step **How to Add a New Board** guide.
+
 ---
 
 ## Hardware Board Support Matrix
