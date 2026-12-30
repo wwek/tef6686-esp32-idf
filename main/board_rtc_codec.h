@@ -77,3 +77,43 @@ bool board_rtc_probe_with_io(const board_rtc_io_t *io, board_rtc_probe_result_t 
 
 // Parse RDS CT ISO-8601 UTC timestamp ("YYYY-MM-DDTHH:MM:SS") to UTC epoch.
 bool board_rtc_parse_iso_ct(const char *ct, int16_t offset_minutes, int64_t *out_utc_epoch);
+
+// Pure-C writeback throttle & error backoff policy (32-bit wrap-safe).
+// Ensures the first authoritative SNTP writeback is never throttled out by a prior RDS-CT write.
+typedef enum {
+    BOARD_RTC_SYNC_SOURCE_OTHER = 0,
+    BOARD_RTC_SYNC_SOURCE_RDS_CT,
+    BOARD_RTC_SYNC_SOURCE_SNTP,
+} board_rtc_sync_source_t;
+
+typedef enum {
+    BOARD_RTC_WRITE_ALLOW = 0,
+    BOARD_RTC_WRITE_THROTTLED,
+    BOARD_RTC_WRITE_BACKOFF,
+} board_rtc_write_decision_t;
+
+typedef struct {
+    bool has_written_rtc;
+    bool has_sntp_written_rtc;
+    uint32_t last_write_ms;
+    uint32_t consecutive_errors;
+    uint32_t backoff_until_ms;
+} board_rtc_write_policy_t;
+
+board_rtc_write_decision_t board_rtc_write_policy_check(
+    const board_rtc_write_policy_t *policy,
+    board_rtc_sync_source_t source,
+    uint32_t now_ms,
+    uint32_t throttle_ms,
+    uint32_t max_errors);
+
+void board_rtc_write_policy_record_success(
+    board_rtc_write_policy_t *policy,
+    board_rtc_sync_source_t source,
+    uint32_t now_ms);
+
+void board_rtc_write_policy_record_failure(
+    board_rtc_write_policy_t *policy,
+    uint32_t now_ms,
+    uint32_t max_errors,
+    uint32_t backoff_ms);

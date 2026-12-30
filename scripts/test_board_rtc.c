@@ -214,7 +214,8 @@ static int test_ds3231_codec_and_guard(void)
     regs_osf[0x0E] |= 0x80U;
     CHECK(board_rtc_ds3231_decode(regs_osf, &dec, &valid) && !valid);
 
-    // Reject MPU6050 / DS1307 masquerading at 0x68 (non-zero Temp LSB low bits or Status reserved bits)
+    // Reject MPU6050 / DS1307 masquerading at 0x68 (non-zero Temp LSB low bits, Status reserved bits,
+    // or invalid hour register encoding).
     uint8_t fake_imu[19];
     memcpy(fake_imu, regs, sizeof(regs));
     fake_imu[0x12] = 0x05U; // Impossible on DS3231
@@ -222,6 +223,31 @@ static int test_ds3231_codec_and_guard(void)
 
     memcpy(fake_imu, regs, sizeof(regs));
     fake_imu[0x0F] = 0x30U; // Reserved bits 5..4 set
+    CHECK(!board_rtc_ds3231_match(fake_imu));
+
+    // Valid 12-hour mode matches, invalid hour encodings must be rejected by match()
+    memcpy(fake_imu, regs, sizeof(regs));
+    fake_imu[0x02] = 0x40U | 0x20U | 0x09U; // 9 PM (valid 12h)
+    CHECK(board_rtc_ds3231_match(fake_imu));
+
+    memcpy(fake_imu, regs, sizeof(regs));
+    fake_imu[0x02] = 0x80U; // bit7 must be 0
+    CHECK(!board_rtc_ds3231_match(fake_imu));
+
+    memcpy(fake_imu, regs, sizeof(regs));
+    fake_imu[0x02] = 0x24U; // 24h mode hour=24 (out of range)
+    CHECK(!board_rtc_ds3231_match(fake_imu));
+
+    memcpy(fake_imu, regs, sizeof(regs));
+    fake_imu[0x02] = 0x40U | 0x00U; // 12h mode hour=0 (out of range)
+    CHECK(!board_rtc_ds3231_match(fake_imu));
+
+    memcpy(fake_imu, regs, sizeof(regs));
+    fake_imu[0x02] = 0x40U | 0x13U; // 12h mode hour=13 (out of range)
+    CHECK(!board_rtc_ds3231_match(fake_imu));
+
+    memcpy(fake_imu, regs, sizeof(regs));
+    fake_imu[0x02] = 0x1AU; // Invalid BCD nibble
     CHECK(!board_rtc_ds3231_match(fake_imu));
 
     s_tests_passed++;
@@ -263,10 +289,22 @@ static int test_rx8010_codec_and_guard(void)
     regs_stop[0x0F] = 0x40U;
     CHECK(board_rtc_rx8010_decode(regs_stop, &dec, &valid) && !valid);
 
-    // Reserved zero bits violated -> reject
+    // Reserved zero bits violated -> reject (FLAG bit7/6/2/0, WEEK bit7, CTRL bits 2..0)
     uint8_t bad[16];
     memcpy(bad, regs, sizeof(regs));
     bad[0x0E] = 0x81U;
+    CHECK(!board_rtc_rx8010_match(bad));
+
+    memcpy(bad, regs, sizeof(regs));
+    bad[0x0E] = 0x04U; // FLAG bit2 is hardwired 0
+    CHECK(!board_rtc_rx8010_match(bad));
+
+    memcpy(bad, regs, sizeof(regs));
+    bad[0x03] |= 0x80U; // WEEK bit7 is hardwired 0
+    CHECK(!board_rtc_rx8010_match(bad));
+
+    memcpy(bad, regs, sizeof(regs));
+    bad[0x0F] = 0x01U; // CTRL bits 2..0 are hardwired 0
     CHECK(!board_rtc_rx8010_match(bad));
 
     s_tests_passed++;
@@ -343,6 +381,66 @@ static int test_rds_ct_iso_parser(void)
     return 0;
 }
 
+static int test_write_policy_throttle_and_backoff(void)
+{
+    const uint32_t throttle_ms = 60000U;
+    const uint32_t max_errors = 5U;
+    const uint32_t backoff_ms = 300000U;
+
+    board_rtc_write_policy_t pol;
+    memset(&pol, 0, sizeof(pol));
+
+    // 1) Initial RDS-CT write is allowed.
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_RDS_CT, 1000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_ALLOW);
+    board_rtc_write_policy_record_success(&pol, BOARD_RTC_SYNC_SOURCE_RDS_CT, 1000U);
+    CHECK(pol.has_written_rtc && !pol.has_sntp_written_rtc);
+
+    // 2) Subsequent RDS-CT within 60 s is throttled.
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_RDS_CT, 10000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_THROTTLED);
+
+    // 3) First authoritative SNTP write within 60 s MUST bypass the RDS-CT throttle.
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 12000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_ALLOW);
+
+    // 4) If that first SNTP write fails transiently, retry still bypasses throttle.
+    board_rtc_write_policy_record_failure(&pol, 12000U, max_errors, backoff_ms);
+    CHECK(!pol.has_sntp_written_rtc && pol.consecutive_errors == 1U);
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 15000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_ALLOW);
+
+    // 5) Once first SNTP write succeeds, consecutive_errors resets and 60 s throttle applies.
+    board_rtc_write_policy_record_success(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 15000U);
+    CHECK(pol.has_sntp_written_rtc && pol.consecutive_errors == 0U);
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 30000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_THROTTLED);
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 75000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_ALLOW);
+
+    // 6) 32-bit tick wraparound safety across 0xFFFFFFFF -> 0x00000000.
+    board_rtc_write_policy_record_success(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 0xFFFFF000U);
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 0x00001000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_THROTTLED);
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 0x0000E000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_ALLOW);
+
+    // 7) 5 consecutive failures trigger backoff even for SNTP, then recover after backoff window.
+    memset(&pol, 0, sizeof(pol));
+    for (uint32_t i = 0; i < max_errors; i++) {
+        board_rtc_write_policy_record_failure(&pol, 0xFFFFF000U + i * 100U, max_errors, backoff_ms);
+    }
+    CHECK(pol.consecutive_errors == max_errors);
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_SNTP, 0x00010000U,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_BACKOFF);
+    CHECK(board_rtc_write_policy_check(&pol, BOARD_RTC_SYNC_SOURCE_SNTP,
+                                       0xFFFFF000U + (max_errors - 1U) * 100U + backoff_ms,
+                                       throttle_ms, max_errors) == BOARD_RTC_WRITE_ALLOW);
+
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_bcd_and_calendar() != 0) return 1;
@@ -351,6 +449,7 @@ int main(void)
     if (test_rx8010_codec_and_guard() != 0) return 1;
     if (test_autodetect_priority_and_fallback() != 0) return 1;
     if (test_rds_ct_iso_parser() != 0) return 1;
+    if (test_write_policy_throttle_and_backoff() != 0) return 1;
 
     printf("Board RTC codec & auto-detect unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;

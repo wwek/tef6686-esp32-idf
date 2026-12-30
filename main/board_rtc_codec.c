@@ -202,8 +202,10 @@ bool board_rtc_pcf8563_match(const uint8_t regs[9])
     if ((regs[0] & 0x88U) != 0U) {
         return false;
     }
-    // Time registers must decode to plausible BCD ranges (even when VL=1 after power loss,
-    // PCF8563 keeps valid BCD or resets to 00:00:00 2000-01-01; reject random EEPROM bytes).
+    // Time registers must decode to plausible BCD ranges.
+    // Note: Per PCF8563 datasheet, time registers are undefined after power-on reset (VL=1)
+    // and may theoretically contain non-BCD nibbles; requiring valid BCD here is an intentional
+    // conservative trade-off to avoid misidentifying an I2C EEPROM at 0x51.
     uint8_t sec = 0, min = 0, hr = 0, day = 0, mon = 0, yr = 0;
     if (!board_rtc_bcd_to_dec((uint8_t)(regs[2] & 0x7FU), &sec) || sec > 59U) return false;
     if (!board_rtc_bcd_to_dec((uint8_t)(regs[3] & 0x7FU), &min) || min > 59U) return false;
@@ -277,6 +279,35 @@ bool board_rtc_pcf8563_encode(const board_rtc_datetime_t *dt, uint8_t out_regs[9
 //   0x0F Status:  OSF(7) 0(6) 0(5) 0(4) EN32kHz(3) BSY(2) A2F(1) A1F(0)
 //   0x11 Temp MSB, 0x12 Temp LSB: bits 5..0 are always 0 on DS3231.
 
+static bool ds3231_decode_hour(uint8_t reg, uint8_t *out_hour)
+{
+    if ((reg & 0x80U) != 0U) {
+        return false;
+    }
+    uint8_t hr = 0;
+    if ((reg & 0x40U) != 0U) {
+        // 12-hour mode: bit 5 = PM, bits 4..0 = 1..12 BCD
+        if (!board_rtc_bcd_to_dec((uint8_t)(reg & 0x1FU), &hr) || hr < 1U || hr > 12U) {
+            return false;
+        }
+        bool pm = (reg & 0x20U) != 0U;
+        if (hr == 12U) {
+            hr = pm ? 12U : 0U;
+        } else if (pm) {
+            hr = (uint8_t)(hr + 12U);
+        }
+    } else {
+        // 24-hour mode: bits 5..0 = 0..23 BCD
+        if (!board_rtc_bcd_to_dec((uint8_t)(reg & 0x3FU), &hr) || hr > 23U) {
+            return false;
+        }
+    }
+    if (out_hour != NULL) {
+        *out_hour = hr;
+    }
+    return true;
+}
+
 bool board_rtc_ds3231_match(const uint8_t regs[19])
 {
     if (regs == NULL) {
@@ -298,6 +329,7 @@ bool board_rtc_ds3231_match(const uint8_t regs[19])
     uint8_t sec = 0, min = 0, day = 0, mon = 0, yr = 0;
     if (!board_rtc_bcd_to_dec(regs[0x00], &sec) || sec > 59U) return false;
     if (!board_rtc_bcd_to_dec(regs[0x01], &min) || min > 59U) return false;
+    if (!ds3231_decode_hour(regs[0x02], NULL)) return false;
     if (!board_rtc_bcd_to_dec(regs[0x04], &day) || day < 1U || day > 31U) return false;
     if (!board_rtc_bcd_to_dec((uint8_t)(regs[0x05] & 0x1FU), &mon) || mon < 1U || mon > 12U) return false;
     if (!board_rtc_bcd_to_dec(regs[0x06], &yr)) return false;
@@ -315,27 +347,11 @@ bool board_rtc_ds3231_decode(const uint8_t regs[19], board_rtc_datetime_t *out_d
     uint8_t sec = 0, min = 0, hr = 0, day = 0, mon = 0, yr = 0;
     if (!board_rtc_bcd_to_dec((uint8_t)(regs[0x00] & 0x7FU), &sec) ||
         !board_rtc_bcd_to_dec((uint8_t)(regs[0x01] & 0x7FU), &min) ||
+        !ds3231_decode_hour(regs[0x02], &hr) ||
         !board_rtc_bcd_to_dec((uint8_t)(regs[0x04] & 0x3FU), &day) ||
         !board_rtc_bcd_to_dec((uint8_t)(regs[0x05] & 0x1FU), &mon) ||
         !board_rtc_bcd_to_dec(regs[0x06], &yr)) {
         return false;
-    }
-
-    if ((regs[0x02] & 0x40U) != 0U) {
-        // 12-hour mode: bit 5 = PM, bits 4..0 = 1..12 BCD
-        if (!board_rtc_bcd_to_dec((uint8_t)(regs[0x02] & 0x1FU), &hr) || hr < 1U || hr > 12U) {
-            return false;
-        }
-        bool pm = (regs[0x02] & 0x20U) != 0U;
-        if (hr == 12U) {
-            hr = pm ? 12U : 0U;
-        } else if (pm) {
-            hr = (uint8_t)(hr + 12U);
-        }
-    } else {
-        if (!board_rtc_bcd_to_dec((uint8_t)(regs[0x02] & 0x3FU), &hr) || hr > 23U) {
-            return false;
-        }
     }
 
     bool osc_disabled = (regs[0x0E] & 0x80U) != 0U;
@@ -389,13 +405,16 @@ bool board_rtc_rx8010_match(const uint8_t regs[16])
     if (is_uniform_bytes(regs, 16U, 0x00U) || is_uniform_bytes(regs, 16U, 0xFFU)) {
         return false;
     }
-    // Verify hardwired zero bits across time registers and FLAG register (0x1E).
+    // Verify hardwired zero bits across time registers, WEEK (0x13 bit7),
+    // FLAG (0x1E bits 7,6,2,0), and CTRL (0x1F bits 2..0).
     if ((regs[0x00] & 0x80U) != 0U ||
         (regs[0x01] & 0x80U) != 0U ||
         (regs[0x02] & 0xC0U) != 0U ||
+        (regs[0x03] & 0x80U) != 0U ||
         (regs[0x04] & 0xC0U) != 0U ||
         (regs[0x05] & 0xE0U) != 0U ||
-        (regs[0x0E] & 0xC1U) != 0U) {
+        (regs[0x0E] & 0xC5U) != 0U ||
+        (regs[0x0F] & 0x07U) != 0U) {
         return false;
     }
     // When VLF=0 (valid voltage), verify BCD ranges; when VLF=1 (fresh backup battery),
@@ -569,4 +588,68 @@ bool board_rtc_parse_iso_ct(const char *ct, int16_t offset_minutes, int64_t *out
         .weekday = board_rtc_calc_weekday(year, (uint8_t)month, (uint8_t)day),
     };
     return board_rtc_datetime_to_epoch(&dt, out_utc_epoch);
+}
+
+// ---- Writeback throttle & error backoff policy ----------------------------
+
+static inline bool policy_deadline_reached(uint32_t now_ms, uint32_t deadline_ms)
+{
+    return (int32_t)(now_ms - deadline_ms) >= 0;
+}
+
+board_rtc_write_decision_t board_rtc_write_policy_check(
+    const board_rtc_write_policy_t *policy,
+    board_rtc_sync_source_t source,
+    uint32_t now_ms,
+    uint32_t throttle_ms,
+    uint32_t max_errors)
+{
+    if (policy == NULL) {
+        return BOARD_RTC_WRITE_ALLOW;
+    }
+    if (max_errors > 0U &&
+        policy->consecutive_errors >= max_errors &&
+        !policy_deadline_reached(now_ms, policy->backoff_until_ms)) {
+        return BOARD_RTC_WRITE_BACKOFF;
+    }
+    // Always allow the first authoritative SNTP writeback to supersede a prior RDS-CT write.
+    if (source == BOARD_RTC_SYNC_SOURCE_SNTP && !policy->has_sntp_written_rtc) {
+        return BOARD_RTC_WRITE_ALLOW;
+    }
+    if (policy->has_written_rtc &&
+        !policy_deadline_reached(now_ms, policy->last_write_ms + throttle_ms)) {
+        return BOARD_RTC_WRITE_THROTTLED;
+    }
+    return BOARD_RTC_WRITE_ALLOW;
+}
+
+void board_rtc_write_policy_record_success(
+    board_rtc_write_policy_t *policy,
+    board_rtc_sync_source_t source,
+    uint32_t now_ms)
+{
+    if (policy == NULL) {
+        return;
+    }
+    policy->consecutive_errors = 0U;
+    policy->has_written_rtc = true;
+    policy->last_write_ms = now_ms;
+    if (source == BOARD_RTC_SYNC_SOURCE_SNTP) {
+        policy->has_sntp_written_rtc = true;
+    }
+}
+
+void board_rtc_write_policy_record_failure(
+    board_rtc_write_policy_t *policy,
+    uint32_t now_ms,
+    uint32_t max_errors,
+    uint32_t backoff_ms)
+{
+    if (policy == NULL) {
+        return;
+    }
+    policy->consecutive_errors++;
+    if (max_errors > 0U && policy->consecutive_errors >= max_errors) {
+        policy->backoff_until_ms = now_ms + backoff_ms;
+    }
 }
