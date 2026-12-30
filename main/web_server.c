@@ -3844,6 +3844,15 @@ static esp_err_t h_get_logbook(httpd_req_t *req)
     return err;
 }
 
+static bool logbook_csv_send_chunk(const char *data, size_t len, void *ctx)
+{
+    httpd_req_t *req = (httpd_req_t *)ctx;
+    if (req == NULL || data == NULL || len == 0U) {
+        return false;
+    }
+    return httpd_resp_send_chunk(req, data, (ssize_t)len) == ESP_OK;
+}
+
 static esp_err_t h_get_logbook_csv(httpd_req_t *req)
 {
     set_common_response_headers(req);
@@ -3851,31 +3860,13 @@ static esp_err_t h_get_logbook_csv(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"logbook.csv\"");
 
     if (!storage_fs_is_mounted()) {
-        return httpd_resp_send(req, "UTC,Band,Freq_kHz,dBf,PI,PS,LongPS,Info\n",
-                               HTTPD_RESP_USE_STRLEN);
+        return httpd_resp_send(req, dx_logbook_csv_header(), HTTPD_RESP_USE_STRLEN);
     }
-    FILE *fp = fopen(LOGBOOK_STORAGE_CSV_PATH, "rb");
-    if (fp == NULL) {
-        return httpd_resp_send(req, "UTC,Band,Freq_kHz,dBf,PI,PS,LongPS,Info\n",
-                               HTTPD_RESP_USE_STRLEN);
+    // Hold dx_logbook mutex during the entire CSV stream to serialize against add/clear.
+    if (!dx_logbook_global_export_csv(logbook_csv_send_chunk, req)) {
+        return ESP_FAIL;
     }
-    char chunk[512];
-    esp_err_t err = ESP_OK;
-    while (true) {
-        size_t n = fread(chunk, 1, sizeof(chunk), fp);
-        if (n == 0U) {
-            break;
-        }
-        err = httpd_resp_send_chunk(req, chunk, (ssize_t)n);
-        if (err != ESP_OK) {
-            break;
-        }
-    }
-    fclose(fp);
-    if (err == ESP_OK) {
-        err = httpd_resp_send_chunk(req, NULL, 0);
-    }
-    return err;
+    return httpd_resp_send_chunk(req, NULL, 0);
 }
 
 static esp_err_t h_post_logbook_add(httpd_req_t *req)
@@ -4005,12 +3996,17 @@ static esp_err_t h_post_eibi_download(httpd_req_t *req)
         return err;
     }
     const char *url_opt = NULL;
-    char url_buf[160] = {0};
+    char url_buf[EIBI_MAX_URL_LEN] = {0};
     cJSON *body = NULL;
     if (req->content_len > 0 && read_json_body(req, &body) == ESP_OK && body != NULL) {
         const char *u = json_get_string(body, "url");
         if (u != NULL && u[0] != '\0') {
-            strncpy(url_buf, u, sizeof(url_buf) - 1U);
+            size_t ulen = strlen(u);
+            if (ulen >= sizeof(url_buf)) {
+                cJSON_Delete(body);
+                return send_json_error(req, "400 Bad Request", "url_too_long");
+            }
+            memcpy(url_buf, u, ulen + 1U);
             url_opt = url_buf;
         }
         cJSON_Delete(body);

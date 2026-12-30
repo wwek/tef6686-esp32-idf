@@ -20,6 +20,27 @@ static int s_passed = 0;
     } \
 } while (0)
 
+typedef struct {
+    char buf[1024];
+    size_t len;
+    bool abort_first;
+} exp_ctx_t;
+
+static bool exp_collect_cb(const char *data, size_t len, void *ctx)
+{
+    exp_ctx_t *ec = (exp_ctx_t *)ctx;
+    if (ec->abort_first) {
+        return false;
+    }
+    if (ec->len + len >= sizeof(ec->buf)) {
+        return false;
+    }
+    memcpy(ec->buf + ec->len, data, len);
+    ec->len += len;
+    ec->buf[ec->len] = '\0';
+    return true;
+}
+
 static int test_eibi_db(void)
 {
     const char *path = "/tmp/test_batch4_eibi.bin";
@@ -111,6 +132,27 @@ static int test_eibi_db(void)
 
     // 6) Unknown frequency returns 0 cleanly
     CHECK(eibi_lookup_file(path, 12345U, 12 * 60, 2, matches, 4U) == 0U);
+
+    // 7) P1-1 regression: enforce EIBI_MAX_RECORDS / EIBI_MAX_FILE_BYTES hard cap
+    (void)unlink(path);
+    fp = fopen(path, "wb");
+    CHECK(fp != NULL);
+    b = eibi_builder_create(fp);
+    CHECK(b != NULL);
+    bool hit_limit = false;
+    for (uint32_t i = 0U; i <= EIBI_MAX_RECORDS + 10U; i++) {
+        char bigline[96];
+        snprintf(bigline, sizeof(bigline),
+                 "%-14u0000-2400       GBR TestStation            E     Eu",
+                 (unsigned)(5000U + (i % 10000U)));
+        if (!eibi_builder_feed_line(b, bigline, strlen(bigline))) {
+            hit_limit = eibi_builder_quota_exceeded(b);
+            break;
+        }
+    }
+    eibi_builder_destroy(b);
+    fclose(fp);
+    CHECK(hit_limit);
 
     (void)unlink(path);
     s_passed++;
@@ -229,6 +271,51 @@ static int test_dx_logbook(void)
     CHECK(hit_byte_cap && added < DX_LOGBOOK_MAX_ENTRIES);
     dx_logbook_stats(lb, &st);
     CHECK(st.bytes <= DX_LOGBOOK_MAX_BYTES);
+
+    // P1-2 regression: CSV formula injection neutralization on untrusted RF fields
+    // while preserving negative numeric level_dbf values.
+    dx_log_entry_t evil = {
+        .utc = "2026-05-12 16:00:00",
+        .band = "FM",
+        .freq_khz = 101500U,
+        .level_db10 = -55,
+        .pi = "ABCD",
+        .ps = "=CMD|'x'!A0",
+        .long_ps = "  +1+1",
+        .info = "@SUM(1,2)",
+    };
+    char csv_line[256];
+    CHECK(dx_logbook_format_csv_line(&evil, csv_line, sizeof(csv_line)) > 0U);
+    CHECK(strstr(csv_line, ",-5.5,") != NULL);
+    CHECK(strstr(csv_line, ",'=CMD|'x'!A0,") != NULL);
+    CHECK(strstr(csv_line, ",'  +1+1,") != NULL);
+    CHECK(strstr(csv_line, ",\"'@SUM(1,2)\"\n") != NULL);
+
+    // Leading tab/minus neutralized and quoted cleanly
+    dx_log_entry_t evil2 = evil;
+    strcpy(evil2.ps, "\tTAB");
+    strcpy(evil2.long_ps, "-2+3");
+    CHECK(dx_logbook_format_csv_line(&evil2, csv_line, sizeof(csv_line)) > 0U);
+    CHECK(strstr(csv_line, ",\"'\tTAB\",") != NULL);
+    CHECK(strstr(csv_line, ",'-2+3,") != NULL);
+
+    // P1-3 regression: export CSV callback matches unified header on empty and non-empty files
+    CHECK(dx_logbook_clear(lb));
+    exp_ctx_t ec;
+    memset(&ec, 0, sizeof(ec));
+    CHECK(dx_logbook_export_csv(lb, exp_collect_cb, &ec));
+    CHECK(strcmp(ec.buf, dx_logbook_csv_header()) == 0);
+
+    CHECK(dx_logbook_append(lb, &evil) == DX_LOG_OK);
+    memset(&ec, 0, sizeof(ec));
+    CHECK(dx_logbook_export_csv(lb, exp_collect_cb, &ec));
+    CHECK(strncmp(ec.buf, dx_logbook_csv_header(), strlen(dx_logbook_csv_header())) == 0);
+    CHECK(strstr(ec.buf, "'=CMD|'x'!A0") != NULL);
+
+    // Aborting callback stops cleanly and returns false
+    memset(&ec, 0, sizeof(ec));
+    ec.abort_first = true;
+    CHECK(!dx_logbook_export_csv(lb, exp_collect_cb, &ec));
 
     free(lb);
     (void)unlink(path);

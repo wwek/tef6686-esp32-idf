@@ -10,11 +10,13 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -25,7 +27,6 @@ static const char *TAG = "eibi_sync";
 #define EIBI_HTTP_CHUNK_BYTES 1024
 #define EIBI_LINE_BUF_BYTES   256
 #define EIBI_MIN_FREE_BYTES   (48U * 1024U)
-#define EIBI_MAX_URL_LEN      160
 
 static SemaphoreHandle_t s_eibi_mutex;
 static StaticSemaphore_t s_eibi_mutex_buf;
@@ -128,6 +129,66 @@ bool eibi_sync_lookup(uint32_t freq_khz, int utc_hour, int utc_min, int dow_1_7,
     return ok;
 }
 
+bool eibi_sync_validate_url(const char *url)
+{
+    if (url == NULL) {
+        return false;
+    }
+    size_t len = strnlen(url, EIBI_MAX_URL_LEN);
+    if (len < 12U || len >= EIBI_MAX_URL_LEN) {
+        return false;
+    }
+    // Reject whitespace, control chars, non-ASCII, and userinfo '@' bypasses.
+    for (size_t i = 0U; i < len; i++) {
+        unsigned char c = (unsigned char)url[i];
+        if (c <= 0x20U || c >= 0x7FU || c == '@' || c == '\\') {
+            return false;
+        }
+    }
+    if (strncasecmp(url, "http://", 7U) != 0) {
+        return false;
+    }
+
+    const char *host_start = url + 7U;
+    const char *p = host_start;
+    while (*p != '\0' && *p != '/' && *p != '?' && *p != '#' && *p != ':') {
+        p++;
+    }
+    size_t host_len = (size_t)(p - host_start);
+    if (host_len == 0U || host_len >= 64U) {
+        return false;
+    }
+    char host[64];
+    memcpy(host, host_start, host_len);
+    host[host_len] = '\0';
+
+    // Strict allowlist: only official EiBi schedule hostnames are permitted.
+    if (strcasecmp(host, "eibispace.de") != 0 &&
+        strcasecmp(host, "www.eibispace.de") != 0) {
+        return false;
+    }
+
+    // If an explicit port is specified, allow only standard HTTP port 80.
+    if (*p == ':') {
+        p++;
+        const char *port_start = p;
+        while (isdigit((unsigned char)*p)) {
+            p++;
+        }
+        size_t port_len = (size_t)(p - port_start);
+        if (port_len == 0U || port_len > 5U) {
+            return false;
+        }
+        if (*p != '\0' && *p != '/' && *p != '?' && *p != '#') {
+            return false;
+        }
+        if (atoi(port_start) != 80) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void set_sync_error(const char *msg)
 {
     xSemaphoreTake(s_eibi_mutex, portMAX_DELAY);
@@ -185,7 +246,8 @@ static void eibi_sync_task(void *arg)
         .timeout_ms = 12000,
         .buffer_size = 1024,
         .buffer_size_tx = 512,
-        .max_redirection_count = 3,
+        .disable_auto_redirect = true,
+        .max_redirection_count = 0,
     };
     esp_http_client_handle_t client = esp_http_client_init(&http_cfg);
     if (client == NULL) {
@@ -211,9 +273,17 @@ static void eibi_sync_task(void *arg)
         goto cleanup_mem;
     }
 
+    if (content_len > (int64_t)EIBI_MAX_DOWNLOAD_BYTES) {
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        set_sync_error("file_too_large");
+        goto cleanup_mem;
+    }
+
     size_t line_len = 0;
     int64_t total_read = 0;
     bool io_error = false;
+    bool too_large = false;
     while (true) {
         int n = esp_http_client_read(client, chunk, EIBI_HTTP_CHUNK_BYTES);
         if (n < 0) {
@@ -228,6 +298,10 @@ static void eibi_sync_task(void *arg)
             break;
         }
         total_read += n;
+        if (total_read > (int64_t)EIBI_MAX_DOWNLOAD_BYTES) {
+            too_large = true;
+            break;
+        }
         for (int i = 0; i < n; i++) {
             char c = chunk[i];
             if (c == '\r') {
@@ -235,11 +309,21 @@ static void eibi_sync_task(void *arg)
             }
             if (c == '\n') {
                 line[line_len] = '\0';
-                (void)eibi_builder_feed_line(builder, line, line_len);
+                if (!eibi_builder_feed_line(builder, line, line_len)) {
+                    if (eibi_builder_quota_exceeded(builder)) {
+                        too_large = true;
+                    } else {
+                        io_error = true;
+                    }
+                    break;
+                }
                 line_len = 0;
             } else if (line_len + 1U < EIBI_LINE_BUF_BYTES) {
                 line[line_len++] = c;
             }
+        }
+        if (too_large || io_error) {
+            break;
         }
         uint8_t pct = 50U;
         if (content_len > 0) {
@@ -254,14 +338,24 @@ static void eibi_sync_task(void *arg)
         vTaskDelay(1);
     }
 
-    if (!io_error && line_len > 0) {
+    if (!io_error && !too_large && line_len > 0) {
         line[line_len] = '\0';
-        (void)eibi_builder_feed_line(builder, line, line_len);
+        if (!eibi_builder_feed_line(builder, line, line_len)) {
+            if (eibi_builder_quota_exceeded(builder)) {
+                too_large = true;
+            } else {
+                io_error = true;
+            }
+        }
     }
 
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
 
+    if (too_large) {
+        set_sync_error("file_too_large");
+        goto cleanup_mem;
+    }
     if (io_error) {
         set_sync_error("http_read_failed");
         goto cleanup_mem;
@@ -269,6 +363,7 @@ static void eibi_sync_task(void *arg)
 
     uint32_t built_records = 0;
     bool finish_ok = eibi_builder_finish(builder, &built_records);
+    bool quota_hit = eibi_builder_quota_exceeded(builder);
     eibi_builder_destroy(builder);
     builder = NULL;
     fclose(out_fp);
@@ -276,7 +371,16 @@ static void eibi_sync_task(void *arg)
 
     if (!finish_ok || built_records == 0U) {
         (void)unlink(EIBI_STORAGE_TMP_PATH);
-        set_sync_error("parse_zero_records");
+        set_sync_error(quota_hit ? "file_too_large" : "parse_zero_records");
+        goto cleanup_mem;
+    }
+
+    struct stat tmp_st;
+    if (stat(EIBI_STORAGE_TMP_PATH, &tmp_st) != 0 ||
+        tmp_st.st_size <= 0 ||
+        (uint64_t)tmp_st.st_size > (uint64_t)EIBI_MAX_FILE_BYTES) {
+        (void)unlink(EIBI_STORAGE_TMP_PATH);
+        set_sync_error("file_too_large");
         goto cleanup_mem;
     }
 
@@ -335,7 +439,7 @@ esp_err_t eibi_sync_start(const char *url_opt)
     }
 
     const char *url = (url_opt != NULL && url_opt[0] != '\0') ? url_opt : EIBI_DEFAULT_URL;
-    if (strncmp(url, "http://", 7) != 0) {
+    if (!eibi_sync_validate_url(url)) {
         return ESP_ERR_INVALID_ARG;
     }
 

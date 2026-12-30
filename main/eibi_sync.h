@@ -6,9 +6,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define EIBI_STORAGE_BIN_PATH "/storage/eibi.bin"
-#define EIBI_STORAGE_TMP_PATH "/storage/eibi.tmp"
-#define EIBI_DEFAULT_URL      "http://eibispace.de/dx/eibi.txt"
+#define EIBI_STORAGE_BIN_PATH   "/storage/eibi.bin"
+#define EIBI_STORAGE_TMP_PATH   "/storage/eibi.tmp"
+#define EIBI_DEFAULT_URL        "http://eibispace.de/dx/eibi.txt"
+#define EIBI_MAX_URL_LEN        160U
+#define EIBI_MAX_DOWNLOAD_BYTES (2U * 1024U * 1024U)
 
 typedef enum {
     EIBI_SYNC_IDLE = 0,
@@ -29,6 +31,9 @@ typedef struct {
 
 // Scan existing /storage/eibi.bin header into cached metadata (non-fatal).
 void eibi_sync_init(void);
+
+// Validate that url is a strict allowlisted EiBi HTTP URL (no SSRF/truncation).
+bool eibi_sync_validate_url(const char *url);
 
 // Start asynchronous Wi-Fi streaming download & binary packing of EiBi schedule.
 // Passing NULL or empty string uses EIBI_DEFAULT_URL.

@@ -67,6 +67,7 @@ struct eibi_builder {
     size_t buffered;
     uint32_t written;
     bool ok;
+    bool limit_hit;
     char season[EIBI_SEASON_MAX + 1U];
     char updated[EIBI_UPDATED_MAX + 1U];
 };
@@ -261,6 +262,12 @@ static void builder_flush_buf(eibi_builder_t *b)
 
 static void builder_emit(eibi_builder_t *b, const eibi_record_t *r)
 {
+    if (b->written >= EIBI_MAX_RECORDS ||
+        ((uint64_t)(b->written + 1U) * (uint64_t)sizeof(*r) + 64U) > (uint64_t)EIBI_MAX_FILE_BYTES) {
+        b->limit_hit = true;
+        b->ok = false;
+        return;
+    }
     memcpy(b->write_buf + b->buffered, r, sizeof(*r));
     b->buffered += sizeof(*r);
     b->written++;
@@ -400,8 +407,19 @@ bool eibi_builder_feed_line(eibi_builder_t *b, const char *line, size_t len)
     r.lang = (uint8_t)(li & 0xFF);
     r.tgt = (uint8_t)ti;
 
+    if ((uint32_t)(b->written + b->held) >= EIBI_MAX_RECORDS) {
+        b->limit_hit = true;
+        b->ok = false;
+        return false;
+    }
+
     builder_push_sorted(b, &r);
     return b->ok;
+}
+
+bool eibi_builder_quota_exceeded(const eibi_builder_t *b)
+{
+    return (b != NULL) && b->limit_hit;
 }
 
 bool eibi_builder_finish(eibi_builder_t *b, uint32_t *out_records)
@@ -438,6 +456,12 @@ bool eibi_builder_finish(eibi_builder_t *b, uint32_t *out_records)
     strncpy(tr.updated, b->updated, sizeof(tr.updated));
 
     if (fwrite(&tr, 1U, sizeof(tr), b->fp) != sizeof(tr)) {
+        return false;
+    }
+    long final_sz = ftell(b->fp);
+    if (final_sz < 0 || (uint64_t)final_sz > (uint64_t)EIBI_MAX_FILE_BYTES) {
+        b->limit_hit = true;
+        b->ok = false;
         return false;
     }
     if (fflush(b->fp) != 0) {

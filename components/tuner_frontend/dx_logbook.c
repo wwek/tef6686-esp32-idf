@@ -36,7 +36,30 @@ static inline void lb_unlock(void) {}
 static const char *const k_csv_header = "utc,band,freq_khz,level_dbf,pi,ps,long_ps,rt_eibi\n";
 static dx_logbook_t s_global_lb;
 
-static size_t append_csv_field(char *dst, size_t cap, size_t pos, const char *src, bool add_comma)
+static bool field_needs_formula_guard(const char *src)
+{
+    if (src == NULL || src[0] == '\0') {
+        return false;
+    }
+    const char *p = src;
+    while (*p == ' ') {
+        p++;
+    }
+    char c = *p;
+    if (c == '=' || c == '+' || c == '-' || c == '@') {
+        return true;
+    }
+    // Also neutralize leading tab / CR / LF anywhere before the first visible char.
+    return (src[0] == '\t' || src[0] == '\r' || src[0] == '\n');
+}
+
+const char *dx_logbook_csv_header(void)
+{
+    return k_csv_header;
+}
+
+static size_t append_csv_field(char *dst, size_t cap, size_t pos, const char *src,
+                               bool add_comma, bool neutralize_formula)
 {
     if (pos + 1U >= cap) {
         return pos;
@@ -47,15 +70,19 @@ static size_t append_csv_field(char *dst, size_t cap, size_t pos, const char *sr
     if (src == NULL) {
         return pos;
     }
+    bool add_guard = neutralize_formula && field_needs_formula_guard(src);
     bool need_quote = false;
     for (const char *p = src; *p != '\0'; p++) {
-        if (*p == ',' || *p == '"' || *p == '\n' || *p == '\r') {
+        if (*p == ',' || *p == '"' || *p == '\n' || *p == '\r' || *p == '\t') {
             need_quote = true;
             break;
         }
     }
     if (need_quote && pos + 1U < cap) {
         dst[pos++] = '"';
+    }
+    if (add_guard && pos + 1U < cap) {
+        dst[pos++] = '\'';
     }
     for (const char *p = src; *p != '\0' && pos + 2U < cap; p++) {
         char c = *p;
@@ -89,14 +116,14 @@ size_t dx_logbook_format_csv_line(const dx_log_entry_t *entry, char *buf, size_t
     snprintf(lvl_s, sizeof(lvl_s), "%d.%d", whole, frac);
 
     size_t pos = 0U;
-    pos = append_csv_field(buf, len - 2U, pos, entry->utc[0] ? entry->utc : "--", false);
-    pos = append_csv_field(buf, len - 2U, pos, entry->band[0] ? entry->band : "FM", true);
-    pos = append_csv_field(buf, len - 2U, pos, freq_s, true);
-    pos = append_csv_field(buf, len - 2U, pos, lvl_s, true);
-    pos = append_csv_field(buf, len - 2U, pos, entry->pi, true);
-    pos = append_csv_field(buf, len - 2U, pos, entry->ps, true);
-    pos = append_csv_field(buf, len - 2U, pos, entry->long_ps, true);
-    pos = append_csv_field(buf, len - 2U, pos, entry->info, true);
+    pos = append_csv_field(buf, len - 2U, pos, entry->utc[0] ? entry->utc : "--", false, false);
+    pos = append_csv_field(buf, len - 2U, pos, entry->band[0] ? entry->band : "FM", true, false);
+    pos = append_csv_field(buf, len - 2U, pos, freq_s, true, false);
+    pos = append_csv_field(buf, len - 2U, pos, lvl_s, true, false);
+    pos = append_csv_field(buf, len - 2U, pos, entry->pi, true, false);
+    pos = append_csv_field(buf, len - 2U, pos, entry->ps, true, true);
+    pos = append_csv_field(buf, len - 2U, pos, entry->long_ps, true, true);
+    pos = append_csv_field(buf, len - 2U, pos, entry->info, true, true);
     buf[pos++] = '\n';
     buf[pos] = '\0';
     return pos;
@@ -417,6 +444,42 @@ size_t dx_logbook_global_read_recent(dx_log_entry_t *out, size_t max_out)
     size_t n = dx_logbook_read_recent(&s_global_lb, out, max_out);
     lb_unlock();
     return n;
+}
+
+bool dx_logbook_export_csv(const dx_logbook_t *lb, dx_log_export_cb_t cb, void *ctx)
+{
+    if (cb == NULL) {
+        return false;
+    }
+    if (lb == NULL || !lb->ready) {
+        return cb(k_csv_header, strlen(k_csv_header), ctx);
+    }
+    FILE *fp = fopen(lb->path, "rb");
+    if (fp == NULL) {
+        return cb(k_csv_header, strlen(k_csv_header), ctx);
+    }
+    char chunk[512];
+    bool ok = true;
+    while (true) {
+        size_t n = fread(chunk, 1U, sizeof(chunk), fp);
+        if (n == 0U) {
+            break;
+        }
+        if (!cb(chunk, n, ctx)) {
+            ok = false;
+            break;
+        }
+    }
+    fclose(fp);
+    return ok;
+}
+
+bool dx_logbook_global_export_csv(dx_log_export_cb_t cb, void *ctx)
+{
+    lb_lock();
+    bool ok = dx_logbook_export_csv(&s_global_lb, cb, ctx);
+    lb_unlock();
+    return ok;
 }
 
 bool dx_logbook_global_clear(void)

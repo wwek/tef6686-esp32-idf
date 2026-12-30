@@ -66,13 +66,19 @@ bool dx_logbook_clear(dx_logbook_t *lb);
 // Read up to max_out most recent entries (newest first).
 size_t dx_logbook_read_recent(const dx_logbook_t *lb, dx_log_entry_t *out, size_t max_out);
 // Format single CSV line (RFC 4180 escaped) or UDP broadcast payload.
+const char *dx_logbook_csv_header(void);
 size_t dx_logbook_format_csv_line(const dx_log_entry_t *entry, char *buf, size_t len);
 size_t dx_logbook_format_udp_json(const dx_log_entry_t *entry, char *buf, size_t len);
+
+// Streaming CSV export callback; return false to abort transfer.
+typedef bool (*dx_log_export_cb_t)(const char *data, size_t len, void *ctx);
+bool dx_logbook_export_csv(const dx_logbook_t *lb, dx_log_export_cb_t cb, void *ctx);
 
 // Global singleton convenience wrappers for firmware (thread-safe under internal mutex on ESP32).
 bool dx_logbook_global_init(const char *csv_path);
 dx_log_result_t dx_logbook_global_add(const dx_log_entry_t *entry);
 void dx_logbook_global_get_stats(dx_log_stats_t *out);
 size_t dx_logbook_global_read_recent(dx_log_entry_t *out, size_t max_out);
+bool dx_logbook_global_export_csv(dx_log_export_cb_t cb, void *ctx);
 bool dx_logbook_global_clear(void);
 const char *dx_logbook_global_path(void);

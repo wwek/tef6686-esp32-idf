@@ -10,6 +10,8 @@
 #include <stdio.h>
 
 #define EIBI_MAX_MATCHES       8U
+#define EIBI_MAX_RECORDS       24000U
+#define EIBI_MAX_FILE_BYTES    (280U * 1024U)
 #define EIBI_NAME_MAX          24U
 #define EIBI_ITU_MAX           4U
 #define EIBI_LANG_MAX          6U
@@ -39,6 +41,7 @@ typedef struct eibi_builder eibi_builder_t;
 eibi_builder_t *eibi_builder_create(FILE *out_fp);
 bool eibi_builder_feed_line(eibi_builder_t *b, const char *line, size_t len);
 bool eibi_builder_finish(eibi_builder_t *b, uint32_t *out_records);
+bool eibi_builder_quota_exceeded(const eibi_builder_t *b);
 void eibi_builder_destroy(eibi_builder_t *b);
 
 // Lookup & status on any POSIX/VFS path (host or ESP32 LittleFS /storage/eibi.bin).
