@@ -21,7 +21,10 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "board_config.h"
+#if CONFIG_SPIRAM
 #include "esp_psram.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -828,7 +831,13 @@ static void add_system_state(cJSON *root)
     esp_chip_info_t chip_info = {0};
     wifi_mgr_mode_t wifi_mode = wifi_manager_get_mode();
     const audio_profile_config_t *audio_profile = audio_profile_get_active();
+#if CONFIG_SPIRAM
     bool psram_enabled = esp_psram_is_initialized();
+    size_t psram_size_bytes = psram_enabled ? esp_psram_get_size() : 0;
+#else
+    bool psram_enabled = false;
+    size_t psram_size_bytes = 0;
+#endif
     uint8_t saved_xtal = 0;
     bool has_saved_xtal = tef6686_xtal_config_get_saved(&saved_xtal);
     uint8_t active_xtal = tef6686_xtal_config_get_active();
@@ -869,8 +878,9 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "chip_revision", chip_info.revision);
     cJSON_AddNumberToObject(root, "cpu_cores", chip_info.cores);
     cJSON_AddNumberToObject(root, "flash_size_bytes", get_flash_size_bytes());
+    cJSON_AddStringToObject(root, "board_id", BOARD_ID_STR);
     cJSON_AddBoolToObject(root, "psram_enabled", psram_enabled);
-    cJSON_AddNumberToObject(root, "psram_size_bytes", psram_enabled ? esp_psram_get_size() : 0);
+    cJSON_AddNumberToObject(root, "psram_size_bytes", psram_size_bytes);
     // Heap metrics follow the ESPHome Debug component convention: free,
     // minimum since boot, and the largest contiguous free block (a low block
     // relative to free signals fragmentation). Per-region free lets the

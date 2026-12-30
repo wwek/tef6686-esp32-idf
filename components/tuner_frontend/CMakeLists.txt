@@ -1,3 +1,18 @@
+set(TUNER_FRONTEND_REQUIRES
+    tef6686
+    esp_driver_i2s
+    esp_ringbuf
+    espressif__esp-dsp
+    esp_timer
+    freertos
+    lwip
+    nvs_flash
+)
+
+if(IDF_TARGET STREQUAL "esp32s2" OR IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET STREQUAL "esp32p4")
+    list(APPEND TUNER_FRONTEND_REQUIRES esp_tinyusb)
+endif()
+
 idf_component_register(
     SRCS
         "audio.c"
@@ -16,13 +31,5 @@ idf_component_register(
     INCLUDE_DIRS
         "."
     REQUIRES
-        tef6686
-        esp_driver_i2s
-        esp_ringbuf
-        esp_tinyusb
-        espressif__esp-dsp
-        esp_timer
-        freertos
-        lwip
-        nvs_flash
+        ${TUNER_FRONTEND_REQUIRES}
 )

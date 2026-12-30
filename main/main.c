@@ -1,21 +1,27 @@
+#include "board_config.h"
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "app_settings.h"
 #include "auth_manager.h"
-#include "usb_cdc.h"
-#include "usb_descriptors.h"
 #include "audio.h"
 #include "audio_profile.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
 #include "web_server.h"
-#include "xdr_usb.h"
 #include "xdr_ble.h"
 #include "xdr_tcp.h"
 #include "net_audio.h"
 #include "rtsp_audio.h"
 #include "version.h"
+#if BOARD_HAS_USB_OTG
+#include "usb_cdc.h"
+#include "usb_descriptors.h"
+#include "xdr_usb.h"
 #include "tinyusb.h"
+#endif
+#if BOARD_HAS_UI
+#include "ui_app.h"
+#endif
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
@@ -40,6 +46,7 @@ static const char *wifi_mode_name(wifi_mgr_mode_t mode)
     }
 }
 
+#if BOARD_HAS_USB_OTG
 static tusb_desc_device_t const s_device_desc = {
     .bLength            = sizeof(tusb_desc_device_t),
     .bDescriptorType    = TUSB_DESC_DEVICE,
@@ -65,6 +72,7 @@ static char const *s_string_desc[] = {
     "TEF668X Serial",             // 4: CDC interface
     "TEF668X Audio",              // 5: Audio interface
 };
+#endif
 
 static volatile bool s_web_stop_pending;
 static volatile bool s_web_server_wanted = true;
@@ -111,7 +119,8 @@ static void wifi_web_server_sync(wifi_mgr_mode_t mode, bool connected, void *ctx
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "TEF6686 Headless Tuner v" FIRMWARE_VERSION " (" FIRMWARE_COMMIT "@" FIRMWARE_BRANCH " " FIRMWARE_BUILD_DATE ")");
+    ESP_LOGI(TAG, "TEF668x Tuner [%s] v" FIRMWARE_VERSION " (" FIRMWARE_COMMIT "@" FIRMWARE_BRANCH " " FIRMWARE_BUILD_DATE ")",
+             BOARD_ID_STR);
 
     esp_err_t nvs_err = nvs_flash_init();
     if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -125,6 +134,7 @@ void app_main(void)
         ESP_LOGW(TAG, "Audio profile storage unavailable, using default profile: %s", audio_profile_get_active()->name);
     }
     const audio_profile_config_t *audio_profile = audio_profile_get_active();
+    (void)audio_profile;
 
     esp_err_t xtal_err = tef6686_xtal_config_init();
     if (xtal_err != ESP_OK) {
@@ -178,10 +188,6 @@ void app_main(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 deemphasis setup failed: %s", esp_err_to_name(err));
         }
-        // Calibrate RSSI level offset (TEF cmd 39). Automotive TEF6686 module
-        // with SMA straight to the module antenna pin has no front-end loss to
-        // compensate, so both FM and AM use 0 dB. Adjust if a preamp or input
-        // network is added.
         err = tef6686_set_offset(0);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "TEF6686 FM level offset setup failed: %s", esp_err_to_name(err));
@@ -199,6 +205,7 @@ void app_main(void)
 #endif
     }
 
+#if BOARD_HAS_USB_OTG
     // Initialize USB composite device (CDC + UAC)
     uint16_t config_desc_len = 0;
     const uint8_t *config_desc = usb_composite_get_config_desc(&config_desc_len);
@@ -229,7 +236,9 @@ void app_main(void)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "CDC interface init failed: %s", esp_err_to_name(err));
     }
+#endif
 
+#if BOARD_HAS_I2S_AUDIO
     // Initialize audio pipeline (I2S audio input -> USB UAC)
     audio_config_t audio_cfg = {
         .i2s_port = CONFIG_AUDIO_I2S_PORT,
@@ -251,6 +260,7 @@ void app_main(void)
             ESP_LOGE(TAG, "Audio start failed: %s", esp_err_to_name(err));
         }
     }
+#endif
 
     // Start controller, then protocol adapters
     err = tuner_controller_start();
@@ -270,7 +280,8 @@ void app_main(void)
         wifi_manager_register_event_cb(wifi_web_server_sync, NULL);
         wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
         ESP_LOGI(TAG,
-                 "Startup config: AP SSID=%s, Wi-Fi mode=%s, I2C SDA=%d, SCL=%d",
+                 "Startup config: board=%s, AP SSID=%s, Wi-Fi mode=%s, I2C SDA=%d, SCL=%d",
+                 BOARD_ID_STR,
                  ap_ssid[0] ? ap_ssid : "<unset>",
                  wifi_mode_name(wifi_manager_get_mode()),
                  CONFIG_TEF_I2C_SDA_PIN,
@@ -287,8 +298,7 @@ void app_main(void)
         }
     }
 
-    // Start the Web UI only when Wi-Fi is active. USB CDC remains available
-    // while Wi-Fi is in radio-off mode.
+    // Start the Web UI only when Wi-Fi is active.
     if (wifi_ready && wifi_manager_get_mode() != WIFI_MGR_MODE_OFF) {
         err = web_server_start();
         if (err != ESP_OK) {
@@ -296,17 +306,17 @@ void app_main(void)
         }
     }
 
+#if BOARD_HAS_USB_OTG
     // Start XDR-GTK USB CDC transport.
     err = xdr_usb_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "XDR USB start failed: %s", esp_err_to_name(err));
     }
+#endif
 
-    // Start XDR-GTK BLE SPP transport. Opt-in: only initializes the NimBLE
-    // stack when the persisted ble_enabled flag is set. Off (the default) means
-    // zero BT overhead. Toggling the flag writes NVS and requires a reboot.
     app_device_settings_t device_cfg;
     app_settings_get_device(&device_cfg);
+#if BOARD_HAS_BLE
     if (device_cfg.ble_enabled) {
         err = xdr_ble_start();
         if (err != ESP_OK) {
@@ -315,10 +325,8 @@ void app_main(void)
     } else {
         ESP_LOGI(TAG, "BLE control path disabled (enable via Web UI / BI command)");
     }
+#endif
 
-    // Start XDR-GTK TCP transport (xdrd-compatible). Opt-in like BLE; only
-    // useful when Wi-Fi brought the network up. Requires a non-empty password
-    // (xdrd SHA1 challenge rejects empty). Reboot to apply.
     if (device_cfg.tcp_enabled && wifi_ready && device_cfg.tcp_password[0] != '\0') {
         err = xdr_tcp_start();
         if (err != ESP_OK) {
@@ -330,9 +338,7 @@ void app_main(void)
         ESP_LOGI(TAG, "TCP control path disabled");
     }
 
-    // Start network audio (RTP/UDP L16). Opt-in; requires a non-empty host and
-    // Wi-Fi. Unlike BLE/TCP, this runs entirely at runtime (no reboot needed to
-    // change host/port — the stream is hot-restartable).
+#if BOARD_HAS_I2S_AUDIO
     if (device_cfg.net_audio_enabled && wifi_ready && device_cfg.net_audio_host[0] != '\0') {
         err = net_audio_start(device_cfg.net_audio_host, device_cfg.net_audio_port);
         if (err != ESP_OK) {
@@ -342,8 +348,6 @@ void app_main(void)
         ESP_LOGW(TAG, "Net audio enabled but no host set");
     }
 
-    // Minimal RTSP session control for on-demand RTP push. Opt-in; PLAY calls
-    // net_audio_start() toward the RTSP client. Hot-startable like net_audio.
     if (device_cfg.rtsp_enabled && wifi_ready) {
         err = rtsp_audio_start(device_cfg.rtsp_port);
         if (err != ESP_OK) {
@@ -352,26 +356,21 @@ void app_main(void)
     } else if (device_cfg.rtsp_enabled) {
         ESP_LOGW(TAG, "RTSP enabled but Wi-Fi not ready");
     }
+#endif
 
-#if USB_COMPOSITE_AUDIO_ENABLED
-    if (device_cfg.ble_enabled && device_cfg.tcp_enabled) {
-        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + BLE + TCP + WiFi");
-    } else if (device_cfg.ble_enabled) {
-        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + BLE + WiFi");
-    } else if (device_cfg.tcp_enabled) {
-        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + TCP + WiFi");
-    } else {
-        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + UAC + WiFi");
-    }
-#else
-    if (device_cfg.ble_enabled && device_cfg.tcp_enabled) {
-        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + BLE + TCP + WiFi");
-    } else if (device_cfg.ble_enabled) {
-        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + BLE + WiFi");
-    } else if (device_cfg.tcp_enabled) {
-        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + TCP + WiFi");
-    } else {
-        ESP_LOGI(TAG, "System ready - XDR-GTK CDC + WiFi");
+#if BOARD_HAS_UI
+    err = ui_app_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Local TFT UI start failed: %s", esp_err_to_name(err));
     }
 #endif
+
+    ESP_LOGI(TAG, "System ready - board=%s mcu=%s usb=%d i2s=%d ui=%d ble=%d tcp=%d",
+             BOARD_ID_STR,
+             BOARD_MCU_NAME,
+             BOARD_HAS_USB_OTG,
+             BOARD_HAS_I2S_AUDIO,
+             BOARD_HAS_UI,
+             BOARD_HAS_BLE && device_cfg.ble_enabled,
+             device_cfg.tcp_enabled);
 }

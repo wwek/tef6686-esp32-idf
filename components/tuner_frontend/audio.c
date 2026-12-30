@@ -2,13 +2,21 @@
 #include "audio_buffer.h"
 #include "audio_enhancer.h"
 #include "audio_profile.h"
-#include "usb_audio_desc.h"
 #include "driver/i2s_std.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
+#if CONFIG_SOC_USB_OTG_SUPPORTED
+#include "usb_audio_desc.h"
 #include "tusb.h"
+#else
+#define CFG_TUD_AUDIO 0
+#define TU_ATTR_PACKED __attribute__((packed))
+#define tu_htole16(x) ((uint16_t)(x))
+#define tu_htole32(x) ((uint32_t)(x))
+#endif
 #include <inttypes.h>
 #include <string.h>
 

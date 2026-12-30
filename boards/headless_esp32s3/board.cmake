@@ -1,0 +1,5 @@
+# Board definition: headless_esp32s3 (default flagship headless tuner)
+set(IDF_TARGET esp32s3)
+set(TEF_BOARD_ID "headless_esp32s3")
+set(TEF_BOARD_HAS_USB_OTG ON)
+set(TEF_BOARD_HAS_UI OFF)

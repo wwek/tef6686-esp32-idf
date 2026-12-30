@@ -24,38 +24,76 @@ if(NOT git_ok EQUAL 0)
     set(GIT_BRANCH "unknown")
 endif()
 
-idf_component_register(
-    SRCS
-        "main.c"
-        "app_settings.c"
-        "auth_manager.c"
-        "firmware_info.c"
+set(MAIN_SRCS
+    "main.c"
+    "app_settings.c"
+    "auth_manager.c"
+    "firmware_info.c"
+    "wifi_manager.c"
+    "web_server.c"
+    "web_audio_stream.c"
+    "xdr_core.c"
+    "xdr_ble.c"
+    "xdr_tcp.c"
+)
+
+set(MAIN_INCLUDE_DIRS ".")
+
+set(MAIN_REQUIRES
+    driver
+    esp_wifi
+    esp_netif
+    esp_http_server
+    esp_timer
+    app_update
+    tef6686
+    tuner_frontend
+    nvs_flash
+    mbedtls
+    json
+    lwip
+)
+
+if(IDF_TARGET STREQUAL "esp32s2" OR IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET STREQUAL "esp32p4")
+    list(APPEND MAIN_SRCS
         "usb_cdc.c"
         "usb_descriptors.c"
-        "wifi_manager.c"
-        "web_server.c"
-        "web_audio_stream.c"
-        "xdr_core.c"
         "xdr_usb.c"
-        "xdr_ble.c"
-        "xdr_tcp.c"
-    INCLUDE_DIRS "."
-    REQUIRES
-        driver
+    )
+    list(APPEND MAIN_REQUIRES
         esp_tinyusb
-        esp_wifi
-        esp_netif
-        esp_http_server
         esp_psram
-        esp_timer
-        app_update
-        tef6686
-        tuner_frontend
-        nvs_flash
-        mbedtls
-        json
-        lwip
         bt
+    )
+endif()
+
+if(IDF_TARGET STREQUAL "esp32")
+    list(APPEND MAIN_REQUIRES
+        esp_lcd
+        esp_adc
+    )
+endif()
+
+if(CONFIG_TEF_UI_ENABLED)
+    list(APPEND MAIN_SRCS
+        "ui/ui_storage.c"
+        "ui/ui_gfx.c"
+        "ui/ui_display_ili9341.c"
+        "ui/ui_input_logic.c"
+        "ui/ui_input.c"
+        "ui/ui_app.c"
+    )
+    list(APPEND MAIN_INCLUDE_DIRS "ui")
+    list(APPEND MAIN_REQUIRES
+        esp_lcd
+        esp_adc
+    )
+endif()
+
+idf_component_register(
+    SRCS ${MAIN_SRCS}
+    INCLUDE_DIRS ${MAIN_INCLUDE_DIRS}
+    REQUIRES ${MAIN_REQUIRES}
 )
 
 if(NOT CMAKE_SCRIPT_MODE_FILE)
@@ -133,9 +171,11 @@ target_include_directories(${COMPONENT_LIB} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 idf_build_get_property(build_components BUILD_COMPONENTS)
 if(tinyusb IN_LIST build_components)
     set(tinyusb_name tinyusb)
-else()
+elseif(espressif__tinyusb IN_LIST build_components)
     set(tinyusb_name espressif__tinyusb)
 endif()
 
-idf_component_get_property(tusb_lib ${tinyusb_name} COMPONENT_LIB)
-target_include_directories(${tusb_lib} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")
+if(DEFINED tinyusb_name)
+    idf_component_get_property(tusb_lib ${tinyusb_name} COMPONENT_LIB)
+    target_include_directories(${tusb_lib} BEFORE PRIVATE "${PROJECT_DIR}/components/tuner_frontend")
+endif()

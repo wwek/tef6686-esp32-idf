@@ -1,3 +1,104 @@
+menu "Board Configuration"
+
+choice TEF_BOARD_PROFILE
+    prompt "Hardware board profile"
+    default TEF_BOARD_HEADLESS_ESP32S3
+    help
+        Select the target hardware board profile. Normally set automatically
+        via boards/<board_id>/sdkconfig.defaults when building with
+        -DBOARD=<board_id>.
+
+config TEF_BOARD_HEADLESS_ESP32S3
+    bool "headless_esp32s3 (ESP32-S3 USB CDC/UAC + Wi-Fi + BLE)"
+    depends on IDF_TARGET_ESP32S3
+
+config TEF_BOARD_PE5PVB_ESP32_ILI9341
+    bool "pe5pvb_esp32_ili9341 (ESP32 + ILI9341 320x240 TFT + Encoder + Buttons)"
+    depends on IDF_TARGET_ESP32
+
+endchoice
+
+config TEF_UI_ENABLED
+    bool "Enable local TFT display and physical input UI"
+    default n
+    help
+        Compile and start the native ESP-IDF local TFT UI, rotary encoder,
+        physical buttons, and battery monitor. Keep disabled on headless boards
+        for zero flash/RAM overhead.
+
+menu "Local TFT UI & Input Pins"
+    depends on TEF_UI_ENABLED
+
+config TEF_UI_SPI_HOST
+    int "TFT SPI host (1=SPI2/HSPI, 2=SPI3/VSPI)"
+    default 2
+    range 1 2
+
+config TEF_UI_TFT_MOSI_PIN
+    int "TFT MOSI GPIO"
+    default 23
+
+config TEF_UI_TFT_SCLK_PIN
+    int "TFT SCLK GPIO"
+    default 18
+
+config TEF_UI_TFT_CS_PIN
+    int "TFT CS GPIO"
+    default 5
+
+config TEF_UI_TFT_DC_PIN
+    int "TFT DC GPIO"
+    default 17
+
+config TEF_UI_TFT_RST_PIN
+    int "TFT RST GPIO (-1 if tied to EN)"
+    default 16
+
+config TEF_UI_TFT_BL_PIN
+    int "TFT backlight PWM GPIO (-1 if unused)"
+    default 2
+
+config TEF_UI_TFT_SPI_MHZ
+    int "TFT SPI clock (MHz)"
+    default 20
+    range 4 40
+
+config TEF_UI_MUTE_PIN
+    int "Audio amp mute/standby LED GPIO (-1 if unused)"
+    default 19
+
+config TEF_UI_ROT_A_PIN
+    int "Rotary encoder A GPIO"
+    default 34
+
+config TEF_UI_ROT_B_PIN
+    int "Rotary encoder B GPIO"
+    default 36
+
+config TEF_UI_ROT_SW_PIN
+    int "Rotary encoder push button GPIO (-1 if unused)"
+    default 39
+
+config TEF_UI_BTN_BAND_PIN
+    int "BAND button GPIO (-1 if unused)"
+    default 4
+
+config TEF_UI_BTN_BW_PIN
+    int "BW button GPIO (-1 if unused)"
+    default 25
+
+config TEF_UI_BTN_MODE_PIN
+    int "MODE button GPIO (-1 if unused)"
+    default 26
+
+config TEF_UI_BAT_ADC_PIN
+    int "Battery voltage divider ADC GPIO (-1 if unused)"
+    default 13
+
+endmenu
+
+endmenu
+
 menu "USB XDR-GTK Configuration"
 
 config USB_CDC_RX_BUF_SIZE

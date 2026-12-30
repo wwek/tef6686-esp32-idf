@@ -1,12 +1,15 @@
 #include "firmware_info.h"
 
+#include "board_config.h"
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "version.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
-#include "esp_psram.h"
 #include "sdkconfig.h"
+#if CONFIG_SPIRAM
+#include "esp_psram.h"
+#endif
 #include <inttypes.h>
 #include <stdio.h>
 
@@ -81,13 +84,19 @@ static uint32_t get_flash_size_bytes(void)
 
 static const char *board_profile_name(uint32_t flash_size, uint32_t psram_size)
 {
+#if defined(CONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341)
+    (void)flash_size;
+    (void)psram_size;
+    return BOARD_ID_STR;
+#else
     if (flash_size == 16U * 1024U * 1024U && psram_size == 8U * 1024U * 1024U) {
         return "N16R8";
     }
     if (flash_size == 8U * 1024U * 1024U && psram_size == 8U * 1024U * 1024U) {
         return "N8R8";
     }
-    return "custom";
+    return BOARD_ID_STR;
+#endif
 }
 
 void firmware_info_format_line(char *buf, size_t len, const char *prefix)
@@ -100,8 +109,12 @@ void firmware_info_format_line(char *buf, size_t len, const char *prefix)
     esp_chip_info(&chip_info);
 
     uint32_t flash_size = get_flash_size_bytes();
+#if CONFIG_SPIRAM
     bool psram_enabled = esp_psram_is_initialized();
     uint32_t psram_size = psram_enabled ? (uint32_t)esp_psram_get_size() : 0;
+#else
+    uint32_t psram_size = 0;
+#endif
     uint8_t xtal = tef6686_xtal_config_get_active();
 
     (void)snprintf(buf,

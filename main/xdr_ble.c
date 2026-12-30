@@ -8,6 +8,18 @@
 // per-client routing in xdr_core via the tx callback wired here.
 
 #include "xdr_ble.h"
+#include "sdkconfig.h"
+
+#if !CONFIG_BT_ENABLED
+esp_err_t xdr_ble_start(void)
+{
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+void xdr_ble_stop(void)
+{
+}
+#else
 
 #include "xdr_core.h"
 #include "esp_log.h"
@@ -546,3 +558,4 @@ void xdr_ble_stop(void)
     s_running = false;
     // Task self-deletes on next loop iteration.
 }
+#endif // CONFIG_BT_ENABLED

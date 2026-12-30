@@ -3,7 +3,12 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
+#if CONFIG_SOC_USB_OTG_SUPPORTED
 #include "tusb.h"
+#else
+#define TUD_AUDIO_EP_SIZE(sr, bps, ch) ((((sr) / 1000U) + 1U) * (bps) * (ch))
+#endif
 #include <string.h>
 
 #define AUDIO_PROFILE_NVS_NAMESPACE "audio"
