@@ -62,13 +62,12 @@
 
 | 板级 ID (`BOARD`) | 主控芯片 (MCU) | 屏幕 | 本地输入 | 音频通路 | 通信与控制 | 一行编译命令 | 当前状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `headless_esp32s3` | ESP32-S3（`N16R8`，16MB Flash / 8MB PSRAM） | 无（Headless） | 无 | TEF 数字 I2S / PCM1808 -> USB UAC、RTP、RTSP、WS | USB CDC、Wi-Fi Web UI、XDR-TCP、BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Stable** |
-| `headless_esp32s3`（`--flash8m`） | ESP32-S3（`N8R8`，8MB Flash / 8MB PSRAM） | 无（Headless） | 无 | TEF 数字 I2S / PCM1808 -> USB UAC、RTP、RTSP、WS | USB CDC、Wi-Fi Web UI、XDR-TCP、BLE SPP | `./scripts/build_board.sh headless_esp32s3 --flash8m` | **Stable** |
-| `pe5pvb_esp32_ili9341` | ESP32（`WROOM-32`，4MB Flash，无需 PSRAM） | ILI9341 320×240 SPI TFT + PWM 背光 | 四倍频旋转编码器 + 4 按键（ENC/BAND/BW/MODE）+ 电池 ADC | TEF 模拟 L/R 直出 + 功放静音 GPIO | 本地精密仪器 UI、Wi-Fi Web UI、XDR-TCP（`TEFDeck`） | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **Beta** |
-| `dp666_esp32_ili9341` | ESP32（DEEPELEC DP-666） | ILI9341 320×240 SPI TFT + 触摸 | 编码器 + 矩阵按键 + 电池 | 模拟 L/R + 喇叭功放 | 本地 UI、Wi-Fi Web UI、XDR-TCP | *规划中* | **Planned** |
-| `attaky_esp32s3_st7789` | ESP32-S3（Attaky Core） | ST7789 320×240 SPI TFT | I2C 按键 + 电量计 | 模拟 / I2S | 本地 UI、USB、Wi-Fi Web UI、XDR-TCP | *规划中* | **Planned** |
+| `headless_esp32s3` | ESP32-S3（`N16R8` 16MB / `--flash8m` `N8R8` 8MB，8MB PSRAM） | 无（Headless） | 无 | TEF 数字 I2S / PCM1808 -> USB UAC、RTP、RTSP、WS | USB CDC、Wi-Fi Web UI、XDR-TCP、BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Stable** |
+| `pe5pvb_esp32_ili9341` | ESP32（`WROOM-32`，4MB Flash，无需 PSRAM） | ILI9341 320×240 SPI TFT + PWM 背光 | 四倍频旋转编码器 + 4 按键（ENC/BAND/BW/MODE）+ 电池 ADC | TEF 模拟 L/R 直出 + 功放静音 GPIO | 本地精密仪器 UI、Wi-Fi Web UI、XDR-TCP（`TEFDeck`） | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **Beta**（核心收听功能 ~60%，待真机实测验证） |
+| `dp666` | ESP32（Deepelec DP-666） | ILI9341 320×240 SPI TFT + 触摸 | 编码器 + 矩阵按键 + 电池 | 模拟 L/R + 喇叭功放 | 本地 UI、Wi-Fi Web UI、XDR-TCP | *下一步（Phase 2）* | **Next / Planned** |
+| `esp32s3_st7789` / `esp32_oled_ssd1306` | ESP32-S3 / ESP32（通用彩屏 / 极简 OLED 衍生板） | ST7789（320×240 / 240×240）或 SSD1306（128×64 OLED） | 编码器 / 按键 / I2C 键盘 | 模拟 / I2S | 本地 UI、USB/Wi-Fi Web UI、XDR-TCP | *规划中* | **Planned** |
 
-> **验证说明**：`headless_esp32s3` 已在实板长期稳定验证；`pe5pvb_esp32_ili9341` 已通过 `ESP-IDF v5.3.1 (esp32)` 全量编译产出固件 `.bin` 并通过 Host 侧状态机/渲染/存储单元测试，真机上板调测阶段标记为 **Beta**。
+> **适配范围与验证说明**：`headless_esp32s3` 已在实板长期稳定验证；`pe5pvb_esp32_ili9341` 已通过 `ESP-IDF v5.3.1 (esp32)` 全量编译产出固件 `.bin` 并通过全部 Host 单元测试（覆盖核心收听约 60%），待真机上板调测验证（Beta）。封闭非 ESP32 硬件架构的商业整机（如 Qodosen DX-286 / SR-286）因主控方案不同，不在本固件支持范围内。
 
 ---
 

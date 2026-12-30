@@ -62,13 +62,12 @@ Select a board profile via `-DBOARD=<board_id>` or `./scripts/build_board.sh <bo
 
 | Board ID | MCU | Display | Local Input | Audio Path | Comms & Control | One-Line Build Command | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `headless_esp32s3` | ESP32-S3 (`N16R8`, 16MB / 8MB PSRAM) | None (Headless) | None | TEF I2S / PCM1808 -> USB UAC, RTP, RTSP, WS | USB CDC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Stable** |
-| `headless_esp32s3` (`--flash8m`) | ESP32-S3 (`N8R8`, 8MB / 8MB PSRAM) | None (Headless) | None | TEF I2S / PCM1808 -> USB UAC, RTP, RTSP, WS | USB CDC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh headless_esp32s3 --flash8m` | **Stable** |
-| `pe5pvb_esp32_ili9341` | ESP32 (`WROOM-32`, 4MB Flash, no PSRAM required) | ILI9341 320×240 SPI TFT + PWM Backlight | Quadrature Rotary Encoder + 4 Buttons (ENC/BAND/BW/MODE) + Battery ADC | Analog L/R out + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **Beta** |
-| `dp666_esp32_ili9341` | ESP32 (DEEPELEC DP-666) | ILI9341 320×240 SPI TFT + Touch | Encoder + Keypad + Battery | Analog L/R + Speaker Amp | Local UI, Wi-Fi Web UI, XDR-TCP | *Upcoming* | **Planned** |
-| `attaky_esp32s3_st7789` | ESP32-S3 (Attaky Core) | ST7789 320×240 SPI TFT | I2C Keypad + Fuel Gauge | Analog / I2S | Local UI, USB, Wi-Fi Web UI, XDR-TCP | *Upcoming* | **Planned** |
+| `headless_esp32s3` | ESP32-S3 (`N16R8` 16MB / `--flash8m` `N8R8` 8MB, 8MB PSRAM) | None (Headless) | None | TEF I2S / PCM1808 -> USB UAC, RTP, RTSP, WS | USB CDC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Stable** |
+| `pe5pvb_esp32_ili9341` | ESP32 (`WROOM-32`, 4MB Flash, no PSRAM required) | ILI9341 320×240 SPI TFT + PWM Backlight | Quadrature Rotary Encoder + 4 Buttons (ENC/BAND/BW/MODE) + Battery ADC | Analog L/R out + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **Beta** (core listening ~60%, awaiting bench verification) |
+| `dp666` | ESP32 (Deepelec DP-666) | ILI9341 320×240 SPI TFT + Touch | Encoder + Keypad + Battery | Analog L/R + Speaker Amp | Local UI, Wi-Fi Web UI, XDR-TCP | *Next (Phase 2)* | **Next / Planned** |
+| `esp32s3_st7789` / `esp32_oled_ssd1306` | ESP32-S3 / ESP32 (Custom & Compact Builds) | ST7789 (320×240 / 240×240) or SSD1306 (128×64 OLED) | Encoder / Buttons / I2C Keypad | Analog / I2S | Local UI, USB/Wi-Fi Web UI, XDR-TCP | *Upcoming* | **Planned** |
 
-> **Hardware verification note**: `headless_esp32s3` is actively verified on ESP32-S3 hardware. `pe5pvb_esp32_ili9341` is build-verified on ESP-IDF v5.3.1 (`esp32`) with full host unit tests and reference PE5PVB pin mapping; on-board hardware validation on physical PE5PVB/ESP32 units is ongoing (Beta).
+> **Scope & verification note**: `headless_esp32s3` is verified on ESP32-S3 hardware. `pe5pvb_esp32_ili9341` is build-verified on ESP-IDF v5.3.1 (`esp32`) with full host unit tests (~60% core listening feature parity) and awaits physical bench verification (Beta). Closed non-ESP32 commercial receivers (such as Qodosen DX-286 / SR-286) use a different MCU and hardware architecture and are out of scope for this firmware.
 
 ---
 
