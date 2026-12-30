@@ -3,12 +3,13 @@
 
 This script freezes the Phase 0/1 USB CDC control-plane contract and verifies
 that new protocol extensions (for example Phase 2C `@CAP` / `@DEC` and Phase 3
-`@IQ`) cannot silently break the legacy XDR-GTK frames or the web-tuner parser.
+`@IQ`) cannot silently break the legacy XDR-GTK frames or legacy client parsers.
 
-It is read-only: it inspects main/xdr_core.c, main/xdr_usb.c and
-host/web-tuner/protocol.js without modifying the repository. When `node` is
-available it also exercises host/web-tuner/protocol.js against legacy frames
-and a mixed stream containing synthetic `@...` extension frames.
+It is read-only and self-contained: it inspects main/xdr_core.c, main/xdr_usb.c,
+main/web_server.c, components/tuner_frontend/ima_adpcm.c, main/html/index.html,
+and components/tef6686/tef6686.c, and exercises a built-in legacy XDR-GTK
+reference parser against legacy frames and a mixed stream containing synthetic
+`@...` extension frames.
 
 Usage:
     python3 scripts/test_xdr_compat.py
@@ -16,12 +17,8 @@ Usage:
 """
 
 import argparse
-import json
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -88,18 +85,6 @@ PRE_HANDSHAKE_HANDLERS = [
 ]
 
 REQUIRED_PUSH_FRAMES = ["S", "P", "R", "U", "C0"]
-
-REQUIRED_PROTOCOL_CASES = [
-    "O", "X", "E", "T", "M", "S", "P", "R", "U", "C", "V",
-    "Y", "D", "A", "W", "Q", "B", "Z", "F", "G",
-]
-
-REQUIRED_PROTOCOL_HANDLERS = [
-    "onRaw", "onOk", "onDisconnect", "onError", "onFreq", "onMode",
-    "onSignal", "onPi", "onRds", "onScan", "onSeekDone", "onAlignPass",
-    "onVolume", "onDeemphasis", "onAgc", "onBandwidth", "onSquelch",
-    "onOutputMode", "onAntenna", "onFilter", "onEqIms",
-]
 
 
 class Checker:
@@ -204,15 +189,13 @@ def validate_cap_template(core_text):
 def static_checks(checker):
     core_path = REPO_ROOT / "main" / "xdr_core.c"
     usb_path = REPO_ROOT / "main" / "xdr_usb.c"
-    proto_path = REPO_ROOT / "host" / "web-tuner" / "protocol.js"
 
-    for path in (core_path, usb_path, proto_path):
+    for path in (core_path, usb_path):
         if not checker.check(path.is_file(), f"file exists: {path.relative_to(REPO_ROOT)}"):
-            return None, None, None
+            return None, None
 
     core = core_path.read_text(encoding="utf-8")
     usb = usb_path.read_text(encoding="utf-8")
-    proto = proto_path.read_text(encoding="utf-8")
 
     # ---- xdr_core.c: handshake and command dispatch ----
     drive_block = slice_function(core, "void xdr_core_drive(")
@@ -248,7 +231,7 @@ def static_checks(checker):
     checker.check(r"case '\0':" in handle_block,
                   "xdr_core: single-pass scanner command S")
 
-    # x drifts / V? / VQ / X semantics
+    # x / V? / VQ / X semantics
     x_case = re.search(r"case 'x': \{(.*?)\n    \}", handle_block, re.S)
     checker.check(x_case is not None and "OK" in x_case.group(1)
                   and "send_xdr_tune_state_client" in x_case.group(1)
@@ -354,28 +337,6 @@ def static_checks(checker):
     checker.check("usb_cdc_client_tx" in usb,
                   "xdr_usb: USB CDC tx bound to transport")
 
-    # ---- protocol.js: legacy parser surface ----
-    checker.check("export class ProtocolParser" in proto,
-                  "protocol.js: exports ProtocolParser")
-    checker.check(re.search(r"\bparse\s*\(\s*line\s*\)", proto) is not None,
-                  "protocol.js: parse(line) entry point")
-    checker.check("export const Seeking" in proto,
-                  "protocol.js: exports Seeking constants")
-    proto_cases = set(re.findall(r"case '(.+?)':", proto))
-    for c in REQUIRED_PROTOCOL_CASES:
-        checker.check(c in proto_cases, f"protocol.js: parses legacy '{c}' frame")
-    for handler in REQUIRED_PROTOCOL_HANDLERS:
-        checker.check(handler in proto,
-                      f"protocol.js: sink callback {handler}")
-    checker.check("rest === 'K'" in proto, "protocol.js: OK frame")
-    checker.check("rest === '0'" in proto, "protocol.js: V0 alignment marker")
-    checker.check("rest.length !== 18 && rest.length !== 14" in proto,
-                  "protocol.js: RDS legacy (14) and new (18) frame lengths")
-    checker.check("parseInt(fStr, 10)" in proto and "parseFloat(fields[0])" in proto,
-                  "protocol.js: T freq and S level numeric parsing")
-    checker.check("default:" in proto and "ignored" in proto,
-                  "protocol.js: unknown frames ignored without throwing")
-
     # ---- parallel DISC/IQ raw mode protocol surface ----
     checker.check('strcasecmp(cmd, "@DISC") == 0' in core,
                   "xdr_core: @DISC dispatch registered")
@@ -472,240 +433,266 @@ def static_checks(checker):
         "fmsi: @FMSI XDR command and /api/tuner-ext fmsi wiring present",
     )
 
-    return core_path, usb_path, proto_path
+    return core_path, usb_path
 
 
-NODE_HARNESS = r"""
-import { ProtocolParser } from './protocol.mjs';
+class ReferenceXdrParser:
+    """Self-contained legacy XDR-GTK frame parser verifying mixed @-frame safety."""
 
-function makeSink() {
-  const calls = [];
-  const raw = [];
-  const record = (name) => (...args) => calls.push([name, ...args]);
-  const sink = {
-    onRaw: (line) => raw.push(line),
-    onOk: record('onOk'),
-    onDisconnect: record('onDisconnect'),
-    onError: record('onError'),
-    onFreq: record('onFreq'),
-    onMode: record('onMode'),
-    onSignal: record('onSignal'),
-    onPi: record('onPi'),
-    onRds: record('onRds'),
-    onScan: record('onScan'),
-    onSeekDone: record('onSeekDone'),
-    onAlignPass: record('onAlignPass'),
-    onVolume: record('onVolume'),
-    onDeemphasis: record('onDeemphasis'),
-    onAgc: record('onAgc'),
-    onBandwidth: record('onBandwidth'),
-    onSquelch: record('onSquelch'),
-    onOutputMode: record('onOutputMode'),
-    onAntenna: record('onAntenna'),
-    onFilter: record('onFilter'),
-    onEqIms: record('onEqIms'),
-  };
-  return { sink, calls, raw };
-}
+    STEREO_MAP = {"s": "stereo", "m": "mono", "M": "forcedMono"}
 
-function one(line) {
-  const env = makeSink();
-  const parser = new ProtocolParser(env.sink);
-  parser.parse(line);
-  return env;
-}
+    def __init__(self, sink):
+        self.sink = sink
 
-const expected = [
-  ['OK', [['onOk']]],
-  ['T87500,10', [['onFreq', 87500, 10]]],
-  ['T144,1', [['onFreq', 144, 1]]],
-  ['M0', [['onMode', 0]]],
-  ['M1', [['onMode', 1]]],
-  ['Ss-12.3,15,20,236', [['onSignal', { stereo: 'stereo', level: -12.3, wam: 15, usn: 20, bw: 236 }]]],
-  ['SM-12.3,15,20,236', [['onSignal', { stereo: 'forcedMono', level: -12.3, wam: 15, usn: 20, bw: 236 }]]],
-  ['Sm45.0,1,2,3', [['onSignal', { stereo: 'mono', level: 45.0, wam: 1, usn: 2, bw: 3 }]]],
-  ['P1A2B', [['onPi', 0x1A2B, '1A2B']]],
-  ['R0001ABCD12340F', [['onRds', { b: 1, c: 0xABCD, d: 0x1234, err: 0x0F }]]],
-  ['U87500=12,87600=15', [['onScan', '87500=12,87600=15']]],
-  ['C0', [['onSeekDone']]],
-  ['V0', [['onAlignPass']]],
-  ['Y50', [['onVolume', 50]]],
-  ['D1', [['onDeemphasis', 1]]],
-  ['A2', [['onAgc', 2]]],
-  ['W200', [['onBandwidth', 200]]],
-  ['Q-1', [['onSquelch', -1]]],
-  ['B0', [['onOutputMode', 0]]],
-  ['Z1', [['onAntenna', 1]]],
-  ['F3', [['onFilter', 3]]],
-  ['G11', [['onEqIms', { eq: true, ims: true }]]],
-  ['G00', [['onEqIms', { eq: false, ims: false }]]],
-  ['E_BUSY', [['onError', 'BUSY']]],
-  ['E_SCAN', [['onError', 'SCAN']]],
-  ['X', [['onDisconnect']]],
-];
+    @staticmethod
+    def _parse_int(text):
+        if not text or not re.fullmatch(r"-?\d+", text):
+            return None
+        return int(text, 10)
 
-function deepEqual(a, b) {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
+    def parse(self, line):
+        self.sink["onRaw"](line)
+        if not line:
+            return
+        cmd = line[0]
+        rest = line[1:]
 
-let failed = 0;
-let checked = 0;
-function assert(cond, message) {
-  checked++;
-  if (!cond) {
-    failed++;
-    console.error(`FAIL ${message}`);
-  }
-}
-
-for (const [line, want] of expected) {
-  let env;
-  try {
-    env = one(line);
-  } catch (err) {
-    assert(false, `legacy frame threw for ${JSON.stringify(line)}: ${err}`);
-    continue;
-  }
-  assert(deepEqual(env.calls, want),
-    `legacy frame ${JSON.stringify(line)} parsed as ${JSON.stringify(env.calls)}, want ${JSON.stringify(want)}`);
-  assert(env.raw.length === 1 && env.raw[0] === line,
-    `onRaw not called once for ${JSON.stringify(line)}`);
-}
-
-const ignored = [
-  '',
-  'ZZZ',
-  'R123',
-  'G12',
-  'Q',
-  'unknown-legacy-line',
-  '@CAP,version=0.1.4,decoder=1,iq_supported=0',
-  '@DEC,CW,CQ DE TEF',
-  '@DEC,RTTY,HELLO WORLD',
-  '@DEC,PSK31,CQ 73',
-  '@DECODER,on',
-  '@MODE,cw',
-  '@MODE,disc',
-  '@MODE,iq',
-  '@MODE,iq,17',
-  '@DISC,nfm17',
-  '@DISC,fm28',
-  '@DISC,off',
-  '@TUNE,14074000',
-  '@IQ,off',
-  '@IQ,lowif12',
-  '@IQ,lowif12,17',
-  '@IQ,iq0,12',
-  '@ERR,iq_am_band_only',
-  '@ERR,range',
-  '@T,DONE',
-  '@ERR,unsupported_profile',
-  '@DEC,CW,00112233445566778899aabbccddeeff',
-];
-for (const line of ignored) {
-  let env;
-  try {
-    env = one(line);
-  } catch (err) {
-    assert(false, `ignored/@ frame threw for ${JSON.stringify(line)}: ${err}`);
-    continue;
-  }
-  assert(env.calls.length === 0,
-    `ignored/@ frame ${JSON.stringify(line)} triggered legacy handlers ${JSON.stringify(env.calls)}`);
-  assert(env.raw.length === 1 && env.raw[0] === line,
-    `onRaw not called once for ${JSON.stringify(line)}`);
-}
-
-// Mixed old/new stream: extension frames must not corrupt adjacent legacy state.
-const mixed = [];
-for (let i = 0; i < expected.length; i++) {
-  mixed.push(expected[i][0]);
-  if (i % 2 === 0) {
-    mixed.push('@CAP,version=0.1.4,decoder=1,iq_supported=0');
-    mixed.push(`@DEC,CW,CQ DE TEF ${i}`);
-    if (i % 4 === 0) mixed.push('@IQ,off');
-    if (i % 3 === 0) mixed.push('@MODE,disc');
-    if (i % 3 === 1) mixed.push('@DISC,nfm17');
-    if (i % 5 === 0) mixed.push('@IQ,lowif12,17');
-    if (i % 5 === 1) mixed.push('@MODE,iq');
-  }
-}
-const env = makeSink();
-const parser = new ProtocolParser(env.sink);
-const totals = {};
-for (const line of mixed) {
-  const before = env.calls.length;
-  parser.parse(line);
-  if (line.startsWith('@')) {
-    assert(env.calls.length === before,
-      `mixed stream @ frame ${line} triggered legacy handlers`);
-  }
-  for (let j = before; j < env.calls.length; j++) {
-    totals[env.calls[j][0]] = (totals[env.calls[j][0]] || 0) + 1;
-  }
-}
-const expectedTotals = {};
-for (const [, want] of expected) {
-  for (const [name] of want) expectedTotals[name] = (expectedTotals[name] || 0) + 1;
-}
-assert(deepEqual(totals, expectedTotals),
-  `mixed stream handler totals ${JSON.stringify(totals)} != ${JSON.stringify(expectedTotals)}`);
-assert(env.raw.length === mixed.length,
-  `mixed stream onRaw count ${env.raw.length} != ${mixed.length}`);
-
-console.log(JSON.stringify({
-  ok: failed === 0,
-  checked,
-  failed,
-  legacy_frames: expected.length,
-  ignored_frames: ignored.length,
-  mixed_frames: mixed.length,
-  handlers: Object.keys(totals).length,
-}));
-process.exit(failed === 0 ? 0 : 1);
-"""
-
-
-def node_checks(checker):
-    node = shutil.which("node")
-    if not node:
-        checker.check(True, "node runtime check skipped (node not installed)")
-        return
-
-    proto_path = REPO_ROOT / "host" / "web-tuner" / "protocol.js"
-    if not proto_path.is_file():
-        checker.check(False, "node runtime check", "protocol.js missing")
-        return
-
-    with tempfile.TemporaryDirectory(prefix="xdr-compat-") as tmp:
-        tmpdir = Path(tmp)
-        shutil.copyfile(proto_path, tmpdir / "protocol.mjs")
-        harness = tmpdir / "harness.mjs"
-        harness.write_text(NODE_HARNESS, encoding="utf-8")
-        result = subprocess.run(
-            [node, str(harness)],
-            cwd=tmpdir,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        output = (result.stdout or "").strip()
-        error = (result.stderr or "").strip()
-        if checker.check(result.returncode == 0,
-                         "node: protocol.js legacy + mixed @ extension stream",
-                         error or output):
-            try:
-                summary = json.loads(output.splitlines()[-1])
-            except (ValueError, IndexError):
-                summary = {}
-            if checker.verbose:
-                print(f"     node verified: {summary}")
-            checker.check(summary.get("ok") is True and summary.get("failed") == 0,
-                          "node: protocol.js mixed stream summary ok",
-                          output)
+        if cmd == "O":
+            if rest == "K":
+                self.sink["onOk"]()
+        elif cmd == "X":
+            if rest == "":
+                self.sink["onDisconnect"]()
+        elif cmd == "E":
+            if rest.startswith("_"):
+                self.sink["onError"](rest[1:])
+        elif cmd == "T":
+            parts = rest.split(",")
+            if len(parts) == 2:
+                freq = self._parse_int(parts[0])
+                step = self._parse_int(parts[1])
+                if freq is not None and step is not None:
+                    self.sink["onFreq"](freq, step)
+        elif cmd == "M":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onMode"](val)
+        elif cmd == "S":
+            if len(rest) >= 2 and rest[0] in self.STEREO_MAP:
+                fields = rest[1:].split(",")
+                if len(fields) == 4:
+                    try:
+                        level = float(fields[0])
+                        wam = int(fields[1], 10)
+                        usn = int(fields[2], 10)
+                        bw = int(fields[3], 10)
+                    except ValueError:
+                        return
+                    self.sink["onSignal"]({
+                        "stereo": self.STEREO_MAP[rest[0]],
+                        "level": level,
+                        "wam": wam,
+                        "usn": usn,
+                        "bw": bw,
+                    })
+        elif cmd == "P":
+            if len(rest) == 4 and re.fullmatch(r"[0-9A-Fa-f]{4}", rest):
+                self.sink["onPi"](int(rest, 16), rest.upper())
+        elif cmd == "R":
+            if len(rest) in (14, 18) and re.fullmatch(r"[0-9A-Fa-f]+", rest):
+                b = int(rest[0:4], 16)
+                c = int(rest[4:8], 16)
+                d = int(rest[8:12], 16)
+                err = int(rest[12:14], 16)
+                self.sink["onRds"]({"b": b, "c": c, "d": d, "err": err})
+        elif cmd == "U":
+            if rest:
+                self.sink["onScan"](rest)
+        elif cmd == "C":
+            if rest == "0":
+                self.sink["onSeekDone"]()
+        elif cmd == "V":
+            if rest == "0":
+                self.sink["onAlignPass"]()
+        elif cmd == "Y":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onVolume"](val)
+        elif cmd == "D":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onDeemphasis"](val)
+        elif cmd == "A":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onAgc"](val)
+        elif cmd == "W":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onBandwidth"](val)
+        elif cmd == "Q":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onSquelch"](val)
+        elif cmd == "B":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onOutputMode"](val)
+        elif cmd == "Z":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onAntenna"](val)
+        elif cmd == "F":
+            val = self._parse_int(rest)
+            if val is not None:
+                self.sink["onFilter"](val)
+        elif cmd == "G":
+            if rest in ("00", "01", "10", "11"):
+                self.sink["onEqIms"]({"eq": rest[0] == "1", "ims": rest[1] == "1"})
         else:
-            checker.check(False, "node: protocol.js runtime output",
-                          error or output)
+            # Unknown and @-prefixed extension frames are safely ignored by legacy parsers.
+            return
+
+
+def protocol_stream_checks(checker):
+    def make_sink():
+        calls = []
+        raw = []
+
+        def rec(name):
+            return lambda *args: calls.append((name, *args))
+
+        names = [
+            "onOk", "onDisconnect", "onError", "onFreq", "onMode",
+            "onSignal", "onPi", "onRds", "onScan", "onSeekDone", "onAlignPass",
+            "onVolume", "onDeemphasis", "onAgc", "onBandwidth", "onSquelch",
+            "onOutputMode", "onAntenna", "onFilter", "onEqIms",
+        ]
+        sink = {"onRaw": lambda line: raw.append(line)}
+        for name in names:
+            sink[name] = rec(name)
+        return sink, calls, raw
+
+    expected = [
+        ("OK", [("onOk",)]),
+        ("T87500,10", [("onFreq", 87500, 10)]),
+        ("T144,1", [("onFreq", 144, 1)]),
+        ("M0", [("onMode", 0)]),
+        ("M1", [("onMode", 1)]),
+        ("Ss-12.3,15,20,236", [("onSignal", {"stereo": "stereo", "level": -12.3, "wam": 15, "usn": 20, "bw": 236})]),
+        ("SM-12.3,15,20,236", [("onSignal", {"stereo": "forcedMono", "level": -12.3, "wam": 15, "usn": 20, "bw": 236})]),
+        ("Sm45.0,1,2,3", [("onSignal", {"stereo": "mono", "level": 45.0, "wam": 1, "usn": 2, "bw": 3})]),
+        ("P1A2B", [("onPi", 0x1A2B, "1A2B")]),
+        ("R0001ABCD12340F", [("onRds", {"b": 1, "c": 0xABCD, "d": 0x1234, "err": 0x0F})]),
+        ("R0001ABCD12340F0000", [("onRds", {"b": 1, "c": 0xABCD, "d": 0x1234, "err": 0x0F})]),
+        ("U87500=12,87600=15", [("onScan", "87500=12,87600=15")]),
+        ("C0", [("onSeekDone",)]),
+        ("V0", [("onAlignPass",)]),
+        ("Y50", [("onVolume", 50)]),
+        ("D1", [("onDeemphasis", 1)]),
+        ("A2", [("onAgc", 2)]),
+        ("W200", [("onBandwidth", 200)]),
+        ("Q-1", [("onSquelch", -1)]),
+        ("B0", [("onOutputMode", 0)]),
+        ("Z1", [("onAntenna", 1)]),
+        ("F3", [("onFilter", 3)]),
+        ("G11", [("onEqIms", {"eq": True, "ims": True})]),
+        ("G00", [("onEqIms", {"eq": False, "ims": False})]),
+        ("E_BUSY", [("onError", "BUSY")]),
+        ("E_SCAN", [("onError", "SCAN")]),
+        ("X", [("onDisconnect",)]),
+    ]
+
+    ignored = [
+        "",
+        "ZZZ",
+        "R123",
+        "G12",
+        "Q",
+        "unknown-legacy-line",
+        "@CAP,version=0.1.4,decoder=1,iq_supported=0",
+        "@DEC,CW,CQ DE TEF",
+        "@DEC,RTTY,HELLO WORLD",
+        "@DEC,PSK31,CQ 73",
+        "@DECODER,on",
+        "@MODE,cw",
+        "@MODE,disc",
+        "@MODE,iq",
+        "@MODE,iq,17",
+        "@DISC,nfm17",
+        "@DISC,fm28",
+        "@DISC,off",
+        "@TUNE,14074000",
+        "@IQ,off",
+        "@IQ,lowif12",
+        "@IQ,lowif12,17",
+        "@IQ,iq0,12",
+        "@ERR,iq_am_band_only",
+        "@ERR,range",
+        "@T,DONE",
+        "@ERR,unsupported_profile",
+        "@DEC,CW,00112233445566778899aabbccddeeff",
+    ]
+
+    legacy_ok = True
+    for line, want in expected:
+        sink, calls, raw = make_sink()
+        ReferenceXdrParser(sink).parse(line)
+        if calls != want or raw != [line]:
+            legacy_ok = False
+            checker.check(False, f"reference parser legacy frame {line!r}",
+                          f"got={calls!r} want={want!r}")
+    checker.check(legacy_ok, f"reference parser: all {len(expected)} legacy XDR frames parsed cleanly")
+
+    ignored_ok = True
+    for line in ignored:
+        sink, calls, raw = make_sink()
+        ReferenceXdrParser(sink).parse(line)
+        if calls or raw != [line]:
+            ignored_ok = False
+            checker.check(False, f"reference parser ignored/@ frame {line!r}",
+                          f"unexpected calls={calls!r}")
+    checker.check(ignored_ok, f"reference parser: all {len(ignored)} malformed/@ extension frames safely ignored")
+
+    mixed = []
+    for i, (line, _) in enumerate(expected):
+        mixed.append(line)
+        if i % 2 == 0:
+            mixed.append("@CAP,version=0.1.4,decoder=1,iq_supported=0")
+            mixed.append(f"@DEC,CW,CQ DE TEF {i}")
+            if i % 4 == 0:
+                mixed.append("@IQ,off")
+            if i % 3 == 0:
+                mixed.append("@MODE,disc")
+            if i % 3 == 1:
+                mixed.append("@DISC,nfm17")
+            if i % 5 == 0:
+                mixed.append("@IQ,lowif12,17")
+            if i % 5 == 1:
+                mixed.append("@MODE,iq")
+
+    sink, calls, raw = make_sink()
+    parser = ReferenceXdrParser(sink)
+    totals = {}
+    mixed_ok = True
+    for line in mixed:
+        before = len(calls)
+        parser.parse(line)
+        if line.startswith("@") and len(calls) != before:
+            mixed_ok = False
+        for item in calls[before:]:
+            totals[item[0]] = totals.get(item[0], 0) + 1
+
+    expected_totals = {}
+    for _, want in expected:
+        for item in want:
+            expected_totals[item[0]] = expected_totals.get(item[0], 0) + 1
+
+    checker.check(
+        mixed_ok and totals == expected_totals and len(raw) == len(mixed),
+        f"reference parser: mixed legacy + @ extension stream ({len(mixed)} frames, {len(totals)} handlers)",
+        f"totals={totals} expected={expected_totals}",
+    )
 
 
 def main():
@@ -720,7 +707,7 @@ def main():
         print(f"repo: {REPO_ROOT}")
 
     static_checks(checker)
-    node_checks(checker)
+    protocol_stream_checks(checker)
 
     summary = (f"XDR compatibility: {checker.passed} passed, "
                f"{checker.failed} failed")

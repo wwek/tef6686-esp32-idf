@@ -42,7 +42,7 @@ ESP32 可选的极简 RTSP（`rtsp_audio`）只用于按需启动同一路 PCM R
                    │                              │
                    ▼                              ▼
             ┌─────────────────────────────────────────────────────┐
-            │ host/fm-satip-gateway (this design)                  │
+            │ fm-satip-gateway (standalone host design)            │
             │                                                      │
             │   xdr_client ──► tuner_state                         │
             │      │                                               │
@@ -92,7 +92,7 @@ ESP32 可选的极简 RTSP（`rtsp_audio`）只用于按需启动同一路 PCM R
 ## 模块划分
 
 ```text
-host/fm-satip-gateway/
+fm-satip-gateway/
 ├── README.md
 ├── CMakeLists.txt
 ├── cmake/

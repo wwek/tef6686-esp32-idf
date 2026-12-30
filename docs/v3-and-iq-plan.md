@@ -66,7 +66,7 @@
 │   ├── wifi_manager.c/.h, auth_manager.c/.h, firmware_info.c/.h
 │   └── Kconfig.projbuild, CMakeLists.txt, idf_component.yml (esp_tinyusb >=1.4,<2)
 ├── scripts/                       # build_firmware.sh / build_release_profiles.sh / 打包 / 双音频分析
-├── host/                          # tef_control.py / web-tuner(WebSerial 前端) / tef-web-tuner-win
+├── host/                          # tef_control.py / RTP 音频测试工具
 ├── docs/                          # 设计、XDR 兼容矩阵、音频流设计、接线/模块手册/PDF
 ├── hardware/pcb/                  # ESP32-S3 + TEF6686 主载板 KiCad 工程
 ├── .github/workflows/             # CI: N16R8 build；Release: N16R8+N8R8
@@ -160,7 +160,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 | USB CDC ACM | `main/usb_cdc.c`, `xdr_usb.c`, `xdr_core.c` | 握手前管理命令；XDR-GTK 会话命令；15Hz `S/P/R` 推送；扫描 `U` | **最高红线**：`x` 握手、`T/M/A/B/D/W/Y/Q/F/G/H/I/J/K/S*/C/Z/V?/VQ/x/X` 及原有帧格式/语义不变 |
 | USB UAC2 麦克风 | `audio.c`, `usb_descriptors.c`, `usb_audio_desc.h` | 固定 48 kHz、16-bit stereo（默认 `tef-digital-i2s`）或 32-bit I2S 转 16-bit（`tef-analog-adc`），UAC2 异步输入端点、音量/静音 Feature Unit | VID/PID `1209:6687`、描述符长度/端点/采样率/声道数不变；音量/静音/32→16 转换行为不变 |
 | Wi-Fi + HTTP | `wifi_manager.c`, `web_server.c`, `main/html/*` | AP/STA/APSTA/Off；REST GET/POST；内嵌 gzip HTML；鉴权 session token；OTA | 已有路由、JSON 字段名/单位/鉴权语义不变；旧页面 POST 缺新字段不能把新状态重置 |
-| Host web-tuner | `host/web-tuner/*` | 浏览器 WebSerial 直连 CDC，解析 XDR 帧 | 旧 `protocol.js` 解析器保持可解析新固件的旧帧 |
+| Host XDR 客户端 | 外部 XDR 客户端（如 `TEFDeck` / `xdr-gtk`） | 通过 USB CDC / XDR-TCP 解析 XDR 帧 | 旧 XDR 解析器保持可解析新固件的旧帧 |
 | Host Python CLI | `host/tef_control.py` | 通过 CDC 管理/XDR 控制 | 可作为台架回归脚本基础 |
 | 当前 HEAD TCP/WebSocket | **不存在** | 无 `xdr_server.c`；`docs/wifi-web-control-design.md` 只是历史设计；TCP 在 `feat/xdr-tcp-transport` 分支 | 不要把设计文档当成现状；后续扩展协议时预留可复用 `xdr_core` 分发 |
 | I2C | `components/tef6686/tef6686.c` | 400 kHz 默认，I2C 互斥锁，TEF6686 地址 0x64 | 新增长 I2C 读取/快速模式时不能破坏 15Hz 状态轮询和扫码 |
@@ -180,7 +180,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 | band | `tef_band_t`（`components/tef6686/tef6686.h`） | 只有 `FM=0, LW=1, MW=2, SW=3`；`web_server.c` `parse_band_name()` 也只接受 `FM/MW/AM/LW/SW` | 新波段只能**追加枚举值**，不能改旧值/重排；旧 JSON 仍返回 `FM/LW/MW/SW` |
 | mode/demod | `tuner_xdr_audio_mode_t`（`tuner_controller.h`） | 只有 `0=自动立体声`、`1=强制单声道`、`2=MPX`；没有 AM/USB/LSB/CW/NFM/SAM 等 demod 概念 | 新 demod 放独立字段，不扩展/改变旧 `audio_mode` 语义 |
 | bandwidth | `fm_bandwidth_khz`（0=auto，56..311），`am_bandwidth_khz`（默认 4，XDR `W` 仅 3/4/6/8） | 旧 AM 过滤器限制在 `am_bandwidth_valid()` 硬编码 3/4/6/8 | 新 14 档 AM 滤波器（含 12/17 kHz）走新命令/新字段，旧 `W` 仍只按原规则分派 |
-| step | `tuner_controller.c` band profile：FM 100 kHz、LW/MW 9 kHz、SW 5 kHz；`xdr_step_for_band()` 返回 FM `10`、AM `1`；`host/web-tuner` 目前 UI 侧另有 fine step | 没有 1 kHz FM 步进；没有 AIR 8.33 kHz；没有 SSB 10/100 Hz 步进 | 默认 band profile 和 `T<freq>,<step>` 返回值不变；新步进设置独立保存/独立命令 |
+| step | `tuner_controller.c` band profile：FM 100 kHz、LW/MW 9 kHz、SW 5 kHz；`xdr_step_for_band()` 返回 FM `10`、AM `1`；客户端 UI 侧可另设 fine step | 没有 1 kHz FM 步进；没有 AIR 8.33 kHz；没有 SSB 10/100 Hz 步进 | 默认 band profile 和 `T<freq>,<step>` 返回值不变；新步进设置独立保存/独立命令 |
 | agc | `agc_index 0..3` 映射 FM 84..92 / AM 94..102；`web_server.c` 校验 0..255 后归一化到 0..3 | 旧 `A0..3` 保持不变；新 SSB AGC/AM 噪声控制另开字段 |
 | filter | `F<idx>` 0..15 映射 stock FM 宽度；`W` 分派 AM 3/4/6/8 | 新 FM own 28/32/36/42/48、AM 14 档走新命令，旧 `F` 旧索引不变 |
 | NVS | `app_settings.c`：`tuner_cfg/settings` v1 blob + `device_cfg/routing` v1 blob；`audio_profile`：`audio/profile`；`audio_enhancer`：`audio/enhancer`；`tef6686_xtal_config` 等 | 新设置不能改变旧 blob 结构/大小，否则旧配置会被判 invalid 回落默认；建议新 key/namespace 独立版本化保存，保持旧键 owner 唯一 |
@@ -381,7 +381,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 **可自动化验收标准**
 - [ ] 干净环境（仅有/锁定依赖）执行 N16R8 和 N8R8 `scripts/build_firmware.sh --board ...` 均成功；记录 app bin/IRAM/DIRAM，要求 app < 0x3C0000、IRAM 不超 16384 B、DIRAM 不超基线 +2 KB（Phase 1 不应显著增加 RAM）。
 - [ ] `scripts/check_patch_tables.py` 通过：原厂二进制的 sha256 与上游 v3.0.0 一致；V205 最大项 1023、V102 最大项 1022；basePatch 不越界；LUT 项数不越界。
-- [ ] 真机回归（自动化串口脚本 `host/tef_control.py` 或等价工具）：默认启动日志/识别、`VI`/`AI`/`TI`/`SI`；FM 87.5/98.0/108.0 调谐、AM 999/6000/27000 调谐；`T/M/A/B/D/W/Y/Q/F/G/H/I/J/K/S*/C/Z` 旧命令响应与 Phase 0 快照逐行一致（允许时间戳/状态值波动但帧格式/字段值语义一致）；`x` 握手后旧 `S/P/R` 帧可被 `host/web-tuner/protocol.js` 解析；Wi-Fi/Web `/api/state` 字段与原页面完全一致。
+- [ ] 真机回归（自动化串口脚本 `host/tef_control.py` 或等价工具）：默认启动日志/识别、`VI`/`AI`/`TI`/`SI`；FM 87.5/98.0/108.0 调谐、AM 999/6000/27000 调谐；`T/M/A/B/D/W/Y/Q/F/G/H/I/J/K/S*/C/Z` 旧命令响应与 Phase 0 快照逐行一致（允许时间戳/状态值波动但帧格式/字段值语义一致）；`x` 握手后旧 `S/P/R` 帧可被 `scripts/test_xdr_compat.py` 参考解析器及标准 XDR 客户端解析；Wi-Fi/Web `/api/state` 字段与原页面完全一致。
 - [ ] 上板验证 V102（高信昌）与 V205（如可用）自动识别仍分别加载正确原厂补丁，不发生 `Unsupported TEF patch version`。
 
 ---
@@ -401,7 +401,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 - `main/web_server.c/.h`、`main/html/*`（`/api/state`、`/api/tuner-settings` 追加新字段/新路由；旧字段不变；前端可选渐进展示）
 - `main/firmware_info.c`（若扩展能力查询，追加字段；不改旧字段）
 - `docs/xdr-protocol-compatibility.md`、`README.md`、`README_zh.md`、`docs/audio-streaming-design.md`（同步记录新命令与能力边界）
-- `host/web-tuner/*`、`host/tef_control.py`（支持新命令/新字段；保持旧协议解析器兼容）
+- `host/tef_control.py`（支持新命令/新字段；保持旧协议解析器兼容）
 
 **关键工作**
 1. **补丁层全量移植**：按上游 `Tuner_Patch_Changes` 顺序加载 `base + air + demod + agc + ssb + nfm + scale + half/fine` 或 `base + polar`；实现 `patch_mode` 在 AM/SSB/NFM 间无重载切换；`PATCH_AIR`/`PATCH_POLAR` 触发 fast reload + 重新初始化 + 恢复设置；将 `Tuner_Init` 的 v3 init table 差异（FM Lowcut 默认 off）作为显式行为变更验证，不同时改太多初始化参数。
@@ -433,7 +433,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 - **V102 vs V205 行为差异**：V102 不支持所有 V3 能力（polar/RDS2 互斥、LUT 少、部分滤波器行为不同）；必须按版本能力返回 `@ERR` 而不是静默降级。
 - **V102/V205 的 V3 补丁是否依赖 `Tuner_Enable_All`**：上游在 `Tuner_Init_Clock` 总是调用 `Tuner_Enable_All`；若只搬 base/变体不调用可能部分功能不通，调用又可能改变芯片识别/行为；Phase 2 需真机对照验证，作为开关/实验项谨慎启用。
 - **I2C 负载/实时性**：CW 采样 2ms 一次 + 15Hz 状态轮询 + Web/HTTP 访问可能增 I2C 总线延迟；1MHz 仅用于批量读，需保证 400kHz 默认稳定。
-- **协议解析/旧客户端**：新增 `@` 帧若误用旧前缀会被 `host/web-tuner/protocol.js` 等忽略但可能被 fm-dx-webserver 误会；坚持 `@` 前缀并测试旧客户端。
+- **协议解析/旧客户端**：新增 `@` 帧若误用旧前缀会被旧 XDR 客户端忽略或被 fm-dx-webserver 误会；坚持 `@` 前缀并测试旧客户端。
 - **NVS 兼容**：不能在 `tuner_cfg/settings` v1 struct 里直接加字段导致旧 blob 尺寸不匹配丢失旧设置；新扩展键必须独立。
 - **音频路径误改**：Phase 2 不应改变 `audio.c` 的默认处理；仅加 decoder 采样任务。
 
@@ -444,7 +444,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 **可自动化验收标准**
 - [ ] 构建矩阵：N16R8/N8R8 成功；app < 0x3C0000；IRAM 仍 < 16384 B；DIRAM 增长记录阈值（如不超过 ~20KB，确保 internal RAM 余量 > ~100KB）；新增 patch rodata 体积记录。
 - [ ] 静态校验脚本：所有新补丁表项索引合法；`base+air+demod+agc+ssb+nfm+scale+half+fine` 与 `base+polar` 各自合并镜像无未授权覆盖冲突（允许上游定义的重叠）；V102/V205 各自最大项正确。
-- [ ] 主机侧协议 golden test（Python + `host/web-tuner/protocol.js` 或解析脚本）：对旧命令 `x/T/M/A/B/D/W/Y/Q/F/G/H/I/J/K/S*/C/Z/V?/VQ/x/X` 的输入/输出交易快照与 Phase 0 基线一致（不因新增命令改变旧响应）；旧 `protocol.js` 解析器解析新旧混合流不报错。
+- [ ] 主机侧协议 golden test（`scripts/test_xdr_compat.py`）：对旧命令 `x/T/M/A/B/D/W/Y/Q/F/G/H/I/J/K/S*/C/Z/V?/VQ/x/X` 的输入/输出交易快照与 Phase 0 基线一致（不因新增命令改变旧响应）；旧 XDR 参考解析器解析新旧混合流不报错。
 - [ ] `@CAP`/`@MODE`/`@TUNE`/`@FILTER`/`@BW`/`@STEP` 单元/协议脚本覆盖越界值、版本差异、非法模式返回 `@ERR`；确认旧 `T` 输入 143999/108001 等边界行为与基线一致。
 - [ ] CW/RTTY/PSK31 主机侧测试：`cw_decoder` 纯逻辑编译为 host C 测试，输入合成 CW 点划/ RTTY ITA2 比特/PSK31 varicode 基带样本，断言输出字符串、重置行为、阈值鲁棒性；在真机用信号发生器/音频源做台架冒烟。
 - [ ] 真机台架回归（如有 V102/V205 板 + 可控射频源/音频源）：FM/AM 旧参数、SSB USB/LSB 解调、SAM 追踪、NFM、AIR 8.33 步进、扩展 AM/FM 边界、1 kHz FM step、OIRT polar（V205）、AM 14 档/FM 5 档滤波器、无静音调谐；Web `/api/state` 旧字段值与旧页面渲染回归；NVS 旧设置升级后保留、重启默认模式仍 FM 87.5。
@@ -504,7 +504,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 - [ ] 静态/数学测试：`check_patch_tables.py` 校验 IQ 变体合法性 + 与 polar/SSB 互斥；`host_iq_sim.py` 通过（已知 tone 的 I/Q 相位差、12k IF 峰位置、镜像抑制理论值符合阈值），且仿真系数直接来自固件表，避免“仿真一套、固件一套”。
 - [ ] 保护路径自动化（可在设备/桩测试注入错误）：扫描中 `@IQ,on` 返回 `@ERR,busy`；`tef-analog-adc` + `iq0` 返回 `@ERR,unsupported_profile`；模拟补丁加载/I2C 失败后固件仍能回到 NORMAL 且旧调谐可用（日志/状态断言）；IQ 未开启时音频二进制输出与 Phase 2 基线一致（同一主机采集对比）。
 - [ ] 真机台架（需要 V205 板和射频信号源/环回）：注入 1 kHz AM 载波，PC 用脚本采集 UAC：`lowif12` 模式下 12 kHz 中心 ±1 kHz 边带峰正确、无 DC 依赖；`iq0` 模式下 L/R 正交相位/镜像抑制达到预设阈值（例如镜像抑制 ≥ 30-40 dB，视 TEF/硬件实测基线调整，不先拍脑袋定高门槛）；`@IQ,off` 后普通 AM/FM 音频恢复、`S/P/R` 旧帧正常、无静音残留。
-- [ ] 文档/兼容：旧 XDR 命令/旧 Web 页面在 IQ 支持固件上与 Phase 0 基线一致；`host/web-tuner` 旧解析器不受 `@` 帧影响；重启后默认仍正常 FM/AM 音频。
+- [ ] 文档/兼容：旧 XDR 命令/旧 Web 页面在 IQ 支持固件上与 Phase 0 基线一致；旧 XDR 解析器不受 `@` 帧影响；重启后默认仍正常 FM/AM 音频。
 
 ---
 
@@ -565,7 +565,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 **文档/主机工具**
 - `README.md`、`README_zh.md`、`docs/xdr-protocol-compatibility.md`、`docs/audio-streaming-design.md`、`docs/wifi-web-control-design.md`、`docs/项目设计.md`、`docs/User_Manual_TEF6686.pdf`（用于手册核对）、`docs/stm32-tef6686-接线参考.md`
 - `hardware/pcb/tef-headless-tuner-carrier/README.md`、`docs/module-interface.md`、`.kicad_sch`
-- `host/tef_control.py`、`host/web-tuner/protocol.js`、`main.js`、`scan.js`、`README.md`、`host/tef-web-tuner-win/*`
+- `host/tef_control.py`、`host/rtp-test.py`、`host/rtp-listen.sh`、`host/tef.sdp`、`fm-dx-webserver-plugins/`
 
 **上游参考（外部，未放入仓库）**
 - `PE5PVB/TEF6686_ESP32` v300：`src/Tuner_Interface.cpp`（1653 行，含全部补丁/内存/DSP hook/polar/RDS2/MPX）、`src/Tuner_Interface.h`、`src/Tuner_Patch_Base.h`、`src/TEF668X.cpp/.h`、`src/Tuner_Drv_Lithio.cpp/.h`、`src/cw.cpp/.h`、`src/rds2.cpp/.h`、`src/constants.h`、`src/config.h`、`platformio.ini`、`TEF6686_ESP32.ino`、`src/gui.cpp`、`src/comms.cpp`

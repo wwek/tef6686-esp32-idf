@@ -187,6 +187,8 @@ cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
 - `main/` — Application entry, `board_config.h`, NVS `app_settings`, Wi-Fi/HTTP server, XDR core & transports (`usb`, `ble`, `tcp`)
 - `main/ui/` — 4-layer local UI stack (`ui_display.h`, `ui_display_ili9341.c`, `ui_action.h`, `ui_input.*`, `ui_presenter.*`, `ui_layout_320x240.c`, `ui_app.c`; compiled only when `CONFIG_TEF_UI_ENABLED=y`)
 - `scripts/` — Multi-board build scripts (`build_board.sh`, `build_firmware.sh`), release note extractor, and automated verification suites
+- `host/` — Python CLI (`tef_control.py`) and RTP audio test utilities (`rtp-test.py`, `rtp-listen.sh`, `tef.sdp`)
+- `fm-dx-webserver-plugins/` — Companion `fm-dx-webserver` plugins (e.g., `ButtonPresetsPlus`)
 - `docs/` — 4-layer architecture docs, schematics, protocol references, and module pinouts
 
 ---
