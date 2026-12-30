@@ -1,12 +1,15 @@
 # tef6686-esp32-idf
 
+[![Status](https://img.shields.io/badge/Status-Early%20Preview%20%2F%20Experimental-amber)](#hardware-board-support-matrix)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.3.1-ff6a00)](https://github.com/espressif/esp-idf)
 [![Targets](https://img.shields.io/badge/Targets-ESP32--S3%20%7C%20ESP32-00979d)](#hardware-board-support-matrix)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 **English** | [简体中文](README_zh.md)
 
-Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / TEF6688 / TEF6689 (TEF668x)** tuners — built with zero Arduino dependencies for both **headless USB/network tuners** (`ESP32-S3`) and **portable/desktop display+encoder radios** (`ESP32` + ILI9341, compatible with `PE5PVB/TEF6686_ESP32` hardware).
+> **Early Preview / Experimental Notice**: All boards in `tef6686-esp32-idf` are currently in **early development and hardware verification**. This firmware is **not yet mature** — expect rough edges and breaking changes. Community bench testing, bug reports, pinout feedback, and pull requests are warmly welcome!
+
+Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / TEF6688 / TEF6689 (TEF668x)** tuners — built with zero Arduino dependencies for **headless USB/network tuners** (`ESP32-S3`) as well as **portable/desktop display+encoder radios** (`ESP32` + ILI9341, including `PE5PVB/TEF6686_ESP32` reference boards and **Deepelec DP-666**).
 
 ---
 
@@ -19,9 +22,9 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / T
 | **DSP & Signal Processing** | Auto/manual IF bandwidths, custom FM/AM filters, De-emphasis (`50/75 us`), RF AGC, iMS multipath suppression, Channel EQ, FMSI, soft-mute, FM peak deviation & MPX spectrum |
 | **RDS / RBDS Decoding** | `PI`, `PS`, scrolling `RadioText (RT)`, `PTY` / `PTYN`, `TP` / `TA` / `M/S`, `CT`, and `AF` alternative-frequency counter |
 | **Remote Control Protocols** | `XDR-GTK` over USB CDC / BLE SPP / `xdrd`-compatible TCP (`:7373`), V3 `@`-prefixed extended protocol, embedded responsive Web UI & REST API |
-| **Audio Paths** | `headless_esp32s3`: Digital I2S (TEF6686 master) or external ADC (PCM1808) -> USB UAC 48 kHz 16-bit stereo + WebSocket / RTP / RTSP; `pe5pvb_esp32_ili9341`: Direct TEF668x analog L/R output with hardware amp mute control |
-| **Local Instrument UI** | Native `esp_lcd` ILI9341 320×240 renderer (band-buffered, ~25 KB DMA RAM), quadrature rotary encoder with velocity acceleration, short/long button state machine, Li-Ion battery ADC monitor, 16-slot NVS memory presets, live band spectrum sweep, and settings menu |
-| **Dual-Control Sync** | Local rotary/buttons and remote `TEFDeck` / `xdr-gtk` / Web UI share one thread-safe `tuner_controller` state source — changes on either side sync immediately without deadlocks |
+| **Audio Paths** | `headless_esp32s3`: Digital I2S (TEF6686 master) or external ADC (PCM1808) -> USB UAC 48 kHz 16-bit stereo + WebSocket / RTP / RTSP; `pe5pvb_esp32_ili9341` & `dp666`: Direct TEF668x analog L/R output with hardware amp mute control |
+| **4-Layer Local Instrument UI** | Native `esp_lcd` ILI9341 320×240 driver (`ui_display_ops_t`, ping-pong DMA sync), semantic input actions (`ui_action_t`), shared `ui_presenter` + `ui_layout_320x240`, local volume control + mute, configurable auto-sleep/wake (Off/30s/60s/5m), DP-666 PCA9555 direct numeric frequency entry, 16-slot NVS presets, live band spectrum sweep, and settings menu |
+| **Dual-Control Sync** | Local rotary/buttons/keypad and remote `TEFDeck` / `xdr-gtk` / Web UI share one thread-safe `tuner_controller` state source — changes on either side sync immediately without deadlocks |
 
 ---
 
@@ -39,11 +42,11 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / T
          |                        tef6686-esp32-idf  (ESP-IDF v5.3.1)                        |
          |                                                                                   |
          |  +-----------------+   +--------------------+   +------------------------------+  |
-         |  | Transports      |   | Unified Core       |   | Optional Local UI            |  |
+         |  | Transports      |   | Layer 1 Radio Core |   | Layers 2-4 Local UI          |  |
          |  | - USB CDC/UAC   |<->| tuner_controller   |<->| (CONFIG_TEF_UI_ENABLED=y)    |  |
-         |  | - XDR-TCP :7373 |   | app_settings (NVS) |   | - ILI9341 320x240 (esp_lcd)  |  |
-         |  | - BLE SPP       |   | rds_decoder        |   | - Rotary Encoder + Buttons   |  |
-         |  | - Wi-Fi Web UI  |   | tuner_spectrum     |   | - Spectrum / Presets / Menu  |  |
+         |  | - XDR-TCP :7373 |   | app_settings (NVS) |   | - L2: display_ops/input_ops  |  |
+         |  | - BLE SPP       |   | rds_decoder        |   | - L3: ui_presenter (pure C)  |  |
+         |  | - Wi-Fi Web UI  |   | tuner_spectrum     |   | - L4: ui_layout_320x240      |  |
          |  +-----------------+   +---------+----------+   +------------------------------+  |
          |                                  | I2C (400 kHz)                                  |
          |                        +---------v----------+                                     |
@@ -62,12 +65,12 @@ Select a board profile via `-DBOARD=<board_id>` or `./scripts/build_board.sh <bo
 
 | Board ID | MCU | Display | Local Input | Audio Path | Comms & Control | One-Line Build Command | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `headless_esp32s3` | ESP32-S3 (`N16R8` 16MB / `--flash8m` `N8R8` 8MB, 8MB PSRAM) | None (Headless) | None | TEF I2S / PCM1808 -> USB UAC, RTP, RTSP, WS | USB CDC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Stable** |
-| `pe5pvb_esp32_ili9341` | ESP32 (`WROOM-32`, 4MB Flash, no PSRAM required) | ILI9341 320×240 SPI TFT + PWM Backlight | Quadrature Rotary Encoder + 4 Buttons (ENC/BAND/BW/MODE) + Battery ADC | Analog L/R out + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **Beta** (core listening ~60%, awaiting bench verification) |
-| `dp666` | ESP32 (Deepelec DP-666) | ILI9341 320×240 SPI TFT + Touch | Encoder + Keypad + Battery | Analog L/R + Speaker Amp | Local UI, Wi-Fi Web UI, XDR-TCP | *Next (Phase 2)* | **Next / Planned** |
+| `headless_esp32s3` | ESP32-S3 (`N16R8` 16MB / `--flash8m` `N8R8` 8MB, 8MB PSRAM) | None (Headless) | None | TEF I2S / PCM1808 -> USB UAC, RTP, RTSP, WS | USB CDC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Experimental / Verification** |
+| `pe5pvb_esp32_ili9341` | ESP32 (`WROOM-32`, 4MB Flash, no PSRAM required) | ILI9341 320×240 SPI TFT + PWM Backlight | Quadrature Rotary Encoder + 4 Buttons (ENC/BAND/BW/MODE) + Battery ADC | Analog L/R out + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **Experimental / Build Verified, Pending Hardware Test** |
+| `dp666` | ESP32 (Deepelec DP-666, 4MB Flash) | ILI9341 320×240 SPI TFT (`INVON`, 180°) + PWM Backlight | Rotary Encoder (inverted) + 4 Buttons + PCA9555 I2C 12-Key Numeric Keypad + Battery ADC | Analog L/R + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh dp666` | **Experimental / Build Verified, Pending Hardware Test** |
 | `esp32s3_st7789` / `esp32_oled_ssd1306` | ESP32-S3 / ESP32 (Custom & Compact Builds) | ST7789 (320×240 / 240×240) or SSD1306 (128×64 OLED) | Encoder / Buttons / I2C Keypad | Analog / I2S | Local UI, USB/Wi-Fi Web UI, XDR-TCP | *Upcoming* | **Planned** |
 
-> **Scope & verification note**: `headless_esp32s3` is verified on ESP32-S3 hardware. `pe5pvb_esp32_ili9341` is build-verified on ESP-IDF v5.3.1 (`esp32`) with full host unit tests (~60% core listening feature parity) and awaits physical bench verification (Beta). Closed non-ESP32 commercial receivers (such as Qodosen DX-286 / SR-286) use a different MCU and hardware architecture and are out of scope for this firmware.
+> **Scope & verification note**: All supported targets are currently in early preview and verification. `headless_esp32s3` is undergoing active bench verification; `pe5pvb_esp32_ili9341` and `dp666` compile cleanly under ESP-IDF v5.3.1 (`esp32`) with host unit tests and await physical hardware testing. Closed non-ESP32 commercial receivers (such as Qodosen DX-286 / SR-286) use a different MCU and hardware architecture and are out of scope for this firmware.
 
 ---
 
@@ -81,7 +84,7 @@ Select a board profile via `-DBOARD=<board_id>` or `./scripts/build_board.sh <bo
 ### One-Line Build
 
 ```bash
-# Default flagship headless ESP32-S3 (16MB N16R8)
+# Headless ESP32-S3 (16MB N16R8)
 ./scripts/build_board.sh headless_esp32s3
 
 # Headless ESP32-S3 (8MB N8R8)
@@ -89,16 +92,17 @@ Select a board profile via `-DBOARD=<board_id>` or `./scripts/build_board.sh <bo
 
 # PE5PVB-compatible ESP32 + ILI9341 320x240 display + encoder + buttons
 ./scripts/build_board.sh pe5pvb_esp32_ili9341
+
+# Deepelec DP-666 (ESP32 + ILI9341 + PCA9555 12-key numeric keypad)
+./scripts/build_board.sh dp666
 ```
 
 Or invoke `idf.py` directly with `-DBOARD=<board_id>`:
 
 ```bash
-# Build & flash headless_esp32s3
 idf.py -DBOARD=headless_esp32s3 -B build/headless_esp32s3 -DSDKCONFIG=sdkconfig.headless_esp32s3 build flash
-
-# Build & flash pe5pvb_esp32_ili9341
 idf.py -DBOARD=pe5pvb_esp32_ili9341 -B build/pe5pvb_esp32_ili9341 -DSDKCONFIG=sdkconfig.pe5pvb_esp32_ili9341 build flash
+idf.py -DBOARD=dp666 -B build/dp666 -DSDKCONFIG=sdkconfig.dp666 build flash
 ```
 
 Each board build produces standalone `app.bin` and merged single-file `flash.bin` artifacts under `output/<variant>/` together with `MANIFEST.txt` and `SHA256SUMS.txt`.
@@ -116,30 +120,35 @@ Each board build produces standalone `app.bin` and merged single-file `flash.bin
 | I2S MCLK | `GPIO 7` | External ADC (`tef-analog-adc` profile only) |
 | Native USB D- / D+ | `GPIO 19` / `GPIO 20` | USB-C composite CDC + UAC |
 
-### 2. `pe5pvb_esp32_ili9341` (Classic ESP32, PE5PVB Reference Pinout)
+### 2. `pe5pvb_esp32_ili9341` & `dp666` (Classic ESP32, Upstream Reference Pinout)
 
 | Function | ESP32 GPIO | Target / Notes |
 | --- | --- | --- |
-| TEF668x I2C SDA / SCL | `GPIO 21` / `GPIO 22` | Standard ESP32 I2C (400 kHz, 3.3 V pull-ups) |
+| TEF668x & PCA9555 I2C SDA / SCL | `GPIO 21` / `GPIO 22` | Shared ESP32 I2C bus (400 kHz, 3.3 V pull-ups); DP-666 keypad @ `0x20` |
 | ILI9341 SPI MOSI / SCLK | `GPIO 23` / `GPIO 18` | VSPI (`SPI3_HOST`), 20 MHz |
-| ILI9341 CS / DC / RST | `GPIO 5` / `GPIO 17` / `GPIO 16` | SPI control lines |
-| Backlight PWM (`CONTRASTPIN`) | `GPIO 2` | LEDC 5 kHz PWM (10–100%, persisted in NVS) |
+| ILI9341 CS / DC / RST | `GPIO 5` / `GPIO 17` / `GPIO 16` | SPI control lines (`dp666` enables `INVON` + 180° default rotation) |
+| Backlight PWM (`CONTRASTPIN`) | `GPIO 2` | LEDC 5 kHz PWM (10–100%, auto-sleep Off/30s/60s/5m persisted in NVS) |
 | Amp Mute / Standby (`STANDBYLED`) | `GPIO 19` | High = Active, Low = Muted/Standby |
-| Rotary Encoder A / B / Push | `GPIO 34` / `GPIO 36` / `GPIO 39` | Input-only pins (external pull-ups required) |
+| Rotary Encoder A / B / Push | `GPIO 34` / `GPIO 36` / `GPIO 39` | Input-only pins (external pull-ups required; `dp666` inverts rotary direction) |
 | Buttons: BAND / BW / MODE | `GPIO 4` / `GPIO 25` / `GPIO 26` | Active-low with internal pull-up |
 | Battery Voltage ADC | `GPIO 13` | 1:1 voltage divider (3.00–4.20 V Li-Ion curve) |
+| DP-666 Keypad INT (`EXT_IRQ`) | `GPIO 14` (`dp666` only) | PCA9555 interrupt line (internal pull-up) + 25 ms safety poll |
+| DP-666 Touch (`TOUCH_CS` / `IRQ`) | `GPIO 32` / `GPIO 33` (`dp666`) | Documented from upstream reference; XPT2046 touch driver not yet enabled |
 
-> **Classic ESP32 hardware notes**: `GPIO 2` is a boot strapping pin (avoid heavy pull-up loads on backlight). `GPIO 16/17` match PSRAM-less `ESP32-WROOM-32` modules (on PSRAM-equipped `WROVER` modules, remap DC/RST via `menuconfig`). `GPIO 13` uses `ADC2`, which classic ESP32 hardware cannot sample while Wi-Fi is active; turn Wi-Fi off to read battery voltage or remap `CONFIG_TEF_UI_BAT_ADC_PIN` to an `ADC1` pin (e.g. `GPIO 35`).
+> **Classic ESP32 hardware notes**: `GPIO 2` is a boot strapping pin (avoid heavy pull-up loads on backlight). `GPIO 16/17` match PSRAM-less `ESP32-WROOM-32` modules (on PSRAM-equipped `WROVER` modules, remap DC/RST via `menuconfig`). `GPIO 13` uses `ADC2`, which classic ESP32 hardware cannot sample while Wi-Fi is active; turn Wi-Fi off to read battery voltage or remap `CONFIG_TEF_UI_BAT_ADC_PIN` to an `ADC1` pin (e.g. `GPIO 35`). Optional RX8010SJ RTC present on some DP-666 revisions is not yet enabled.
 
-#### Local Button Controls (`pe5pvb_esp32_ili9341`)
+#### Local Button & Keypad Controls (`pe5pvb_esp32_ili9341` / `dp666`)
 
 | Control | Short Press / Turn | Long Press (>= 650 ms) |
 | --- | --- | --- |
-| **Rotary Encoder Turn** | Tune frequency (velocity-accelerated 1x/2x/5x) or scroll menu/presets/spectrum cursor | — |
+| **Rotary Encoder Turn** | Tune frequency (1x/2x/5x velocity acceleration), adjust Volume in VOL Mode, or scroll menu/presets/spectrum cursor | — |
 | **Rotary Push (`ENC`)** | Cycle step (`FM: 10/50/100/200 kHz`, `AM: 1/5/9/10 kHz`) / Confirm selection | Toggle Mute (syncs TEF + hardware amp mute pin) |
 | **`BAND` Button** | Cycle Band (`FM -> LW -> MW -> SW`) / Rescan in Spectrum view | Auto Seek Up (press again to abort) |
-| **`BW` Button** | Cycle IF Bandwidth (`AUTO/311/.../56 kHz` FM, `8/6/4/3 kHz` AM) | Toggle Stereo / Forced Mono (or Clear Preset in Memory view) |
-| **`MODE` Button** | Cycle View (`Main -> Memory Presets -> Spectrum Sweep -> Main`) | Open / Close Settings Menu (De-emphasis, AGC, iMS, EQ, Backlight, Rotation, Wi-Fi, XDR-TCP) |
+| **`BW` Button** | Cycle IF Bandwidth (`AUTO/311/.../56 kHz` FM, `8/6/4/3 kHz` AM) | Toggle Quick Volume Mode (rotary adjusts volume; auto-exits after 3.5 s) or Clear Preset in Memory view |
+| **`MODE` Button** | Cycle View (`Main -> Memory Presets -> Spectrum Sweep -> Main`) | Open / Close Settings Menu (Volume, Seek, De-emphasis, AGC, iMS, EQ, Stereo/Mono, Backlight, Screen Sleep, Rotation, Wi-Fi, XDR-TCP) |
+| **DP-666 Numeric Keypad (`0-9`, `ENT`, `DX`)** | Type frequency directly (e.g. `985` -> `98.50 MHz`, `1039` -> `103.90 MHz`, `1008` MW -> `1008 kHz`), `ENT` to tune, `DX` for backspace | — |
+
+> **Auto-Sleep Wake Guard**: When the screen enters sleep after the configured timeout (`Off / 30s / 60s / 5m`), the **first** button press or encoder turn only wakes the display without retuning or changing settings.
 
 ---
 
@@ -147,14 +156,16 @@ Each board build produces standalone `app.bin` and merged single-file `flash.bin
 
 ```bash
 # NVS flash-safety & v1 layout guard checks
-python3 scripts/test_nvs_guard.py
+python3 scripts/test_nvs_guard.py --check
 
 # XDR-GTK / V3 @-protocol compatibility suite
 python3 scripts/test_xdr_compat.py
 
-# Host C unit tests (board BSP, rotary/button state machines, battery curve, GFX renderer, RDS MS/AF)
+# Host C unit tests (board BSP, rotary/button/PCA9555 state machines, battery curve,
+# Layer 3 presenter volume/sleep/direct-freq, Layer 4 320x240 layout, RDS MS/AF)
 cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
-   scripts/test_board_ui.c main/ui/ui_input_logic.c main/ui/ui_gfx.c main/ui/ui_storage.c \
+   scripts/test_board_ui.c main/ui/ui_input_logic.c main/ui/ui_gfx.c \
+   main/ui/ui_storage.c main/ui/ui_presenter.c main/ui/ui_layout_320x240.c \
    components/tuner_frontend/rds_decoder.c -o /tmp/test_board_ui && /tmp/test_board_ui
 ```
 
@@ -162,13 +173,13 @@ cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
 
 ## Repository Layout
 
-- `boards/` — Per-board `board.cmake`, `sdkconfig.defaults`, and flash partition tables (`headless_esp32s3`, `pe5pvb_esp32_ili9341`)
+- `boards/` — Per-board `board.cmake`, `sdkconfig.defaults`, partition tables, and board-specific HAL (`headless_esp32s3`, `pe5pvb_esp32_ili9341`, `dp666`)
 - `components/tef6686/` — Native ESP-IDF TEF668x I2C driver, V102/V205 patches, crystal config, IQ/DISC/FMSI support
 - `components/tuner_frontend/` — Unified `tuner_controller`, RDS decoder, spectrum sweep, CW/RTTY/PSK decoder, I2S/UAC/RTP/RTSP audio pipeline
 - `main/` — Application entry, `board_config.h`, NVS `app_settings`, Wi-Fi/HTTP server, XDR core & transports (`usb`, `ble`, `tcp`)
-- `main/ui/` — Native ESP-IDF ILI9341 display driver, band-buffered renderer, rotary/button/battery drivers, and precision instrument UI (compiled only when `CONFIG_TEF_UI_ENABLED=y`)
+- `main/ui/` — 4-layer local UI stack (`ui_display.h`, `ui_display_ili9341.c`, `ui_action.h`, `ui_input.*`, `ui_presenter.*`, `ui_layout_320x240.c`, `ui_app.c`; compiled only when `CONFIG_TEF_UI_ENABLED=y`)
 - `scripts/` — Multi-board build scripts (`build_board.sh`, `build_firmware.sh`) and automated verification suites
-- `docs/` — Architecture notes, schematics, protocol references, and module pinouts
+- `docs/` — 4-layer architecture docs (`ARCHITECTURE.md` / `ARCHITECTURE.zh.md`), schematics, protocol references, and module pinouts
 
 ---
 
@@ -188,7 +199,7 @@ Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENS
 
 Special thanks to the upstream open-source radio community:
 
-- **[PE5PVB / TEF6686_ESP32](https://github.com/PE5PVB/TEF6686_ESP32)** (GPL-3.0) — TEF668x register/patch knowledge, FMSI/MPX innovations, and classic ESP32 + ILI9341 reference hardware design
+- **[PE5PVB / TEF6686_ESP32](https://github.com/PE5PVB/TEF6686_ESP32)** (GPL-3.0) — TEF668x register/patch knowledge, FMSI/MPX innovations, and classic ESP32 + ILI9341 / DP-666 reference hardware definitions
 - **[kkonradpl / xdr-gtk & xdrd](https://github.com/kkonradpl/xdr-gtk)** (GPL-3.0) — XDR-GTK serial & TCP control protocol specification
 - **[NoobishSVK / fm-dx-webserver](https://github.com/NoobishSVK/fm-dx-webserver)** — FM-DX ecosystem interoperability
 - **[TEFDeck](https://github.com/wwek/tef-deck)** — Companion desktop & mobile precision control console

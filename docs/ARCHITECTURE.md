@@ -106,14 +106,14 @@ Rather than maintaining separate UI codebases for every commercial radio clone, 
 
 ## 3. Current Decoupling Status & Roadmap (Honest Assessment)
 
-We intentionally avoid premature over-abstraction until a second display board needs it. Here is the exact boundary state in the current codebase:
+All four layers are now structurally decoupled in code across `headless_esp32s3`, `pe5pvb_esp32_ili9341`, and `dp666`. All boards remain in **Early Preview / Experimental** verification pending broader physical bench testing:
 
-| Layer | Current Status | What Is Already Decoupled | Planned Next Evolution (When Adding 2nd Display Board) |
+| Layer | Current Status | What Is Implemented Now | Future Evolution |
 | --- | --- | --- | --- |
-| **Layer 1: Radio Core** | **Complete (100%)** | Zero UI includes, zero UI objects on `headless_esp32s3`, thread-safe `tuner_controller`, PSRAM-optional `xdr_tcp`, `BOARD_HAS_I2S_AUDIO` Web API gating | Keep invariant enforced via CI build & `test_nvs_guard.py` |
-| **Layer 2: Board BSP & HAL** | **Implemented for 2 boards (`headless_esp32s3`, `pe5pvb_esp32_ili9341`)** | `boards/<id>/`, `board_config.h`, `scripts/build_board.sh`, native `esp_lcd` ILI9341 ping-pong DMA driver, IRAM-safe rotary ISR + buttons + ADC battery | Extract a tiny `ui_display_ops_t` interface (so `ui_display_st7789.c` / `ui_display_ssd1306.c` plug in cleanly) and unify GPIO/I2C-keypad/touch outputs into a formal `ui_event_t` (`UI_EVT_*`) queue |
-| **Layer 3: Common UI Logic** | **Mostly Decoupled** | `ui_input_logic.*`, `ui_gfx.*`, `ui_storage.*` are pure C and covered by host unit tests (`scripts/test_board_ui.c`); `ui_app.c` cleanly separates input handling from rendering | Split `ui_app.c` controller/view-model state from the concrete `320×240` drawing functions |
-| **Layer 4: Screen Profiles** | **Implicit (`320×240` in `ui_app.c`)** | All `320×240` instrument views (Main, Presets, Spectrum, Menu) work on `UI_GFX_SCREEN_W x UI_GFX_SCREEN_H` strip rendering | Move `render_*_view()` into `main/ui/layouts/ui_layout_320x240.c`, then add `ui_layout_240x240.c` / `ui_layout_128x64.c` selected via `CONFIG_TEF_UI_LAYOUT_*` |
+| **Layer 1: Radio Core** | **Decoupled (100%)** | Zero UI includes, zero UI objects on `headless_esp32s3`, thread-safe `tuner_controller`, shared I2C bus mutex helpers (`tef6686_i2c_*`), PSRAM-optional `xdr_tcp`, `BOARD_HAS_I2S_AUDIO` Web API gating | Keep invariants enforced via CI build & `test_nvs_guard.py` |
+| **Layer 2: Board BSP & HAL** | **Decoupled across 3 boards (`headless_esp32s3`, `pe5pvb_esp32_ili9341`, `dp666`)** | `boards/<id>/`, `board_config.h`, `scripts/build_board.sh`, panel-agnostic `ui_display_ops_t` (`ui_display.h`) + ILI9341 ping-pong DMA + sleep/wake + INVON, semantic `ui_action_t` / `ui_input_ops_t` (`ui_action.h`), IRAM-safe rotary ISR + buttons + ADC battery + DP-666 PCA9555 I2C keypad | Add `ui_display_st7789.c`, `ui_display_ssd1306.c`, and optional XPT2046 resistive touch adapter for `dp666` |
+| **Layer 3: Common UI Logic** | **Decoupled (100% pure C, Host-tested)** | `ui_presenter.*`, `ui_input_logic.*`, `ui_gfx.*`, `ui_storage.*` contain zero ESP-IDF hardware or panel dependencies and are shared identically by `pe5pvb_esp32_ili9341` and `dp666` (volume mode, auto-sleep/wake, direct digit frequency entry, presets, spectrum, menu) | Add more DX tools (AF list viewer, RDS2/RT+ widgets) directly in Layer 3 so all display boards gain them at once |
+| **Layer 4: Screen Profiles** | **Decoupled (`320×240` template)** | `ui_layout.h` + `ui_layout_320x240.c` holds all 320×240 pixel coordinates and colors; `ui_app.c` is a thin panel-agnostic FreeRTOS glue task | Add `ui_layout_240x240.c` and `ui_layout_128x64.c` selected via `CONFIG_TEF_UI_LAYOUT_*` |
 
 ---
 
@@ -137,7 +137,7 @@ Only **4 small steps** are required — no changes to Layer 1 Radio Core or Laye
    python3 scripts/test_xdr_compat.py
    ```
 4. **Document it**:
-   - Add a row to the **Hardware Board Support Matrix** in `README.md` and `README_zh.md` with honest status (`Beta` until verified on physical hardware).
+   - Add a row to the **Hardware Board Support Matrix** in `README.md` and `README_zh.md` with honest verification status (`Experimental / Build Verified, Pending Hardware Test` until verified on physical hardware).
 
 ### Scenario B: Add a New Panel Driver (e.g., ST7789 / SSD1306 OLED) or New Input Bus (e.g., I2C Keypad / Touch)
 

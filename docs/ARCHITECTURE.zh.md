@@ -106,14 +106,14 @@
 
 ## 3. 当前代码解耦现状与演进路线（诚实对照）
 
-遵循“不过度提前抽象，但在边界上不留技术债”的原则，当前仓库实际达到的解耦层级如下：
+当前代码已在 `headless_esp32s3`、`pe5pvb_esp32_ili9341` 与 `dp666` 三块板级上完整落地 4 层解耦结构；所有板级目前均处于 **早期开发与实验验证阶段（Early Preview / Experimental）**，等待更多真机实板验证反馈：
 
-| 层级 | 当前状态 | 已落实的解耦事实 | 后续演进方向（接入第 2 块带屏板级时落地） |
+| 层级 | 当前状态 | 已落地的解耦事实 | 后续演进方向 |
 | --- | --- | --- | --- |
-| **Layer 1：Radio Core** | **已完全达标（100%）** | 零 UI 头文件引用、`headless_esp32s3` 编入 `0` 个 UI 目标文件、`tuner_controller` 线程安全、`xdr_tcp` 支持无 PSRAM 回退、无 I2S 板级 HTTP 501 门控 | 持续由双板级构建与 `test_nvs_guard.py` / `test_xdr_compat.py` 守护 |
-| **Layer 2：Board BSP & HAL** | **已落地 2 块板级（`headless_esp32s3`、`pe5pvb_esp32_ili9341`）** | `boards/<id>/`、`board_config.h`、`scripts/build_board.sh`、原生 `esp_lcd` ILI9341 乒乓双缓冲 DMA 驱动、IRAM 安全编码器 ISR + 按键 + 电池 ADC | 抽出轻量 `ui_display_ops_t` 驱动接口（便于插入 `ST7789` / `SSD1306`），并将 GPIO/I2C 键盘/触摸统一收口为标准 `ui_event_t`（`UI_EVT_*`）事件队列 |
-| **Layer 3：Common UI Logic** | **核心已解耦** | `ui_input_logic.*`、`ui_gfx.*`、`ui_storage.*` 已纯 C 解耦并覆盖 Host 单元测试（`scripts/test_board_ui.c`）；`ui_app.c` 内部已区分输入处理与场景渲染 | 将 `ui_app.c` 中的视图状态机与具体 `320×240` 绘制函数拆分为独立模块 |
-| **Layer 4：Screen Profile** | **隐式内置（`320×240` 位于 `ui_app.c`）** | 320×240 全套视图（主界面/记忆/频谱/菜单）已基于 `UI_GFX_SCREEN_W x UI_GFX_SCREEN_H` 行带渲染跑通 | 拆出 `main/ui/layouts/ui_layout_320x240.c`，后续按 `CONFIG_TEF_UI_LAYOUT_*` 新增 `ui_layout_240x240.c` / `ui_layout_128x64.c` |
+| **Layer 1：Radio Core** | **已完全解耦（100%）** | 零 UI 头文件引用、`headless_esp32s3` 编入 `0` 个 UI 目标文件、`tuner_controller` 线程安全、提供共享 I2C 总线互斥原语（`tef6686_i2c_*`）、`xdr_tcp` 无 PSRAM 自动回退、无 I2S 板级 HTTP 501 门控 | 持续由多板级构建与 `test_nvs_guard.py` / `test_xdr_compat.py` 守护 |
+| **Layer 2：Board BSP & HAL** | **已落地 3 块板级（`headless_esp32s3`、`pe5pvb_esp32_ili9341`、`dp666`）** | `boards/<id>/`、`board_config.h`、`scripts/build_board.sh`、面板无关 `ui_display_ops_t`（`ui_display.h`）+ ILI9341 乒乓双缓冲 DMA/休眠唤醒/反色、语义化 `ui_action_t`/`ui_input_ops_t`（`ui_action.h`）、IRAM 安全编码器 ISR + 按键 + 电池 ADC + DP-666 PCA9555 I2C 数字键盘 | 新增 `ui_display_st7789.c`、`ui_display_ssd1306.c` 及 `dp666` 可选 XPT2046 触摸适配 |
+| **Layer 3：Common UI Logic** | **已完全解耦（100% 纯 C，全 Host 单测）** | `ui_presenter.*`、`ui_input_logic.*`、`ui_gfx.*`、`ui_storage.*` 零 ESP-IDF/面板依赖，`pe5pvb_esp32_ili9341` 与 `dp666` 100% 共享同一套逻辑（音量快捷模式、自动息屏防误触唤醒、直接数字键频率解析、收藏台、频谱、设置菜单） | 后续新增 DX 工具（AF 列表、RDS2/RT+）直接在 Layer 3 沉淀，所有带屏板级同步受益 |
+| **Layer 4：Screen Profile** | **已完全解耦（`320×240` 独立模板）** | `ui_layout.h` + `ui_layout_320x240.c` 收敛全部 320×240 像素坐标与配色；`ui_app.c` 为轻量面板无关 FreeRTOS 胶水任务 | 后续按 `CONFIG_TEF_UI_LAYOUT_*` 扩展 `ui_layout_240x240.c` / `ui_layout_128x64.c` |
 
 ---
 
@@ -137,7 +137,7 @@
    python3 scripts/test_xdr_compat.py
    ```
 4. **同步文档清单**：
-   - 在 `README.md` 与 `README_zh.md` 的「Hardware Board Support Matrix（板级硬件适配清单）」追加一行，实板验证完成前诚实标注 `Beta`。
+   - 在 `README.md` 与 `README_zh.md` 的「Hardware Board Support Matrix（板级硬件适配清单）」追加一行，实板验证完成前诚实标注 `验证阶段 · 待实板测试`。
 
 ### 场景 B：新增一种屏幕面板驱动（如 ST7789 / SSD1306 OLED）或新型输入（如 I2C 键盘 / 触摸）
 
