@@ -11,6 +11,7 @@
 #include "tuner_spectrum.h"
 #include "web_audio_stream.h"
 #include "wifi_manager.h"
+#include "xdr_core.h"
 #include "version.h"
 #include "esp_chip_info.h"
 #include "esp_app_desc.h"
@@ -30,6 +31,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "cJSON.h"
@@ -1815,37 +1817,46 @@ static const char *tuner_ext_demod_name_or_unknown(tef_demod_t demod)
 
 static void add_ext_capabilities(cJSON *root)
 {
-    tef_capabilities_t caps = {0};
-    (void)tef6686_get_capabilities(&caps);
-    tef_iq_caps_t iq = {0};
-    bool have_iq = caps.supports_iq &&
-                   tef6686_iq_get_caps((uint16_t)caps.patch_version, &iq) == ESP_OK;
+    xdr_cap_snapshot_t cap;
+    xdr_cap_collect_snapshot(&cap);
     cJSON *caps_obj = cJSON_CreateObject();
     if (caps_obj == NULL) {
         return;
     }
-    cJSON_AddNumberToObject(caps_obj, "chip_version", (double)caps.patch_version);
-    cJSON_AddStringToObject(caps_obj, "chip_model", tef6686_chip_model_name(caps.chip_model));
-    cJSON_AddBoolToObject(caps_obj, "fmsi", caps.supports_fmsi);
-    cJSON_AddBoolToObject(caps_obj, "fmsi_unlocked", caps.fmsi_unlocked);
-    cJSON_AddBoolToObject(caps_obj, "mpx_spectrum", caps.supports_mpx_spectrum);
-    cJSON_AddBoolToObject(caps_obj, "band_sweep", true);
-    cJSON_AddBoolToObject(caps_obj, "deviation", caps.supports_mpx_spectrum);
-    cJSON_AddBoolToObject(caps_obj, "oirt", caps.oirt_max_khz > 0);
-    cJSON_AddBoolToObject(caps_obj, "air", caps.supports_air_band);
-    cJSON_AddBoolToObject(caps_obj, "ssb", caps.supports_ssb);
-    cJSON_AddBoolToObject(caps_obj, "sam", caps.supports_sam);
-    cJSON_AddBoolToObject(caps_obj, "nfm", caps.supports_nfm);
-    cJSON_AddBoolToObject(caps_obj, "polar", caps.supports_polar_stereo);
-    cJSON_AddNumberToObject(caps_obj, "am_filters", caps.am_filter_count);
-    cJSON_AddNumberToObject(caps_obj, "fm_own_filters", caps.fm_filter_custom_count);
-    cJSON_AddNumberToObject(caps_obj, "decoder", 1);
-    cJSON_AddBoolToObject(caps_obj, "iq_supported", have_iq && iq.supported_modes_mask != 0);
-    cJSON_AddBoolToObject(caps_obj, "iq_lowif12", have_iq && iq.lowif12_supported);
-    cJSON_AddBoolToObject(caps_obj, "iq_stereo_offset", have_iq && iq.stereo_offset_supported);
-    cJSON_AddBoolToObject(caps_obj, "iq_zero_if", have_iq && iq.zero_if_supported);
-    cJSON_AddBoolToObject(caps_obj, "iq_draft_q", have_iq && iq.stereo_modes_draft_on_silicon);
-    cJSON_AddBoolToObject(caps_obj, "i2s", BOARD_HAS_I2S_AUDIO != 0);
+    bool iq_supported = cap.iq_lowif12 || cap.iq_stereo_offset || cap.iq_zero_if;
+    cJSON_AddNumberToObject(caps_obj, "proto", (double)XDR_CAP_PROTO_VERSION);
+    cJSON_AddStringToObject(caps_obj, "board", cap.board_id ? cap.board_id : "unknown");
+    cJSON_AddStringToObject(caps_obj, "rtc",
+                            (cap.rtc_chip && strcasecmp(cap.rtc_chip, "None") != 0)
+                            ? cap.rtc_chip : "none");
+    cJSON_AddNumberToObject(caps_obj, "chip_version", (double)cap.patch_version);
+    cJSON_AddStringToObject(caps_obj, "chip_model", cap.chip_model ? cap.chip_model : "TEF6686");
+    cJSON_AddBoolToObject(caps_obj, "fmsi", cap.has_fmsi);
+    cJSON_AddBoolToObject(caps_obj, "fmsi_unlocked", cap.fmsi_unlocked);
+    cJSON_AddBoolToObject(caps_obj, "mpx_spectrum", cap.has_mpx_spectrum);
+    cJSON_AddBoolToObject(caps_obj, "band_sweep", cap.has_band_sweep);
+    cJSON_AddBoolToObject(caps_obj, "deviation", cap.has_mpx_spectrum);
+    cJSON_AddBoolToObject(caps_obj, "oirt", cap.has_oirt);
+    cJSON_AddBoolToObject(caps_obj, "air", cap.has_air);
+    cJSON_AddBoolToObject(caps_obj, "ssb", cap.has_ssb);
+    cJSON_AddBoolToObject(caps_obj, "sam", cap.has_sam);
+    cJSON_AddBoolToObject(caps_obj, "nfm", cap.has_nfm);
+    cJSON_AddBoolToObject(caps_obj, "polar", cap.has_polar);
+    cJSON_AddNumberToObject(caps_obj, "am_filters", cap.am_filter_count);
+    cJSON_AddNumberToObject(caps_obj, "fm_own_filters", cap.fm_filter_custom_count);
+    cJSON_AddNumberToObject(caps_obj, "decoder", cap.has_decoder ? 1 : 0);
+    cJSON_AddBoolToObject(caps_obj, "disc_supported", true);
+    cJSON_AddBoolToObject(caps_obj, "iq_supported", iq_supported);
+    cJSON_AddBoolToObject(caps_obj, "iq_lowif12", cap.iq_lowif12);
+    cJSON_AddBoolToObject(caps_obj, "iq_stereo_offset", cap.iq_stereo_offset);
+    cJSON_AddBoolToObject(caps_obj, "iq_zero_if", cap.iq_zero_if);
+    cJSON_AddBoolToObject(caps_obj, "iq_draft_q", cap.iq_draft_q);
+    cJSON_AddBoolToObject(caps_obj, "i2s", cap.has_i2s);
+    cJSON_AddNumberToObject(caps_obj, "sample_rate", (double)cap.sample_rate_hz);
+    cJSON_AddStringToObject(caps_obj, "audio_http", cap.audio_http ? cap.audio_http : "");
+    cJSON_AddStringToObject(caps_obj, "audio_ws", cap.audio_ws ? cap.audio_ws : "");
+    cJSON_AddNumberToObject(caps_obj, "rtsp_port", (double)cap.rtsp_port);
+    cJSON_AddBoolToObject(caps_obj, "rtp_push", cap.rtp_push);
     cJSON_AddItemToObject(root, "capabilities", caps_obj);
 }
 
@@ -3133,6 +3144,259 @@ static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
     return err;
 }
 
+// --- Read-only HTTP/1.1 chunked WAV companion audio stream (GET /audio) ---
+
+#if BOARD_HAS_I2S_AUDIO
+#define HTTP_AUDIO_MAX_CLIENTS      2U
+#define HTTP_AUDIO_CHUNK_FRAMES     480U
+#define HTTP_AUDIO_CHUNK_BYTES      (HTTP_AUDIO_CHUNK_FRAMES * AUDIO_FANOUT_FRAME_BYTES)
+#define HTTP_AUDIO_TASK_STACK       3584
+#define HTTP_AUDIO_TASK_PRIO        2
+#define HTTP_AUDIO_SEND_TIMEOUT_S   2
+
+typedef struct {
+    bool used;
+    int consumer_id;
+    httpd_req_t *async_req;
+    TaskHandle_t task;
+    volatile bool stop_requested;
+} http_audio_slot_t;
+
+static StaticSemaphore_t s_http_audio_mutex_buf;
+static SemaphoreHandle_t s_http_audio_mutex;
+static http_audio_slot_t s_http_audio_slots[HTTP_AUDIO_MAX_CLIENTS];
+static volatile bool s_http_audio_stopping;
+
+static void http_audio_stream_init(void)
+{
+    if (s_http_audio_mutex == NULL) {
+        s_http_audio_mutex = xSemaphoreCreateMutexStatic(&s_http_audio_mutex_buf);
+    }
+    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
+    s_http_audio_stopping = false;
+    xSemaphoreGive(s_http_audio_mutex);
+}
+
+static void http_audio_stream_stop_all(void)
+{
+    if (s_http_audio_mutex == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
+    s_http_audio_stopping = true;
+    for (size_t i = 0; i < HTTP_AUDIO_MAX_CLIENTS; i++) {
+        if (s_http_audio_slots[i].used) {
+            s_http_audio_slots[i].stop_requested = true;
+        }
+    }
+    xSemaphoreGive(s_http_audio_mutex);
+
+    for (int wait = 0; wait < 125; wait++) {
+        bool any_active = false;
+        xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
+        for (size_t i = 0; i < HTTP_AUDIO_MAX_CLIENTS; i++) {
+            if (s_http_audio_slots[i].used) {
+                any_active = true;
+                break;
+            }
+        }
+        xSemaphoreGive(s_http_audio_mutex);
+        if (!any_active) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
+static void build_streaming_wav_header(uint8_t hdr[44], uint32_t sample_rate)
+{
+    const uint16_t channels = 2U;
+    const uint16_t bits = 16U;
+    const uint16_t block_align = (uint16_t)(channels * (bits / 8U));
+    const uint32_t byte_rate = sample_rate * (uint32_t)block_align;
+
+    memcpy(hdr + 0, "RIFF", 4);
+    hdr[4] = 0xFFU; hdr[5] = 0xFFU; hdr[6] = 0xFFU; hdr[7] = 0xFFU;
+    memcpy(hdr + 8, "WAVEfmt ", 8);
+    hdr[16] = 16U; hdr[17] = 0U; hdr[18] = 0U; hdr[19] = 0U;
+    hdr[20] = 1U;  hdr[21] = 0U; // PCM
+    hdr[22] = (uint8_t)(channels & 0xFFU);
+    hdr[23] = (uint8_t)(channels >> 8);
+    hdr[24] = (uint8_t)(sample_rate & 0xFFU);
+    hdr[25] = (uint8_t)((sample_rate >> 8) & 0xFFU);
+    hdr[26] = (uint8_t)((sample_rate >> 16) & 0xFFU);
+    hdr[27] = (uint8_t)((sample_rate >> 24) & 0xFFU);
+    hdr[28] = (uint8_t)(byte_rate & 0xFFU);
+    hdr[29] = (uint8_t)((byte_rate >> 8) & 0xFFU);
+    hdr[30] = (uint8_t)((byte_rate >> 16) & 0xFFU);
+    hdr[31] = (uint8_t)((byte_rate >> 24) & 0xFFU);
+    hdr[32] = (uint8_t)(block_align & 0xFFU);
+    hdr[33] = (uint8_t)(block_align >> 8);
+    hdr[34] = (uint8_t)(bits & 0xFFU);
+    hdr[35] = (uint8_t)(bits >> 8);
+    memcpy(hdr + 36, "data", 4);
+    hdr[40] = 0xFFU; hdr[41] = 0xFFU; hdr[42] = 0xFFU; hdr[43] = 0xFFU;
+}
+
+static void http_audio_stream_task(void *arg)
+{
+    http_audio_slot_t *slot = (http_audio_slot_t *)arg;
+    httpd_req_t *req = slot->async_req;
+    int consumer_id = slot->consumer_id;
+    audio_fanout_t *bus = audio_fanout_get_bus();
+
+    int fd = httpd_req_to_sockfd(req);
+    if (fd >= 0) {
+        struct timeval send_timeout = {
+            .tv_sec = HTTP_AUDIO_SEND_TIMEOUT_S,
+            .tv_usec = 0,
+        };
+        (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout));
+    }
+
+    uint8_t *pcm_buf = (uint8_t *)heap_caps_malloc(HTTP_AUDIO_CHUNK_BYTES,
+                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (pcm_buf == NULL) {
+        pcm_buf = (uint8_t *)heap_caps_malloc(HTTP_AUDIO_CHUNK_BYTES,
+                                              MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+
+    bool send_failed = false;
+    if (pcm_buf != NULL && bus != NULL) {
+        const audio_profile_config_t *prof = audio_profile_get_active();
+        uint32_t sample_rate = (prof && prof->sample_rate > 0U) ? prof->sample_rate : 48000U;
+        char rate_hdr[16];
+        snprintf(rate_hdr, sizeof(rate_hdr), "%" PRIu32, sample_rate);
+
+        httpd_resp_set_type(req, "audio/wav");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        httpd_resp_set_hdr(req, "Connection", "close");
+        httpd_resp_set_hdr(req, "X-Audio-Sample-Rate", rate_hdr);
+        httpd_resp_set_hdr(req, "X-Audio-Channels", "2");
+        httpd_resp_set_hdr(req, "X-Audio-Bits", "16");
+
+        uint8_t wav_hdr[44];
+        build_streaming_wav_header(wav_hdr, sample_rate);
+        if (httpd_resp_send_chunk(req, (const char *)wav_hdr, (ssize_t)sizeof(wav_hdr)) != ESP_OK) {
+            send_failed = true;
+        }
+
+        while (!send_failed && !slot->stop_requested && !s_http_audio_stopping) {
+            bool is_raw = false;
+            size_t n = audio_fanout_read(bus, consumer_id, pcm_buf, HTTP_AUDIO_CHUNK_BYTES, &is_raw);
+            if (n > 0U) {
+                if (httpd_resp_send_chunk(req, (const char *)pcm_buf, (ssize_t)n) != ESP_OK) {
+                    send_failed = true;
+                    break;
+                }
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(8));
+            }
+        }
+
+        if (!send_failed) {
+            (void)httpd_resp_send_chunk(req, NULL, 0);
+        }
+    } else {
+        (void)send_json_error(req, "503 Service Unavailable", "audio_stream_unavailable");
+    }
+
+    if (pcm_buf != NULL) {
+        heap_caps_free(pcm_buf);
+    }
+    (void)httpd_req_async_handler_complete(req);
+
+    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
+    if (bus != NULL && consumer_id >= 0) {
+        (void)audio_fanout_unregister(bus, consumer_id);
+    }
+    slot->consumer_id = -1;
+    slot->async_req = NULL;
+    slot->task = NULL;
+    slot->stop_requested = false;
+    slot->used = false;
+    xSemaphoreGive(s_http_audio_mutex);
+
+    vTaskDelete(NULL);
+}
+
+static esp_err_t h_get_http_audio(httpd_req_t *req)
+{
+    if (s_http_audio_mutex == NULL) {
+        http_audio_stream_init();
+    }
+    audio_fanout_t *bus = audio_fanout_get_bus();
+    if (bus == NULL) {
+        return send_json_error(req, "503 Service Unavailable", "audio_bus_unavailable");
+    }
+
+    http_audio_slot_t *slot = NULL;
+    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
+    if (!s_http_audio_stopping) {
+        for (size_t i = 0; i < HTTP_AUDIO_MAX_CLIENTS; i++) {
+            if (!s_http_audio_slots[i].used) {
+                slot = &s_http_audio_slots[i];
+                break;
+            }
+        }
+    }
+    if (slot == NULL) {
+        xSemaphoreGive(s_http_audio_mutex);
+        return send_json_error(req, "503 Service Unavailable", "audio_stream_busy");
+    }
+
+    char cname[AUDIO_FANOUT_NAME_MAX];
+    snprintf(cname, sizeof(cname), "http%u-wav", (unsigned)(slot - s_http_audio_slots) + 1U);
+    int consumer_id = audio_fanout_register(bus, cname);
+    if (consumer_id < 0) {
+        xSemaphoreGive(s_http_audio_mutex);
+        return send_json_error(req, "503 Service Unavailable", "audio_fanout_full");
+    }
+    slot->used = true;
+    slot->consumer_id = consumer_id;
+    slot->async_req = NULL;
+    slot->task = NULL;
+    slot->stop_requested = false;
+    xSemaphoreGive(s_http_audio_mutex);
+
+    httpd_req_t *async_req = NULL;
+    esp_err_t err = httpd_req_async_handler_begin(req, &async_req);
+    if (err != ESP_OK || async_req == NULL) {
+        xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
+        (void)audio_fanout_unregister(bus, consumer_id);
+        slot->consumer_id = -1;
+        slot->used = false;
+        xSemaphoreGive(s_http_audio_mutex);
+        return send_json_error(req, "500 Internal Server Error", "async_begin_failed");
+    }
+
+    slot->async_req = async_req;
+    if (xTaskCreatePinnedToCore(http_audio_stream_task, "http_audio",
+                                HTTP_AUDIO_TASK_STACK, slot,
+                                HTTP_AUDIO_TASK_PRIO, &slot->task, 0) != pdPASS) {
+        (void)send_json_error(async_req, "503 Service Unavailable", "audio_task_spawn_failed");
+        (void)httpd_req_async_handler_complete(async_req);
+        xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
+        (void)audio_fanout_unregister(bus, consumer_id);
+        slot->consumer_id = -1;
+        slot->async_req = NULL;
+        slot->used = false;
+        xSemaphoreGive(s_http_audio_mutex);
+        return ESP_OK;
+    }
+
+    return ESP_OK;
+}
+#else
+static void http_audio_stream_init(void) {}
+static void http_audio_stream_stop_all(void) {}
+
+static esp_err_t h_get_http_audio(httpd_req_t *req)
+{
+    return send_json_error(req, "501 Not Implemented", "i2s_audio_not_supported");
+}
+#endif // BOARD_HAS_I2S_AUDIO
+
 // --- Registration ---
 
 typedef struct {
@@ -3148,6 +3412,7 @@ static const uri_entry_t s_uris[] = {
     { "/common.js*",    HTTP_GET,  h_common_js    , false },
     { "/settings",      HTTP_GET,  h_settings_page , false },
     { "/system",        HTTP_GET,  h_system_page   , false },
+    { "/audio",         HTTP_GET,  h_get_http_audio, false },
     { "/api/wifi",      HTTP_GET,  h_get_wifi      , false },
     { "/api/wifi",      HTTP_POST, h_post_wifi     , false },
     { "/api/system",    HTTP_GET,  h_get_system    , false },
@@ -3210,6 +3475,7 @@ esp_err_t web_server_start(void)
              config.lru_purge_enable ? 1 : 0,
              (unsigned)config.stack_size);
 
+    http_audio_stream_init();
     esp_err_t audio_init_err = web_audio_stream_init();
     if (audio_init_err != ESP_OK) {
         ESP_LOGE(TAG, "web audio stream init failed: %s", esp_err_to_name(audio_init_err));
@@ -3254,6 +3520,7 @@ void web_server_stop(void)
 
     // Stop audio sender tasks before stopping httpd so they never touch a
     // torn-down httpd handle or socket table.
+    http_audio_stream_stop_all();
     web_audio_stream_stop_all();
     httpd_stop(s_server);
     s_server = NULL;

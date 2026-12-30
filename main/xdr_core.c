@@ -13,6 +13,7 @@
 #include "app_settings.h"
 #include "audio_profile.h"
 #include "board_config.h"
+#include "board_rtc.h"
 #include "firmware_info.h"
 #include "quality_history.h"
 #include "tef6686.h"
@@ -20,6 +21,7 @@
 #include "tuner_controller.h"
 #include "tuner_spectrum.h"
 #include "version.h"
+#include "xdr_sys.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -647,6 +649,7 @@ static void xdr_scan_task(void *arg)
 
 typedef struct {
     xdr_client_t *client;
+    uint8_t perms;
     xdr_ext_tx_fn tx;
     void *ctx;
 } xdr_ext_ctx_t;
@@ -660,7 +663,7 @@ static void ext_tx_raw(xdr_ext_ctx_t *e, const char *buf)
 
 static void ext_printf(xdr_ext_ctx_t *e, const char *fmt, ...)
 {
-    char buf[640];
+    char buf[384];
     va_list args;
     va_start(args, fmt);
     int len = vsnprintf(buf, sizeof(buf), fmt, args);
@@ -676,9 +679,18 @@ static void ext_printf(xdr_ext_ctx_t *e, const char *fmt, ...)
     ext_tx_raw(e, buf);
 }
 
+static void ext_send_error_detail(xdr_ext_ctx_t *e, const char *code, const char *detail)
+{
+    if (detail != NULL && detail[0] != '\0') {
+        ext_printf(e, "@ERR,%s,%s\n", code ? code : "unknown", detail);
+    } else {
+        ext_printf(e, "@ERR,%s\n", code ? code : "unknown");
+    }
+}
+
 static void ext_send_error(xdr_ext_ctx_t *e, const char *code)
 {
-    ext_printf(e, "@ERR,%s\n", code ? code : "unknown");
+    ext_send_error_detail(e, code, NULL);
 }
 
 static void ext_send_esp_error(xdr_ext_ctx_t *e, esp_err_t err)
@@ -776,53 +788,123 @@ static void ext_decode_set_stream_state(xdr_ext_ctx_t *e, cw_decoder_mode_t mode
     // sessions must explicitly request @DECODER before receiving @DEC frames.
 }
 
-static void ext_handle_cap(xdr_ext_ctx_t *e)
+void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out)
 {
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+
     tef_capabilities_t caps = {0};
     (void)tef6686_get_capabilities(&caps);
     tef_iq_caps_t iq = {0};
     bool have_iq = caps.supports_iq &&
                    tef6686_iq_get_caps((uint16_t)caps.patch_version, &iq) == ESP_OK;
-    const int iq_supported = have_iq && iq.supported_modes_mask != 0;
-    const int iq_lowif12 = have_iq && iq.lowif12_supported;
-    const int iq_stereo = have_iq && iq.stereo_offset_supported;
-    const int iq_zero_if = have_iq && iq.zero_if_supported;
-    const int iq_draft_q = have_iq && iq.stereo_modes_draft_on_silicon;
-    const char *iq_modes = !iq_supported ? "off" :
-                           iq_stereo ? "off|lowif12|stereo_offset|zero_if" : "off|lowif12";
-    const char *off_choices = !iq_supported ? "0" :
-                              iq_stereo ? "6000|8000|12000" : "12000";
+
+    app_device_settings_t dev = {0};
+    app_settings_get_device(&dev);
+
+    const audio_profile_config_t *audio_prof = audio_profile_get_active();
+
+    out->fw_version = FIRMWARE_VERSION;
+    out->board_id = BOARD_ID_STR;
+    out->chip_model = tef6686_chip_model_name(caps.chip_model);
+    out->patch_version = (uint16_t)caps.patch_version;
+    out->rtc_chip = board_rtc_get_chip_name();
+
+    out->has_oirt = (caps.oirt_max_khz > 0U);
+    out->has_air = caps.supports_air_band;
+    out->has_ssb = caps.supports_ssb;
+    out->has_sam = caps.supports_sam;
+    out->has_nfm = caps.supports_nfm;
+    out->has_polar = caps.supports_polar_stereo;
+    out->has_fmsi = caps.supports_fmsi;
+    out->fmsi_unlocked = caps.fmsi_unlocked;
+    out->has_mpx_spectrum = caps.supports_mpx_spectrum;
+    out->has_band_sweep = true;
+    out->has_decoder = true;
+    out->am_filter_count = (uint8_t)caps.am_filter_count;
+    out->fm_filter_custom_count = (uint8_t)caps.fm_filter_custom_count;
+
+    out->has_i2s = (BOARD_HAS_I2S_AUDIO != 0);
+    out->sample_rate_hz = (audio_prof && audio_prof->sample_rate > 0U)
+                          ? audio_prof->sample_rate : 48000U;
+    out->iq_lowif12 = have_iq && iq.lowif12_supported;
+    out->iq_stereo_offset = have_iq && iq.stereo_offset_supported;
+    out->iq_zero_if = have_iq && iq.zero_if_supported;
+    out->iq_draft_q = have_iq && iq.stereo_modes_draft_on_silicon;
+
+    out->http_port = 80U;
+    out->audio_http = out->has_i2s ? "/audio" : "";
+    out->audio_ws = out->has_i2s ? "/ws/audio" : "";
+    out->rtsp_port = (out->has_i2s && dev.rtsp_enabled)
+                     ? (dev.rtsp_port ? dev.rtsp_port : APP_RTSP_PORT_DEFAULT)
+                     : 0U;
+    out->rtp_push = out->has_i2s;
+    out->rtp_port = dev.net_audio_port ? dev.net_audio_port : APP_NET_AUDIO_PORT_DEFAULT;
+    out->rtp_fmt = "l16_48k_2ch";
+}
+
+static void ext_handle_cap(xdr_ext_ctx_t *e)
+{
+    xdr_cap_snapshot_t snap;
+    xdr_cap_collect_snapshot(&snap);
+
+    char lines[XDR_CAP_LINE_COUNT][XDR_CAP_LINE_MAX];
+    if (!xdr_cap_format_lines(&snap, lines)) {
+        ext_send_error_detail(e, "failed", "cap_format");
+        return;
+    }
+    for (size_t i = 0; i < XDR_CAP_LINE_COUNT; i++) {
+        ext_tx_raw(e, lines[i]);
+    }
+}
+
+static void ext_handle_info(xdr_ext_ctx_t *e)
+{
+    char resp[320];
+    firmware_info_format_line(resp, sizeof(resp), "@INFO");
+    ext_printf(e, "%s\n", resp);
+}
+
+static void ext_handle_dbg(xdr_ext_ctx_t *e)
+{
+    tef_debug_snapshot_t snapshot = {0};
+    esp_err_t err = tef6686_get_debug_snapshot(&snapshot);
+    if (err != ESP_OK) {
+        ext_send_error_detail(e, "failed", esp_err_to_name(err));
+        return;
+    }
     ext_printf(e,
-               "@CAP,version=%s,chip_version=%u,chip_model=%s,fmsi=%d,fmsi_unlocked=%d,"
-               "mpx_spectrum=%d,band_sweep=1,deviation=%d,"
-               "air=%d,ssb=%d,sam=%d,nfm=%d,polar=%d,"
-               "am_filters=%u,fm_own_filters=%u,decoder=1,iq_supported=%d,"
-               "iq_lowif12=%d,iq_stereo_offset=%d,iq_zero_if=%d,iq_draft_q=%d,"
-               "iq_modes=%s,iq_offset_choices=%s,"
-               "disc_supported=1,mode_parallel_disc_iq=1,iq_bw_options=12|17,"
-               "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,i2s=%d\n",
-               FIRMWARE_VERSION,
-               (unsigned)caps.patch_version,
-               tef6686_chip_model_name(caps.chip_model),
-               caps.supports_fmsi ? 1 : 0,
-               caps.fmsi_unlocked ? 1 : 0,
-               caps.supports_mpx_spectrum ? 1 : 0,
-               caps.supports_mpx_spectrum ? 1 : 0,
-               caps.supports_air_band ? 1 : 0,
-               caps.supports_ssb ? 1 : 0,
-               caps.supports_sam ? 1 : 0,
-               caps.supports_nfm ? 1 : 0,
-               caps.supports_polar_stereo ? 1 : 0,
-               (unsigned)caps.am_filter_count,
-               (unsigned)caps.fm_filter_custom_count,
-               iq_supported,
-               iq_lowif12,
-               iq_stereo,
-               iq_zero_if,
-               iq_draft_q,
-               iq_modes,
-               off_choices,
-               BOARD_HAS_I2S_AUDIO ? 1 : 0);
+               "@DBG,op=%04X,id=%04X/%04X/%04X,q=%04X,%04X,%04X,%04X,%04X,%04X,%04X\n",
+               snapshot.op_status,
+               snapshot.device,
+               snapshot.hw_ver,
+               snapshot.sw_ver,
+               snapshot.fm_quality[0],
+               snapshot.fm_quality[1],
+               snapshot.fm_quality[2],
+               snapshot.fm_quality[3],
+               snapshot.fm_quality[4],
+               snapshot.fm_quality[5],
+               snapshot.fm_quality[6]);
+}
+
+static uint32_t active_audio_fs_hz(void)
+{
+    const audio_profile_config_t *prof = audio_profile_get_active();
+    return (prof && prof->sample_rate > 0U) ? prof->sample_rate : 48000U;
+}
+
+static const char *iq_mode_signal_fmt(tef_iq_mode_t mode)
+{
+    if (mode == TEF_IQ_LOWIF12) {
+        return "real_if";
+    }
+    if (mode == TEF_IQ_ZERO_IF || mode == TEF_IQ_STEREO_OFFSET) {
+        return "complex_iq";
+    }
+    return "off";
 }
 
 static void ext_handle_mode(xdr_ext_ctx_t *e, char **tokens, int count)
@@ -852,12 +934,15 @@ static void ext_handle_mode(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_esp_error(e, err);
             return;
         }
+        tuner_ext_state_t st;
+        tuner_controller_get_ext_state(&st);
         if (profile == TUNER_DISC_PROFILE_OFF) {
-            tuner_ext_state_t st;
-            tuner_controller_get_ext_state(&st);
             ext_printf(e, "@MODE,%s\n", tuner_demod_name(st.settings.demod));
         } else {
-            ext_printf(e, "@MODE,disc\n");
+            const char *pname = tuner_disc_profile_name(st.disc_profile);
+            ext_printf(e,
+                       "@MODE,disc,profile=%s,fmt=real_disc,fs=%" PRIu32 ",center=0,bw=%" PRIu32 ",draft=0\n",
+                       pname, active_audio_fs_hz(), xdr_disc_profile_bw_hz(pname));
         }
         return;
     }
@@ -888,7 +973,18 @@ static void ext_handle_mode(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_esp_error(e, err);
             return;
         }
-        ext_printf(e, "@MODE,iq\n");
+        tuner_ext_state_t st = {0};
+        tuner_controller_get_ext_state(&st);
+        tef_iq_status_t iq_st = {0};
+        (void)tef6686_iq_get_status(&iq_st);
+        uint32_t eff_bw_hz = (uint32_t)(st.iq_bw_khz ? st.iq_bw_khz : 12U) * 1000U;
+        ext_printf(e,
+                   "@MODE,iq,fmt=%s,fs=%" PRIu32 ",center=%" PRId32 ",bw=%" PRIu32 ",draft=%d\n",
+                   iq_mode_signal_fmt(st.iq_mode),
+                   active_audio_fs_hz(),
+                   st.iq_offset_hz,
+                   eff_bw_hz,
+                   iq_st.draft ? 1 : 0);
         return;
     }
     if (count > 2) {
@@ -1309,7 +1405,92 @@ static void ext_handle_disc(xdr_ext_ctx_t *e, char **tokens, int count)
         ext_send_esp_error(e, err);
         return;
     }
-    ext_printf(e, "@DISC,%s\n", tuner_disc_profile_name(profile));
+    const char *pname = tuner_disc_profile_name(profile);
+    if (profile == TUNER_DISC_PROFILE_OFF) {
+        ext_printf(e, "@DISC,off,fmt=off,fs=%" PRIu32 ",center=0,bw=0,draft=0\n",
+                   active_audio_fs_hz());
+    } else {
+        ext_printf(e, "@DISC,%s,fmt=real_disc,fs=%" PRIu32 ",center=0,bw=%" PRIu32 ",draft=0\n",
+                   pname, active_audio_fs_hz(), xdr_disc_profile_bw_hz(pname));
+    }
+}
+
+static bool ext_enter_iq_common(xdr_ext_ctx_t *e, tef_iq_mode_t mode,
+                                int32_t offset_hz, uint8_t bw_khz,
+                                tef_iq_status_t *out_status, uint32_t *out_bw_hz)
+{
+    tef_capabilities_t caps = {0};
+    (void)tef6686_get_capabilities(&caps);
+    tef_iq_caps_t iq_caps = {0};
+    bool have_iq = caps.supports_iq &&
+                   tef6686_iq_get_caps((uint16_t)caps.patch_version, &iq_caps) == ESP_OK;
+
+    if (tuner_controller_is_seeking() || xdr_scan_is_active_any()) {
+        ext_send_error(e, "busy");
+        return false;
+    }
+    if (!have_iq) {
+        ext_send_error(e, "unsupported_chip");
+        return false;
+    }
+    if (mode == TEF_IQ_STEREO_OFFSET) {
+        if (!iq_caps.stereo_offset_supported) {
+            ext_send_error(e, "unsupported_chip");
+            return false;
+        }
+        bool offset_ok = false;
+        for (uint8_t i = 0; i < iq_caps.offset_choice_count; i++) {
+            if (iq_caps.offset_choices_hz[i] == offset_hz) {
+                offset_ok = true;
+                break;
+            }
+        }
+        if (!offset_ok) {
+            ext_send_error(e, "range");
+            return false;
+        }
+    } else if (mode == TEF_IQ_ZERO_IF) {
+        if (!iq_caps.zero_if_supported) {
+            ext_send_error(e, "unsupported_chip");
+            return false;
+        }
+        const audio_profile_config_t *profile = audio_profile_get_active();
+        if (profile && profile->id == AUDIO_INPUT_PROFILE_EXTERNAL_I2S) {
+            ext_send_error(e, "unsupported_profile");
+            return false;
+        }
+    } else if (!iq_caps.lowif12_supported) {
+        ext_send_error(e, "unsupported_chip");
+        return false;
+    }
+
+    esp_err_t err = tuner_controller_set_iq_mode_bw(mode, offset_hz, 0, bw_khz);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_NOT_SUPPORTED) {
+            if (mode == TEF_IQ_ZERO_IF) {
+                const audio_profile_config_t *profile = audio_profile_get_active();
+                if (profile && profile->id == AUDIO_INPUT_PROFILE_EXTERNAL_I2S) {
+                    ext_send_error(e, "unsupported_profile");
+                    return false;
+                }
+            }
+            ext_send_error(e, "unsupported_chip");
+        } else {
+            ext_send_esp_error(e, err);
+        }
+        return false;
+    }
+    if (out_status != NULL) {
+        memset(out_status, 0, sizeof(*out_status));
+        (void)tef6686_iq_get_status(out_status);
+    }
+    if (out_bw_hz != NULL) {
+        tuner_ext_state_t st = {0};
+        tuner_controller_get_ext_state(&st);
+        uint8_t eff_khz = st.iq_bw_khz ? st.iq_bw_khz : (bw_khz ? bw_khz : 12U);
+        *out_bw_hz = (uint32_t)eff_khz * 1000U;
+    }
+    return true;
 }
 
 static void ext_handle_iq(xdr_ext_ctx_t *e, char **tokens, int count)
@@ -1319,12 +1500,6 @@ static void ext_handle_iq(xdr_ext_ctx_t *e, char **tokens, int count)
         return;
     }
     const char *sub = tokens[1];
-    tef_capabilities_t caps = {0};
-    (void)tef6686_get_capabilities(&caps);
-    tef_iq_caps_t iq_caps = {0};
-    bool have_iq = caps.supports_iq &&
-                   tef6686_iq_get_caps((uint16_t)caps.patch_version, &iq_caps) == ESP_OK;
-
     if (strcasecmp(sub, "off") == 0) {
         if (count > 2) {
             ext_send_error(e, "arg");
@@ -1335,12 +1510,8 @@ static void ext_handle_iq(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_esp_error(e, err);
             return;
         }
-        ext_printf(e, "@IQ,off,offset=0,experimental=0,draft=0\n");
-        return;
-    }
-
-    if (tuner_controller_is_seeking() || xdr_scan_is_active_any()) {
-        ext_send_error(e, "busy");
+        ext_printf(e, "@IQ,off,fmt=off,fs=%" PRIu32 ",center=0,bw=0,offset=0,experimental=0,draft=0\n",
+                   active_audio_fs_hz());
         return;
     }
 
@@ -1386,63 +1557,172 @@ static void ext_handle_iq(xdr_ext_ctx_t *e, char **tokens, int count)
         return;
     }
 
-    if (!have_iq) {
-        ext_send_error(e, "unsupported_chip");
+    tef_iq_status_t status = {0};
+    uint32_t bw_hz = 12000U;
+    if (!ext_enter_iq_common(e, mode, offset_hz, bw_khz, &status, &bw_hz)) {
         return;
     }
-    if (mode == TEF_IQ_STEREO_OFFSET) {
-        if (!iq_caps.stereo_offset_supported) {
-            ext_send_error(e, "unsupported_chip");
+    const char *mode_atom = mode == TEF_IQ_LOWIF12 ? "lowif12" :
+                            mode == TEF_IQ_ZERO_IF ? "iq0" : "offset";
+    ext_printf(e,
+               "@IQ,%s,fmt=%s,fs=%" PRIu32 ",center=%" PRId32 ",bw=%" PRIu32
+               ",offset=%" PRId32 ",experimental=%d,draft=%d\n",
+               mode_atom,
+               iq_mode_signal_fmt(mode),
+               active_audio_fs_hz(),
+               offset_hz,
+               bw_hz,
+               offset_hz,
+               status.draft ? 1 : 0,
+               status.draft ? 1 : 0);
+}
+
+// Orthogonal baseband signal output command:
+//   @SIG,off
+//   @SIG,disc[,<auto|nfm12|nfm17|fm28|fm32|fm36|fm42|fm48>]
+//   @SIG,if12[,<12|17>]
+//   @SIG,iq,<iq0|zero_if>[,<12|17>]
+//   @SIG,iq,<offset|stereo_offset>,<6000|8000|12000>[,<12|17>]
+static void ext_handle_sig(xdr_ext_ctx_t *e, char **tokens, int count)
+{
+    if (count < 2 || !tokens[1][0]) {
+        ext_send_error_detail(e, "arg", "usage=@SIG,<off|disc|if12|iq>");
+        return;
+    }
+    const char *kind = tokens[1];
+    if (strcasecmp(kind, "off") == 0) {
+        if (count > 2) {
+            ext_send_error(e, "arg");
             return;
         }
-        bool offset_ok = false;
-        for (uint8_t i = 0; i < iq_caps.offset_choice_count; i++) {
-            if (iq_caps.offset_choices_hz[i] == offset_hz) {
-                offset_ok = true;
-                break;
-            }
+        tuner_ext_state_t st = {0};
+        tuner_controller_get_ext_state(&st);
+        esp_err_t err = ESP_OK;
+        if (st.raw_mode == TUNER_RAW_MODE_DISC) {
+            err = tuner_controller_set_disc_profile(TUNER_DISC_PROFILE_OFF);
+        } else if (st.raw_mode == TUNER_RAW_MODE_IQ || st.iq_active) {
+            err = tuner_controller_set_iq_mode(TEF_IQ_OFF, 0, 0);
         }
-        if (!offset_ok) {
-            ext_send_error(e, "range");
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
             return;
         }
-    } else if (mode == TEF_IQ_ZERO_IF) {
-        if (!iq_caps.zero_if_supported) {
-            ext_send_error(e, "unsupported_chip");
-            return;
-        }
-        const audio_profile_config_t *profile = audio_profile_get_active();
-        if (profile && profile->id == AUDIO_INPUT_PROFILE_EXTERNAL_I2S) {
-            ext_send_error(e, "unsupported_profile");
-            return;
-        }
-    } else if (!iq_caps.lowif12_supported) {
-        ext_send_error(e, "unsupported_chip");
+        ext_printf(e, "@SIG,off\n");
         return;
     }
 
-    esp_err_t err = tuner_controller_set_iq_mode_bw(mode, offset_hz, 0, bw_khz);
-    if (err != ESP_OK) {
-        if (err == ESP_ERR_NOT_SUPPORTED) {
-            if (mode == TEF_IQ_ZERO_IF) {
-                const audio_profile_config_t *profile = audio_profile_get_active();
-                if (profile && profile->id == AUDIO_INPUT_PROFILE_EXTERNAL_I2S) {
-                    ext_send_error(e, "unsupported_profile");
-                    return;
-                }
-            }
-            ext_send_error(e, "unsupported_chip");
-        } else {
-            ext_send_esp_error(e, err);
+    if (strcasecmp(kind, "disc") == 0) {
+        tuner_disc_profile_t profile = TUNER_DISC_PROFILE_AUTO;
+        if (count > 3) {
+            ext_send_error(e, "arg");
+            return;
         }
+        if (count == 3 && !tuner_disc_profile_from_name(tokens[2], &profile)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        if (profile == TUNER_DISC_PROFILE_OFF) {
+            esp_err_t err = tuner_controller_set_disc_profile(TUNER_DISC_PROFILE_OFF);
+            if (err != ESP_OK) {
+                ext_send_esp_error(e, err);
+                return;
+            }
+            ext_printf(e, "@SIG,off\n");
+            return;
+        }
+        bool aborted = false;
+        if (!abort_active_scan_and_wait(&aborted) || !tuner_controller_abort_seek()) {
+            ext_send_error(e, "busy");
+            return;
+        }
+        esp_err_t err = tuner_controller_set_disc_profile(profile);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        tuner_ext_state_t st = {0};
+        tuner_controller_get_ext_state(&st);
+        const char *pname = tuner_disc_profile_name(st.disc_profile);
+        ext_printf(e,
+                   "@SIG,disc,profile=%s,fmt=real_disc,fs=%" PRIu32 ",center=0,bw=%" PRIu32 ",draft=0\n",
+                   pname, active_audio_fs_hz(), xdr_disc_profile_bw_hz(pname));
         return;
     }
-    tef_iq_status_t status = {0};
-    (void)tef6686_iq_get_status(&status);
-    const char *mode_atom = mode == TEF_IQ_LOWIF12 ? "lowif12" :
-                            mode == TEF_IQ_ZERO_IF ? "iq0" : "offset";
-    ext_printf(e, "@IQ,%s,offset=%" PRId32 ",experimental=%d,draft=%d\n",
-               mode_atom, offset_hz, status.draft ? 1 : 0, status.draft ? 1 : 0);
+
+    if (strcasecmp(kind, "if12") == 0 || strcasecmp(kind, "lowif12") == 0) {
+        uint8_t bw_khz = 0;
+        if (count > 3) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        if (count == 3 && !parse_iq_bw_token(tokens[2], &bw_khz)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        tef_iq_status_t status = {0};
+        uint32_t bw_hz = 12000U;
+        if (!ext_enter_iq_common(e, TEF_IQ_LOWIF12, TEF6686_IQ_LOWIF12_OFFSET_HZ,
+                                 bw_khz, &status, &bw_hz)) {
+            return;
+        }
+        ext_printf(e,
+                   "@SIG,if12,fmt=real_if,fs=%" PRIu32 ",center=%" PRId32 ",bw=%" PRIu32 ",draft=0\n",
+                   active_audio_fs_hz(), (int32_t)TEF6686_IQ_LOWIF12_OFFSET_HZ, bw_hz);
+        return;
+    }
+
+    if (strcasecmp(kind, "iq") == 0) {
+        if (count < 3 || !tokens[2][0]) {
+            ext_send_error_detail(e, "arg", "usage=@SIG,iq,<zero_if|stereo_offset>");
+            return;
+        }
+        const char *sub = tokens[2];
+        tef_iq_mode_t mode;
+        int32_t offset_hz = 0;
+        uint8_t bw_khz = 0;
+        const char *sub_name = "zero_if";
+        if (strcasecmp(sub, "zero_if") == 0 || strcasecmp(sub, "iq0") == 0) {
+            if (count > 4) {
+                ext_send_error(e, "arg");
+                return;
+            }
+            if (count == 4 && !parse_iq_bw_token(tokens[3], &bw_khz)) {
+                ext_send_error(e, "range");
+                return;
+            }
+            mode = TEF_IQ_ZERO_IF;
+            offset_hz = 0;
+            sub_name = "zero_if";
+        } else if (strcasecmp(sub, "stereo_offset") == 0 || strcasecmp(sub, "offset") == 0) {
+            uint32_t parsed = 0;
+            if ((count != 4 && count != 5) || !ext_parse_u32(tokens[3], 100000, &parsed)) {
+                ext_send_error(e, "range");
+                return;
+            }
+            if (count == 5 && !parse_iq_bw_token(tokens[4], &bw_khz)) {
+                ext_send_error(e, "range");
+                return;
+            }
+            mode = TEF_IQ_STEREO_OFFSET;
+            offset_hz = (int32_t)parsed;
+            sub_name = "stereo_offset";
+        } else {
+            ext_send_error_detail(e, "arg", "iq_sub");
+            return;
+        }
+        tef_iq_status_t status = {0};
+        uint32_t bw_hz = 12000U;
+        if (!ext_enter_iq_common(e, mode, offset_hz, bw_khz, &status, &bw_hz)) {
+            return;
+        }
+        ext_printf(e,
+                   "@SIG,iq,sub=%s,fmt=complex_iq,fs=%" PRIu32 ",center=%" PRId32
+                   ",bw=%" PRIu32 ",draft=%d\n",
+                   sub_name, active_audio_fs_hz(), offset_hz, bw_hz, status.draft ? 1 : 0);
+        return;
+    }
+
+    ext_send_error_detail(e, "arg", "sig_kind");
 }
 
 static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
@@ -1450,6 +1730,18 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
     if (e->client) {
         e->client->ext_enabled = true;
     }
+
+    // Dispatch @SYS before ext_split_tokens so passwords containing commas stay intact.
+    if (line != NULL && strncasecmp(line, "@SYS", 4) == 0 &&
+        (line[4] == '\0' || line[4] == ',')) {
+        if ((e->perms & XDR_PERM_LOCAL_ADMIN) == 0U) {
+            ext_send_error_detail(e, "denied", "local_admin_only");
+            return;
+        }
+        xdr_sys_handle_line(line, e->tx, e->ctx);
+        return;
+    }
+
     char local[256];
     strncpy(local, line ? line : "", sizeof(local) - 1U);
     local[sizeof(local) - 1U] = '\0';
@@ -1462,8 +1754,22 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
     const char *cmd = tokens[0];
     const char *arg = count >= 2 ? tokens[1] : NULL;
 
-    const bool raw_control_cmd = strcasecmp(cmd, "@IQ") == 0 ||
+    // Centralized RBAC gate for all @ commands.
+    uint8_t req_perm = xdr_ext_required_perm(cmd, count >= 2);
+    if (req_perm == 0U) {
+        ext_send_error(e, "unknown");
+        return;
+    }
+    if ((e->perms & req_perm) != req_perm) {
+        ext_send_error(e, "denied");
+        return;
+    }
+
+    const bool raw_control_cmd = strcasecmp(cmd, "@SIG") == 0 ||
+                                 strcasecmp(cmd, "@IQ") == 0 ||
                                  strcasecmp(cmd, "@CAP") == 0 ||
+                                 strcasecmp(cmd, "@INFO") == 0 ||
+                                 strcasecmp(cmd, "@DBG") == 0 ||
                                  strcasecmp(cmd, "@MODE") == 0 ||
                                  strcasecmp(cmd, "@DISC") == 0;
     if (!raw_control_cmd && xdr_raw_mode_active()) {
@@ -1473,6 +1779,12 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
 
     if (strcasecmp(cmd, "@CAP") == 0) {
         ext_handle_cap(e);
+    } else if (strcasecmp(cmd, "@INFO") == 0) {
+        ext_handle_info(e);
+    } else if (strcasecmp(cmd, "@DBG") == 0) {
+        ext_handle_dbg(e);
+    } else if (strcasecmp(cmd, "@SIG") == 0) {
+        ext_handle_sig(e, tokens, count);
     } else if (strcasecmp(cmd, "@IQ") == 0) {
         ext_handle_iq(e, tokens, count);
     } else if (strcasecmp(cmd, "@DISC") == 0) {
@@ -1524,6 +1836,7 @@ bool xdr_core_ext_handle_session_line(xdr_client_t *c, const char *line)
     }
     xdr_ext_ctx_t e = {
         .client = c,
+        .perms = c->perms,
         .tx = session_ext_tx,
         .ctx = c,
     };
@@ -1531,13 +1844,15 @@ bool xdr_core_ext_handle_session_line(xdr_client_t *c, const char *line)
     return true;
 }
 
-bool xdr_core_ext_handle_pre_handshake_line(const char *line, xdr_ext_tx_fn tx, void *ctx)
+bool xdr_core_ext_handle_pre_handshake_line(uint8_t perms, const char *line,
+                                            xdr_ext_tx_fn tx, void *ctx)
 {
     if (!line || line[0] != '@') {
         return false;
     }
     xdr_ext_ctx_t e = {
         .client = NULL,
+        .perms = perms,
         .tx = tx,
         .ctx = ctx,
     };
@@ -1591,30 +1906,33 @@ static void ext_stop_decoder_stream_for_client(xdr_client_t *c)
 
 static void handle_xdr_command(xdr_client_t *c, const char *line)
 {
-    if (!line || !line[0]) return;
+    if (!c || !line || !line[0]) return;
 
     char cmd = line[0];
     const char *arg = line + 1;
 
+    // Centralized RBAC gate for standard XDR commands.
+    uint8_t req_perm = xdr_std_required_perm(cmd);
+    if ((c->perms & req_perm) != req_perm) {
+        return;
+    }
+
     switch (cmd) {
     case 'A': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int agc = atoi(arg);
-        if (agc < 0 || agc > 3) break;
+        int32_t agc = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 3, &agc)) break;
+        if (!abort_scan_for_command(c)) break;
         if (app_settings_set_agc_index((uint8_t)agc) == ESP_OK) {
             char resp[8];
-            int len = snprintf(resp, sizeof(resp), "A%d\n", agc);
+            int len = snprintf(resp, sizeof(resp), "A%" PRId32 "\n", agc);
             (void)xdr_client_tx(c, resp, (size_t)len);
         }
         break;
     }
     case 'B': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int mode = atoi(arg);
+        int32_t mode = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 255, &mode)) break;
+        if (!abort_scan_for_command(c)) break;
         tuner_xdr_audio_mode_t audio_mode;
         if (mode == 0) {
             audio_mode = TUNER_XDR_AUDIO_MODE_STEREO_AUTO;
@@ -1625,8 +1943,8 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         }
         if (app_settings_set_xdr_audio_mode(audio_mode) == ESP_OK) {
             char resp[8];
-            int value = mode > 1 ? 2 : mode;
-            int len = snprintf(resp, sizeof(resp), "B%d\n", value);
+            int32_t value = mode > 1 ? 2 : mode;
+            int len = snprintf(resp, sizeof(resp), "B%" PRId32 "\n", value);
             (void)xdr_client_tx(c, resp, (size_t)len);
             // Mirror the output-mode change to every other attached client.
             broadcast_to_others(c, resp, (size_t)len);
@@ -1634,11 +1952,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'T': {
-        long freq = strtol(arg, NULL, 10);
-        if (freq <= 0) break;
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
+        int32_t freq = 0;
+        if (!xdr_parse_strict_i32(arg, false, 1, 108000, &freq)) break;
+        if (!abort_scan_for_command(c)) break;
 
         tuner_state_t before = tuner_controller_get_state();
         esp_err_t err;
@@ -1679,23 +1995,20 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'M': {
-        int mode = atoi(arg);
+        int32_t mode = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 1, &mode)) break;
         uint32_t applied_freq = 0;
         esp_err_t err;
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
+        if (!abort_scan_for_command(c)) break;
         if (mode == 0) {
             err = app_settings_switch_band(TEF_BAND_FM, &applied_freq);
-        } else if (mode == 1) {
-            err = app_settings_switch_band(s_last_am_band, &applied_freq);
         } else {
-            break;
+            err = app_settings_switch_band(s_last_am_band, &applied_freq);
         }
         if (err == ESP_OK) {
             char resp[32];
             tuner_state_t state = tuner_controller_get_state();
-            int len = snprintf(resp, sizeof(resp), "M%d\nT%" PRIu32 ",%" PRIu32 "\n",
+            int len = snprintf(resp, sizeof(resp), "M%" PRId32 "\nT%" PRIu32 ",%" PRIu32 "\n",
                                mode,
                                applied_freq,
                                xdr_step_for_band(state.active_band));
@@ -1706,61 +2019,55 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'Y': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int volume = atoi(arg);
+        int32_t volume = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 100, &volume)) break;
+        if (!abort_scan_for_command(c)) break;
         if (volume == 0) {
             if (app_settings_set_mute(true) == ESP_OK) {
                 (void)xdr_client_tx_str(c, "Y0\n");
             }
             break;
         }
-        if (volume < 0 || volume > 100) break;
 
         if (app_settings_set_mute(false) == ESP_OK
             && app_settings_set_volume((uint8_t)volume) == ESP_OK) {
             char resp[16];
-            int len = snprintf(resp, sizeof(resp), "Y%d\n", volume);
+            int len = snprintf(resp, sizeof(resp), "Y%" PRId32 "\n", volume);
             (void)xdr_client_tx(c, resp, (size_t)len);
         }
         break;
     }
     case 'D': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int val = atoi(arg);
+        int32_t val = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 255, &val)) break;
+        if (!abort_scan_for_command(c)) break;
         uint16_t deemp;
         if (val == 0) deemp = 50;
         else if (val == 1) deemp = 75;
         else deemp = 0;
         if (app_settings_set_deemphasis(deemp) == ESP_OK) {
             char resp[8];
-            int len = snprintf(resp, sizeof(resp), "D%d\n", val);
+            int len = snprintf(resp, sizeof(resp), "D%" PRId32 "\n", val);
             (void)xdr_client_tx(c, resp, (size_t)len);
         }
         break;
     }
     case 'F': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int index = atoi(arg);
-        uint16_t bandwidth_khz = bandwidth_from_index(index);
+        int32_t index = 0;
+        if (!xdr_parse_strict_i32(arg, true, -1, 15, &index)) break;
+        if (!abort_scan_for_command(c)) break;
+        uint16_t bandwidth_khz = bandwidth_from_index((int)index);
         if (bandwidth_khz == UINT16_MAX) break;
         if (app_settings_set_bandwidth_fm(bandwidth_khz) == ESP_OK) {
             char resp[16];
-            int len = snprintf(resp, sizeof(resp), "F%d\n", index);
+            int len = snprintf(resp, sizeof(resp), "F%" PRId32 "\n", index);
             (void)xdr_client_tx(c, resp, (size_t)len);
         }
         break;
     }
     case 'G': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int value = atoi(arg);
+        int32_t value = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 11, &value)) break;
         bool ims_enabled;
         bool eq_enabled;
         if (value == 0) {
@@ -1778,57 +2085,19 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         } else {
             break;
         }
+        if (!abort_scan_for_command(c)) break;
         if (app_settings_set_xdr_eq(ims_enabled, eq_enabled) == ESP_OK) {
             char resp[8];
-            int len = snprintf(resp, sizeof(resp), "G%02d\n", value);
+            int len = snprintf(resp, sizeof(resp), "G%02" PRId32 "\n", value);
             (void)xdr_client_tx(c, resp, (size_t)len);
         }
         break;
     }
     case 'V': {
-        if (arg[0] == '?') {
-            char resp[320];
-            firmware_info_format_line(resp, sizeof(resp), "VER");
-            size_t len = strlen(resp);
-            if (len < sizeof(resp) - 1) {
-                resp[len++] = '\n';
-                resp[len] = '\0';
-            }
-            (void)xdr_client_tx(c, resp, len);
-            break;
-        }
-        if (arg[0] == 'Q') {
-            tef_debug_snapshot_t snapshot = {0};
-            esp_err_t err = tef6686_get_debug_snapshot(&snapshot);
-            if (err != ESP_OK) {
-                char resp[32];
-                int len = snprintf(resp, sizeof(resp), "DBG ERR,%s\n", esp_err_to_name(err));
-                (void)xdr_client_tx(c, resp, (size_t)len);
-                break;
-            }
-            char resp[160];
-            int len = snprintf(resp, sizeof(resp),
-                               "DBG op=%04X,id=%04X/%04X/%04X,q=%04X,%04X,%04X,%04X,%04X,%04X,%04X\n",
-                               snapshot.op_status,
-                               snapshot.device,
-                               snapshot.hw_ver,
-                               snapshot.sw_ver,
-                               snapshot.fm_quality[0],
-                               snapshot.fm_quality[1],
-                               snapshot.fm_quality[2],
-                               snapshot.fm_quality[3],
-                               snapshot.fm_quality[4],
-                               snapshot.fm_quality[5],
-                               snapshot.fm_quality[6]);
-            (void)xdr_client_tx(c, resp, (size_t)len);
-            break;
-        }
-
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        long requested = strtol(arg, NULL, 10);
-        if (requested < 0) requested = 0;
+        // Legacy V?/VQ diagnostic shorthands are removed; use @INFO / @DBG under RBAC.
+        int32_t requested = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 100, &requested)) break;
+        if (!abort_scan_for_command(c)) break;
         requested = ((requested + 3) / 6) * 6;
         if (requested > 36) requested = 36;
         s_xdr_runtime.alignment_db = (uint8_t)requested;
@@ -1840,10 +2109,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'H': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int value = atoi(arg);
+        int32_t value = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 2, &value)) break;
+        if (!abort_scan_for_command(c)) break;
         bool enabled;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         if (value == 0) enabled = false;
@@ -1863,7 +2131,8 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'I': {
-        int value = atoi(arg);
+        int32_t value = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 1000, &value)) break;
         if (value > 0 && value < 31) {
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
             s_xdr_runtime.fm_scan_sensitivity = (uint8_t)value;
@@ -1885,10 +2154,10 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'J': {
-        int value = atoi(arg);
+        int32_t value = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 1, &value)) break;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        if (value == 0) s_xdr_runtime.dx_scan_enabled = false;
-        else if (value == 1) s_xdr_runtime.dx_scan_enabled = true;
+        s_xdr_runtime.dx_scan_enabled = (value == 1);
         bool enabled = s_xdr_runtime.dx_scan_enabled;
         xSemaphoreGive(s_state_mutex);
         char resp[8];
@@ -1897,27 +2166,21 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'K': {
-        int value = atoi(arg);
-        if (value >= 0 && value < 31) {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            s_xdr_runtime.scan_hold = (uint8_t)value;
-            xSemaphoreGive(s_state_mutex);
-        }
-        char resp[8];
-        unsigned current;
+        int32_t value = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 30, &value)) break;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        current = (unsigned)s_xdr_runtime.scan_hold;
+        s_xdr_runtime.scan_hold = (uint8_t)value;
+        unsigned current = (unsigned)s_xdr_runtime.scan_hold;
         xSemaphoreGive(s_state_mutex);
+        char resp[8];
         int len = snprintf(resp, sizeof(resp), "K%u\n", current);
         (void)xdr_client_tx(c, resp, (size_t)len);
         break;
     }
     case 'W': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int bandwidth = atoi(arg);
-        if (bandwidth < 0) break;
+        int32_t bandwidth = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 1000000, &bandwidth)) break;
+        if (!abort_scan_for_command(c)) break;
         uint16_t bandwidth_khz;
         if (bandwidth == 0) bandwidth_khz = 0;
         else if (bandwidth >= 1000) bandwidth_khz = (uint16_t)(bandwidth / 1000);
@@ -1928,16 +2191,15 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             : app_settings_set_bandwidth_fm(bandwidth_khz);
         if (err == ESP_OK) {
             char resp[16];
-            int len = snprintf(resp, sizeof(resp), "W%d\n", bandwidth);
+            int len = snprintf(resp, sizeof(resp), "W%" PRId32 "\n", bandwidth);
             (void)xdr_client_tx(c, resp, (size_t)len);
         }
         break;
     }
     case 'Q': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int value = atoi(arg);
+        int32_t value = 0;
+        if (!xdr_parse_strict_i32(arg, true, -100, 1000, &value)) break;
+        if (!abort_scan_for_command(c)) break;
         int16_t applied_squelch = (value <= 0) ? -1 : (int16_t)value;
         if (app_settings_set_squelch(applied_squelch) == ESP_OK) {
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -1947,54 +2209,67 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
                 (void)xdr_client_tx_str(c, "Q-1\n");
             } else {
                 char resp[16];
-                int len = snprintf(resp, sizeof(resp), "Q%d\n", value);
+                int len = snprintf(resp, sizeof(resp), "Q%" PRId32 "\n", value);
                 (void)xdr_client_tx(c, resp, (size_t)len);
             }
         }
         break;
     }
     case 'S': {
-        if (!abort_scan_for_command(c)) {
+        switch (arg[0]) {
+        case 'a': {
+            int32_t v = 0;
+            if (!xdr_parse_strict_i32(arg + 1, false, 0, INT32_MAX, &v)) break;
+            if (!abort_scan_for_command(c)) break;
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            s_xdr_runtime.scanner_start_khz = (uint32_t)v;
+            xSemaphoreGive(s_state_mutex);
             break;
         }
-        switch (arg[0]) {
-        case 'a':
+        case 'b': {
+            int32_t v = 0;
+            if (!xdr_parse_strict_i32(arg + 1, false, 0, INT32_MAX, &v)) break;
+            if (!abort_scan_for_command(c)) break;
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            s_xdr_runtime.scanner_start_khz = (uint32_t)strtoul(arg + 1, NULL, 10);
+            s_xdr_runtime.scanner_end_khz = (uint32_t)v;
             xSemaphoreGive(s_state_mutex);
             break;
-        case 'b':
+        }
+        case 'c': {
+            int32_t v = 0;
+            if (!xdr_parse_strict_i32(arg + 1, false, 0, INT32_MAX, &v)) break;
+            if (!abort_scan_for_command(c)) break;
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            s_xdr_runtime.scanner_end_khz = (uint32_t)strtoul(arg + 1, NULL, 10);
+            s_xdr_runtime.scanner_step_khz = (uint32_t)v;
             xSemaphoreGive(s_state_mutex);
             break;
-        case 'c':
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            s_xdr_runtime.scanner_step_khz = (uint32_t)strtoul(arg + 1, NULL, 10);
-            xSemaphoreGive(s_state_mutex);
-            break;
+        }
         case 'f': {
-            int filter_code = atoi(arg + 1);
+            int32_t filter_code = 0;
+            if (!xdr_parse_strict_i32(arg + 1, true, -1, 100, &filter_code)) break;
+            if (!abort_scan_for_command(c)) break;
             uint32_t start_khz;
             uint32_t end_khz;
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
             start_khz = s_xdr_runtime.scanner_start_khz;
             end_khz = s_xdr_runtime.scanner_end_khz;
             xSemaphoreGive(s_state_mutex);
-            uint16_t bandwidth_khz = scan_bandwidth_from_filter_code(filter_code,
+            uint16_t bandwidth_khz = scan_bandwidth_from_filter_code((int)filter_code,
                                                                       start_khz,
                                                                       end_khz);
             if (bandwidth_khz != UINT16_MAX) {
                 xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-                s_xdr_runtime.scanner_filter = filter_code;
+                s_xdr_runtime.scanner_filter = (int)filter_code;
                 s_xdr_runtime.scanner_bandwidth_khz = bandwidth_khz;
                 xSemaphoreGive(s_state_mutex);
             }
             break;
         }
         case 'w': {
-            uint32_t bandwidth_hz = (uint32_t)strtoul(arg + 1, NULL, 10);
-            uint16_t bandwidth_khz = (uint16_t)(bandwidth_hz / 1000U);
+            int32_t bandwidth_hz = 0;
+            if (!xdr_parse_strict_i32(arg + 1, false, 1000, INT32_MAX, &bandwidth_hz)) break;
+            if (!abort_scan_for_command(c)) break;
+            uint16_t bandwidth_khz = (uint16_t)((uint32_t)bandwidth_hz / 1000U);
             if (bandwidth_khz > 0) {
                 xSemaphoreTake(s_state_mutex, portMAX_DELAY);
                 s_xdr_runtime.scanner_bandwidth_khz = bandwidth_khz;
@@ -2003,14 +2278,17 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             break;
         }
         case 'z': {
-            int antenna = atoi(arg + 1);
-            if (antenna >= 0 && antenna <= 3) {
-                (void)app_settings_set_antenna((uint8_t)antenna);
-            }
+            int32_t antenna = 0;
+            if (!xdr_parse_strict_i32(arg + 1, false, 0, 3, &antenna)) break;
+            if (!abort_scan_for_command(c)) break;
+            (void)app_settings_set_antenna((uint8_t)antenna);
             break;
         }
         case 'm':
+            if (arg[1] != '\0') break;
+            // fall through
         case '\0':
+            if (!abort_scan_for_command(c)) break;
             if (xdr_raw_mode_active()) {
                 (void)xdr_client_tx_str(c, "E_BUSY\n");
                 break;
@@ -2052,27 +2330,24 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'Z': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
-        int antenna = atoi(arg);
-        if (antenna < 0 || antenna > 3) break;
+        int32_t antenna = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 3, &antenna)) break;
+        if (!abort_scan_for_command(c)) break;
         if (app_settings_set_antenna((uint8_t)antenna) == ESP_OK) {
             char resp[8];
-            int len = snprintf(resp, sizeof(resp), "Z%d\n", antenna);
+            int len = snprintf(resp, sizeof(resp), "Z%" PRId32 "\n", antenna);
             (void)xdr_client_tx(c, resp, (size_t)len);
         }
         break;
     }
     case 'C': {
-        if (!abort_scan_for_command(c)) {
-            break;
-        }
+        int32_t dir = 0;
+        if (!xdr_parse_strict_i32(arg, false, 1, 2, &dir)) break;
+        if (!abort_scan_for_command(c)) break;
         if (xdr_raw_mode_active()) {
             (void)xdr_client_tx_str(c, "E_BUSY\n");
             break;
         }
-        int dir = atoi(arg);
         bool am_mode = band_mode_is_am(tuner_controller_get_state().active_band);
         tuner_controller_abort_seek();
         if (dir == 1) {
@@ -2096,7 +2371,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'X': {
-        // Client requested disconnect — detach locally; transport layer will
+        // Client requested disconnect -- detach locally; transport layer will
         // see active=false and stop reading.
         c->active = false;
         break;
@@ -2131,7 +2406,7 @@ static void push_status(xdr_client_t *c)
     }
 
     format_signal_level(level_buf, sizeof(level_buf), xdr_level_tenth_dbf(state.quality.level));
-    int len = snprintf(buf, sizeof(buf), "S%c%s,%u,%u,%u\n\n",
+    int len = snprintf(buf, sizeof(buf), "S%c%s,%u,%u,%u\n",
                        stereo_ch,
                        level_buf,
                        (unsigned)(state.quality.wam / 10U),
@@ -2228,19 +2503,24 @@ void xdr_core_drive(xdr_client_t *c, uint32_t *last_push_ms)
     if (!c->active) {
         int n = c->transport->read_line(c, line, sizeof(line));
         if (n > 0 && line[0] == 'x') {
-            // Preserve the transport/tx wiring across the session reset.
+            // Preserve the transport, tx wiring, and RBAC perms across session reset.
             const xdr_transport_t *t = c->transport;
             bool (*tx)(struct xdr_client *, const char *, size_t, bool) = c->tx;
+            uint8_t perms = c->perms;
             memset(c, 0, sizeof(*c));
             c->transport = t;
             c->tx = tx;
+            c->perms = perms;
             c->active = true;
             c->session_id = xdr_core_next_session_id();
-            ESP_LOGI(TAG, "%s client attached (session=%" PRIu32 ")",
-                     t->name, c->session_id);
+            ESP_LOGI(TAG, "%s client attached (session=%" PRIu32 ", perms=0x%02x)",
+                     t->name, c->session_id, (unsigned)c->perms);
             xdr_core_on_attach(c);
-        } else if (n > 0) {
-            // Out-of-band management commands before handshake.
+        } else if (n > 0 && line[0] == '@') {
+            // Pre-handshake @ extensions routed uniformly with RBAC enforcement.
+            (void)xdr_core_ext_handle_pre_handshake_line(c->perms, line, session_ext_tx, c);
+        } else if (n > 0 && c->transport->pre_handshake_line) {
+            // Transport-specific pre-handshake hook (unused after @SYS consolidation).
             c->transport->pre_handshake_line(c, line);
         }
     }

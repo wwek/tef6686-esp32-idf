@@ -483,6 +483,7 @@ esp_err_t xdr_ble_start(void)
         xQueueReset(s_rx_queue);
     }
     memset(&s_client, 0, sizeof(s_client));
+    s_client.perms = XDR_PERM_REMOTE_OWNER;
     s_client.transport = &s_ble_transport;
     s_client.tx = xdr_ble_client_tx;
     xdr_core_register_client(&s_client);

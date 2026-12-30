@@ -33,6 +33,8 @@ set(MAIN_SRCS
     "wifi_manager.c"
     "web_server.c"
     "web_audio_stream.c"
+    "xdr_proto_util.c"
+    "xdr_sys.c"
     "xdr_core.c"
     "xdr_ble.c"
     "xdr_tcp.c"

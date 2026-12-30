@@ -90,7 +90,7 @@ static bool tcp_verify_auth(const char *salt, const char *password, const char *
     }
     hex[XDR_TCP_SHA1_HEX_LEN] = '\0';
 
-    return strcasecmp(client_hex, hex) == 0;
+    return xdr_ct_hex_equal_40(client_hex, hex);
 }
 
 // Generate a 16-char salt from the xdrd charset, NUL-terminated into out[17].
@@ -244,7 +244,7 @@ static bool tcp_handshake(int fd)
     // Bound the handshake so a peer that connects but never sends its SHA1
     // reply cannot block the acceptor forever (DoS). The reactor phase uses
     // non-blocking recv, so it does not need this timeout.
-    struct timeval hsto = { .tv_sec = 5, .tv_usec = 0 };
+    struct timeval hsto = { .tv_sec = 3, .tv_usec = 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &hsto, sizeof(hsto));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &hsto, sizeof(hsto));
 
@@ -345,6 +345,7 @@ static void xdr_tcp_task(void *arg)
         s_conn_fd = fd;
         s_conn_alive = true;
         memset(&s_client, 0, sizeof(s_client));
+        s_client.perms = XDR_PERM_REMOTE_OWNER;
         s_client.transport = &s_tcp_transport;
         s_client.tx = tcp_transport_tx;
         xdr_core_register_client(&s_client);

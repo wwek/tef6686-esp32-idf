@@ -118,10 +118,14 @@ void firmware_info_format_line(char *buf, size_t len, const char *prefix)
 #endif
     uint8_t xtal = tef6686_xtal_config_get_active();
 
+    const char *pfx = prefix ? prefix : "INFO";
+    const char sep = (pfx[0] == '@') ? ',' : ' ';
+
     (void)snprintf(buf,
                    len,
-                   "%s version=%s,commit=%s,branch=%s,date=%s,board=%s,chip=%s,rev=%d,cores=%d,flash=%" PRIu32 ",psram=%" PRIu32 ",xtal=%u,xtal_name=%s,xtal_hz=%" PRIu32 ",tef_patch=%d,rtc=%s,i2s=%d",
-                   prefix ? prefix : "INFO",
+                   "%s%cversion=%s,commit=%s,branch=%s,date=%s,board=%s,chip=%s,rev=%d,cores=%d,flash=%" PRIu32 ",psram=%" PRIu32 ",xtal=%u,xtal_name=%s,xtal_hz=%" PRIu32 ",tef_patch=%d,rtc=%s,i2s=%d",
+                   pfx,
+                   sep,
                    FIRMWARE_VERSION,
                    FIRMWARE_COMMIT,
                    FIRMWARE_BRANCH,

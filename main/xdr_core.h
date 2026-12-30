@@ -3,16 +3,18 @@
 #pragma once
 
 #include "esp_err.h"
+#include "xdr_proto_util.h"
 #include "xdr_transport.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-// A connected control client (USB CDC or BLE SPP). The transport pointer binds
-// this client to its reactor primitives; the reactor (xdr_core_drive) drives the
-// connect/handshake/dispatch/15Hz-push loop through those primitives.
+// A connected control client (USB CDC, XDR-TCP, or BLE SPP). The transport
+// pointer binds this client to its reactor primitives; perms enforces centralized
+// RBAC (XDR_PERM_READ / XDR_PERM_TUNER_WRITE / XDR_PERM_LOCAL_ADMIN).
 typedef struct xdr_client {
     bool     active;
+    uint8_t  perms;
     uint32_t session_id;
     uint16_t last_pi;
     uint16_t last_rds_b;
@@ -59,9 +61,12 @@ bool xdr_client_tx_drop(xdr_client_t *c, const char *buf, size_t len);
 bool xdr_client_tx_str(xdr_client_t *c, const char *str);
 bool xdr_client_tx_str_drop(xdr_client_t *c, const char *str);
 
-// Phase 2C @-prefixed extension namespace. Returns true when the line was
-// consumed. Pre-handshake variant is called by xdr_usb before the 'x' session
-// handshake; session variant is routed from xdr_core_handle_line.
+// Collect the single-source-of-truth capability snapshot shared by @CAP and Web /api/state.
+void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out);
+
+// @-prefixed extension namespace (Extended XDR Protocol v1). Returns true when
+// the line was consumed. Pre-handshake variant enforces caller-supplied RBAC perms.
 typedef void (*xdr_ext_tx_fn)(void *ctx, const char *buf);
 bool xdr_core_ext_handle_session_line(xdr_client_t *c, const char *line);
-bool xdr_core_ext_handle_pre_handshake_line(const char *line, xdr_ext_tx_fn tx, void *ctx);
+bool xdr_core_ext_handle_pre_handshake_line(uint8_t perms, const char *line,
+                                            xdr_ext_tx_fn tx, void *ctx);
