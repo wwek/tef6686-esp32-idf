@@ -173,6 +173,19 @@ int main(void) {
         fputs(lines[i], stdout);
     }
 
+    // 1b) Verify V102 (no draft stereo IQ) emits empty iq_draft= and unlocked FMSI emits feat=fmsi_unlocked
+    xdr_cap_snapshot_t cap_v102 = cap;
+    cap_v102.patch_version = 102U;
+    cap_v102.fmsi_unlocked = true;
+    cap_v102.iq_stereo_offset = false;
+    cap_v102.iq_zero_if = false;
+    cap_v102.iq_draft_q = false;
+    char v102_lines[XDR_CAP_LINE_COUNT][XDR_CAP_LINE_MAX];
+    MUST(xdr_cap_format_lines(&cap_v102, v102_lines));
+    MUST(strstr(v102_lines[1], "fmsi_unlocked") != NULL);
+    MUST(strstr(v102_lines[2], ",iq_draft=,iq_off=12000,") != NULL);
+    MUST(strstr(v102_lines[2], "iq_draft=none") == NULL);
+
     // 2) Strict integer parser rejects non-digits like M?, WI, AI, BI, VI, Afoo
     int32_t v = -999;
     MUST(xdr_parse_strict_i32("0", false, 0, 3, &v) && v == 0);
@@ -219,8 +232,11 @@ int main(void) {
     MUST(!xdr_ct_hex_equal_40(h1, "0123"));
     MUST(!xdr_ct_hex_equal_40(h1, "0123456789abcdef0123456789abcdef012345670"));
 
-    // 5) RTP destination IPv4 guard
+    // 5) RTP destination IPv4 guard (single-source net_audio_guard.h)
     MUST(!xdr_ipv4_dest_is_allowed(0x00000000U)); // 0.0.0.0
+    MUST(!xdr_ipv4_dest_is_allowed(0x00010203U)); // 0.1.2.3 (0.0.0.0/8)
+    MUST(!xdr_ipv4_dest_is_allowed(0x7F000001U)); // 127.0.0.1 loopback
+    MUST(!xdr_ipv4_dest_is_allowed(0x7FFFFFFEU)); // 127.255.255.254 loopback
     MUST(!xdr_ipv4_dest_is_allowed(0xFFFFFFFFU)); // 255.255.255.255
     MUST(!xdr_ipv4_dest_is_allowed(0xC0A801FFU)); // 192.168.1.255
     MUST(!xdr_ipv4_dest_is_allowed(0xE0000001U)); // 224.0.0.1 multicast
@@ -249,6 +265,7 @@ int main(void) {
                 cc, "-Wall", "-Wextra", "-Werror", "-O2",
                 "-fsanitize=address,undefined",
                 f"-I{REPO_ROOT / 'main'}",
+                f"-I{REPO_ROOT / 'components' / 'tuner_frontend'}",
                 *defines,
                 str(src_path),
                 str(REPO_ROOT / "main" / "xdr_proto_util.c"),
@@ -447,8 +464,14 @@ def static_checks(checker):
     net_audio_src = (REPO_ROOT / "components" / "tuner_frontend" / "net_audio.c").read_text(
         encoding="utf-8"
     )
-    checker.check("net_audio_dest_ipv4_allowed" in net_audio_src,
-                  "net_audio: blocks 0.0.0.0 / broadcast / multicast destinations")
+    checker.check('#include "net_audio_guard.h"' in net_audio_src
+                  and "net_audio_ipv4_dest_is_allowed" in net_audio_src,
+                  "net_audio: shares single-source net_audio_guard.h blocking 0/8, 127/8, broadcast, multicast")
+
+    proto_util_src = (REPO_ROOT / "main" / "xdr_proto_util.c").read_text(encoding="utf-8")
+    checker.check("volatile uint8_t diff" in proto_util_src
+                  and '#include "net_audio_guard.h"' in proto_util_src,
+                  "xdr_proto_util: volatile constant-time SHA-1 guard & shared net_audio_guard.h")
 
     # ---- Extended XDR Protocol v1: @CAP proto=1, @SIG, @INFO, @DBG, @SYS ----
     checker.check('strcasecmp(cmd, "@DISC") == 0' in core
@@ -459,8 +482,15 @@ def static_checks(checker):
                   "xdr_core: @SIG / @DISC / @INFO / @DBG / @SYS dispatch registered")
     checker.check("xdr_ext_required_perm" in core and 'ext_send_error(e, "denied")' in core,
                   "xdr_core: centralized RBAC enforced on @ extensions")
-    checker.check('fmt=real_disc' in core and '"real_if"' in core and '"complex_iq"' in core,
-                  "xdr_core: orthogonal baseband metadata fmt=real_if|complex_iq|real_disc")
+    checker.check('"@MODE,disc,%s,fmt=real_disc' in core
+                  and '"@MODE,iq,%" PRIu32 ",fmt=%s' in core
+                  and '"real_if"' in core and '"complex_iq"' in core,
+                  "xdr_core: TEFDeck-aligned @MODE positional tokens + orthogonal fmt=real_if|complex_iq|real_disc")
+    checker.check("wifi_manager_is_enabled()" in core,
+                  "xdr_core: @CAP,net gates network audio endpoints by wifi_manager_is_enabled()")
+    checker.check("arg[0] != '\\0' && !xdr_parse_strict_i32(arg, false, 0, 2, &value)" in handle_block
+                  and "arg[0] != '\\0' && !xdr_parse_strict_i32(arg, false, 0, 1, &value)" in handle_block,
+                  "xdr_core: bare H/J toggle preserved while rejecting non-numeric garbage")
     checker.check('strcasecmp(arg, "disc") == 0' in core
                   and 'strcasecmp(arg, "iq") == 0' in core,
                   "xdr_core: @MODE disc/iq parallel modes")
@@ -489,8 +519,13 @@ def static_checks(checker):
                   and 'cJSON_AddBoolToObject(caps_obj, "i2s"' in web,
                   "web_server: /api/state capabilities shares xdr_cap_collect_snapshot & /api/system exposes has_i2s_audio")
     checker.check('"/audio"' in web and "h_get_http_audio" in web
-                  and '"501 Not Implemented"' in web and "httpd_req_async_handler_begin" in web,
-                  "web_server: GET /audio async chunked WAV stream gated by BOARD_HAS_I2S_AUDIO")
+                  and '"501 Not Implemented"' in web
+                  and "httpd_queue_work" in web
+                  and "http_audio_session_free" in web
+                  and "http_audio_on_fd_closed" in web
+                  and "httpd_sess_trigger_close" in web
+                  and "httpd_req_async_handler_begin" not in web,
+                  "web_server: GET /audio serialized via httpd_queue_work + session_ctx + close_cb (no cross-task httpd_resp_send_chunk)")
     checker.check('"raw_mode"' in web and '"disc_profile"' in web
                   and '"iq_bw_khz"' in web,
                   "web_server: /api/state raw_mode/disc_profile/iq_bw_khz appended")

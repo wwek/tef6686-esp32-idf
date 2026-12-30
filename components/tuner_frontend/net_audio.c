@@ -8,6 +8,7 @@
 // UDP. Neither the socket nor the buffer can block the audio/USB path.
 
 #include "net_audio.h"
+#include "net_audio_guard.h"
 #include "audio.h"
 #include "audio_profile.h"
 #include "esp_log.h"
@@ -381,23 +382,6 @@ static void net_audio_on_data(const uint8_t *data, size_t len, void *ctx)
     }
 }
 
-static bool net_audio_dest_ipv4_allowed(uint32_t ipv4_host_order)
-{
-    // Block 0.0.0.0, limited broadcast (255.255.255.255), multicast (224.0.0.0/4),
-    // reserved (240.0.0.0/4), and /24 directed broadcast (x.x.x.255).
-    if (ipv4_host_order == 0x00000000U || ipv4_host_order == 0xFFFFFFFFU) {
-        return false;
-    }
-    if ((ipv4_host_order & 0xF0000000U) == 0xE0000000U ||
-        (ipv4_host_order & 0xF0000000U) == 0xF0000000U) {
-        return false;
-    }
-    if ((ipv4_host_order & 0x000000FFU) == 0x000000FFU) {
-        return false;
-    }
-    return true;
-}
-
 // ---- Lifecycle ---------------------------------------------------------
 
 esp_err_t net_audio_start(const char *host, uint16_t port)
@@ -432,7 +416,7 @@ esp_err_t net_audio_start(const char *host, uint16_t port)
         s_peer_addr.sin_addr.s_addr = *(uint32_t *)he->h_addr_list[0];
     }
     uint32_t dest_ip_host = ntohl(s_peer_addr.sin_addr.s_addr);
-    if (!net_audio_dest_ipv4_allowed(dest_ip_host)) {
+    if (!net_audio_ipv4_dest_is_allowed(dest_ip_host)) {
         snprintf(s_last_error, sizeof(s_last_error), "blocked dest ip");
         ESP_LOGW(TAG, "rejected unsafe RTP destination %s", inet_ntoa(s_peer_addr.sin_addr));
         return ESP_ERR_INVALID_ARG;

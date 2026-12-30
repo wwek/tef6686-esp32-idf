@@ -21,6 +21,7 @@
 #include "tuner_controller.h"
 #include "tuner_spectrum.h"
 #include "version.h"
+#include "wifi_manager.h"
 #include "xdr_sys.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -834,13 +835,14 @@ void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out)
     out->iq_zero_if = have_iq && iq.zero_if_supported;
     out->iq_draft_q = have_iq && iq.stereo_modes_draft_on_silicon;
 
+    bool net_audio_avail = out->has_i2s && wifi_manager_is_enabled();
     out->http_port = 80U;
-    out->audio_http = out->has_i2s ? "/audio" : "";
-    out->audio_ws = out->has_i2s ? "/ws/audio" : "";
-    out->rtsp_port = (out->has_i2s && dev.rtsp_enabled)
+    out->audio_http = net_audio_avail ? "/audio" : "";
+    out->audio_ws = net_audio_avail ? "/ws/audio" : "";
+    out->rtsp_port = (net_audio_avail && dev.rtsp_enabled)
                      ? (dev.rtsp_port ? dev.rtsp_port : APP_RTSP_PORT_DEFAULT)
                      : 0U;
-    out->rtp_push = out->has_i2s;
+    out->rtp_push = net_audio_avail;
     out->rtp_port = dev.net_audio_port ? dev.net_audio_port : APP_NET_AUDIO_PORT_DEFAULT;
     out->rtp_fmt = "l16_48k_2ch";
 }
@@ -940,8 +942,10 @@ static void ext_handle_mode(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_printf(e, "@MODE,%s\n", tuner_demod_name(st.settings.demod));
         } else {
             const char *pname = tuner_disc_profile_name(st.disc_profile);
+            // Put positional <profile> in tokens[2] for TEFDeck @MODE parser
+            // compatibility while appending full self-describing fmt metadata.
             ext_printf(e,
-                       "@MODE,disc,profile=%s,fmt=real_disc,fs=%" PRIu32 ",center=0,bw=%" PRIu32 ",draft=0\n",
+                       "@MODE,disc,%s,fmt=real_disc,fs=%" PRIu32 ",center=0,bw=%" PRIu32 ",draft=0\n",
                        pname, active_audio_fs_hz(), xdr_disc_profile_bw_hz(pname));
         }
         return;
@@ -977,9 +981,13 @@ static void ext_handle_mode(xdr_ext_ctx_t *e, char **tokens, int count)
         tuner_controller_get_ext_state(&st);
         tef_iq_status_t iq_st = {0};
         (void)tef6686_iq_get_status(&iq_st);
-        uint32_t eff_bw_hz = (uint32_t)(st.iq_bw_khz ? st.iq_bw_khz : 12U) * 1000U;
+        uint32_t eff_bw_khz = st.iq_bw_khz ? st.iq_bw_khz : 12U;
+        uint32_t eff_bw_hz = eff_bw_khz * 1000U;
+        // Put positional <bw_khz> in tokens[2] for TEFDeck @MODE parser
+        // compatibility while appending full self-describing fmt metadata.
         ext_printf(e,
-                   "@MODE,iq,fmt=%s,fs=%" PRIu32 ",center=%" PRId32 ",bw=%" PRIu32 ",draft=%d\n",
+                   "@MODE,iq,%" PRIu32 ",fmt=%s,fs=%" PRIu32 ",center=%" PRId32 ",bw=%" PRIu32 ",draft=%d\n",
+                   eff_bw_khz,
                    iq_mode_signal_fmt(st.iq_mode),
                    active_audio_fs_hz(),
                    st.iq_offset_hz,
@@ -2109,8 +2117,8 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'H': {
-        int32_t value = 0;
-        if (!xdr_parse_strict_i32(arg, false, 0, 2, &value)) break;
+        int32_t value = 2; // Bare "H" toggles autosquelch (matches TEFDeck / legacy XDR)
+        if (arg[0] != '\0' && !xdr_parse_strict_i32(arg, false, 0, 2, &value)) break;
         if (!abort_scan_for_command(c)) break;
         bool enabled;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -2154,10 +2162,12 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'J': {
-        int32_t value = 0;
-        if (!xdr_parse_strict_i32(arg, false, 0, 1, &value)) break;
+        int32_t value = -1; // Bare "J" toggles DX-scan (matches TEFDeck / legacy XDR)
+        if (arg[0] != '\0' && !xdr_parse_strict_i32(arg, false, 0, 1, &value)) break;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        s_xdr_runtime.dx_scan_enabled = (value == 1);
+        if (value == 0) s_xdr_runtime.dx_scan_enabled = false;
+        else if (value == 1) s_xdr_runtime.dx_scan_enabled = true;
+        else s_xdr_runtime.dx_scan_enabled = !s_xdr_runtime.dx_scan_enabled;
         bool enabled = s_xdr_runtime.dx_scan_enabled;
         xSemaphoreGive(s_state_mutex);
         char resp[8];

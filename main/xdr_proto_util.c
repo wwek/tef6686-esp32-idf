@@ -1,4 +1,5 @@
 #include "xdr_proto_util.h"
+#include "net_audio_guard.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -165,7 +166,7 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     size_t fpos = 0;
     if (cap->has_fmsi) {
         (void)append_pipe_item(feat, sizeof(feat), &fpos,
-                               cap->fmsi_unlocked ? "fmsi" : "fmsi_locked");
+                               cap->fmsi_unlocked ? "fmsi_unlocked" : "fmsi_locked");
     }
     if (cap->has_mpx_spectrum) (void)append_pipe_item(feat, sizeof(feat), &fpos, "mpx");
     if (cap->has_band_sweep)   (void)append_pipe_item(feat, sizeof(feat), &fpos, "sweep");
@@ -199,7 +200,8 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     size_t qpos = 0;
     if (cap->iq_stereo_offset) (void)append_pipe_item(iq_draft, sizeof(iq_draft), &qpos, "stereo_offset");
     if (cap->iq_zero_if)       (void)append_pipe_item(iq_draft, sizeof(iq_draft), &qpos, "zero_if");
-    if (qpos == 0U)            (void)append_pipe_item(iq_draft, sizeof(iq_draft), &qpos, "none");
+    // Leave iq_draft empty when no draft stereo IQ modes exist (e.g. V102),
+    // matching TEFDeck's `!iq_draft.empty()` contract and audio_http=/audio_ws= convention.
 
     const char *iq_off = cap->iq_stereo_offset ? "6000|8000|12000" :
                          cap->iq_lowif12 ? "12000" : "0";
@@ -279,45 +281,28 @@ bool xdr_ct_hex_equal_40(const char *a, const char *b)
     if (a == NULL || b == NULL) {
         return false;
     }
-    uint8_t diff = 0U;
-    bool a_ended = false;
-    bool b_ended = false;
+    // Volatile accumulator + branchless active mask prevents -O2/-Os from
+    // folding this into an early-exit comparison.
+    volatile uint8_t diff = 0U;
+    uint8_t a_active = 0xFFU;
+    uint8_t b_active = 0xFFU;
     for (size_t i = 0; i < 40U; i++) {
-        uint8_t ca = a_ended ? 0U : (uint8_t)a[i];
-        uint8_t cb = b_ended ? 0U : (uint8_t)b[i];
-        if (ca == 0U) {
-            a_ended = true;
-            diff |= 1U;
-        }
-        if (cb == 0U) {
-            b_ended = true;
-            diff |= 1U;
-        }
-        diff |= (uint8_t)(ct_ascii_tolower(ca) ^ ct_ascii_tolower(cb));
+        uint8_t ca = a_active ? (uint8_t)a[i] : 0U;
+        uint8_t cb = b_active ? (uint8_t)b[i] : 0U;
+        uint8_t a_zero = (uint8_t)(ca == 0U);
+        uint8_t b_zero = (uint8_t)(cb == 0U);
+        a_active &= (uint8_t)(a_zero - 1U);
+        b_active &= (uint8_t)(b_zero - 1U);
+        diff = (uint8_t)(diff | a_zero | b_zero |
+                         (uint8_t)(ct_ascii_tolower(ca) ^ ct_ascii_tolower(cb)));
     }
-    if (!a_ended && a[40] != '\0') {
-        diff |= 1U;
-    }
-    if (!b_ended && b[40] != '\0') {
-        diff |= 1U;
-    }
+    uint8_t a_tail = a_active ? (uint8_t)(a[40] != '\0') : 1U;
+    uint8_t b_tail = b_active ? (uint8_t)(b[40] != '\0') : 1U;
+    diff = (uint8_t)(diff | a_tail | b_tail);
     return diff == 0U;
 }
 
 bool xdr_ipv4_dest_is_allowed(uint32_t ipv4_host_order)
 {
-    // Reject 0.0.0.0 (unspecified) and 255.255.255.255 (limited broadcast).
-    if (ipv4_host_order == 0x00000000U || ipv4_host_order == 0xFFFFFFFFU) {
-        return false;
-    }
-    // Reject multicast (224.0.0.0/4) and reserved/future (240.0.0.0/4).
-    if ((ipv4_host_order & 0xF0000000U) == 0xE0000000U ||
-        (ipv4_host_order & 0xF0000000U) == 0xF0000000U) {
-        return false;
-    }
-    // Reject /24 directed broadcast addresses (x.x.x.255).
-    if ((ipv4_host_order & 0x000000FFU) == 0x000000FFU) {
-        return false;
-    }
-    return true;
+    return net_audio_ipv4_dest_is_allowed(ipv4_host_order);
 }

@@ -152,7 +152,7 @@
 | `@DBG` | 查询 TEF6686 寄存器调试快照（仅 USB `LOCAL_ADMIN`，替代旧 `VQ`） | `@DBG,op=...,id=...,q=...` | `@ERR,denied` / `@ERR,failed,<err>` |
 | `@SYS,<domain>,<op>[,...]` | 本地 USB 管理命令（仅 USB `LOCAL_ADMIN`，握手前后均可用，替代已废弃的 25 条裸双字母命令）：支持 `audio`（`get`/`diag`/`set`）、`xtal`（`get`/`set`）、`settings`（`get`/`reset`）、`auth`（`get`/`reset`）、`wifi`（`get`/`power`/`mode`/`sta`/`clear`）、`ble`（`get`/`set`）、`tcp`（`get`/`enable`/`pass`/`port`）、`net_audio`（`get`/`enable`/`host`/`port`/`tone`）、`rtsp`（`get`/`enable`/`port`）；`audio`/`net_audio`/`rtsp` 受 `BOARD_HAS_I2S_AUDIO` 门控 | `@SYS,<domain>,key=value,...` | `@ERR,denied,local_admin_only` / `@ERR,unsupported,no_i2s` / `@ERR,arg` / `@ERR,range` |
 | `@SIG,<off\|disc\|if12\|iq>[,...]` | 正交基带输出控制：明确区分 `real_disc`、`real_if`（12 kHz 实信号 Low-IF，绝不伪装成复数 IQ）与 `complex_iq`（V205 `draft=1`） | `@SIG,off` 或 `@SIG,<kind>,...,fmt=<real_disc\|real_if\|complex_iq>,fs=48000,center=<hz>,bw=<hz>,draft=<0\|1>` | `@ERR,arg` / `@ERR,range` / `@ERR,busy` / `@ERR,unsupported_chip` |
-| `@MODE,<wfm\|am\|usb\|lsb\|cw\|rtty\|psk\|sam\|nfm\|disc\|iq>[,<param>]` | 切换解调模式并按需重调当前频率；`disc`/`iq` 回显携带完整自描述 `fmt`/`fs`/`center`/`bw`/`draft` 元数据 | `@MODE,<mode>` 或 `@MODE,<disc\|iq>,...,fmt=...,fs=48000,center=...,bw=...,draft=...` | `@ERR,mode` / `@ERR,range` / `@ERR,state` / `@ERR,busy` / `@ERR,iq_am_band_only` |
+| `@MODE,<wfm\|am\|usb\|lsb\|cw\|rtty\|psk\|sam\|nfm\|disc\|iq>[,<param>]` | 切换解调模式并按需重调当前频率；`disc`/`iq` 在 `tokens[2]` 保留位置参数（`<profile>` / `<bw_khz>`）兼容 TEFDeck `@MODE` 解析器，并追加自描述 `fmt`/`fs`/`center`/`bw`/`draft` 元数据 | `@MODE,<mode>` 或 `@MODE,disc,<profile>,fmt=real_disc,...` / `@MODE,iq,<bw_khz>,fmt=...,...` | `@ERR,mode` / `@ERR,range` / `@ERR,state` / `@ERR,busy` / `@ERR,iq_am_band_only` |
 | `@DISC,<off\|nfm12\|nfm17\|fm28\|fm32\|fm36\|fm42\|fm48>` | 鉴频器基带直出精细切换，回显携带 `fmt=real_disc,fs=48000,center=0,bw=<hz>,draft=0` | `@DISC,<profile>,fmt=...,fs=48000,center=0,bw=<hz>,draft=0` | `@ERR,arg` / `@ERR,busy` / `@ERR,range` / `@ERR,state` |
 | `@BAND,<FM\|LW\|MW\|SW\|OIRT\|AIR>` | 切换波段（LW/MW/SW 回到 AM 解调，FM/OIRT 回到 WFM） | `@BAND,<band>,<hz>` | `@ERR,band` / `@ERR,state` |
 | `@TUNE,<hz>` | Hz 精度调谐；范围 AM `5k..32.766M`、FM `46M..327.1M`、AIR `108M..327.1M`（按当前解调/波段校验） | `@TUNE,<hz>` | `@ERR,range` / `@ERR,state` |
@@ -174,9 +174,9 @@
 
 ### 伴随网络音频（`GET /audio`）与安全围栏
 
-- **`GET /audio`**：在支持数字 I2S 音频的板级（`BOARD_HAS_I2S_AUDIO=1`，如 `headless_esp32s3`）上复用 `audio_fanout` 与异步 `httpd_req_async_handler_begin` 提供只读 HTTP/1.1 chunked WAV 流（48 kHz、16-bit signed LE、2 声道，最多 2 路并发，断开自动回收 socket/consumer/buffer），与 `@CAP,net,audio_http=/audio` 对齐；无 I2S 板级（`dp666` / `pe5pvb_esp32_ili9341`）返回 HTTP `501 Not Implemented`。
-- **严格数值校验**：所有标准 XDR 数值命令（`A/B/C/D/F/G/H/I/J/K/M/Q/S*/T/V/W/Y/Z`）均采用严格整串整数解析，直接拒绝 `M?`/`T?`/`WI`/`AI`/`BI`/`VI`/`Afoo` 等非数字参数，绝不因 `atoi == 0` 篡改电台设置或写入 NVS。
-- **传输安全卫生**：`xdr_tcp` 使用常量时间 40-hex SHA-1 比较；`net_audio_start()` 拒绝 `0.0.0.0`、全广播、`/24` 广播与多播地址；`push_status()` 使用标准单换行 `S<stereo><level>,<wam>,<usn>,<bw>\n`。
+- **`GET /audio`（可信局域网/VPN 只读伴随流）**：在支持数字 I2S 音频的板级（`BOARD_HAS_I2S_AUDIO=1`，如 `headless_esp32s3`）上复用 `audio_fanout`，通过 `httpd_queue_work()` 将全部 socket 写入、LRU 刷新与 `httpd_sess_trigger_close()` 串行化到 `httpd` 主线程（绑定 `session_ctx` 代数校验与 `http_session_close_cb` 清理，杜绝 FD 复用串流与停服 UAF），输出 HTTP/1.1 chunked WAV 流（48 kHz、16-bit signed LE、2 声道）。该端点为**仅限可信局域网/VPN 的只读伴随音频流**（无任何写控制权限；若请求携带 `Authorization: Bearer` 或 `?token=` 则严格校验），硬限最多 2 路并发与 `1 s` `SO_SNDTIMEO` 防慢连接占坑 DoS；无 I2S 板级（`dp666` / `pe5pvb_esp32_ili9341`）返回 HTTP `501 Not Implemented`。Wi-Fi 关闭时 `@CAP,net` 自动将 `audio_http`/`audio_ws` 置空、`rtsp_port=0`、`rtp_push=0`。
+- **严格数值校验**：所有标准 XDR 数值命令（`A/B/C/D/F/G/H/I/J/K/M/Q/S*/T/V/W/Y/Z`）均采用严格整串整数解析，直接拒绝 `M?`/`T?`/`WI`/`AI`/`BI`/`VI`/`Afoo` 等非数字参数（仅无参 `H` / `J` 保留原有 toggle 行为），绝不因 `atoi == 0` 篡改电台设置或写入 NVS。
+- **传输安全卫生**：`xdr_tcp` 使用 `volatile` 无分支常量时间 40-hex SHA-1 比较；`net_audio_start()` 通过单源 `net_audio_guard.h` 拒绝 `0.0.0.0/8`、`127.0.0.0/8` 回环、全广播、`/24` 广播与多播地址；`push_status()` 使用标准单换行 `S<stereo><level>,<wam>,<usn>,<bw>\n`。
 
 ### 并列模式：`WFM | NFM | AM | SAM | USB | LSB | CW | RTTY | PSK31 | DISC | IQ`
 
