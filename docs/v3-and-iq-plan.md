@@ -1,8 +1,8 @@
-# tef-headless-tuner Phase 0 只读调研与架构规划报告
+# tef6686-esp32-idf Phase 0 只读调研与架构规划报告
 
-- 调研对象：`tef-headless-tuner`（git worktree，HEAD `c137895`，分支 `wwek/phase0-plan`）
-- 上游对照：`PE5PVB/TEF6686_ESP32` tag `v300`（= `main`，commit `b44eed0e369837d62d19c0f086c7a491c2f35cba`，2026-12-23）
-- 只读约束：未修改仓库任何文件，也未修改 `.local/TEF6686_ESP32`；上游核对已确认本地 `.local/TEF6686_ESP32` 已更新为 tag `v300`（`main` = `b44eed0e369837d62d19c0f086c7a491c2f35cba`），后续直接只读使用该目录；临时 clone `/tmp/pe5pvb_v300` 已删除；仓库 `git status --porcelain` 为空。
+- 调研对象：`tef6686-esp32-idf`（调研基线 commit `c137895`）
+- 上游对照：`PE5PVB/TEF6686_ESP32` tag `v300`（= `main`，commit `b44eed0e369837d62d19c0f086c7a491c2f35cba`）
+- 只读约束：调研期间仅只读对照上游 `PE5PVB/TEF6686_ESP32` v300 源码。
 - 说明：本报告区分“文件/源码可证实事实”和“需要上板/编写 DSP patch 验证的推断”。
 
 ---
@@ -400,7 +400,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 - `main/app_settings.c/.h`（新增 `tuner_ext` 独立 NVS key/namespace 或版本化扩展；旧 v1 blob 读写不变）
 - `main/web_server.c/.h`、`main/html/*`（`/api/state`、`/api/tuner-settings` 追加新字段/新路由；旧字段不变；前端可选渐进展示）
 - `main/firmware_info.c`（若扩展能力查询，追加字段；不改旧字段）
-- `docs/xdr-protocol-compatibility.md`、`README.md`、`README.zh-CN.md`、`docs/audio-streaming-design.md`（同步记录新命令与能力边界）
+- `docs/xdr-protocol-compatibility.md`、`README.md`、`README_zh.md`、`docs/audio-streaming-design.md`（同步记录新命令与能力边界）
 - `host/web-tuner/*`、`host/tef_control.py`（支持新命令/新字段；保持旧协议解析器兼容）
 
 **关键工作**
@@ -514,7 +514,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 
 **涉及文件边界**
 - `docs/xdr-protocol-compatibility.md`（新增 `@` 命令兼容矩阵、旧命令红线、能力矩阵）
-- `README.md` / `README.zh-CN.md` / `docs/audio-streaming-design.md` / `docs/iq-over-soundcard.md`
+- `README.md` / `README_zh.md` / `docs/audio-streaming-design.md` / `docs/iq-over-soundcard.md`
 - `docs/` 新接线/配置说明（模块 I2S 引出、模拟口隔直、PCM1808、信号源/软件设置 SDR++/HDSDR/Dream）
 - `scripts/`（构建矩阵、patch 校验、台架回归脚本；是否新增测试脚本按仓库习惯保持最小）
 - `.github/workflows/ci.yml`（可选：把 N8R8 纳入 CI 矩阵、增加 patch 校验脚本；依赖 pin 后 CI 可复现）
@@ -563,7 +563,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 - `main/app_settings.c/.h`、`main/web_server.c/.h`、`main/html/index.html`、`main/html/settings.html`、`main/html/system.html`、`main/html/common.js`、`main/html/common.css`、`main/firmware_info.c/.h`、`main/wifi_manager.c/.h`、`main/auth_manager.c/.h`
 
 **文档/主机工具**
-- `README.md`、`README.zh-CN.md`、`docs/xdr-protocol-compatibility.md`、`docs/audio-streaming-design.md`、`docs/wifi-web-control-design.md`、`docs/项目设计.md`、`docs/User_Manual_TEF6686.pdf`（用于手册核对）、`docs/stm32-tef6686-接线参考.md`
+- `README.md`、`README_zh.md`、`docs/xdr-protocol-compatibility.md`、`docs/audio-streaming-design.md`、`docs/wifi-web-control-design.md`、`docs/项目设计.md`、`docs/User_Manual_TEF6686.pdf`（用于手册核对）、`docs/stm32-tef6686-接线参考.md`
 - `hardware/pcb/tef-headless-tuner-carrier/README.md`、`docs/module-interface.md`、`.kicad_sch`
 - `host/tef_control.py`、`host/web-tuner/protocol.js`、`main.js`、`scan.js`、`README.md`、`host/tef-web-tuner-win/*`
 

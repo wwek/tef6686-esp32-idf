@@ -586,7 +586,7 @@ rtp_payload_type = 33
 - 非法值打印 warning 并回落，不退出
 - 配置不写回文件（CLI 改配置只通过编辑文件或命令行参数）
 
-**命令行覆盖**：`--rtsp.port=8554`、`--source.mode=uac`、`--tuner.host=10.0.0.5` 等覆盖配置文件。
+**命令行覆盖**：`--rtsp.port=8554`、`--source.mode=uac`、`--tuner.host=192.168.1.50` 等覆盖配置文件。
 
 ## 线程模型
 
