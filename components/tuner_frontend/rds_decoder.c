@@ -165,22 +165,71 @@ static void copy_raw_rt_text(char *dst, size_t dst_size, const char *src, size_t
 }
 
 // Group 15A Long PS carries UTF-8 bytes directly (up to 32 bytes, terminated by 0x0D or NUL).
+// Validates multi-byte UTF-8 boundaries and strips any truncated or malformed trailing sequence.
 static void copy_long_ps_utf8(char *dst, size_t dst_size, const char *src, size_t max_bytes)
 {
     if (dst == NULL || dst_size == 0U || src == NULL) {
         return;
     }
     size_t out = 0U;
-    for (size_t i = 0U; i < max_bytes && out + 1U < dst_size; i++) {
-        uint8_t b = (uint8_t)src[i];
-        if (b == 0x0DU || b == 0x00U) {
+    size_t i = 0U;
+    while (i < max_bytes && out + 1U < dst_size) {
+        uint8_t b0 = (uint8_t)src[i];
+        if (b0 == 0x0DU || b0 == 0x00U) {
             break;
         }
-        if (b < 0x20U || b == 0x7FU) {
-            dst[out++] = ' ';
-        } else {
-            dst[out++] = (char)b;
+        if (b0 < 0x80U) {
+            dst[out++] = (b0 < 0x20U || b0 == 0x7FU) ? ' ' : (char)b0;
+            i++;
+            continue;
         }
+
+        size_t seq_len = 0U;
+        if (b0 >= 0xC2U && b0 <= 0xDFU) {
+            seq_len = 2U;
+        } else if (b0 >= 0xE0U && b0 <= 0xEFU) {
+            seq_len = 3U;
+        } else if (b0 >= 0xF0U && b0 <= 0xF4U) {
+            seq_len = 4U;
+        } else {
+            // Stray continuation or invalid lead byte: skip.
+            i++;
+            continue;
+        }
+
+        // Truncated at max_bytes or dst_size boundary: stop without emitting partial sequence.
+        if (i + seq_len > max_bytes || out + seq_len >= dst_size) {
+            break;
+        }
+
+        bool valid = true;
+        for (size_t k = 1U; k < seq_len; k++) {
+            uint8_t bk = (uint8_t)src[i + k];
+            if ((bk & 0xC0U) != 0x80U) {
+                valid = false;
+                break;
+            }
+        }
+        if (valid && seq_len == 3U) {
+            uint8_t b1 = (uint8_t)src[i + 1U];
+            if ((b0 == 0xE0U && b1 < 0xA0U) || (b0 == 0xEDU && b1 >= 0xA0U)) {
+                valid = false;
+            }
+        } else if (valid && seq_len == 4U) {
+            uint8_t b1 = (uint8_t)src[i + 1U];
+            if ((b0 == 0xF0U && b1 < 0x90U) || (b0 == 0xF4U && b1 >= 0x90U)) {
+                valid = false;
+            }
+        }
+
+        if (!valid) {
+            i++;
+            continue;
+        }
+
+        memcpy(&dst[out], &src[i], seq_len);
+        out += seq_len;
+        i += seq_len;
     }
     dst[out] = '\0';
     trim_right(dst);
@@ -539,14 +588,38 @@ static void decode_long_ps_15a(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
     decoder->lps_buffer[32] = '\0';
     decoder->lps_segments |= (uint8_t)(1U << seg);
 
-    bool has_cr = raw_text_has_end(decoder->lps_buffer, 32U);
-    bool ready = has_cr || (decoder->lps_segments == 0xFFU);
+    // Find the earliest received segment containing a 0x0D terminator.
+    // All segments 0..cr_seg MUST be received before committing to avoid
+    // publishing truncated/garbled text when 15A segments arrive out of order.
+    int cr_seg = -1;
+    for (uint8_t s = 0U; s < 8U; s++) {
+        if ((decoder->lps_segments & (uint8_t)(1U << s)) == 0U) {
+            continue;
+        }
+        if (raw_text_has_end(&decoder->lps_buffer[(size_t)s * 4U], 4U)) {
+            cr_seg = (int)s;
+            break;
+        }
+    }
+
+    bool ready = false;
+    size_t valid_bytes = 32U;
+    if (cr_seg >= 0) {
+        uint8_t req_mask = (uint8_t)((1U << ((unsigned)cr_seg + 1U)) - 1U);
+        if ((decoder->lps_segments & req_mask) == req_mask) {
+            ready = true;
+            valid_bytes = (size_t)(cr_seg + 1) * 4U;
+        }
+    } else if (decoder->lps_segments == 0xFFU) {
+        ready = true;
+    }
+
     if (!ready) {
         return;
     }
 
     char candidate[33] = { 0 };
-    copy_long_ps_utf8(candidate, sizeof(candidate), decoder->lps_buffer, 32U);
+    copy_long_ps_utf8(candidate, sizeof(candidate), decoder->lps_buffer, valid_bytes);
     if (candidate[0] == '\0') {
         return;
     }

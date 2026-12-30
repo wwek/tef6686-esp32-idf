@@ -134,7 +134,6 @@ static tuner_rds_mode_t s_rds_mode = TUNER_RDS_MODE_STANDARD;
 static bool s_pi_squelch_enabled;
 static char s_pi_squelch_target[5];
 static tuner_eon_ta_tracker_t s_eon_ta;
-static bool s_eon_ta_internal_tune;
 
 // Session-only filter memory: band (LW/MW/SW/AIR) x mode class
 // (AM/SSB/TEXT/NFM), plus custom FM bandwidth per FM/OIRT band.
@@ -1165,7 +1164,19 @@ static void ext_sync_legacy_tune(tef_band_t band, uint32_t freq_khz, tef_demod_t
     (void)tef6686_set_demod(demod);
 }
 
-static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool sync_decoder);
+static void cancel_eon_ta_safe(void)
+{
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        tuner_eon_ta_cancel(&s_eon_ta);
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        tuner_eon_ta_cancel(&s_eon_ta);
+    }
+}
+
+static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod,
+                                      bool sync_decoder, bool cancel_eon_ta);
 
 esp_err_t tuner_controller_set_decoder(cw_decoder_mode_t mode, uint8_t rtty_mode,
                                        bool reverse, uint32_t pitch_hz)
@@ -1207,7 +1218,7 @@ esp_err_t tuner_controller_set_decoder(cw_decoder_mode_t mode, uint8_t rtty_mode
         return ESP_OK;
     }
 
-    esp_err_t err = tune_ext_hz_internal(freq_hz, demod, false);
+    esp_err_t err = tune_ext_hz_internal(freq_hz, demod, false, true);
     if (err != ESP_OK) {
         return err;
     }
@@ -1248,7 +1259,7 @@ esp_err_t tuner_controller_set_decoder_params(uint8_t rtty_mode, bool reverse,
         return tuner_controller_set_decoder(requested, rtty_mode, reverse, pitch_hz);
     }
     if (demod == TEF_DEMOD_CW || demod == TEF_DEMOD_RTTY) {
-        return tune_ext_hz_internal(freq_hz, demod, false);
+        return tune_ext_hz_internal(freq_hz, demod, false, true);
     }
     return ESP_OK;
 }
@@ -1444,6 +1455,7 @@ static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq
         return err;
     }
 
+    cancel_eon_ta_safe();
     active_band_sync(band);
     ext_sync_legacy_tune(band, current_freq_khz, band_is_fm(band) ? TEF_DEMOD_WFM : TEF_DEMOD_AM);
     reset_quality_history();
@@ -1502,15 +1514,11 @@ static void event_task(void *arg)
 
             if ((ta_act == TUNER_EON_TA_ACT_TUNE_TO_TA ||
                  ta_act == TUNER_EON_TA_ACT_RETURN_ORIGIN) && target_khz > 0U) {
-                s_eon_ta_internal_tune = true;
-                esp_err_t ta_err = tune_ext_hz_internal(target_khz * 1000U, TEF_DEMOD_WFM, false);
-                s_eon_ta_internal_tune = false;
+                esp_err_t ta_err = tune_ext_hz_internal(target_khz * 1000U, TEF_DEMOD_WFM, false, false);
                 if (ta_err != ESP_OK) {
                     ESP_LOGW(TAG, "EON TA retune to %" PRIu32 " kHz failed: %s",
                              target_khz, esp_err_to_name(ta_err));
-                    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-                    tuner_eon_ta_cancel(&s_eon_ta);
-                    xSemaphoreGive(s_state_mutex);
+                    cancel_eon_ta_safe();
                 }
             }
         }
@@ -1621,6 +1629,7 @@ static void do_seek_fm(bool up)
         }
     }
 
+    cancel_eon_ta_safe();
     ext_sync_legacy_tune(TEF_BAND_FM, freq, TEF_DEMOD_WFM);
     sync_rds_context(TEF_BAND_FM, freq);
     ext_reapply_filters_after_tune();
@@ -1673,6 +1682,7 @@ static void do_seek_am(bool up)
         }
     }
 
+    cancel_eon_ta_safe();
     ext_sync_legacy_tune(band, freq, TEF_DEMOD_AM);
     sync_rds_context(band, freq);
     ext_reapply_filters_after_tune();
@@ -1808,6 +1818,7 @@ esp_err_t tuner_controller_start_seek(bool up, bool am_mode)
     s_seek_abort = false;
     s_seeking = true;
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    tuner_eon_ta_cancel(&s_eon_ta);
     s_squelch_muted = true;
     (void)apply_effective_mute_locked();
     xSemaphoreGive(s_state_mutex);
@@ -1865,11 +1876,7 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
 
     esp_err_t err = tef6686_tune_fm(freq_khz);
     if (err == ESP_OK) {
-        if (!s_eon_ta_internal_tune && s_state_mutex) {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            tuner_eon_ta_cancel(&s_eon_ta);
-            xSemaphoreGive(s_state_mutex);
-        }
+        cancel_eon_ta_safe();
         active_band_sync(TEF_BAND_FM);
         ext_sync_legacy_tune(TEF_BAND_FM, freq_khz, TEF_DEMOD_WFM);
         reset_quality_history();
@@ -1914,11 +1921,7 @@ esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
 
     esp_err_t err = tef6686_tune_am(freq_khz);
     if (err == ESP_OK) {
-        if (!s_eon_ta_internal_tune && s_state_mutex) {
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            tuner_eon_ta_cancel(&s_eon_ta);
-            xSemaphoreGive(s_state_mutex);
-        }
+        cancel_eon_ta_safe();
         tef_band_t am_band = infer_am_band_from_freq(freq_khz);
         active_band_sync(am_band);
         ext_sync_legacy_tune(am_band, freq_khz, TEF_DEMOD_AM);
@@ -2418,10 +2421,7 @@ esp_err_t tuner_controller_eon_ta_return_now(void)
     if (origin_khz == 0U) {
         return ESP_OK;
     }
-    s_eon_ta_internal_tune = true;
-    esp_err_t err = tune_ext_hz_internal(origin_khz * 1000U, TEF_DEMOD_WFM, false);
-    s_eon_ta_internal_tune = false;
-    return err;
+    return tune_ext_hz_internal(origin_khz * 1000U, TEF_DEMOD_WFM, false, false);
 }
 
 esp_err_t tuner_controller_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_t *sw_ver)
@@ -2552,7 +2552,8 @@ static uint32_t air_align_12500_hz(uint32_t freq_hz, bool up)
     return aligned;
 }
 
-static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool sync_decoder)
+static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod,
+                                      bool sync_decoder, bool cancel_eon_ta)
 {
     if (tuner_spectrum_is_sweeping()) {
         tuner_spectrum_sweep_abort_for_tune();
@@ -2662,7 +2663,7 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
     }
     s_ext_freq_hz = freq_hz;
     record_band_freq_hz_locked(live_band, freq_hz);
-    if (!s_eon_ta_internal_tune) {
+    if (cancel_eon_ta) {
         tuner_eon_ta_cancel(&s_eon_ta);
     }
     xSemaphoreGive(s_state_mutex);
@@ -2678,7 +2679,7 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
 
 esp_err_t tuner_controller_tune_ext_hz(uint32_t freq_hz, tef_demod_t demod)
 {
-    return tune_ext_hz_internal(freq_hz, demod, true);
+    return tune_ext_hz_internal(freq_hz, demod, true, true);
 }
 
 static uint32_t align_hz_1k(uint32_t hz, uint32_t min_hz, uint32_t max_hz)
@@ -2752,7 +2753,7 @@ esp_err_t tuner_controller_set_demod(tef_demod_t demod)
     current_band = s_active_band;
     xSemaphoreGive(s_state_mutex);
     uint32_t target_hz = default_freq_for_demod(demod, current_hz, current_band);
-    return tune_ext_hz_internal(target_hz, demod, true);
+    return tune_ext_hz_internal(target_hz, demod, true, true);
 }
 
 static uint32_t oirt_switch_target_hz(void)
@@ -3035,7 +3036,7 @@ esp_err_t tuner_controller_set_sam_side(uint8_t side)
     xSemaphoreGive(s_state_mutex);
 
     if (demod == TEF_DEMOD_SAM) {
-        err = tune_ext_hz_internal(freq_hz, demod, true);
+        err = tune_ext_hz_internal(freq_hz, demod, true, true);
     }
     return err;
 }
@@ -3084,7 +3085,7 @@ esp_err_t tuner_controller_set_polar_mode(uint8_t mode)
         s_ext_settings.polar_mode = 0;
         xSemaphoreGive(s_state_mutex);
         if (was_active) {
-            err = tune_ext_hz_internal(freq_hz, demod, true);
+            err = tune_ext_hz_internal(freq_hz, demod, true, true);
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "retune after polar off failed: %s", esp_err_to_name(err));
             }
@@ -3447,7 +3448,7 @@ static void raw_restore_saved_state(void)
     xSemaphoreGive(s_state_mutex);
     active_band_sync(saved.band);
 
-    esp_err_t err = tune_ext_hz_internal(saved.freq_hz, saved.ext_settings.demod, false);
+    esp_err_t err = tune_ext_hz_internal(saved.freq_hz, saved.ext_settings.demod, false, true);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "raw restore retune %" PRIu32 " Hz (%s) failed: %s",
                  saved.freq_hz, tuner_demod_name(saved.ext_settings.demod),
@@ -3688,7 +3689,7 @@ static esp_err_t iq_enter_internal(tef_iq_mode_t mode, int32_t offset_hz,
     if (!plain_am) {
         // Plain AM requires 1 kHz alignment; keep original saved.freq_hz for restore.
         uint32_t am_freq_hz = ((saved.freq_hz + 500U) / 1000U) * 1000U;
-        err = tune_ext_hz_internal(am_freq_hz, TEF_DEMOD_AM, false);
+        err = tune_ext_hz_internal(am_freq_hz, TEF_DEMOD_AM, false, true);
         if (err != ESP_OK) {
             raw_restore_saved_state();
             return err;

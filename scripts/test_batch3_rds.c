@@ -290,6 +290,190 @@ static int test_rds_stats_and_raw_cache(void)
     return 0;
 }
 
+static bool is_valid_utf8(const char *s)
+{
+    const uint8_t *p = (const uint8_t *)s;
+    while (*p != 0U) {
+        if (*p < 0x80U) {
+            p++;
+        } else if (*p >= 0xC2U && *p <= 0xDFU) {
+            if ((p[1] & 0xC0U) != 0x80U) return false;
+            p += 2;
+        } else if (*p >= 0xE0U && *p <= 0xEFU) {
+            if ((p[1] & 0xC0U) != 0x80U || (p[2] & 0xC0U) != 0x80U) return false;
+            if ((*p == 0xE0U && p[1] < 0xA0U) || (*p == 0xEDU && p[1] >= 0xA0U)) return false;
+            p += 3;
+        } else if (*p >= 0xF0U && *p <= 0xF4U) {
+            if ((p[1] & 0xC0U) != 0x80U || (p[2] & 0xC0U) != 0x80U || (p[3] & 0xC0U) != 0x80U) return false;
+            if ((*p == 0xF0U && p[1] < 0x90U) || (*p == 0xF4U && p[1] >= 0x90U)) return false;
+            p += 4;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void feed_15a_seg(tuner_rds_decoder_t *dec, uint16_t pi, uint8_t seg, const uint8_t buf[32])
+{
+    uint16_t b = (uint16_t)((15U << 12) | (seg & 0x07U));
+    uint16_t c = (uint16_t)(((uint16_t)buf[seg * 4U] << 8) | buf[seg * 4U + 1U]);
+    uint16_t d = (uint16_t)(((uint16_t)buf[seg * 4U + 2U] << 8) | buf[seg * 4U + 3U]);
+    tef_rds_raw_t r = make_rds(pi, b, c, d, 0U);
+    tuner_rds_decoder_process(dec, &r);
+}
+
+static int test_long_ps_utf8_truncation_and_out_of_order(void)
+{
+    tuner_rds_decoder_t dec;
+    tuner_rds_state_t st;
+
+    // 1) 3-byte UTF-8 character split across 32-byte boundary (bytes 30..31 = 0xE4 0xB8, missing 0xAD)
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_mode(&dec, TUNER_RDS_MODE_FAST);
+    uint8_t buf[32];
+    memset(buf, 'A', sizeof(buf));
+    buf[30] = 0xE4U; // Lead byte of 3-byte UTF-8 '中' (E4 B8 AD)
+    buf[31] = 0xB8U; // Missing 3rd byte -> truncated at 32-byte limit
+    for (uint8_t s = 0U; s < 8U; s++) {
+        feed_15a_seg(&dec, 0xD321U, s, buf);
+    }
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_long_ps);
+    CHECK(is_valid_utf8(st.long_ps));
+    CHECK(strlen(st.long_ps) == 30U); // Truncated 2-byte prefix stripped cleanly
+
+    // 2) 2-byte UTF-8 character split at byte 31 (0xC3 alone)
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_mode(&dec, TUNER_RDS_MODE_FAST);
+    memset(buf, 'B', sizeof(buf));
+    buf[31] = 0xC3U; // Truncated 2-byte sequence
+    for (uint8_t s = 0U; s < 8U; s++) {
+        feed_15a_seg(&dec, 0xD322U, s, buf);
+    }
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_long_ps);
+    CHECK(is_valid_utf8(st.long_ps));
+    CHECK(strlen(st.long_ps) == 31U);
+
+    // 3) 4-byte UTF-8 character split at bytes 29..31 (F0 9F 93, missing 4th byte)
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_mode(&dec, TUNER_RDS_MODE_FAST);
+    memset(buf, 'C', sizeof(buf));
+    buf[29] = 0xF0U;
+    buf[30] = 0x9FU;
+    buf[31] = 0x93U;
+    for (uint8_t s = 0U; s < 8U; s++) {
+        feed_15a_seg(&dec, 0xD323U, s, buf);
+    }
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_long_ps);
+    CHECK(is_valid_utf8(st.long_ps));
+    CHECK(strlen(st.long_ps) == 29U);
+
+    // 4) Out-of-order 15A segments with 0x0D in seg=3:
+    //    Must NOT commit when seg 3, 0, 2 arrive while seg 1 is still missing!
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_mode(&dec, TUNER_RDS_MODE_FAST);
+    memset(buf, 0, sizeof(buf));
+    memcpy(buf, "Klassik Radio!\r", 15U); // seg 0..3 (CR at byte 14 in seg 3)
+    feed_15a_seg(&dec, 0xD324U, 3U, buf);
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(!st.has_long_ps);
+
+    feed_15a_seg(&dec, 0xD324U, 0U, buf);
+    feed_15a_seg(&dec, 0xD324U, 2U, buf);
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(!st.has_long_ps); // seg 1 still missing!
+
+    // Now seg 1 arrives -> all segments 0..3 received -> commits complete string
+    feed_15a_seg(&dec, 0xD324U, 1U, buf);
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_long_ps);
+    CHECK(strcmp(st.long_ps, "Klassik Radio!") == 0);
+
+    s_tests_passed++;
+    return 0;
+}
+
+static int test_eon_ta_cancel_on_band_switch_and_seek_contract(void)
+{
+    // 1) State machine: once canceled (e.g. band switch or seek), tracker stays IDLE
+    //    and never snaps back to the old origin frequency even after 10s+ across wrap.
+    tuner_eon_ta_tracker_t tr;
+    tuner_eon_ta_init(&tr);
+    tuner_eon_ta_set_enabled(&tr, true);
+
+    tuner_rds_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.eon_ta_active = true;
+    st.eon_ta_freq_khz = 94600U;
+    st.eon_ta_pi = 0xD302U;
+
+    uint32_t out_khz = 0U;
+    uint32_t t0 = 0xFFFFF800U;
+    CHECK(tuner_eon_ta_step(&tr, &st, 0U, 98500U, t0, &out_khz) == TUNER_EON_TA_ACT_TUNE_TO_TA);
+    CHECK(tr.state == TUNER_EON_TA_SWITCHED && out_khz == 94600U);
+
+    // User switches band or starts seek -> cancels active EON TA return state
+    tuner_eon_ta_cancel(&tr);
+    CHECK(tr.state == TUNER_EON_TA_IDLE);
+    CHECK(tr.origin_freq_khz == 0U && tr.target_freq_khz == 0U);
+    CHECK(tuner_eon_ta_remaining_sec(&tr, t0 + 1000U) == 0U);
+
+    // 15 seconds later across 32-bit wrap with no TA active: must NOT return to 98500 kHz
+    tuner_rds_state_t empty_st;
+    memset(&empty_st, 0, sizeof(empty_st));
+    out_khz = 0U;
+    CHECK(tuner_eon_ta_step(&tr, &empty_st, 3U, 9550U, t0 + 15000U, &out_khz) == TUNER_EON_TA_ACT_NONE);
+    CHECK(out_khz == 0U && tr.state == TUNER_EON_TA_IDLE);
+
+    // 2) Static source contract check on tuner_controller.c:
+    //    - No lockless cross-task s_eon_ta_internal_tune global
+    //    - Explicit bool cancel_eon_ta parameter on tune_ext_hz_internal
+    //    - switch_to_band_internal, tuner_controller_start_seek, do_seek_fm, do_seek_am all cancel EON TA
+    FILE *fp = fopen("components/tuner_frontend/tuner_controller.c", "rb");
+    CHECK(fp != NULL);
+    CHECK(fseek(fp, 0, SEEK_END) == 0);
+    long fsz = ftell(fp);
+    CHECK(fsz > 0 && fsz < 1024 * 1024);
+    rewind(fp);
+    char *src = (char *)malloc((size_t)fsz + 1U);
+    CHECK(src != NULL);
+    CHECK(fread(src, 1U, (size_t)fsz, fp) == (size_t)fsz);
+    src[fsz] = '\0';
+    fclose(fp);
+
+    CHECK(strstr(src, "s_eon_ta_internal_tune") == NULL);
+    CHECK(strstr(src, "bool cancel_eon_ta") != NULL);
+
+    const char *p_band = strstr(src, "switch_to_band_internal(");
+    const char *p_seek_fm = strstr(src, "static void do_seek_fm(");
+    const char *p_seek_am = strstr(src, "static void do_seek_am(");
+    const char *p_start_seek = strstr(src, "esp_err_t tuner_controller_start_seek(");
+    CHECK(p_band != NULL && p_seek_fm != NULL && p_seek_am != NULL && p_start_seek != NULL);
+
+    // Each function must invoke cancel_eon_ta_safe or tuner_eon_ta_cancel inside its own body.
+    const char *p_band_end = strstr(p_band, "\n}\n");
+    const char *p_sfm_end = strstr(p_seek_fm, "\n}\n");
+    const char *p_sam_end = strstr(p_seek_am, "\n}\n");
+    const char *p_sstart_end = strstr(p_start_seek, "\n}\n");
+    CHECK(p_band_end != NULL && p_sfm_end != NULL && p_sam_end != NULL && p_sstart_end != NULL);
+
+    const char *c1 = strstr(p_band, "cancel_eon_ta_safe()");
+    const char *c2 = strstr(p_seek_fm, "cancel_eon_ta_safe()");
+    const char *c3 = strstr(p_seek_am, "cancel_eon_ta_safe()");
+    const char *c4 = strstr(p_start_seek, "tuner_eon_ta_cancel(&s_eon_ta)");
+    CHECK(c1 != NULL && c1 < p_band_end);
+    CHECK(c2 != NULL && c2 < p_sfm_end);
+    CHECK(c3 != NULL && c3 < p_sam_end);
+    CHECK(c4 != NULL && c4 < p_sstart_end);
+
+    free(src);
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_long_ps_group_15a() != 0) return 1;
@@ -297,6 +481,8 @@ int main(void)
     if (test_af_method_a_and_b_and_cap50() != 0) return 1;
     if (test_eon_group_14ab_and_ta_10s_wrap_return() != 0) return 1;
     if (test_rds_stats_and_raw_cache() != 0) return 1;
+    if (test_long_ps_utf8_truncation_and_out_of_order() != 0) return 1;
+    if (test_eon_ta_cancel_on_band_switch_and_seek_contract() != 0) return 1;
 
     printf("Batch 3 RDS protocol stack tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;
