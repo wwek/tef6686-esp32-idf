@@ -1,0 +1,33 @@
+THIRD-PARTY SOFTWARE NOTICES AND ATTRIBUTIONS
+
+This project (tef6686-esp32-idf) is licensed under the GNU General Public
+License v3.0 (see LICENSE).
+
+It builds upon and acknowledges the following open-source projects and authors:
+
+1. PE5PVB / TEF6686_ESP32
+   - Repository: https://github.com/PE5PVB/TEF6686_ESP32
+   - License: GNU General Public License v3.0
+   - Contribution / Reference:
+     * NXP TEF668x tuner register sequences, V102/V205 DSP patch tables,
+       FMSI / MPX / custom filter extensions
+     * Reference ESP32 + ILI9341 320x240 TFT + rotary encoder + button +
+       battery hardware pinout and portable tuner UX conventions
+
+2. kkonradpl / xdr-gtk & xdrd
+   - Repository: https://github.com/kkonradpl/xdr-gtk
+   - License: GNU General Public License v3.0
+   - Contribution / Reference:
+     * XDR-GTK serial control protocol and xdrd SHA-1 TCP authentication
+       protocol semantics
+
+3. NoobishSVK / fm-dx-webserver
+   - Repository: https://github.com/NoobishSVK/fm-dx-webserver
+   - Contribution / Reference:
+     * Interoperability target for XDR-GTK / FM-DX telemetry streams
+
+4. Espressif Systems / ESP-IDF & ESP-DSP
+   - Repository: https://github.com/espressif/esp-idf
+   - License: Apache License 2.0
+   - Contribution:
+     * Native ESP32 / ESP32-S3 SDK, esp_lcd, esp_adc, TinyUSB, NimBLE, lwIP
