@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Project-level engineering rules for AI coding assistants and human contributors working on **`tef6686-esp32-idf`** (native ESP-IDF v5.3.1 multi-board receiver firmware for NXP TEF6686/6687/6688/6689).
+Project-level engineering rules for AI coding assistants and human contributors working on **`tef6686-esp32-idf`** (native ESP-IDF v5.3.1 multi-board receiver firmware for hardware-tested NXP TEF6686; TEF6687/6688/6689 are untested on hardware).
 
 ---
 

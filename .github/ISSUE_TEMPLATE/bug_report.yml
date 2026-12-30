@@ -26,9 +26,9 @@ body:
     attributes:
       label: Tuner Silicon & Crystal / 调谐芯片与晶振
       options:
-        - TEF6686 / TEF6687 (V102/p224)
-        - TEF6686 / TEF6687 (V205/p512)
-        - TEF6688 / TEF6689
+        - TEF6686 (V102/p224, hardware-tested)
+        - TEF6686 (V205/p512, hardware-tested)
+        - TEF6687 / TEF6688 / TEF6689 (untested on hardware)
         - Unknown / Not detected over I2C
     validations:
       required: true

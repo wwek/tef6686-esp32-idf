@@ -9,7 +9,7 @@
 
 > **Early Preview / Experimental Notice**: All board targets in `tef6686-esp32-idf` are currently in **early development and hardware verification**. This firmware is **not yet mature** — expect rough edges and breaking changes. Community bench testing, pinout feedback, bug reports, and pull requests are warmly welcome!
 
-Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / TEF6688 / TEF6689 (TEF668x)** tuners — built with zero Arduino dependencies for **headless USB-C / network tuners** (`ESP32-S3`) as well as **portable/desktop display + encoder radios** (`ESP32` + ILI9341, including `PE5PVB/TEF6686_ESP32` DIY boards and **Deepelec DP-666**).
+Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686** tuners (hardware-tested; `TEF6687/6688/6689` share the same register family in theory but are **untested on hardware**) — built with zero Arduino dependencies for **headless USB-C / network tuners** (`ESP32-S3`) as well as **portable/desktop display + encoder radios** (`ESP32` + ILI9341, including `PE5PVB/TEF6686_ESP32` DIY boards and **Deepelec DP-666**).
 
 ---
 
@@ -17,7 +17,7 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / T
 
 | Category | Capabilities |
 | --- | --- |
-| **Supported Tuner Silicon** | NXP `TEF6686`, `TEF6687`, `TEF6688`, `TEF6689` (`V102/p224` & `V205/p512` auto-detected at boot; `4 / 9.216 / 12 / 55 MHz` crystals persisted in NVS) |
+| **Supported Tuner Silicon** | NXP **`TEF6686`** *(hardware-tested; `V102/p224` & `V205/p512` auto-detected at boot; `4 / 9.216 / 12 / 55 MHz` crystals persisted in NVS)*. `TEF6687/6688/6689` are register-compatible in theory but **untested on hardware**. |
 | **RF Bands & Modes** | `FM` (65–108 MHz), `OIRT`, `AIR` (108–137+ MHz), `LW`, `MW`, `SW`; WFM / AM / USB / LSB / CW / RTTY / PSK / SAM / NFM / Polar Stereo; experimental IQ & Discriminator tap |
 | **DSP & Signal Processing** | Auto/manual IF bandwidths, custom FM/AM filters, De-emphasis (`50/75 us`), RF AGC, iMS multipath suppression, Channel EQ, FMSI, soft-mute, FM peak deviation & MPX spectrum |
 | **RDS / RBDS Decoding** | `PI`, `PS`, scrolling `RadioText (RT)`, `PTY` / `PTYN`, `TP` / `TA` / `M/S`, `CT`, and `AF` alternative-frequency counter |
@@ -50,7 +50,7 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / T
          |  +-----------------+   +---------+----------+   +------------------------------+  |
          |                                  | I2C (400 kHz)                                  |
          |                        +---------v----------+                                     |
-         |                        |  NXP TEF6686/7/8/9 |                                     |
+         |                        |    NXP TEF6686     |                                     |
          |                        +--------------------+                                     |
          +-----------------------------------------------------------------------------------+
 ```

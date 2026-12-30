@@ -19,7 +19,7 @@
 - Only upload firmware binaries you built yourself or verified from an official release tag.
 
 ### 4. Compliance Boundary (RX-Only)
-- `tef6686-esp32-idf` is strictly **receive-only (RX-Only)** firmware for NXP TEF668x broadcast receivers with zero RF transmission capability.
+- `tef6686-esp32-idf` is strictly **receive-only (RX-Only)** firmware for NXP TEF6686 broadcast receivers (TEF6687/6688/6689 untested on hardware) with zero RF transmission capability.
 
 ---
 
