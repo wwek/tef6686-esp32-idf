@@ -39,4 +39,3 @@ idf.py -DBOARD=headless_esp32s3 -B build/headless_esp32s3 -DSDKCONFIG=sdkconfig.
 - [External PCM1808 Analog ADC DIY Guide](../../docs/DIY_ANALOG_ADC.md) ([中文](../../docs/DIY_ANALOG_ADC.zh.md))
 - [Module Interface](../../docs/module-interface.md)
 - [Audio Streaming Design](../../docs/audio-streaming-design.md)
-- [Carrier PCB Reference](../../pcb/esp32s3-tef6686-carrier/README.md)
