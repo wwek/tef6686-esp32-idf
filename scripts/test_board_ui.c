@@ -7,7 +7,8 @@
 //   cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
 //      scripts/test_board_ui.c main/ui/ui_input_logic.c main/ui/ui_gfx.c \
 //      main/ui/ui_storage.c main/ui/ui_presenter.c main/ui/ui_layout_320x240.c \
-//      components/tuner_frontend/rds_decoder.c -o /tmp/test_board_ui && /tmp/test_board_ui
+//      components/tuner_frontend/rds_decoder.c components/tuner_frontend/rds_raw.c \
+//      -lm -o /tmp/test_board_ui && /tmp/test_board_ui
 
 #include "board_config.h"
 #include "rds_decoder.h"
@@ -42,6 +43,15 @@ typedef struct {
     bool last_ssb_agc_fast;
     uint8_t last_sam_side;
     bool last_cw_narrow;
+    bool last_am_nr;
+    uint16_t last_am_nb;
+    uint16_t last_am_cochannel;
+    uint8_t last_rds_mode;
+    uint8_t last_sweep_band;
+    uint32_t last_sweep_start;
+    uint32_t last_sweep_end;
+    uint32_t last_sweep_step;
+    int sweep_stop_calls;
     int16_t last_squelch_db;
     bool last_auto_squelch;
     bool last_fixed_squelch;
@@ -121,6 +131,52 @@ static bool mock_set_cw_narrow(void *ctx, bool enabled)
     mock_be_t *m = (mock_be_t *)ctx;
     m->last_cw_narrow = enabled;
     return true;
+}
+
+static bool mock_set_am_nr(void *ctx, bool enabled)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_am_nr = enabled;
+    return true;
+}
+
+static bool mock_set_am_nb(void *ctx, uint16_t start)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_am_nb = start;
+    return true;
+}
+
+static bool mock_set_am_cochannel(void *ctx, uint16_t start)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_am_cochannel = start;
+    return true;
+}
+
+static bool mock_set_rds_mode(void *ctx, uint8_t mode)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_rds_mode = mode;
+    return true;
+}
+
+static bool mock_sweep_start_range(void *ctx, uint8_t band, uint32_t start_khz,
+                                   uint32_t end_khz, uint32_t step_khz)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_sweep_band = band;
+    m->last_sweep_start = start_khz;
+    m->last_sweep_end = end_khz;
+    m->last_sweep_step = step_khz;
+    return true;
+}
+
+static void mock_sweep_stop(void *ctx, bool for_tune)
+{
+    (void)for_tune;
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->sweep_stop_calls++;
 }
 
 static bool mock_set_squelch(void *ctx, int16_t threshold_db)
@@ -991,13 +1047,13 @@ static int test_v3_modes_airband_decoder_and_keylock(void)
     // 7) SAM sideband & SSB AGC toggles inside AM/SW submenu
     vm.view = UI_VIEW_MENU;
     vm.menu_group = UI_MENU_GRP_AM_SW;
-    vm.menu_cursor = 1U; // UI_MENU_SAM_SIDE
+    vm.menu_cursor = 5U; // UI_MENU_SAM_SIDE
     CHECK(ui_menu_group_item_at(vm.menu_group, vm.menu_cursor) == UI_MENU_SAM_SIDE);
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 5000U);
     CHECK(vm.radio.sam_side == UI_SAM_SIDE_USB && mock.last_sam_side == UI_SAM_SIDE_USB);
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 5050U);
     CHECK(vm.radio.sam_side == UI_SAM_SIDE_LSB && mock.last_sam_side == UI_SAM_SIDE_LSB);
-    vm.menu_cursor = 2U; // UI_MENU_SSB_AGC
+    vm.menu_cursor = 6U; // UI_MENU_SSB_AGC
     CHECK(ui_menu_group_item_at(vm.menu_group, vm.menu_cursor) == UI_MENU_SSB_AGC);
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 5100U);
     CHECK(vm.radio.ssb_agc_fast && mock.last_ssb_agc_fast);
@@ -1199,12 +1255,12 @@ static int test_batch1_mpx_bw_preview_squelch_and_grouped_menu(void)
     // Open Group 1: Tuner / Mode -> toggle No-Mute Tuning & Fixed Squelch
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 11050U);
     CHECK(vm.menu_group == UI_MENU_GRP_TUNER);
-    vm.menu_cursor = 1U; // UI_MENU_NO_MUTE_TUNE
+    vm.menu_cursor = 2U; // UI_MENU_NO_MUTE_TUNE
     CHECK(ui_menu_group_item_at(vm.menu_group, vm.menu_cursor) == UI_MENU_NO_MUTE_TUNE);
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 11100U);
     CHECK(vm.radio.no_mute_tuning && mock.last_no_mute_tuning);
 
-    vm.menu_cursor = 4U; // UI_MENU_FIXED_SQUELCH
+    vm.menu_cursor = 5U; // UI_MENU_FIXED_SQUELCH
     CHECK(ui_menu_group_item_at(vm.menu_group, vm.menu_cursor) == UI_MENU_FIXED_SQUELCH);
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 11150U);
     CHECK(!vm.radio.fixed_squelch && !mock.last_fixed_squelch);
@@ -1217,7 +1273,8 @@ static int test_batch1_mpx_bw_preview_squelch_and_grouped_menu(void)
     vm.menu_cursor = 2U; // UI_MENU_OPEN_AM_SW
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 11250U);
     CHECK(vm.menu_group == UI_MENU_GRP_AM_SW);
-    CHECK(ui_menu_group_item_at(vm.menu_group, 0U) == UI_MENU_CW_NARROW);
+    vm.menu_cursor = 4U; // UI_MENU_CW_NARROW
+    CHECK(ui_menu_group_item_at(vm.menu_group, vm.menu_cursor) == UI_MENU_CW_NARROW);
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 11300U);
     CHECK(vm.radio.cw_narrow && mock.last_cw_narrow);
     vm.radio.demod = UI_DEMOD_CW;
@@ -1230,7 +1287,8 @@ static int test_batch1_mpx_bw_preview_squelch_and_grouped_menu(void)
     vm.menu_cursor = 1U; // UI_MENU_OPEN_FM_RDS
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 11400U);
     CHECK(vm.menu_group == UI_MENU_GRP_FM_RDS);
-    CHECK(ui_menu_group_item_at(vm.menu_group, 0U) == UI_MENU_OPEN_MPX);
+    vm.menu_cursor = 1U; // UI_MENU_OPEN_MPX
+    CHECK(ui_menu_group_item_at(vm.menu_group, vm.menu_cursor) == UI_MENU_OPEN_MPX);
     ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 11450U);
     CHECK(vm.view == UI_VIEW_MPX && vm.mpx_reset_pending);
 
@@ -1305,6 +1363,182 @@ static int test_batch1_mpx_bw_preview_squelch_and_grouped_menu(void)
     return 0;
 }
 
+static int test_batch2_am_nr_rds_mode_dxscan_and_sw_grid(void)
+{
+    mock_be_t mock;
+    memset(&mock, 0, sizeof(mock));
+    mock.volume_pct = 65U;
+
+    ui_radio_backend_t be = {
+        .ctx = &mock,
+        .tune_freq = mock_tune,
+        .tune_freq_hz = mock_tune_hz,
+        .switch_band = mock_switch_band,
+        .set_demod = mock_set_demod,
+        .set_am_nr = mock_set_am_nr,
+        .set_am_nb = mock_set_am_nb,
+        .set_am_cochannel = mock_set_am_cochannel,
+        .set_rds_mode = mock_set_rds_mode,
+        .sweep_start_range = mock_sweep_start_range,
+        .sweep_stop = mock_sweep_stop,
+        .save_cfg = mock_save_cfg,
+    };
+
+    ui_vm_t vm;
+    ui_presenter_init(&vm, NULL, NULL, 1000U);
+    CHECK(vm.spec_autoscale);
+
+    // 1) AM/SW menu controls: AM NR, AM NB, AM Co-Channel
+    vm.view = UI_VIEW_MENU;
+    vm.menu_group = UI_MENU_GRP_AM_SW;
+    vm.menu_cursor = 0U; // UI_MENU_AM_NR
+    CHECK(ui_menu_group_item_at(vm.menu_group, 0U) == UI_MENU_AM_NR);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 1100U);
+    CHECK(vm.radio.am_nr && mock.last_am_nr);
+
+    vm.menu_cursor = 1U; // UI_MENU_AM_NB (0 -> 50 -> 75 -> 100)
+    CHECK(ui_menu_group_item_at(vm.menu_group, 1U) == UI_MENU_AM_NB);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 1150U);
+    CHECK(vm.radio.am_nb == 50U && mock.last_am_nb == 50U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 1200U);
+    CHECK(vm.radio.am_nb == 75U && mock.last_am_nb == 75U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 1250U);
+    CHECK(vm.radio.am_nb == 100U && mock.last_am_nb == 100U);
+
+    vm.menu_cursor = 2U; // UI_MENU_AM_COCHANNEL (0 -> 50 -> 75)
+    CHECK(ui_menu_group_item_at(vm.menu_group, 2U) == UI_MENU_AM_COCHANNEL);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 1300U);
+    CHECK(vm.radio.am_cochannel == 50U && mock.last_am_cochannel == 50U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 1350U);
+    CHECK(vm.radio.am_cochannel == 75U && mock.last_am_cochannel == 75U);
+
+    // 2) FM/RDS menu: RDS Mode cycle STD -> FAST -> RAW DX -> STD
+    vm.menu_group = UI_MENU_GRP_FM_RDS;
+    vm.menu_cursor = 0U;
+    CHECK(ui_menu_group_item_at(vm.menu_group, 0U) == UI_MENU_RDS_MODE);
+    CHECK(strcmp(ui_rds_mode_short_name(vm.radio.rds_mode), "STD") == 0);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 1400U);
+    CHECK(vm.radio.rds_mode == UI_RDS_MODE_FAST && mock.last_rds_mode == UI_RDS_MODE_FAST);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 1450U);
+    CHECK(vm.radio.rds_mode == UI_RDS_MODE_RAW_DX && mock.last_rds_mode == UI_RDS_MODE_RAW_DX);
+    CHECK(strcmp(ui_rds_mode_short_name(vm.radio.rds_mode), "RAW DX") == 0);
+
+    // 3) Adaptive spectrum Y-axis scale computation (min/max + minimum 15 dB span)
+    vm.view = UI_VIEW_SPECTRUM;
+    vm.sweep.band = UI_BAND_FM;
+    vm.sweep.start_khz = 87500U;
+    vm.sweep.step_khz = 100U;
+    vm.sweep.total_points = 206U;
+    vm.sweep.scanned_points = 206U;
+    for (uint16_t i = 0; i < 206U; i++) {
+        vm.sweep.levels_db10[i] = 180; // 18.0 dBf floor
+    }
+    vm.sweep.levels_db10[40] = 430;  // Peak 1: 91.50 MHz (no RDS)
+    vm.sweep.levels_db10[110] = 562; // Peak 2: 98.50 MHz (has PI)
+    vm.sweep.levels_db10[164] = 618; // Peak 3: 103.90 MHz
+
+    int16_t y_min = 0, y_max = 0;
+    ui_spectrum_compute_scale(&vm.sweep, true, &y_min, &y_max);
+    CHECK(y_min == 150 && y_max == 650); // Snapped to 5 dB steps: 15..65 dBf
+    ui_spectrum_compute_scale(&vm.sweep, false, &y_min, &y_max);
+    CHECK(y_min == 0 && y_max == 800);
+
+    // Flat noise floor must maintain >= 15 dB span (150 tenths)
+    ui_sweep_vm_t flat;
+    memset(&flat, 0, sizeof(flat));
+    flat.total_points = 10U;
+    for (uint16_t i = 0; i < 10U; i++) flat.levels_db10[i] = 220;
+    ui_spectrum_compute_scale(&flat, true, &y_min, &y_max);
+    CHECK((y_max - y_min) >= 150);
+
+    // Toggle autoscale action
+    ui_presenter_handle_action(&vm, &be, UI_ACT_SPEC_SCALE_TOGGLE, 0, 2000U);
+    CHECK(!vm.spec_autoscale);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_SPEC_SCALE_TOGGLE, 0, 2050U);
+    CHECK(vm.spec_autoscale);
+
+    // 4) DX Scan state machine: Peak 1 waits PI -> timeout advances -> Peak 2 confirms PI -> hold -> ENC stops & tunes
+    ui_presenter_handle_action(&vm, &be, UI_ACT_SPEC_DXSCAN_TOGGLE, 0, 3000U);
+    CHECK(vm.dxscan.state == UI_DXSCAN_WAIT_PI);
+    CHECK(vm.dxscan.cursor_idx == 40U && vm.dxscan.tuned_khz == 91500U);
+    CHECK(mock.last_freq_hz == 91500000U);
+    CHECK(vm.dxscan.marks[40] == UI_DXMARK_SIGNAL);
+
+    // Timeout waiting for PI at Peak 1 advances automatically to Peak 2 (idx=110)
+    ui_presenter_tick(&vm, &be, 3000U + UI_DXSCAN_PI_WAIT_MS);
+    CHECK(vm.dxscan.state == UI_DXSCAN_WAIT_PI);
+    CHECK(vm.dxscan.cursor_idx == 110U && vm.dxscan.tuned_khz == 98500U);
+
+    // RDS PI arrives on Peak 2 -> marks green & enters HOLD
+    vm.radio.rds_has_pi = true;
+    strcpy(vm.radio.rds_pi, "C001");
+    vm.radio.rds_has_ps = true;
+    strcpy(vm.radio.rds_ps, "CNR-1 FM");
+    ui_presenter_tick(&vm, &be, 3000U + UI_DXSCAN_PI_WAIT_MS + 300U);
+    CHECK(vm.dxscan.state == UI_DXSCAN_HOLD && vm.dxscan.pi_confirmed);
+    CHECK(strcmp(vm.dxscan.pi, "C001") == 0);
+    CHECK(vm.dxscan.marks[110] == UI_DXMARK_PI_CONFIRMED);
+
+    // One-press BW advances immediately to Peak 3 (idx=164)
+    ui_presenter_handle_action(&vm, &be, UI_ACT_SPEC_DXSCAN_TOGGLE, 0, 6000U);
+    CHECK(vm.dxscan.state == UI_DXSCAN_WAIT_PI && vm.dxscan.cursor_idx == 164U);
+    // ENC stops DX Scan and stays tuned on Peak 3 in Main view
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 6100U);
+    CHECK(vm.dxscan.state == UI_DXSCAN_IDLE && vm.view == UI_VIEW_MAIN);
+    CHECK(vm.radio.freq_khz == 103900U);
+
+    // 5) SW 24-meter-band quick jump grid (all broadcast + amateur bands)
+    CHECK(ui_sw_band_get(0U)->meters == 160U && ui_sw_band_get(0U)->amateur);
+    CHECK(ui_sw_band_get(7U)->meters == 49U && !ui_sw_band_get(7U)->amateur);
+    CHECK(ui_sw_band_get(23U)->meters == 10U && ui_sw_band_get(23U)->amateur);
+    CHECK(ui_sw_band_index_for_freq(6000U) == 7);   // 49m
+    CHECK(ui_sw_band_index_for_freq(7074U) == 8);   // 40m HAM
+    CHECK(ui_sw_band_index_for_freq(9550U) == 10);  // 31m
+    CHECK(ui_sw_band_index_for_freq(15300U) == 15); // 19m
+    CHECK(ui_sw_band_index_for_freq(28400U) == 23); // 10m HAM
+
+    // Open SW Grid from Spectrum, navigate to 31m (idx=10), press BAND -> sweeps 9400..9900 kHz
+    vm.view = UI_VIEW_SPECTRUM;
+    ui_presenter_handle_action(&vm, &be, UI_ACT_SW_GRID_OPEN, 0, 7000U);
+    CHECK(vm.view == UI_VIEW_SW_GRID && ui_presenter_input_context(&vm) == UI_INPUT_CTX_SW_GRID);
+    CHECK(vm.sw_grid_cursor == 7U); // default 49m when coming from FM
+    ui_presenter_handle_action(&vm, &be, UI_ACT_NAV_DELTA, +3, 7050U);
+    CHECK(vm.sw_grid_cursor == 10U); // 31m
+    ui_presenter_handle_action(&vm, &be, UI_ACT_RESCAN, 0, 7100U);
+    CHECK(vm.view == UI_VIEW_SPECTRUM);
+    CHECK(vm.radio.band == UI_BAND_SW && vm.radio.freq_khz == 9550U);
+    CHECK(mock.last_sweep_band == UI_BAND_SW && mock.last_sweep_start == 9400U &&
+          mock.last_sweep_end == 9900U && mock.last_sweep_step == 5U);
+
+    // Re-open SW Grid from SW 9550 kHz -> cursor auto-highlights 31m; jump to 20m HAM via ENC
+    ui_presenter_handle_action(&vm, &be, UI_ACT_SW_GRID_OPEN, 0, 7200U);
+    CHECK(vm.view == UI_VIEW_SW_GRID && vm.sw_grid_cursor == 10U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_NAV_DELTA, +4, 7250U); // idx 14 = 20m HAM
+    CHECK(vm.sw_grid_cursor == 14U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 7300U);
+    CHECK(vm.view == UI_VIEW_MAIN && vm.radio.band == UI_BAND_SW && vm.radio.freq_khz == 14074U);
+
+    // Full-frame rendering sanity for SW Grid, DX Scan Spectrum, AM NR Main, and Raw DX FM Main
+    static uint16_t band_buf[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    ui_gfx_t g;
+    const ui_view_t views[3] = { UI_VIEW_SW_GRID, UI_VIEW_SPECTRUM, UI_VIEW_MAIN };
+    for (size_t v = 0; v < 3U; v++) {
+        vm.view = views[v];
+        size_t lit = 0;
+        for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+            ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+            ui_layout_render_band(&vm, &g, 7400U);
+            for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
+                if (band_buf[i] != UI_COL_BG) lit++;
+            }
+        }
+        CHECK(lit > 6000U);
+    }
+
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -1322,6 +1556,7 @@ int main(void)
     if (test_dx_polish_features() != 0) return 1;
     if (test_v3_modes_airband_decoder_and_keylock() != 0) return 1;
     if (test_batch1_mpx_bw_preview_squelch_and_grouped_menu() != 0) return 1;
+    if (test_batch2_am_nr_rds_mode_dxscan_and_sw_grid() != 0) return 1;
 
     printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;

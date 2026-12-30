@@ -1,5 +1,6 @@
 #pragma once
 
+#include "rds_raw.h"
 #include <stdbool.h>
 #include <stdint.h>
 #ifdef ESP_PLATFORM
@@ -15,6 +16,12 @@ typedef struct {
 } tef_rds_raw_t;
 #endif
 
+typedef enum {
+    TUNER_RDS_MODE_STANDARD = 0,
+    TUNER_RDS_MODE_FAST = 1,
+    TUNER_RDS_MODE_RAW_DX = 2,
+} tuner_rds_mode_t;
+
 typedef struct {
     bool synced;
     bool has_pi;
@@ -27,6 +34,8 @@ typedef struct {
     bool has_ta;
     bool has_ms;
     bool has_ecc;
+    bool pi_sure;
+    uint8_t mode;
     char pi[5];
     char ps[33];
     char rt[193];
@@ -61,8 +70,15 @@ typedef struct {
     uint16_t previous_c;
     uint16_t previous_d;
     uint8_t af_codes[25];
+    uint32_t magic;
+    tuner_rds_mode_t mode;
+    rds_raw_t *raw_ctx;
 } tuner_rds_decoder_t;
 
 void tuner_rds_decoder_reset(tuner_rds_decoder_t *decoder);
+void tuner_rds_decoder_deinit(tuner_rds_decoder_t *decoder);
+void tuner_rds_decoder_set_mode(tuner_rds_decoder_t *decoder, tuner_rds_mode_t mode);
+tuner_rds_mode_t tuner_rds_decoder_get_mode(const tuner_rds_decoder_t *decoder);
 void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw);
+bool tuner_rds_decoder_process_raw_bits(tuner_rds_decoder_t *decoder, uint16_t status, uint32_t bits);
 void tuner_rds_decoder_snapshot(const tuner_rds_decoder_t *decoder, tuner_rds_state_t *state);

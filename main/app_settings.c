@@ -24,6 +24,10 @@
 #define TUNER_EXT_SETTINGS_NVS_KEY_FMSI  "fmsi"
 #define TUNER_EXT_SETTINGS_NVS_KEY_CWNAR "cw_nar"
 #define TUNER_EXT_SETTINGS_NVS_KEY_FXSQL "fix_sql"
+#define TUNER_EXT_SETTINGS_NVS_KEY_AMNR  "am_nr"
+#define TUNER_EXT_SETTINGS_NVS_KEY_AMNB  "am_nb"
+#define TUNER_EXT_SETTINGS_NVS_KEY_AMCC  "am_cc"
+#define TUNER_EXT_SETTINGS_NVS_KEY_RDSMD "rds_md"
 
 // Coalesce high-frequency tuning/slider updates into one flash commit.
 #define APP_SETTINGS_PERSIST_DEBOUNCE_US (2500 * 1000)
@@ -78,6 +82,22 @@ static bool s_fixed_squelch_enabled;
 static bool s_fixed_squelch_dirty;
 static bool s_fixed_squelch_persisted;
 static bool s_fixed_squelch_persisted_valid;
+static bool s_am_nr_enabled;
+static bool s_am_nr_dirty;
+static bool s_am_nr_persisted;
+static bool s_am_nr_persisted_valid;
+static uint16_t s_am_nb_start;
+static bool s_am_nb_dirty;
+static uint16_t s_am_nb_persisted;
+static bool s_am_nb_persisted_valid;
+static uint16_t s_am_cc_start;
+static bool s_am_cc_dirty;
+static uint16_t s_am_cc_persisted;
+static bool s_am_cc_persisted_valid;
+static tuner_rds_mode_t s_rds_mode = TUNER_RDS_MODE_STANDARD;
+static bool s_rds_mode_dirty;
+static tuner_rds_mode_t s_rds_mode_persisted = TUNER_RDS_MODE_STANDARD;
+static bool s_rds_mode_persisted_valid;
 static const char *s_tuner_reason;
 static const char *s_ext_reason;
 static tuner_settings_blob_t s_tuner_persisted;
@@ -573,6 +593,78 @@ static esp_err_t write_u8_ext_flag_if_changed_locked(const char *key,
     return ESP_OK;
 }
 
+static esp_err_t write_u8_ext_val_if_changed_locked(const char *key,
+                                                    uint8_t value,
+                                                    uint8_t *persisted,
+                                                    bool *persisted_valid,
+                                                    const char *reason)
+{
+    if (*persisted_valid && *persisted == value) {
+        s_skipped_unchanged_count++;
+        ESP_LOGD(TAG, "%s unchanged for %s; skipping NVS write", key, reason);
+        return ESP_OK;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open tuner_ext NVS for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    err = nvs_set_u8(handle, key, value);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "persist %s for %s failed: %s", key, reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    *persisted = value;
+    *persisted_valid = true;
+    s_commit_count++;
+    s_last_persist_error = ESP_OK;
+    return ESP_OK;
+}
+
+static esp_err_t write_u16_ext_val_if_changed_locked(const char *key,
+                                                     uint16_t value,
+                                                     uint16_t *persisted,
+                                                     bool *persisted_valid,
+                                                     const char *reason)
+{
+    if (*persisted_valid && *persisted == value) {
+        s_skipped_unchanged_count++;
+        ESP_LOGD(TAG, "%s unchanged for %s; skipping NVS write", key, reason);
+        return ESP_OK;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open tuner_ext NVS for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    err = nvs_set_u16(handle, key, value);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "persist %s for %s failed: %s", key, reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    *persisted = value;
+    *persisted_valid = true;
+    s_commit_count++;
+    s_last_persist_error = ESP_OK;
+    return ESP_OK;
+}
+
 static esp_err_t flush_pending_locked(const char *reason)
 {
     esp_err_t first_err = ESP_OK;
@@ -619,6 +711,56 @@ static esp_err_t flush_pending_locked(const char *reason)
             &s_fixed_squelch_persisted,
             &s_fixed_squelch_persisted_valid,
             reason != NULL ? reason : "set_fixed_squelch");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_am_nr_dirty) {
+        s_am_nr_dirty = false;
+        esp_err_t err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_AMNR,
+            s_am_nr_enabled,
+            &s_am_nr_persisted,
+            &s_am_nr_persisted_valid,
+            reason != NULL ? reason : "set_am_nr");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_am_nb_dirty) {
+        s_am_nb_dirty = false;
+        esp_err_t err = write_u16_ext_val_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_AMNB,
+            s_am_nb_start,
+            &s_am_nb_persisted,
+            &s_am_nb_persisted_valid,
+            reason != NULL ? reason : "set_am_nb");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_am_cc_dirty) {
+        s_am_cc_dirty = false;
+        esp_err_t err = write_u16_ext_val_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_AMCC,
+            s_am_cc_start,
+            &s_am_cc_persisted,
+            &s_am_cc_persisted_valid,
+            reason != NULL ? reason : "set_am_cochannel");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_rds_mode_dirty) {
+        s_rds_mode_dirty = false;
+        uint8_t persisted_u8 = (uint8_t)s_rds_mode_persisted;
+        esp_err_t err = write_u8_ext_val_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_RDSMD,
+            (uint8_t)s_rds_mode,
+            &persisted_u8,
+            &s_rds_mode_persisted_valid,
+            reason != NULL ? reason : "set_rds_mode");
+        s_rds_mode_persisted = (tuner_rds_mode_t)persisted_u8;
         if (first_err == ESP_OK && err != ESP_OK) {
             first_err = err;
         }
@@ -959,6 +1101,14 @@ esp_err_t app_settings_init(void)
     bool cw_narrow_cache_valid = false;
     bool loaded_fixed_squelch = false;
     bool fixed_squelch_cache_valid = false;
+    bool loaded_am_nr = false;
+    bool am_nr_cache_valid = false;
+    uint16_t loaded_am_nb = 0U;
+    bool am_nb_cache_valid = false;
+    uint16_t loaded_am_cc = 0U;
+    bool am_cc_cache_valid = false;
+    tuner_rds_mode_t loaded_rds_mode = TUNER_RDS_MODE_STANDARD;
+    bool rds_mode_cache_valid = false;
     s_tuner_ext_loaded = false;
     err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
@@ -989,6 +1139,30 @@ esp_err_t app_settings_init(void)
             stored_flag <= 1U) {
             loaded_fixed_squelch = stored_flag != 0;
             fixed_squelch_cache_valid = true;
+        }
+        stored_flag = 0U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_AMNR, &stored_flag) == ESP_OK &&
+            stored_flag <= 1U) {
+            loaded_am_nr = stored_flag != 0;
+            am_nr_cache_valid = true;
+        }
+        uint16_t stored_u16 = 0U;
+        if (nvs_get_u16(handle, TUNER_EXT_SETTINGS_NVS_KEY_AMNB, &stored_u16) == ESP_OK &&
+            (stored_u16 == 0U || (stored_u16 >= 50U && stored_u16 <= 150U))) {
+            loaded_am_nb = stored_u16;
+            am_nb_cache_valid = true;
+        }
+        stored_u16 = 0U;
+        if (nvs_get_u16(handle, TUNER_EXT_SETTINGS_NVS_KEY_AMCC, &stored_u16) == ESP_OK &&
+            (stored_u16 == 0U || (stored_u16 >= 50U && stored_u16 <= 150U))) {
+            loaded_am_cc = stored_u16;
+            am_cc_cache_valid = true;
+        }
+        stored_flag = 0U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_RDSMD, &stored_flag) == ESP_OK &&
+            stored_flag <= (uint8_t)TUNER_RDS_MODE_RAW_DX) {
+            loaded_rds_mode = (tuner_rds_mode_t)stored_flag;
+            rds_mode_cache_valid = true;
         }
         err = nvs_get_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &ext_blob, &ext_len);
         if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
@@ -1068,11 +1242,27 @@ esp_err_t app_settings_init(void)
     s_fixed_squelch_enabled = loaded_fixed_squelch;
     s_fixed_squelch_persisted = loaded_fixed_squelch;
     s_fixed_squelch_persisted_valid = fixed_squelch_cache_valid;
+    s_am_nr_enabled = loaded_am_nr;
+    s_am_nr_persisted = loaded_am_nr;
+    s_am_nr_persisted_valid = am_nr_cache_valid;
+    s_am_nb_start = loaded_am_nb;
+    s_am_nb_persisted = loaded_am_nb;
+    s_am_nb_persisted_valid = am_nb_cache_valid;
+    s_am_cc_start = loaded_am_cc;
+    s_am_cc_persisted = loaded_am_cc;
+    s_am_cc_persisted_valid = am_cc_cache_valid;
+    s_rds_mode = loaded_rds_mode;
+    s_rds_mode_persisted = loaded_rds_mode;
+    s_rds_mode_persisted_valid = rds_mode_cache_valid;
     s_tuner_dirty = false;
     s_ext_dirty = false;
     s_fmsi_dirty = false;
     s_cw_narrow_dirty = false;
     s_fixed_squelch_dirty = false;
+    s_am_nr_dirty = false;
+    s_am_nb_dirty = false;
+    s_am_cc_dirty = false;
+    s_rds_mode_dirty = false;
     s_busy_owner = APP_SETTINGS_BUSY_OWNER_NONE;
     s_initialized = true;
     xSemaphoreGive(s_settings_mutex);
@@ -1201,6 +1391,22 @@ esp_err_t app_settings_apply(void)
     if (cw_err != ESP_OK && cw_err != ESP_ERR_NOT_SUPPORTED) {
         ESP_LOGW(TAG, "apply cw_narrow setting returned: %s", esp_err_to_name(cw_err));
     }
+    esp_err_t nr_err = tuner_controller_set_am_nr(app_settings_get_am_nr());
+    if (nr_err != ESP_OK) {
+        ESP_LOGW(TAG, "apply am_nr setting returned: %s", esp_err_to_name(nr_err));
+    }
+    esp_err_t nb_err = tuner_controller_set_am_nb(app_settings_get_am_nb());
+    if (nb_err != ESP_OK) {
+        ESP_LOGW(TAG, "apply am_nb setting returned: %s", esp_err_to_name(nb_err));
+    }
+    esp_err_t cc_err = tuner_controller_set_am_cochannel(app_settings_get_am_cochannel(), 3U);
+    if (cc_err != ESP_OK) {
+        ESP_LOGW(TAG, "apply am_cochannel setting returned: %s", esp_err_to_name(cc_err));
+    }
+    esp_err_t rds_err = tuner_controller_set_rds_mode(app_settings_get_rds_mode());
+    if (rds_err != ESP_OK) {
+        ESP_LOGW(TAG, "apply rds_mode setting returned: %s", esp_err_to_name(rds_err));
+    }
     return apply_device_settings(device_settings(&settings));
 }
 
@@ -1237,7 +1443,9 @@ esp_err_t app_settings_get_nvs_health(app_nvs_health_t *out)
     out->commit_count = s_commit_count;
     out->skipped_unchanged_count = s_skipped_unchanged_count;
     out->last_error = s_last_persist_error;
-    out->dirty = s_tuner_dirty || s_ext_dirty || s_fmsi_dirty;
+    out->dirty = s_tuner_dirty || s_ext_dirty || s_fmsi_dirty ||
+                 s_cw_narrow_dirty || s_fixed_squelch_dirty ||
+                 s_am_nr_dirty || s_am_nb_dirty || s_am_cc_dirty || s_rds_mode_dirty;
 
     nvs_stats_t stats = {0};
     esp_err_t err = nvs_get_stats(NULL, &stats);
@@ -1339,6 +1547,18 @@ esp_err_t app_settings_reset_all(void)
         err = tuner_controller_set_fmsi(true);
     }
     if (err == ESP_OK) {
+        err = tuner_controller_set_am_nr(false);
+    }
+    if (err == ESP_OK) {
+        err = tuner_controller_set_am_nb(0U);
+    }
+    if (err == ESP_OK) {
+        err = tuner_controller_set_am_cochannel(0U, 3U);
+    }
+    if (err == ESP_OK) {
+        err = tuner_controller_set_rds_mode(TUNER_RDS_MODE_STANDARD);
+    }
+    if (err == ESP_OK) {
         err = apply_device_settings(&defaults.device);
     }
     if (err != ESP_OK) {
@@ -1357,17 +1577,29 @@ esp_err_t app_settings_reset_all(void)
     s_fmsi_dirty = false;
     s_cw_narrow_dirty = false;
     s_fixed_squelch_dirty = false;
+    s_am_nr_dirty = false;
+    s_am_nb_dirty = false;
+    s_am_cc_dirty = false;
+    s_rds_mode_dirty = false;
     s_tuner_persisted_valid = false;
     s_device_persisted_valid = false;
     s_ext_persisted_valid = false;
     s_fmsi_persisted_valid = false;
     s_cw_narrow_persisted_valid = false;
     s_fixed_squelch_persisted_valid = false;
+    s_am_nr_persisted_valid = false;
+    s_am_nb_persisted_valid = false;
+    s_am_cc_persisted_valid = false;
+    s_rds_mode_persisted_valid = false;
     s_settings = defaults;
     s_tuner_ext = ext_defaults;
     s_fmsi_enabled = true;
     s_cw_narrow_enabled = false;
     s_fixed_squelch_enabled = false;
+    s_am_nr_enabled = false;
+    s_am_nb_start = 0U;
+    s_am_cc_start = 0U;
+    s_rds_mode = TUNER_RDS_MODE_STANDARD;
     s_tuner_ext_loaded = false;
 
     // Hold the settings mutex across all key erases so a concurrent setter
@@ -1390,6 +1622,18 @@ esp_err_t app_settings_reset_all(void)
     }
     if (err == ESP_OK) {
         err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_FXSQL);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_AMNR);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_AMNB);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_AMCC);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_RDSMD);
     }
     xSemaphoreGive(s_settings_mutex);
     return err;
@@ -2357,6 +2601,172 @@ esp_err_t app_settings_set_fixed_squelch(bool fixed)
             &s_fixed_squelch_persisted,
             &s_fixed_squelch_persisted_valid,
             "set_fixed_squelch");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+bool app_settings_get_am_nr(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    bool enabled = s_am_nr_enabled;
+    xSemaphoreGive(s_settings_mutex);
+    return enabled;
+}
+
+esp_err_t app_settings_set_am_nr(bool enabled)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_am_nr(enabled);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_am_nr_enabled = enabled;
+    s_am_nr_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_am_nr_dirty = false;
+        err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_AMNR,
+            s_am_nr_enabled,
+            &s_am_nr_persisted,
+            &s_am_nr_persisted_valid,
+            "set_am_nr");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+uint16_t app_settings_get_am_nb(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return 0U;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    uint16_t val = s_am_nb_start;
+    xSemaphoreGive(s_settings_mutex);
+    return val;
+}
+
+esp_err_t app_settings_set_am_nb(uint16_t start)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_am_nb(start);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_am_nb_start = start;
+    s_am_nb_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_am_nb_dirty = false;
+        err = write_u16_ext_val_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_AMNB,
+            s_am_nb_start,
+            &s_am_nb_persisted,
+            &s_am_nb_persisted_valid,
+            "set_am_nb");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+uint16_t app_settings_get_am_cochannel(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return 0U;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    uint16_t val = s_am_cc_start;
+    xSemaphoreGive(s_settings_mutex);
+    return val;
+}
+
+esp_err_t app_settings_set_am_cochannel(uint16_t start)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_am_cochannel(start, 3U);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_am_cc_start = start;
+    s_am_cc_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_am_cc_dirty = false;
+        err = write_u16_ext_val_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_AMCC,
+            s_am_cc_start,
+            &s_am_cc_persisted,
+            &s_am_cc_persisted_valid,
+            "set_am_cochannel");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+tuner_rds_mode_t app_settings_get_rds_mode(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return TUNER_RDS_MODE_STANDARD;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    tuner_rds_mode_t mode = s_rds_mode;
+    xSemaphoreGive(s_settings_mutex);
+    return mode;
+}
+
+esp_err_t app_settings_set_rds_mode(tuner_rds_mode_t mode)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_rds_mode(mode);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_rds_mode = mode;
+    s_rds_mode_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_rds_mode_dirty = false;
+        uint8_t persisted_u8 = (uint8_t)s_rds_mode_persisted;
+        err = write_u8_ext_val_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_RDSMD,
+            (uint8_t)s_rds_mode,
+            &persisted_u8,
+            &s_rds_mode_persisted_valid,
+            "set_rds_mode");
+        s_rds_mode_persisted = (tuner_rds_mode_t)persisted_u8;
     }
     xSemaphoreGive(s_settings_mutex);
     return err;

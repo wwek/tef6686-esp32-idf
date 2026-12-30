@@ -1,12 +1,18 @@
 #include "rds_decoder.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 
 #define RDS_STATUS_SYNC      (1U << 15)
+#define RDS_STATUS_RAW_LOST  (1U << 14)
 #define RDS_STATUS_DATA_LOST (1U << 13)
 #define RDS_STATUS_DATA_AVAIL (1U << 9)
 #define RDS_PS_STABLE_REQUIRED 2U
+#define RDS_DECODER_MAGIC    0x52445332UL
 
 static const char *const s_rds_utf8_ext[128] = {
     "á", "à", "é", "è", "í", "ì", "ó", "ò",
@@ -244,14 +250,102 @@ static void record_af_code(tuner_rds_decoder_t *decoder, uint8_t code)
     }
 }
 
+static rds_raw_t *rds_raw_alloc(void)
+{
+#ifdef ESP_PLATFORM
+    rds_raw_t *ctx = (rds_raw_t *)heap_caps_calloc(1, sizeof(rds_raw_t),
+                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ctx == NULL) {
+        ctx = (rds_raw_t *)calloc(1, sizeof(rds_raw_t));
+    }
+    return ctx;
+#else
+    return (rds_raw_t *)calloc(1, sizeof(rds_raw_t));
+#endif
+}
+
+static void rds_raw_free(rds_raw_t *ctx)
+{
+    if (ctx == NULL) {
+        return;
+    }
+    rds_raw_deinit(ctx);
+#ifdef ESP_PLATFORM
+    heap_caps_free(ctx);
+#else
+    free(ctx);
+#endif
+}
+
+static void reset_decoded_fields_only(tuner_rds_decoder_t *decoder)
+{
+    bool initialized = (decoder->magic == RDS_DECODER_MAGIC);
+    tuner_rds_mode_t saved_mode = initialized ? decoder->mode : TUNER_RDS_MODE_STANDARD;
+    rds_raw_t *saved_raw = initialized ? decoder->raw_ctx : NULL;
+    memset(decoder, 0, sizeof(*decoder));
+    decoder->magic = RDS_DECODER_MAGIC;
+    decoder->mode = saved_mode;
+    decoder->raw_ctx = saved_raw;
+    decoder->state.mode = (uint8_t)saved_mode;
+    reset_rt_buffer(decoder);
+}
+
 void tuner_rds_decoder_reset(tuner_rds_decoder_t *decoder)
 {
     if (decoder == NULL) {
         return;
     }
 
+    reset_decoded_fields_only(decoder);
+    if (decoder->raw_ctx != NULL) {
+        rds_raw_clear(decoder->raw_ctx);
+    }
+}
+
+void tuner_rds_decoder_deinit(tuner_rds_decoder_t *decoder)
+{
+    if (decoder == NULL) {
+        return;
+    }
+    if (decoder->magic == RDS_DECODER_MAGIC && decoder->raw_ctx != NULL) {
+        rds_raw_free(decoder->raw_ctx);
+        decoder->raw_ctx = NULL;
+    }
     memset(decoder, 0, sizeof(*decoder));
     reset_rt_buffer(decoder);
+}
+
+void tuner_rds_decoder_set_mode(tuner_rds_decoder_t *decoder, tuner_rds_mode_t mode)
+{
+    if (decoder == NULL) {
+        return;
+    }
+    if (decoder->magic != RDS_DECODER_MAGIC) {
+        tuner_rds_decoder_reset(decoder);
+    }
+    if (mode > TUNER_RDS_MODE_RAW_DX) {
+        mode = TUNER_RDS_MODE_STANDARD;
+    }
+    if (mode == TUNER_RDS_MODE_RAW_DX && decoder->raw_ctx == NULL) {
+        decoder->raw_ctx = rds_raw_alloc();
+        if (decoder->raw_ctx != NULL) {
+            rds_raw_init(decoder->raw_ctx);
+        }
+    }
+    if (decoder->mode != mode) {
+        decoder->mode = mode;
+        tuner_rds_decoder_reset(decoder);
+    } else {
+        decoder->state.mode = (uint8_t)mode;
+    }
+}
+
+tuner_rds_mode_t tuner_rds_decoder_get_mode(const tuner_rds_decoder_t *decoder)
+{
+    if (decoder == NULL || decoder->magic != RDS_DECODER_MAGIC) {
+        return TUNER_RDS_MODE_STANDARD;
+    }
+    return decoder->mode;
 }
 
 void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw)
@@ -261,11 +355,12 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
     }
 
     if ((raw->status & RDS_STATUS_SYNC) == 0) {
-        tuner_rds_decoder_reset(decoder);
+        reset_decoded_fields_only(decoder);
         return;
     }
 
     decoder->state.synced = true;
+    decoder->state.mode = (uint8_t)decoder->mode;
     if ((raw->status & RDS_STATUS_DATA_AVAIL) == 0 || (raw->status & RDS_STATUS_DATA_LOST) != 0) {
         return;
     }
@@ -340,7 +435,9 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
                         decoder->ps_stable_count = 1;
                     }
 
-                    if (decoder->ps_stable_count >= RDS_PS_STABLE_REQUIRED) {
+                    uint8_t required_stable = (decoder->mode == TUNER_RDS_MODE_STANDARD)
+                                                  ? RDS_PS_STABLE_REQUIRED : 1U;
+                    if (decoder->ps_stable_count >= required_stable) {
                         copy_clean_text(decoder->state.ps, sizeof(decoder->state.ps), decoder->ps_buffer, 8);
                         decoder->state.has_ps = decoder->state.ps[0] != '\0';
                     }
@@ -439,6 +536,47 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
     default:
         break;
     }
+}
+
+bool tuner_rds_decoder_process_raw_bits(tuner_rds_decoder_t *decoder, uint16_t status, uint32_t bits)
+{
+    if (decoder == NULL || (status & RDS_STATUS_SYNC) == 0U) {
+        return false;
+    }
+    if (decoder->raw_ctx == NULL) {
+        decoder->raw_ctx = rds_raw_alloc();
+        if (decoder->raw_ctx == NULL) {
+            return false;
+        }
+        rds_raw_init(decoder->raw_ctx);
+    }
+    if ((status & RDS_STATUS_RAW_LOST) != 0U) {
+        rds_raw_reset(decoder->raw_ctx);
+    }
+    rds_raw_add(decoder->raw_ctx, bits);
+    decoder->state.mode = (uint8_t)decoder->mode;
+    if (rds_raw_synced(decoder->raw_ctx)) {
+        decoder->state.synced = true;
+    }
+
+    bool emitted = false;
+    rds_raw_group_t grp;
+    while (rds_raw_get(decoder->raw_ctx, &grp)) {
+        tef_rds_raw_t raw = {0};
+        raw.status = RDS_STATUS_SYNC | RDS_STATUS_DATA_AVAIL;
+        raw.block_a = grp.block[0];
+        raw.block_b = grp.block[1];
+        raw.block_c = grp.block[2];
+        raw.block_d = grp.block[3];
+        raw.dec_error = (uint16_t)((uint16_t)grp.errors << 8);
+        if (rds_raw_pi_sure(decoder->raw_ctx, grp.block[0])) {
+            raw.dec_error &= 0x3FFFU;
+            decoder->state.pi_sure = true;
+        }
+        tuner_rds_decoder_process(decoder, &raw);
+        emitted = true;
+    }
+    return emitted;
 }
 
 void tuner_rds_decoder_snapshot(const tuner_rds_decoder_t *decoder, tuner_rds_state_t *state)

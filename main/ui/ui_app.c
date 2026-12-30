@@ -121,6 +121,30 @@ static bool be_set_cw_narrow(void *ctx, bool enabled)
     return app_settings_set_cw_narrow(enabled) == ESP_OK;
 }
 
+static bool be_set_am_nr(void *ctx, bool enabled)
+{
+    (void)ctx;
+    return app_settings_set_am_nr(enabled) == ESP_OK;
+}
+
+static bool be_set_am_nb(void *ctx, uint16_t start)
+{
+    (void)ctx;
+    return app_settings_set_am_nb(start) == ESP_OK;
+}
+
+static bool be_set_am_cochannel(void *ctx, uint16_t start)
+{
+    (void)ctx;
+    return app_settings_set_am_cochannel(start) == ESP_OK;
+}
+
+static bool be_set_rds_mode(void *ctx, uint8_t mode)
+{
+    (void)ctx;
+    return app_settings_set_rds_mode((tuner_rds_mode_t)mode) == ESP_OK;
+}
+
 static bool be_set_squelch(void *ctx, int16_t threshold_db)
 {
     (void)ctx;
@@ -218,6 +242,13 @@ static bool be_sweep_start(void *ctx, uint8_t band)
 {
     (void)ctx;
     return tuner_spectrum_sweep_start((tef_band_t)band, 0, 0, 0) == ESP_OK;
+}
+
+static bool be_sweep_start_range(void *ctx, uint8_t band, uint32_t start_khz,
+                                 uint32_t end_khz, uint32_t step_khz)
+{
+    (void)ctx;
+    return tuner_spectrum_sweep_start((tef_band_t)band, start_khz, end_khz, step_khz) == ESP_OK;
 }
 
 static void be_sweep_stop(void *ctx, bool for_tune)
@@ -320,6 +351,10 @@ static const ui_radio_backend_t s_backend = {
     .set_ssb_agc_fast = be_set_ssb_agc_fast,
     .set_sam_side = be_set_sam_side,
     .set_cw_narrow = be_set_cw_narrow,
+    .set_am_nr = be_set_am_nr,
+    .set_am_nb = be_set_am_nb,
+    .set_am_cochannel = be_set_am_cochannel,
+    .set_rds_mode = be_set_rds_mode,
     .set_squelch = be_set_squelch,
     .set_auto_squelch = be_set_auto_squelch,
     .set_fixed_squelch = be_set_fixed_squelch,
@@ -333,6 +368,7 @@ static const ui_radio_backend_t s_backend = {
     .set_ims_eq = be_set_ims_eq,
     .start_or_abort_seek = be_start_or_abort_seek,
     .sweep_start = be_sweep_start,
+    .sweep_start_range = be_sweep_start_range,
     .sweep_stop = be_sweep_stop,
     .save_cfg = be_save_cfg,
     .save_preset = be_save_preset,
@@ -393,6 +429,11 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.ssb_agc_fast = ext.settings.ssb_agc_fast;
     vm->radio.sam_side = ext.settings.sam_side;
     vm->radio.cw_narrow = ext.cw_narrow;
+    vm->radio.am_nr = ext.am_nr;
+    vm->radio.am_nb = ext.am_nb;
+    vm->radio.am_cochannel = ext.am_cochannel;
+    vm->radio.am_nr_cut_db10 = ext.am_nr_cut_db10;
+    vm->radio.rds_mode = (uint8_t)ext.rds_mode;
 
     vm->radio.decoder_running = ext.decoder_running;
     vm->radio.decoder_mode = (uint8_t)ext.decoder_mode;
@@ -428,6 +469,7 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.rds_has_pty = rds.has_pty;
     vm->radio.rds_has_ms = rds.has_ms;
     vm->radio.rds_has_ecc = rds.has_ecc;
+    vm->radio.rds_pi_sure = rds.pi_sure;
     memcpy(vm->radio.rds_pi, rds.pi, sizeof(vm->radio.rds_pi));
     memcpy(vm->radio.rds_ps, rds.ps, sizeof(vm->radio.rds_ps));
     memcpy(vm->radio.rds_rt, rds.rt, sizeof(vm->radio.rds_rt));

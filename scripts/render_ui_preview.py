@@ -19,12 +19,12 @@ import zlib
 from pathlib import Path
 
 SCENES = [
-    ("01_fm_1khz_squelch", "01 FM 1KHZ (100.001) + SQL CURSOR + ECC"),
-    ("02_fm_mpx_spectrum", "02 FM MPX 0-73KHZ SPECTRUM + BS.412"),
-    ("03_bw_live_preview", "03 BW LIVE-PREVIEW OVERLAY (17-STEP FM)"),
-    ("04_cw_narrow_decoder", "04 CW 200HZ NARROW + LIVE DECODER"),
-    ("05_menu_groups_root", "05 5-GROUP HIERARCHICAL SETTINGS"),
-    ("06_menu_tuner_sub", "06 TUNER/MODE SUBMENU (NMT + FIXED SQL)"),
+    ("01_am_sw_nr_badge", "01 SW 49M + AM DYNAMIC NR / NB / CC"),
+    ("02_fm_rds_raw_dx", "02 FM WEAK DX + RDSRAW COH-PI DECODE"),
+    ("03_spec_autoscale_dxscan", "03 ADAPTIVE Y-AXIS SPECTRUM + DX SCAN"),
+    ("04_sw_meter_band_grid", "04 SW 24-METER-BAND QUICK JUMP GRID"),
+    ("05_menu_am_sw_nr", "05 AM/SW SUBMENU (NR / NB / CC / GRID)"),
+    ("06_menu_fm_rds_mode", "06 FM/RDS SUBMENU (RDS MODE: RAW DX)"),
 ]
 
 # Compact 5x7 uppercase bitmap font for overview labels (ASCII subset)
@@ -222,7 +222,7 @@ def build_overview(frames: list[tuple[str, int, int, bytes]], out_path: Path) ->
     cv.draw_text(
         pad,
         18,
-        "TEF6686-ESP32-IDF  BATCH 1 P0 UI PREVIEW (MPX / BW PREVIEW / SQUELCH / 5-GROUP MENU)",
+        "TEF6686-ESP32-IDF  BATCH 2 P0 PREVIEW (AM NR / RDSRAW / AUTO-SCALE DX SCAN / SW GRID)",
         accent,
         scale=3,
     )

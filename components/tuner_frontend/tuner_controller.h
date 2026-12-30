@@ -62,6 +62,11 @@ typedef struct {
     bool polar_locked;
     bool fmsi_enabled;
     bool cw_narrow;
+    bool am_nr;
+    uint16_t am_nb;             // 0=OFF or 50..150 (%)
+    uint16_t am_cochannel;      // 0=OFF or 50..150 (%)
+    int16_t am_nr_cut_db10;     // Current dynamic AM/SSB NR attenuation (0.1 dB)
+    tuner_rds_mode_t rds_mode;  // Standard / Fast / Raw DX
     cw_decoder_mode_t decoder_mode;
     bool decoder_running;
     uint8_t decoder_rtty_mode;
@@ -152,6 +157,14 @@ esp_err_t tuner_controller_set_fmsi(bool enabled);
 bool tuner_controller_get_fmsi(void);
 esp_err_t tuner_controller_set_cw_narrow(bool enabled);
 bool tuner_controller_get_cw_narrow(void);
+esp_err_t tuner_controller_set_am_nr(bool enabled);
+bool tuner_controller_get_am_nr(void);
+esp_err_t tuner_controller_set_am_nb(uint16_t start);
+uint16_t tuner_controller_get_am_nb(void);
+esp_err_t tuner_controller_set_am_cochannel(uint16_t start, uint8_t level);
+uint16_t tuner_controller_get_am_cochannel(void);
+esp_err_t tuner_controller_set_rds_mode(tuner_rds_mode_t mode);
+tuner_rds_mode_t tuner_controller_get_rds_mode(void);
 esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settings, bool apply_demod);
 // Experimental IQ over soundcard. mode=TEF_IQ_OFF exits and restores the saved
 // tuning/audio/filter state. Never writes NVS. Rejects while seeking or when

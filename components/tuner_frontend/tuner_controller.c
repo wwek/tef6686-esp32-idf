@@ -126,6 +126,11 @@ static bool s_polar_active;
 static bool s_polar_locked;
 static bool s_fmsi_enabled;
 static bool s_cw_narrow;
+static bool s_am_nr_enabled;
+static uint16_t s_am_nb_start;
+static uint16_t s_am_cochannel_start;
+static uint8_t s_am_cochannel_level = 3U;
+static tuner_rds_mode_t s_rds_mode = TUNER_RDS_MODE_STANDARD;
 
 // Session-only filter memory: band (LW/MW/SW/AIR) x mode class
 // (AM/SSB/TEXT/NFM), plus custom FM bandwidth per FM/OIRT band.
@@ -452,6 +457,30 @@ static void process_rds_sample_for_band(tef_band_t band, uint32_t freq_khz)
     }
 
     sync_rds_context(band, freq_khz);
+
+    tuner_rds_mode_t mode = TUNER_RDS_MODE_STANDARD;
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        mode = s_rds_mode;
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        mode = s_rds_mode;
+    }
+
+    if (mode == TUNER_RDS_MODE_RAW_DX) {
+        // Drain up to 10 raw 32-bit demodulator words (~27 ms each, ~1 s TEF FIFO).
+        for (int i = 0; i < 10; i++) {
+            uint16_t status = 0;
+            uint32_t bits = 0;
+            if (tef6686_get_rds_raw_bits(&status, &bits) != ESP_OK || (status & 0x8000U) == 0U) {
+                break;
+            }
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            tuner_rds_decoder_process_raw_bits(&s_rds_decoder, status, bits);
+            xSemaphoreGive(s_state_mutex);
+        }
+        return;
+    }
 
     tef_rds_raw_t raw = {0};
     if (tef6686_get_rds_data(&raw) != ESP_OK) {
@@ -961,6 +990,10 @@ static void ext_reapply_filters_after_tune(void)
     uint16_t legacy_am_bw;
     uint16_t legacy_fm_bw;
     bool cw_narrow;
+    uint16_t am_nb;
+    uint16_t am_cc;
+    uint8_t am_cc_level;
+    tuner_rds_mode_t rds_mode;
     int am_band;
     int am_kind;
     int fm_slot;
@@ -971,6 +1004,10 @@ static void ext_reapply_filters_after_tune(void)
     am_filter = s_ext_settings.am_filter;
     fm_custom = s_ext_settings.fm_custom_bw_khz;
     cw_narrow = s_cw_narrow;
+    am_nb = s_am_nb_start;
+    am_cc = s_am_cochannel_start;
+    am_cc_level = s_am_cochannel_level;
+    rds_mode = s_rds_mode;
     am_band = bw_mem_band_slot(band);
     am_kind = bw_mem_kind_slot(demod);
     fm_slot = fm_bw_mem_slot(band);
@@ -1038,6 +1075,23 @@ static void ext_reapply_filters_after_tune(void)
         if (err != ESP_OK && err != ESP_ERR_NOT_SUPPORTED) {
             ESP_LOGW(TAG, "reapply CW narrow (%d) failed: %s",
                      cw_narrow ? 1 : 0, esp_err_to_name(err));
+        }
+    }
+    if (am_band >= 0 && demod != TEF_DEMOD_WFM && demod != TEF_DEMOD_NFM) {
+        esp_err_t nb_err = tef6686_set_am_noise_blanker(am_nb);
+        if (nb_err != ESP_OK) {
+            ESP_LOGW(TAG, "reapply AM NB (%u) failed: %s", (unsigned)am_nb, esp_err_to_name(nb_err));
+        }
+        esp_err_t cc_err = tef6686_set_am_cochannel(am_cc, am_cc_level);
+        if (cc_err != ESP_OK) {
+            ESP_LOGW(TAG, "reapply AM co-channel (%u) failed: %s", (unsigned)am_cc, esp_err_to_name(cc_err));
+        }
+    }
+    if (demod == TEF_DEMOD_WFM && (band == TEF_BAND_FM || band == TEF_BAND_OIRT)) {
+        esp_err_t rds_err = tef6686_set_rds_raw_mode(rds_mode == TUNER_RDS_MODE_RAW_DX,
+                                                     rds_mode == TUNER_RDS_MODE_FAST);
+        if (rds_err != ESP_OK) {
+            ESP_LOGW(TAG, "reapply RDS mode (%d) failed: %s", (int)rds_mode, esp_err_to_name(rds_err));
         }
     }
 }
@@ -1427,6 +1481,12 @@ static void event_task(void *arg)
             esp_err_t sam_err = tef6686_sam_follow_carrier();
             if (sam_err != ESP_OK && sam_err != ESP_ERR_INVALID_STATE) {
                 ESP_LOGD(TAG, "sam follow carrier failed: %s", esp_err_to_name(sam_err));
+            }
+        }
+        if (!s_seeking && !raw_mode_active()) {
+            esp_err_t nr_err = tef6686_am_nr_update();
+            if (nr_err != ESP_OK && nr_err != ESP_ERR_INVALID_STATE) {
+                ESP_LOGD(TAG, "am nr update failed: %s", esp_err_to_name(nr_err));
             }
         }
         if (polar_active) {
@@ -2184,6 +2244,11 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
         state->settings = s_ext_settings;
         state->fmsi_enabled = s_fmsi_enabled && tef6686_fmsi_supported();
         state->cw_narrow = s_cw_narrow;
+        state->am_nr = s_am_nr_enabled;
+        state->am_nb = s_am_nb_start;
+        state->am_cochannel = s_am_cochannel_start;
+        state->am_nr_cut_db10 = tef6686_get_am_nr_cut_db10();
+        state->rds_mode = s_rds_mode;
         state->decoder_mode = s_decoder_requested_mode;
         state->decoder_rtty_mode = s_decoder_rtty_mode;
         state->decoder_reverse = s_decoder_reverse;
@@ -2207,6 +2272,11 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     state->polar_locked = s_polar_locked;
     state->fmsi_enabled = s_fmsi_enabled && tef6686_fmsi_supported();
     state->cw_narrow = s_cw_narrow;
+    state->am_nr = s_am_nr_enabled;
+    state->am_nb = s_am_nb_start;
+    state->am_cochannel = s_am_cochannel_start;
+    state->am_nr_cut_db10 = tef6686_get_am_nr_cut_db10();
+    state->rds_mode = s_rds_mode;
     state->decoder_mode = s_decoder_requested_mode;
     state->decoder_running = s_decoder_task_active;
     state->decoder_rtty_mode = s_decoder_rtty_mode;
@@ -2917,6 +2987,141 @@ bool tuner_controller_get_cw_narrow(void)
     bool enabled = s_cw_narrow;
     xSemaphoreGive(s_state_mutex);
     return enabled;
+}
+
+esp_err_t tuner_controller_set_am_nr(bool enabled)
+{
+    if (raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = tef6686_set_am_nr(enabled);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_am_nr_enabled = enabled;
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        s_am_nr_enabled = enabled;
+    }
+    return ESP_OK;
+}
+
+bool tuner_controller_get_am_nr(void)
+{
+    if (!s_state_mutex) {
+        return s_am_nr_enabled;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool enabled = s_am_nr_enabled;
+    xSemaphoreGive(s_state_mutex);
+    return enabled;
+}
+
+esp_err_t tuner_controller_set_am_nb(uint16_t start)
+{
+    if (raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (start != 0U && (start < 50U || start > 150U)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = tef6686_set_am_noise_blanker(start);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_am_nb_start = start;
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        s_am_nb_start = start;
+    }
+    return ESP_OK;
+}
+
+uint16_t tuner_controller_get_am_nb(void)
+{
+    if (!s_state_mutex) {
+        return s_am_nb_start;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    uint16_t val = s_am_nb_start;
+    xSemaphoreGive(s_state_mutex);
+    return val;
+}
+
+esp_err_t tuner_controller_set_am_cochannel(uint16_t start, uint8_t level)
+{
+    if (raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (start != 0U && (start < 50U || start > 150U)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t cnt = (level >= 1U && level <= 15U) ? level : 3U;
+    esp_err_t err = tef6686_set_am_cochannel(start, cnt);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_am_cochannel_start = start;
+        s_am_cochannel_level = cnt;
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        s_am_cochannel_start = start;
+        s_am_cochannel_level = cnt;
+    }
+    return ESP_OK;
+}
+
+uint16_t tuner_controller_get_am_cochannel(void)
+{
+    if (!s_state_mutex) {
+        return s_am_cochannel_start;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    uint16_t val = s_am_cochannel_start;
+    xSemaphoreGive(s_state_mutex);
+    return val;
+}
+
+esp_err_t tuner_controller_set_rds_mode(tuner_rds_mode_t mode)
+{
+    if (raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (mode > TUNER_RDS_MODE_RAW_DX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = tef6686_set_rds_raw_mode(mode == TUNER_RDS_MODE_RAW_DX,
+                                             mode == TUNER_RDS_MODE_FAST);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_rds_mode = mode;
+        tuner_rds_decoder_set_mode(&s_rds_decoder, mode);
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        s_rds_mode = mode;
+        tuner_rds_decoder_set_mode(&s_rds_decoder, mode);
+    }
+    return ESP_OK;
+}
+
+tuner_rds_mode_t tuner_controller_get_rds_mode(void)
+{
+    if (!s_state_mutex) {
+        return s_rds_mode;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    tuner_rds_mode_t mode = s_rds_mode;
+    xSemaphoreGive(s_state_mutex);
+    return mode;
 }
 
 esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settings, bool apply_demod)

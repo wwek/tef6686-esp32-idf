@@ -275,6 +275,10 @@ esp_err_t tef6686_set_si_blend_time(uint16_t attack, uint16_t decay);
 esp_err_t tef6686_set_si_blend_gain(uint16_t b1, uint16_t b2, uint16_t b3, uint16_t b4);
 esp_err_t tef6686_set_si_blend_bias(int16_t b1, int16_t b2, int16_t b3, int16_t b4);
 esp_err_t tef6686_set_rds(bool full_search);
+// Mode 2: raw 32-bit demodulator bitstream for weak-signal RdsRaw decoding.
+esp_err_t tef6686_set_rds_raw_mode(bool enabled, bool full_search_fallback);
+// Fast 6-byte raw RDS bitstream read without 2 ms inter-command delay.
+esp_err_t tef6686_get_rds_raw_bits(uint16_t *status, uint32_t *bits);
 
 // --- AM signal processing ---
 
@@ -291,6 +295,11 @@ esp_err_t tef6686_set_softmute_am(bool on);
 esp_err_t tef6686_set_am_noise_blanker(uint16_t start);
 esp_err_t tef6686_set_am_cochannel(uint16_t start, uint8_t level);
 esp_err_t tef6686_set_am_attenuation(uint16_t start);
+// Dynamic AM/SSB noise reduction (PE5PVB v3.0.0 updateLevel / CutNoise).
+esp_err_t tef6686_set_am_nr(bool enabled);
+bool tef6686_get_am_nr(void);
+int16_t tef6686_get_am_nr_cut_db10(void);
+esp_err_t tef6686_am_nr_update(void);
 
 // --- Experimental IQ over soundcard (Phase 3) ---
 

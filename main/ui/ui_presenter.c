@@ -30,6 +30,36 @@ static const uint8_t s_demod_cycle_order[] = {
 // Fine step tables for SSB/CW/RTTY/PSK31 and VHF/Airband
 static const uint32_t s_ssb_steps_hz[] = { 10U, 100U, 1000U, 5000U };
 static const uint32_t s_air_steps_hz[] = { 8333U, 12500U, 25000U, 100000U, 1000000U };
+// Hardware AM NB / Co-Channel threshold presets (0=OFF or 50..150%)
+static const uint16_t s_am_thresh_steps[] = { 0U, 50U, 75U, 100U, 125U, 150U };
+
+// 24 Shortwave meter bands (broadcast + amateur), aligned with PE5PVB v3 swbands[24]
+static const ui_sw_band_def_t s_sw_bands[UI_SW_BAND_COUNT] = {
+    { 160U, true,  1800U,  2000U,  1840U,  "160m" },
+    { 120U, false, 2300U,  2495U,  2390U,  "120m" },
+    {  90U, false, 3200U,  3400U,  3250U,  "90m"  },
+    {  80U, true,  3500U,  3800U,  3573U,  "80m"  },
+    {  75U, false, 3900U,  4000U,  3950U,  "75m"  },
+    {  60U, false, 4750U,  5060U,  4850U,  "60m"  },
+    {  60U, true,  5351U,  5367U,  5357U,  "60mH" },
+    {  49U, false, 5900U,  6200U,  6000U,  "49m"  },
+    {  40U, true,  7000U,  7200U,  7074U,  "40m"  },
+    {  41U, false, 7200U,  7450U,  7250U,  "41m"  },
+    {  31U, false, 9400U,  9900U,  9550U,  "31m"  },
+    {  30U, true,  10100U, 10150U, 10136U, "30m"  },
+    {  25U, false, 11600U, 12100U, 11750U, "25m"  },
+    {  22U, false, 13570U, 13870U, 13650U, "22m"  },
+    {  20U, true,  14000U, 14350U, 14074U, "20m"  },
+    {  19U, false, 15100U, 15830U, 15300U, "19m"  },
+    {  16U, false, 17480U, 17900U, 17650U, "16m"  },
+    {  17U, true,  18068U, 18168U, 18100U, "17m"  },
+    {  15U, false, 18900U, 19020U, 18950U, "15m"  },
+    {  15U, true,  21000U, 21450U, 21074U, "15mH" },
+    {  13U, false, 21450U, 21850U, 21550U, "13m"  },
+    {  12U, true,  24890U, 24990U, 24915U, "12m"  },
+    {  11U, false, 25670U, 26100U, 25800U, "11m"  },
+    {  10U, true,  28000U, 29700U, 28400U, "10m"  },
+};
 
 // ---- Hierarchical 5-group menu tables --------------------------------------
 
@@ -44,6 +74,7 @@ static const ui_menu_item_t s_menu_root_items[] = {
 
 static const ui_menu_item_t s_menu_tuner_items[] = {
     UI_MENU_DEMOD,
+    UI_MENU_OPEN_SPECTRUM,
     UI_MENU_NO_MUTE_TUNE,
     UI_MENU_SQUELCH_THRESH,
     UI_MENU_AUTO_SQUELCH,
@@ -56,6 +87,7 @@ static const ui_menu_item_t s_menu_tuner_items[] = {
 };
 
 static const ui_menu_item_t s_menu_fm_rds_items[] = {
+    UI_MENU_RDS_MODE,
     UI_MENU_OPEN_MPX,
     UI_MENU_DEEMPHASIS,
     UI_MENU_AGC,
@@ -66,6 +98,10 @@ static const ui_menu_item_t s_menu_fm_rds_items[] = {
 };
 
 static const ui_menu_item_t s_menu_am_sw_items[] = {
+    UI_MENU_AM_NR,
+    UI_MENU_AM_NB,
+    UI_MENU_AM_COCHANNEL,
+    UI_MENU_OPEN_SW_GRID,
     UI_MENU_CW_NARROW,
     UI_MENU_SAM_SIDE,
     UI_MENU_SSB_AGC,
@@ -197,6 +233,87 @@ const char *ui_sam_side_name(uint8_t sam_side)
     case UI_SAM_SIDE_BOTH:
     default:              return "BOTH";
     }
+}
+
+const char *ui_rds_mode_short_name(uint8_t mode)
+{
+    switch (mode) {
+    case UI_RDS_MODE_FAST:   return "FAST";
+    case UI_RDS_MODE_RAW_DX: return "RAW DX";
+    case UI_RDS_MODE_STANDARD:
+    default:                 return "STD";
+    }
+}
+
+const ui_sw_band_def_t *ui_sw_band_get(uint8_t idx)
+{
+    if (idx >= UI_SW_BAND_COUNT) {
+        return NULL;
+    }
+    return &s_sw_bands[idx];
+}
+
+int8_t ui_sw_band_index_for_freq(uint32_t freq_khz)
+{
+    for (uint8_t i = 0U; i < UI_SW_BAND_COUNT; i++) {
+        if (freq_khz >= s_sw_bands[i].lo_khz && freq_khz <= s_sw_bands[i].hi_khz) {
+            // 7200 kHz boundary belongs to 40m Amateur; 21450 kHz belongs to 15m Amateur.
+            return (int8_t)i;
+        }
+    }
+    return -1;
+}
+
+void ui_spectrum_compute_scale(const ui_sweep_vm_t *sweep, bool autoscale,
+                               int16_t *out_min_db10, int16_t *out_max_db10)
+{
+    int16_t def_lo = 0;
+    int16_t def_hi = 800;
+    if (!autoscale || sweep == NULL || sweep->total_points == 0U) {
+        if (out_min_db10 != NULL) *out_min_db10 = def_lo;
+        if (out_max_db10 != NULL) *out_max_db10 = def_hi;
+        return;
+    }
+
+    int16_t lo = 32767;
+    int16_t hi = -32768;
+    uint16_t limit = sweep->total_points;
+    if (limit > UI_SWEEP_MAX_POINTS) {
+        limit = UI_SWEEP_MAX_POINTS;
+    }
+    bool found = false;
+    for (uint16_t i = 0; i < limit; i++) {
+        int16_t lv = sweep->levels_db10[i];
+        if (lv == UI_SWEEP_LEVEL_NONE) {
+            continue;
+        }
+        if (lv < lo) lo = lv;
+        if (lv > hi) hi = lv;
+        found = true;
+    }
+    if (!found) {
+        if (out_min_db10 != NULL) *out_min_db10 = def_lo;
+        if (out_max_db10 != NULL) *out_max_db10 = def_hi;
+        return;
+    }
+
+    // Floor down and ceil up to 5 dB (50 tenths) grid steps for clean labels.
+    int lo_snap = (lo >= 0) ? ((lo / 50) * 50) : (((lo - 49) / 50) * 50);
+    int hi_snap = (hi >= 0) ? (((hi + 49) / 50) * 50) : ((hi / 50) * 50);
+    if (hi_snap - lo_snap < 150) {
+        // Keep at least a 15 dB span so an empty band does not amplify flat noise.
+        int mid = (lo_snap + hi_snap) / 2;
+        lo_snap = ((mid - 75) / 50) * 50;
+        hi_snap = lo_snap + 150;
+    }
+    if (lo_snap < -100) lo_snap = -100;
+    if (hi_snap > 900) hi_snap = 900;
+    if (hi_snap <= lo_snap) {
+        lo_snap = 0;
+        hi_snap = 800;
+    }
+    if (out_min_db10 != NULL) *out_min_db10 = (int16_t)lo_snap;
+    if (out_max_db10 != NULL) *out_max_db10 = (int16_t)hi_snap;
 }
 
 bool ui_demod_is_ssb_family(uint8_t demod)
@@ -983,8 +1100,204 @@ static bool apply_tune_hz(ui_vm_t *vm, const ui_radio_backend_t *be,
         vm->radio.demod = demod;
         vm->radio.freq_hz = freq_hz;
         vm->radio.freq_khz = (freq_hz + 500U) / 1000U;
+        if (band == UI_BAND_SW) {
+            int8_t sw_idx = ui_sw_band_index_for_freq(vm->radio.freq_khz);
+            if (sw_idx >= 0 && sw_idx < (int8_t)UI_SW_BAND_COUNT) {
+                vm->sw_band_last_khz[sw_idx] = (uint16_t)vm->radio.freq_khz;
+            }
+        }
     }
     return ok;
+}
+
+static uint16_t cycle_am_thresh_step(uint16_t cur)
+{
+    const size_t n = sizeof(s_am_thresh_steps) / sizeof(s_am_thresh_steps[0]);
+    for (size_t i = 0; i < n; i++) {
+        if (s_am_thresh_steps[i] == cur) {
+            return s_am_thresh_steps[(i + 1U) % n];
+        }
+    }
+    return s_am_thresh_steps[0];
+}
+
+// ---- Spectrum DX Scan state machine ----------------------------------------
+
+static void dxscan_stop(ui_vm_t *vm, bool clear_marks)
+{
+    if (vm == NULL) {
+        return;
+    }
+    vm->dxscan.state = UI_DXSCAN_IDLE;
+    vm->dxscan.pi_confirmed = false;
+    vm->dxscan.pi[0] = '\0';
+    vm->dxscan.ps[0] = '\0';
+    if (clear_marks) {
+        memset(vm->dxscan.marks, 0, sizeof(vm->dxscan.marks));
+    }
+    vm->force_redraw = true;
+}
+
+static int16_t dxscan_compute_threshold(const ui_sweep_vm_t *sweep)
+{
+    int16_t lo = 0;
+    int16_t hi = 800;
+    ui_spectrum_compute_scale(sweep, true, &lo, &hi);
+    int thr = (int)lo + 120; // At least +12 dB above band floor
+    if (thr < 250) {
+        thr = 250; // Minimum 25.0 dBf to reject empty noise bumps
+    }
+    if (hi > 150 && thr > hi - 30) {
+        thr = hi - 30;
+    }
+    return (int16_t)thr;
+}
+
+static bool dxscan_find_next_peak(const ui_vm_t *vm, uint16_t from_idx, uint16_t *out_idx)
+{
+    uint16_t total = vm->sweep.total_points;
+    if (total == 0U || out_idx == NULL) {
+        return false;
+    }
+    if (total > UI_SWEEP_MAX_POINTS) {
+        total = UI_SWEEP_MAX_POINTS;
+    }
+    int16_t thr = vm->dxscan.threshold_db10;
+    for (uint16_t i = from_idx; i < total; i++) {
+        int16_t lv = vm->sweep.levels_db10[i];
+        if (lv == UI_SWEEP_LEVEL_NONE || lv < thr) {
+            continue;
+        }
+        int16_t prev = (i > 0U && vm->sweep.levels_db10[i - 1U] != UI_SWEEP_LEVEL_NONE)
+                           ? vm->sweep.levels_db10[i - 1U] : -32768;
+        int16_t next = ((uint16_t)(i + 1U) < total &&
+                        vm->sweep.levels_db10[i + 1U] != UI_SWEEP_LEVEL_NONE)
+                           ? vm->sweep.levels_db10[i + 1U] : -32768;
+        if (lv >= prev && lv > next) {
+            *out_idx = i;
+            return true;
+        }
+        if (lv >= prev && lv >= next && ((uint16_t)(i + 1U) == total || lv > prev)) {
+            *out_idx = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool dxscan_advance(ui_vm_t *vm, const ui_radio_backend_t *be,
+                           uint16_t start_from, uint32_t now_ms)
+{
+    uint16_t peak_idx = 0U;
+    if (!dxscan_find_next_peak(vm, start_from, &peak_idx)) {
+        dxscan_stop(vm, false);
+        show_toast(vm, "DX Scan complete", now_ms);
+        return false;
+    }
+
+    if (be != NULL && be->sweep_stop != NULL) {
+        be->sweep_stop(be->ctx, true);
+    }
+    uint32_t freq_khz = vm->sweep.start_khz + (uint32_t)peak_idx * vm->sweep.step_khz;
+    uint8_t target_demod = ui_demod_is_allowed(vm->sweep.band, vm->radio.demod)
+                               ? vm->radio.demod
+                               : ui_demod_default_for_band(vm->sweep.band);
+    (void)apply_tune_hz(vm, be, vm->sweep.band, target_demod, freq_khz * 1000U);
+
+    // Clear stale RDS snapshot fields when stepping to a fresh peak.
+    vm->radio.rds_has_pi = false;
+    vm->radio.rds_has_ps = false;
+    vm->radio.rds_pi[0] = '\0';
+    vm->radio.rds_ps[0] = '\0';
+
+    vm->spec_cursor_idx = peak_idx;
+    vm->dxscan.cursor_idx = peak_idx;
+    vm->dxscan.tuned_khz = freq_khz;
+    vm->dxscan.dwell_level_db10 = vm->sweep.levels_db10[peak_idx];
+    vm->dxscan.pi_confirmed = false;
+    vm->dxscan.pi[0] = '\0';
+    vm->dxscan.ps[0] = '\0';
+    vm->dxscan.state_since_ms = now_ms;
+    if (peak_idx < UI_SWEEP_MAX_POINTS && vm->dxscan.marks[peak_idx] < UI_DXMARK_SIGNAL) {
+        vm->dxscan.marks[peak_idx] = UI_DXMARK_SIGNAL;
+    }
+
+    if (ui_band_is_fm_like(vm->sweep.band) && vm->sweep.band != UI_BAND_AIR) {
+        vm->dxscan.state = UI_DXSCAN_WAIT_PI;
+        show_toast(vm, "DX Scan: Waiting RDS PI...", now_ms);
+    } else {
+        vm->dxscan.state = UI_DXSCAN_HOLD;
+        show_toast(vm, "DX Scan: Strong Signal Hold", now_ms);
+    }
+    vm->force_redraw = true;
+    return true;
+}
+
+static void dxscan_start(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
+{
+    if (vm->sweep.total_points == 0U) {
+        show_toast(vm, "Sweep band first", now_ms);
+        return;
+    }
+    memset(vm->dxscan.marks, 0, sizeof(vm->dxscan.marks));
+    vm->dxscan.threshold_db10 = dxscan_compute_threshold(&vm->sweep);
+    vm->dxscan.state = UI_DXSCAN_SCANNING;
+    vm->dxscan.state_since_ms = now_ms;
+    (void)dxscan_advance(vm, be, 0U, now_ms);
+}
+
+static void dxscan_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
+{
+    if (vm->view != UI_VIEW_SPECTRUM || vm->dxscan.state == UI_DXSCAN_IDLE) {
+        return;
+    }
+
+    if (vm->dxscan.state == UI_DXSCAN_WAIT_PI) {
+        if (vm->radio.rds_has_pi && vm->radio.rds_pi[0] != '\0') {
+            vm->dxscan.pi_confirmed = true;
+            strncpy(vm->dxscan.pi, vm->radio.rds_pi, sizeof(vm->dxscan.pi) - 1U);
+            vm->dxscan.pi[sizeof(vm->dxscan.pi) - 1U] = '\0';
+            if (vm->radio.rds_has_ps && vm->radio.rds_ps[0] != '\0') {
+                strncpy(vm->dxscan.ps, vm->radio.rds_ps, sizeof(vm->dxscan.ps) - 1U);
+                vm->dxscan.ps[sizeof(vm->dxscan.ps) - 1U] = '\0';
+            }
+            if (vm->dxscan.cursor_idx < UI_SWEEP_MAX_POINTS) {
+                vm->dxscan.marks[vm->dxscan.cursor_idx] = UI_DXMARK_PI_CONFIRMED;
+            }
+            vm->dxscan.state = UI_DXSCAN_HOLD;
+            vm->dxscan.state_since_ms = now_ms;
+            char msg[36];
+            snprintf(msg, sizeof(msg), "DX PI:%s Confirmed (Hold)", vm->dxscan.pi);
+            show_toast(vm, msg, now_ms);
+            return;
+        }
+        if ((now_ms - vm->dxscan.state_since_ms) >= UI_DXSCAN_PI_WAIT_MS) {
+            (void)dxscan_advance(vm, be, (uint16_t)(vm->dxscan.cursor_idx + 1U), now_ms);
+        }
+        return;
+    }
+
+    if (vm->dxscan.state == UI_DXSCAN_HOLD) {
+        if (vm->radio.rds_has_ps && vm->radio.rds_ps[0] != '\0' &&
+            strncmp(vm->dxscan.ps, vm->radio.rds_ps, sizeof(vm->dxscan.ps) - 1U) != 0) {
+            strncpy(vm->dxscan.ps, vm->radio.rds_ps, sizeof(vm->dxscan.ps) - 1U);
+            vm->dxscan.ps[sizeof(vm->dxscan.ps) - 1U] = '\0';
+            vm->force_redraw = true;
+        }
+        if ((now_ms - vm->dxscan.state_since_ms) >= UI_DXSCAN_HOLD_MS) {
+            (void)dxscan_advance(vm, be, (uint16_t)(vm->dxscan.cursor_idx + 1U), now_ms);
+        }
+    }
+}
+
+static void open_sw_grid(ui_vm_t *vm, ui_view_t return_view)
+{
+    vm->sw_grid_return_view = (return_view == UI_VIEW_SW_GRID) ? UI_VIEW_MAIN : return_view;
+    int8_t idx = (vm->radio.band == UI_BAND_SW)
+                     ? ui_sw_band_index_for_freq(vm->radio.freq_khz) : -1;
+    vm->sw_grid_cursor = (idx >= 0 && idx < (int8_t)UI_SW_BAND_COUNT) ? (uint8_t)idx : 7U; // 49m default
+    vm->view = UI_VIEW_SW_GRID;
+    vm->force_redraw = true;
 }
 
 static void sync_decoder_for_demod(ui_vm_t *vm, const ui_radio_backend_t *be, uint8_t demod)
@@ -1271,6 +1584,9 @@ void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
     }
     vm->view = UI_VIEW_MAIN;
     vm->menu_group = UI_MENU_GRP_ROOT;
+    vm->spec_autoscale = true;
+    vm->sw_grid_cursor = 7U; // 49m broadcast default
+    vm->sw_grid_return_view = UI_VIEW_MAIN;
     vm->ssb_step_idx = 1U; // 100 Hz default for SSB/CW/RTTY/PSK31
     vm->air_step_idx = 0U; // 8.33 kHz default for VHF Airband
     vm->radio.squelch_db = UI_SQUELCH_OFF;
@@ -1289,6 +1605,7 @@ ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm)
     case UI_VIEW_SPECTRUM: return UI_INPUT_CTX_SPECTRUM;
     case UI_VIEW_MPX:      return UI_INPUT_CTX_MPX;
     case UI_VIEW_MENU:     return UI_INPUT_CTX_MENU;
+    case UI_VIEW_SW_GRID:  return UI_INPUT_CTX_SW_GRID;
     case UI_VIEW_MAIN:
     default:               return UI_INPUT_CTX_MAIN;
     }
@@ -1396,10 +1713,72 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
     case UI_MENU_OPEN_DISPLAY: open_menu_group(vm, UI_MENU_GRP_DISPLAY); return;
     case UI_MENU_OPEN_DEVICE:  open_menu_group(vm, UI_MENU_GRP_DEVICE);  return;
     case UI_MENU_BACK_ROOT:    open_menu_group(vm, UI_MENU_GRP_ROOT);    return;
+    case UI_MENU_OPEN_SPECTRUM:
+        dxscan_stop(vm, true);
+        vm->view = UI_VIEW_SPECTRUM;
+        vm->spec_cursor_idx = 0U;
+        if (be != NULL && be->sweep_start != NULL) {
+            (void)be->sweep_start(be->ctx, vm->radio.band);
+        }
+        vm->force_redraw = true;
+        return;
     case UI_MENU_OPEN_MPX:
         vm->view = UI_VIEW_MPX;
         vm->mpx_reset_pending = true;
         vm->force_redraw = true;
+        return;
+    case UI_MENU_RDS_MODE: {
+        uint8_t next = (uint8_t)((vm->radio.rds_mode + 1U) % 3U);
+        bool ok = (be == NULL || be->set_rds_mode == NULL) ? true : be->set_rds_mode(be->ctx, next);
+        if (ok) {
+            vm->radio.rds_mode = next;
+            char msg[32];
+            snprintf(msg, sizeof(msg), "RDS Mode: %s", ui_rds_mode_short_name(next));
+            show_toast(vm, msg, now_ms);
+        }
+        break;
+    }
+    case UI_MENU_AM_NR: {
+        bool next = !vm->radio.am_nr;
+        bool ok = (be == NULL || be->set_am_nr == NULL) ? true : be->set_am_nr(be->ctx, next);
+        if (ok) {
+            vm->radio.am_nr = next;
+            show_toast(vm, next ? "AM Dynamic NR: ON" : "AM Dynamic NR: OFF", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_AM_NB: {
+        uint16_t next = cycle_am_thresh_step(vm->radio.am_nb);
+        bool ok = (be == NULL || be->set_am_nb == NULL) ? true : be->set_am_nb(be->ctx, next);
+        if (ok) {
+            vm->radio.am_nb = next;
+            char msg[28];
+            if (next == 0U) {
+                snprintf(msg, sizeof(msg), "AM Noise Blanker: OFF");
+            } else {
+                snprintf(msg, sizeof(msg), "AM Noise Blanker: %u%%", (unsigned)next);
+            }
+            show_toast(vm, msg, now_ms);
+        }
+        break;
+    }
+    case UI_MENU_AM_COCHANNEL: {
+        uint16_t next = cycle_am_thresh_step(vm->radio.am_cochannel);
+        bool ok = (be == NULL || be->set_am_cochannel == NULL) ? true : be->set_am_cochannel(be->ctx, next);
+        if (ok) {
+            vm->radio.am_cochannel = next;
+            char msg[28];
+            if (next == 0U) {
+                snprintf(msg, sizeof(msg), "AM Co-Channel: OFF");
+            } else {
+                snprintf(msg, sizeof(msg), "AM Co-Channel: %u%%", (unsigned)next);
+            }
+            show_toast(vm, msg, now_ms);
+        }
+        break;
+    }
+    case UI_MENU_OPEN_SW_GRID:
+        open_sw_grid(vm, UI_VIEW_MENU);
         return;
     case UI_MENU_DEMOD:
         cycle_demod_mode(vm, be, now_ms);
@@ -1970,6 +2349,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             }
             break;
         case UI_ACT_VIEW_NEXT:
+            dxscan_stop(vm, true);
             vm->view = UI_VIEW_SPECTRUM;
             vm->spec_cursor_idx = 0;
             if (be != NULL && be->sweep_start != NULL) {
@@ -1994,6 +2374,9 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         }
         switch (act) {
         case UI_ACT_NAV_DELTA:
+            if (vm->dxscan.state != UI_DXSCAN_IDLE) {
+                dxscan_stop(vm, false);
+            }
             if (vm->sweep.total_points > 0U) {
                 int next = (int)vm->spec_cursor_idx + (int)value * 2;
                 if (next < 0) next = 0;
@@ -2002,7 +2385,34 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                 vm->force_redraw = true;
             }
             break;
+        case UI_ACT_SPEC_SCALE_TOGGLE:
+            vm->spec_autoscale = !vm->spec_autoscale;
+            show_toast(vm, vm->spec_autoscale ? "Scale: AUTO dBf" : "Scale: FIXED 0-80 dBf", now_ms);
+            break;
+        case UI_ACT_SPEC_DXSCAN_TOGGLE:
+            if (vm->dxscan.state == UI_DXSCAN_IDLE) {
+                dxscan_start(vm, be, now_ms);
+            } else {
+                // One-press advance to next strong peak while holding/waiting.
+                (void)dxscan_advance(vm, be, (uint16_t)(vm->dxscan.cursor_idx + 1U), now_ms);
+            }
+            break;
+        case UI_ACT_SW_GRID_OPEN:
+            dxscan_stop(vm, false);
+            if (be != NULL && be->sweep_stop != NULL) {
+                be->sweep_stop(be->ctx, false);
+            }
+            open_sw_grid(vm, UI_VIEW_SPECTRUM);
+            break;
         case UI_ACT_RESCAN:
+            dxscan_stop(vm, true);
+            if (vm->radio.band == UI_BAND_SW) {
+                if (be != NULL && be->sweep_stop != NULL) {
+                    be->sweep_stop(be->ctx, false);
+                }
+                open_sw_grid(vm, UI_VIEW_SPECTRUM);
+                break;
+            }
             vm->spec_cursor_idx = 0;
             if (be != NULL && be->sweep_start != NULL) {
                 (void)be->sweep_start(be->ctx, vm->radio.band);
@@ -2010,6 +2420,13 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             show_toast(vm, "Scanning band...", now_ms);
             break;
         case UI_ACT_CONFIRM:
+            if (vm->dxscan.state != UI_DXSCAN_IDLE) {
+                // Stop DX Scan and lock onto the currently dwelled station on Main screen.
+                dxscan_stop(vm, false);
+                vm->view = UI_VIEW_MAIN;
+                show_toast(vm, "DX Scan: Stopped on station", now_ms);
+                break;
+            }
             if (vm->sweep.total_points > 0U) {
                 uint16_t cur = vm->spec_cursor_idx;
                 if (cur >= vm->sweep.total_points) {
@@ -2030,10 +2447,70 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         case UI_ACT_BACK:
         case UI_ACT_VIEW_NEXT:
         case UI_ACT_MENU_TOGGLE:
+            dxscan_stop(vm, false);
             if (be != NULL && be->sweep_stop != NULL) {
                 be->sweep_stop(be->ctx, false);
             }
             vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    if (vm->view == UI_VIEW_SW_GRID) {
+        switch (act) {
+        case UI_ACT_NAV_DELTA: {
+            int next = (int)vm->sw_grid_cursor + (int)value;
+            while (next < 0) next += (int)UI_SW_BAND_COUNT;
+            vm->sw_grid_cursor = (uint8_t)(next % (int)UI_SW_BAND_COUNT);
+            vm->force_redraw = true;
+            break;
+        }
+        case UI_ACT_CONFIRM:
+        case UI_ACT_RESCAN: {
+            const ui_sw_band_def_t *sb = ui_sw_band_get(vm->sw_grid_cursor);
+            if (sb != NULL) {
+                uint16_t last = vm->sw_band_last_khz[vm->sw_grid_cursor];
+                uint32_t target_khz = (last >= sb->lo_khz && last <= sb->hi_khz)
+                                          ? (uint32_t)last
+                                          : (uint32_t)sb->default_khz;
+                uint8_t target_demod = ui_demod_is_allowed(UI_BAND_SW, vm->radio.demod)
+                                           ? vm->radio.demod
+                                           : UI_DEMOD_AM;
+                maybe_reset_squelch_on_manual_tune(vm, be);
+                (void)apply_tune_hz(vm, be, UI_BAND_SW, target_demod, target_khz * 1000U);
+                vm->sw_band_last_khz[vm->sw_grid_cursor] = (uint16_t)target_khz;
+                if (act == UI_ACT_RESCAN) {
+                    dxscan_stop(vm, true);
+                    vm->view = UI_VIEW_SPECTRUM;
+                    vm->spec_cursor_idx = 0U;
+                    if (be != NULL && be->sweep_start_range != NULL) {
+                        (void)be->sweep_start_range(be->ctx, UI_BAND_SW,
+                                                    sb->lo_khz, sb->hi_khz, 5U);
+                    } else if (be != NULL && be->sweep_start != NULL) {
+                        (void)be->sweep_start(be->ctx, UI_BAND_SW);
+                    }
+                    char msg[36];
+                    snprintf(msg, sizeof(msg), "SW %s Sweep (%u-%u kHz)",
+                             sb->label, (unsigned)sb->lo_khz, (unsigned)sb->hi_khz);
+                    show_toast(vm, msg, now_ms);
+                } else {
+                    vm->view = UI_VIEW_MAIN;
+                    char msg[36];
+                    snprintf(msg, sizeof(msg), "SW %s: %u kHz", sb->label, (unsigned)target_khz);
+                    show_toast(vm, msg, now_ms);
+                }
+            }
+            break;
+        }
+        case UI_ACT_BACK:
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            vm->view = (vm->sw_grid_return_view == UI_VIEW_SW_GRID)
+                           ? UI_VIEW_MAIN : vm->sw_grid_return_view;
             vm->force_redraw = true;
             break;
         default:
@@ -2106,6 +2583,7 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
     }
 
     ui_presenter_update_peak(vm, now_ms);
+    dxscan_tick(vm, be, now_ms);
 
     if (vm->bw_preview.active && ui_time_reached(now_ms, vm->bw_preview.expires_ms)) {
         bw_preview_revert(vm, be, now_ms);

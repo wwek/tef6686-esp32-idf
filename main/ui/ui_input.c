@@ -319,12 +319,23 @@ void ui_input_hw_map_common_actions(ui_input_context_t ctx,
     }
     if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_SHORT) {
         ui_action_batch_push(out,
-                             (ctx == UI_INPUT_CTX_SPECTRUM || ctx == UI_INPUT_CTX_MPX)
+                             (ctx == UI_INPUT_CTX_SPECTRUM || ctx == UI_INPUT_CTX_MPX ||
+                              ctx == UI_INPUT_CTX_SW_GRID)
                                  ? UI_ACT_RESCAN : UI_ACT_BACK,
                              0);
+    } else if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_LONG &&
+               ctx == UI_INPUT_CTX_SPECTRUM) {
+        ui_action_batch_push(out, UI_ACT_SW_GRID_OPEN, 0);
     }
-    if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_LONG && ctx == UI_INPUT_CTX_PRESETS) {
-        ui_action_batch_push(out, UI_ACT_CLEAR_PRESET, 0);
+    if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_SHORT &&
+        ctx == UI_INPUT_CTX_SPECTRUM) {
+        ui_action_batch_push(out, UI_ACT_SPEC_DXSCAN_TOGGLE, 0);
+    } else if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_LONG) {
+        if (ctx == UI_INPUT_CTX_PRESETS) {
+            ui_action_batch_push(out, UI_ACT_CLEAR_PRESET, 0);
+        } else if (ctx == UI_INPUT_CTX_SPECTRUM) {
+            ui_action_batch_push(out, UI_ACT_SPEC_SCALE_TOGGLE, 0);
+        }
     }
     if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_SHORT) {
         ui_action_batch_push(out,

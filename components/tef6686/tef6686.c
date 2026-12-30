@@ -1,4 +1,5 @@
 #include "tef6686.h"
+#include "tef6686_am_nr.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -169,6 +170,9 @@ static bool s_mirrored;
 static uint8_t s_sam_side;
 static bool s_ssb_agc_fast;
 static uint32_t s_current_freq_hz;
+static bool s_am_nr_enabled;
+static tef_am_nr_state_t s_am_nr_state;
+static int64_t s_am_nr_last_us;
 
 // Experimental IQ mode state. Never persisted; off after every boot.
 static bool s_iq_active;
@@ -849,6 +853,9 @@ esp_err_t tef6686_init(const tef_config_t *config)
     s_mirrored = false;
     s_sam_side = 0;
     s_ssb_agc_fast = false;
+    s_am_nr_enabled = false;
+    tef_am_nr_init(&s_am_nr_state);
+    s_am_nr_last_us = 0;
     s_muted = false;
     s_volume_db10 = 0;
     s_i2s_output_rate = 0;
@@ -1004,6 +1011,8 @@ static esp_err_t tef_patch_load_raw(tef_patch_variant_t variant, bool fast)
     s_sam_mode = false;
     s_lower_side = false;
     s_mirrored = false;
+    tef_am_nr_init(&s_am_nr_state);
+    s_am_nr_last_us = 0;
     return ESP_OK;
 }
 
@@ -2436,6 +2445,17 @@ esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
 
 // --- Public API: Audio control ---
 
+static esp_err_t tef_apply_effective_volume(int16_t base_db10)
+{
+    int32_t eff = (int32_t)base_db10 - (int32_t)tef_am_nr_cut_db10(&s_am_nr_state);
+    if (eff < TEF6686_VOLUME_MIN_DB10) {
+        eff = TEF6686_VOLUME_MIN_DB10;
+    } else if (eff > TEF6686_VOLUME_MAX_DB10) {
+        eff = TEF6686_VOLUME_MAX_DB10;
+    }
+    return tef_send_cmd(MOD_AUDIO, AUDIO_SET_VOLUME, 1, (int16_t)eff);
+}
+
 esp_err_t tef6686_set_volume_db10(int16_t volume_db10)
 {
     if (volume_db10 < TEF6686_VOLUME_MIN_DB10) {
@@ -2443,7 +2463,7 @@ esp_err_t tef6686_set_volume_db10(int16_t volume_db10)
     } else if (volume_db10 > TEF6686_VOLUME_MAX_DB10) {
         volume_db10 = TEF6686_VOLUME_MAX_DB10;
     }
-    esp_err_t err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_VOLUME, 1, volume_db10);
+    esp_err_t err = tef_apply_effective_volume(volume_db10);
     if (err == ESP_OK) {
         s_volume_db10 = volume_db10;
     }
@@ -2649,6 +2669,8 @@ static esp_err_t tef_iq_patch_load_raw(tef_iq_mode_t mode, bool fast)
     s_sam_mode = false;
     s_lower_side = false;
     s_mirrored = false;
+    tef_am_nr_init(&s_am_nr_state);
+    s_am_nr_last_us = 0;
     return ESP_OK;
 }
 
@@ -3481,6 +3503,42 @@ esp_err_t tef6686_set_rds(bool full_search)
     return tef_send_cmd(MOD_FM, RADIO_SET_RDS, 3, 1, 1, 0);
 }
 
+esp_err_t tef6686_set_rds_raw_mode(bool enabled, bool full_search_fallback)
+{
+    if (enabled) {
+        // Mode 2: raw 32-bit demodulator bitstream instead of TEF-decoded groups.
+        return tef_send_cmd(MOD_FM, RADIO_SET_RDS, 3, 2, 1, 0);
+    }
+    return tef6686_set_rds(full_search_fallback);
+}
+
+esp_err_t tef6686_get_rds_raw_bits(uint16_t *status, uint32_t *bits)
+{
+    if (!status || !bits) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *status = 0;
+    *bits = 0;
+    if (!s_initialized || s_dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t header[3] = { MOD_FM, RADIO_GET_RDS_DATA, 0x01 };
+    uint8_t buf[6] = { 0 };
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit(s_dev, header, sizeof(header), 100);
+    if (err == ESP_OK) {
+        err = i2c_master_receive(s_dev, buf, sizeof(buf), 100);
+    }
+    tef_i2c_unlock();
+    if (err != ESP_OK) {
+        return err;
+    }
+    *status = (uint16_t)((buf[0] << 8) | buf[1]);
+    *bits = ((uint32_t)buf[2] << 24) | ((uint32_t)buf[3] << 16) |
+            ((uint32_t)buf[4] << 8) | (uint32_t)buf[5];
+    return ESP_OK;
+}
+
 // --- Public API: AM signal processing ---
 
 esp_err_t tef6686_set_bandwidth_am(uint16_t bandwidth_khz)
@@ -3563,15 +3621,106 @@ esp_err_t tef6686_set_am_noise_blanker(uint16_t start)
 
 esp_err_t tef6686_set_am_cochannel(uint16_t start, uint8_t level)
 {
+    // AM_Set_CoChannelDet takes 4 16-bit words: mode, sens=2, threshold (0.1%), counter.
+    uint8_t cnt = (level >= 1U && level <= 15U) ? level : 3U;
     if (start == 0) {
-        return tef_send_cmd(MOD_AM, RADIO_SET_COCHAN, 5, 0, 2, (int)(start * 10), 1000, level);
+        return tef_send_cmd(MOD_AM, RADIO_SET_COCHAN, 4, 0, 2, 0, cnt);
     }
-    return tef_send_cmd(MOD_AM, RADIO_SET_COCHAN, 5, 1, 2, (int)(start * 10), 1000, level);
+    return tef_send_cmd(MOD_AM, RADIO_SET_COCHAN, 4, 1, 2, (int)(start * 10U), cnt);
 }
 
 esp_err_t tef6686_set_am_attenuation(uint16_t start)
 {
     return tef_send_cmd(MOD_AM, RADIO_SET_ANTENNA, 1, (int)(start * 10));
+}
+
+esp_err_t tef6686_set_am_nr(bool enabled)
+{
+    s_am_nr_enabled = enabled;
+    if (!enabled && tef_am_nr_clear_cut(&s_am_nr_state) &&
+        s_initialized && !s_iq_active && !s_disc_active) {
+        return tef_apply_effective_volume(s_volume_db10);
+    }
+    return ESP_OK;
+}
+
+bool tef6686_get_am_nr(void)
+{
+    return s_am_nr_enabled;
+}
+
+int16_t tef6686_get_am_nr_cut_db10(void)
+{
+    return tef_am_nr_cut_db10(&s_am_nr_state);
+}
+
+esp_err_t tef6686_am_nr_update(void)
+{
+    if (!s_initialized || s_iq_active || s_disc_active) {
+        return ESP_OK;
+    }
+    if (s_patch_version != TEF_VERSION_V102 && s_patch_version != TEF_VERSION_V205) {
+        return ESP_OK;
+    }
+
+    // Release any attenuation immediately outside AM/SSB modes or when NR is off.
+    if (s_tuned_am == 0 || (s_patch_variant & TEF_PATCH_NFM) != 0 || !s_am_nr_enabled) {
+        if (tef_am_nr_clear_cut(&s_am_nr_state)) {
+            return tef_apply_effective_volume(s_volume_db10);
+        }
+        return ESP_OK;
+    }
+
+    int64_t now_us = esp_timer_get_time();
+    if (s_am_nr_last_us != 0 && (now_us - s_am_nr_last_us) < 90000LL) {
+        return ESP_OK;
+    }
+    s_am_nr_last_us = now_us;
+
+    if (s_am_nr_state.last_tuned_am != s_tuned_am ||
+        s_am_nr_state.last_patch_variant != (uint8_t)s_patch_variant) {
+        bool patch_changed = (s_am_nr_state.last_patch_variant != (uint8_t)s_patch_variant);
+        tef_am_nr_reset_station(&s_am_nr_state, s_tuned_am,
+                                (uint8_t)s_patch_variant, patch_changed);
+    }
+
+    const bool v102 = (s_patch_version == TEF_VERSION_V102);
+    const uint16_t phase_addr = v102 ? 0x04F6U : 0x050FU;
+    uint16_t phases[TEF_AM_NR_PHASE_READS] = { 0 };
+    for (size_t i = 0; i < TEF_AM_NR_PHASE_READS; i++) {
+        esp_err_t err = tef6686_read_memory_now(phase_addr, &phases[i]);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
+    bool cut_changed = false;
+    if ((s_patch_variant & TEF_PATCH_SSB) == 0) {
+        cut_changed = tef_am_nr_step_am(&s_am_nr_state, phases, TEF_AM_NR_PHASE_READS,
+                                        true, NULL, NULL);
+    } else {
+        uint16_t level = 0;
+        uint16_t scale = 0;
+        esp_err_t err = tef6686_read_memory_now(v102 ? 0x050DU : 0x0526U, &level);
+        if (err == ESP_OK) {
+            err = tef6686_read_memory_now(v102 ? 0x051FU : 0x0538U, &scale);
+        }
+        if (err != ESP_OK || scale > 15U) {
+            return err;
+        }
+        tef_am_nr_ssb_floor_out_t floor_out;
+        cut_changed = tef_am_nr_step_ssb(&s_am_nr_state, phases, TEF_AM_NR_PHASE_READS,
+                                         level, scale, true, &floor_out, NULL);
+        if (floor_out.write_floor) {
+            (void)tef_write_memory_now(v102 ? 0x07F4U : 0x17C0U, floor_out.shift);
+            (void)tef_write_memory_now(v102 ? 0x07F3U : 0x17BFU, floor_out.level);
+        }
+    }
+
+    if (cut_changed) {
+        return tef_apply_effective_volume(s_volume_db10);
+    }
+    return ESP_OK;
 }
 
 // --- Public API: Hardware ---

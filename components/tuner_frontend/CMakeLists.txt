@@ -26,6 +26,7 @@ idf_component_register(
         "rtsp_audio.c"
         "quality_history.c"
         "rds_decoder.c"
+        "rds_raw.c"
         "tuner_controller.c"
         "tuner_spectrum.c"
     INCLUDE_DIRS

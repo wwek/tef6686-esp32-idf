@@ -30,6 +30,17 @@
 #define UI_NFM_FILTER_COUNT        5U
 #define UI_SQUELCH_OFF             (-1)
 #define UI_SQUELCH_MAX_DB          80
+#define UI_SW_BAND_COUNT           24U
+#define UI_DXSCAN_PI_WAIT_MS       2500U
+#define UI_DXSCAN_HOLD_MS          5000U
+#define UI_DXMARK_NONE             0U
+#define UI_DXMARK_SIGNAL           1U
+#define UI_DXMARK_PI_CONFIRMED     2U
+
+// RDS decode mode matches tuner_rds_mode_t in components/tuner_frontend/rds_decoder.h
+#define UI_RDS_MODE_STANDARD       0U
+#define UI_RDS_MODE_FAST           1U
+#define UI_RDS_MODE_RAW_DX         2U
 
 // Band numeric values match tef_band_t in components/tef6686/tef6686.h
 #define UI_BAND_FM                 0U
@@ -67,6 +78,7 @@ typedef enum {
     UI_VIEW_SPECTRUM,
     UI_VIEW_MPX,
     UI_VIEW_MENU,
+    UI_VIEW_SW_GRID,
 } ui_view_t;
 
 typedef enum {
@@ -95,12 +107,18 @@ typedef enum {
     UI_MENU_VOLUME,
     UI_MENU_SEEK_UP,
     UI_MENU_SEEK_DOWN,
+    UI_MENU_OPEN_SPECTRUM,
     UI_MENU_OPEN_MPX,
+    UI_MENU_RDS_MODE,
     UI_MENU_DEEMPHASIS,
     UI_MENU_AGC,
     UI_MENU_IMS,
     UI_MENU_EQ,
     UI_MENU_STEREO_MODE,
+    UI_MENU_AM_NR,
+    UI_MENU_AM_NB,
+    UI_MENU_AM_COCHANNEL,
+    UI_MENU_OPEN_SW_GRID,
     UI_MENU_CW_NARROW,
     UI_MENU_SAM_SIDE,
     UI_MENU_SSB_AGC,
@@ -158,6 +176,11 @@ typedef struct {
     bool ssb_agc_fast;        // false=SLOW, true=FAST
     uint8_t sam_side;         // UI_SAM_SIDE_BOTH / USB / LSB
     bool cw_narrow;           // true: 200 Hz CW DSP tone filter active
+    bool am_nr;               // true: AM/SSB dynamic noise reduction active
+    uint16_t am_nb;           // 0=OFF or 50..150 (%) hardware AM noise blanker
+    uint16_t am_cochannel;    // 0=OFF or 50..150 (%) hardware AM co-channel detector
+    int16_t am_nr_cut_db10;   // Current dynamic AM/SSB NR attenuation (0.1 dB)
+    uint8_t rds_mode;         // UI_RDS_MODE_STANDARD / FAST / RAW_DX
     // Live CW / RTTY / PSK31 decoder snapshot
     bool decoder_running;
     uint8_t decoder_mode;     // UI_DECODER_*
@@ -181,6 +204,7 @@ typedef struct {
     bool rds_has_pty;
     bool rds_has_ms;
     bool rds_has_ecc;
+    bool rds_pi_sure;         // true when PI came from coherent RdsRaw summation
     char rds_pi[5];
     char rds_ps[33];
     char rds_rt[193];
@@ -243,12 +267,46 @@ typedef struct {
 } ui_direct_entry_t;
 
 typedef struct {
+    uint16_t meters;
+    bool amateur;
+    uint16_t lo_khz;
+    uint16_t hi_khz;
+    uint16_t default_khz;
+    const char *label;
+} ui_sw_band_def_t;
+
+typedef enum {
+    UI_DXSCAN_IDLE = 0,
+    UI_DXSCAN_SCANNING,
+    UI_DXSCAN_WAIT_PI,
+    UI_DXSCAN_HOLD,
+} ui_dxscan_state_t;
+
+typedef struct {
+    ui_dxscan_state_t state;
+    uint16_t cursor_idx;
+    uint32_t tuned_khz;
+    int16_t threshold_db10;
+    int16_t dwell_level_db10;
+    uint32_t state_since_ms;
+    bool pi_confirmed;
+    char pi[5];
+    char ps[17];
+    uint8_t marks[UI_SWEEP_MAX_POINTS];
+} ui_dxscan_vm_t;
+
+typedef struct {
     ui_view_t view;
     ui_display_cfg_t cfg;
     ui_preset_bank_t presets;
     ui_battery_status_t battery;
     ui_radio_snapshot_t radio;
     ui_sweep_vm_t sweep;
+    bool spec_autoscale;
+    ui_dxscan_vm_t dxscan;
+    uint8_t sw_grid_cursor;
+    ui_view_t sw_grid_return_view;
+    uint16_t sw_band_last_khz[UI_SW_BAND_COUNT];
     ui_mpx_vm_t mpx;
     bool mpx_reset_pending;
     ui_bw_preview_t bw_preview;
@@ -296,6 +354,10 @@ typedef struct {
     bool (*set_ssb_agc_fast)(void *ctx, bool fast);
     bool (*set_sam_side)(void *ctx, uint8_t side);
     bool (*set_cw_narrow)(void *ctx, bool enabled);
+    bool (*set_am_nr)(void *ctx, bool enabled);
+    bool (*set_am_nb)(void *ctx, uint16_t start);
+    bool (*set_am_cochannel)(void *ctx, uint16_t start);
+    bool (*set_rds_mode)(void *ctx, uint8_t mode);
     bool (*set_squelch)(void *ctx, int16_t threshold_db);
     bool (*set_auto_squelch)(void *ctx, bool enabled);
     bool (*set_fixed_squelch)(void *ctx, bool fixed);
@@ -310,6 +372,8 @@ typedef struct {
     bool (*set_ims_eq)(void *ctx, bool ims, bool eq);
     bool (*start_or_abort_seek)(void *ctx, bool up, bool am_mode, bool *started_out);
     bool (*sweep_start)(void *ctx, uint8_t band);
+    bool (*sweep_start_range)(void *ctx, uint8_t band, uint32_t start_khz,
+                              uint32_t end_khz, uint32_t step_khz);
     void (*sweep_stop)(void *ctx, bool for_tune);
     bool (*save_cfg)(void *ctx, const ui_display_cfg_t *cfg);
     bool (*save_preset)(void *ctx, uint8_t index, uint8_t band, uint32_t freq_khz, const char *label);
@@ -341,6 +405,11 @@ void ui_band_limits_hz(uint8_t band, uint32_t *min_hz, uint32_t *max_hz);
 // V3 demodulation, filter, step, and sub-band helpers
 const char *ui_demod_short_name(uint8_t demod);
 const char *ui_sam_side_name(uint8_t sam_side);
+const char *ui_rds_mode_short_name(uint8_t mode);
+const ui_sw_band_def_t *ui_sw_band_get(uint8_t idx);
+int8_t ui_sw_band_index_for_freq(uint32_t freq_khz);
+void ui_spectrum_compute_scale(const ui_sweep_vm_t *sweep, bool autoscale,
+                               int16_t *out_min_db10, int16_t *out_max_db10);
 bool ui_demod_is_ssb_family(uint8_t demod);
 bool ui_demod_is_text_decoder(uint8_t demod);
 bool ui_demod_is_allowed(uint8_t band, uint8_t demod);

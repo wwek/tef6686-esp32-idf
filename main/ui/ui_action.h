@@ -40,6 +40,9 @@ typedef enum {
     UI_ACT_SAVE_PRESET,
     UI_ACT_CLEAR_PRESET,
     UI_ACT_RESCAN,
+    UI_ACT_SPEC_SCALE_TOGGLE,   // toggle spectrum Y-axis auto-scale vs fixed 0-80 dBf
+    UI_ACT_SPEC_DXSCAN_TOGGLE,  // start / advance / stop spectrum DX Scan
+    UI_ACT_SW_GRID_OPEN,        // open SW shortwave meter-band quick jump grid
     UI_ACT_MUTE_TOGGLE,
     UI_ACT_WAKE,
     UI_ACT_DIGIT_0,
@@ -81,6 +84,7 @@ typedef enum {
     UI_INPUT_CTX_SPECTRUM,
     UI_INPUT_CTX_MPX,
     UI_INPUT_CTX_MENU,
+    UI_INPUT_CTX_SW_GRID,
 } ui_input_context_t;
 
 typedef struct {
