@@ -137,3 +137,7 @@ esp_err_t app_settings_set_ext_sam_side(uint8_t side);
 esp_err_t app_settings_set_ext_polar_mode(uint8_t mode);
 bool app_settings_get_fmsi(void);
 esp_err_t app_settings_set_fmsi(bool enabled);
+bool app_settings_get_cw_narrow(void);
+esp_err_t app_settings_set_cw_narrow(bool enabled);
+bool app_settings_get_fixed_squelch(void);
+esp_err_t app_settings_set_fixed_squelch(bool fixed);

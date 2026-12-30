@@ -125,6 +125,7 @@ static uint32_t s_band_freq_hz[6] = {
 static bool s_polar_active;
 static bool s_polar_locked;
 static bool s_fmsi_enabled;
+static bool s_cw_narrow;
 
 // Session-only filter memory: band (LW/MW/SW/AIR) x mode class
 // (AM/SSB/TEXT/NFM), plus custom FM bandwidth per FM/OIRT band.
@@ -959,6 +960,7 @@ static void ext_reapply_filters_after_tune(void)
     uint16_t fm_custom;
     uint16_t legacy_am_bw;
     uint16_t legacy_fm_bw;
+    bool cw_narrow;
     int am_band;
     int am_kind;
     int fm_slot;
@@ -968,6 +970,7 @@ static void ext_reapply_filters_after_tune(void)
     demod = s_ext_settings.demod;
     am_filter = s_ext_settings.am_filter;
     fm_custom = s_ext_settings.fm_custom_bw_khz;
+    cw_narrow = s_cw_narrow;
     am_band = bw_mem_band_slot(band);
     am_kind = bw_mem_kind_slot(demod);
     fm_slot = fm_bw_mem_slot(band);
@@ -1028,6 +1031,13 @@ static void ext_reapply_filters_after_tune(void)
                 ESP_LOGW(TAG, "reapply FM filter %u kHz failed: %s",
                          (unsigned)fm_custom, esp_err_to_name(err));
             }
+        }
+    }
+    if (demod == TEF_DEMOD_CW) {
+        esp_err_t err = tef6686_set_cw_narrow(cw_narrow);
+        if (err != ESP_OK && err != ESP_ERR_NOT_SUPPORTED) {
+            ESP_LOGW(TAG, "reapply CW narrow (%d) failed: %s",
+                     cw_narrow ? 1 : 0, esp_err_to_name(err));
         }
     }
 }
@@ -2173,6 +2183,7 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     if (!s_state_mutex) {
         state->settings = s_ext_settings;
         state->fmsi_enabled = s_fmsi_enabled && tef6686_fmsi_supported();
+        state->cw_narrow = s_cw_narrow;
         state->decoder_mode = s_decoder_requested_mode;
         state->decoder_rtty_mode = s_decoder_rtty_mode;
         state->decoder_reverse = s_decoder_reverse;
@@ -2195,6 +2206,7 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     state->polar_active = s_polar_active;
     state->polar_locked = s_polar_locked;
     state->fmsi_enabled = s_fmsi_enabled && tef6686_fmsi_supported();
+    state->cw_narrow = s_cw_narrow;
     state->decoder_mode = s_decoder_requested_mode;
     state->decoder_running = s_decoder_task_active;
     state->decoder_rtty_mode = s_decoder_rtty_mode;
@@ -2865,6 +2877,44 @@ bool tuner_controller_get_fmsi(void)
     }
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     bool enabled = s_fmsi_enabled;
+    xSemaphoreGive(s_state_mutex);
+    return enabled;
+}
+
+esp_err_t tuner_controller_set_cw_narrow(bool enabled)
+{
+    if (raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    tef_demod_t demod = TEF_DEMOD_WFM;
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        demod = s_ext_settings.demod;
+        xSemaphoreGive(s_state_mutex);
+    }
+    if (demod == TEF_DEMOD_CW) {
+        esp_err_t err = tef6686_set_cw_narrow(enabled);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_cw_narrow = enabled;
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        s_cw_narrow = enabled;
+    }
+    return ESP_OK;
+}
+
+bool tuner_controller_get_cw_narrow(void)
+{
+    if (!s_state_mutex) {
+        return s_cw_narrow;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool enabled = s_cw_narrow;
     xSemaphoreGive(s_state_mutex);
     return enabled;
 }

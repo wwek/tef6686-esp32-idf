@@ -18,8 +18,8 @@ static ui_preset_bank_t s_presets;
 static bool s_initialized;
 #endif
 
-static const uint32_t s_fm_steps_khz[] = { 10U, 50U, 100U, 200U };
-static const uint32_t s_am_steps_khz[] = { 1U, 5U, 9U, 10U };
+static const uint32_t s_fm_steps_khz[UI_FM_STEP_COUNT] = { 10U, 50U, 100U, 200U, 1U };
+static const uint32_t s_am_steps_khz[UI_AM_STEP_COUNT] = { 1U, 5U, 9U, 10U };
 static const uint32_t s_sleep_timeouts_sec[UI_SLEEP_TIMEOUT_COUNT] = { 0U, 30U, 60U, 300U };
 static const char *const s_sleep_timeout_labels[UI_SLEEP_TIMEOUT_COUNT] = {
     "Off", "30s", "60s", "5m"

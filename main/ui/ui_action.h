@@ -23,6 +23,8 @@ typedef enum {
     UI_ACT_NAV_DELTA,           // value = raw detents for menu/list/cursor (signed)
     UI_ACT_VOL_DELTA,           // value = volume step delta (signed, e.g. +/-5)
     UI_ACT_VOL_MODE_TOGGLE,     // toggle rotary quick-volume mode on main screen
+    UI_ACT_SQUELCH_MODE_TOGGLE, // toggle rotary quick-squelch threshold adjustment
+    UI_ACT_MPX_TOGGLE,          // open / close FM MPX 0..73 kHz baseband spectrum view
     UI_ACT_BAND_NEXT,
     UI_ACT_DEMOD_NEXT,
     UI_ACT_STEP_NEXT,
@@ -77,6 +79,7 @@ typedef enum {
     UI_INPUT_CTX_MAIN = 0,
     UI_INPUT_CTX_PRESETS,
     UI_INPUT_CTX_SPECTRUM,
+    UI_INPUT_CTX_MPX,
     UI_INPUT_CTX_MENU,
 } ui_input_context_t;
 

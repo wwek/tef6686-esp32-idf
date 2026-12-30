@@ -19,12 +19,12 @@ import zlib
 from pathlib import Path
 
 SCENES = [
-    ("01_fm_main_rds", "01 FM + RDS + ECC + PEAK"),
-    ("02_sw_usb_ssb", "02 SW 40M USB SSB (7105.0 KHZ / 100HZ)"),
-    ("03_cw_live_decoder", "03 CW LIVE DECODER (7023.0 KHZ)"),
-    ("04_vhf_airband", "04 VHF AIRBAND (118.400 MHZ / 8.33K / LOCK)"),
-    ("05_fm_spectrum_mem", "05 FM SPECTRUM SCAN + MEM #02"),
-    ("06_settings_menu_rtc", "06 SETTINGS MENU + RTC CLOCK"),
+    ("01_fm_1khz_squelch", "01 FM 1KHZ (100.001) + SQL CURSOR + ECC"),
+    ("02_fm_mpx_spectrum", "02 FM MPX 0-73KHZ SPECTRUM + BS.412"),
+    ("03_bw_live_preview", "03 BW LIVE-PREVIEW OVERLAY (17-STEP FM)"),
+    ("04_cw_narrow_decoder", "04 CW 200HZ NARROW + LIVE DECODER"),
+    ("05_menu_groups_root", "05 5-GROUP HIERARCHICAL SETTINGS"),
+    ("06_menu_tuner_sub", "06 TUNER/MODE SUBMENU (NMT + FIXED SQL)"),
 ]
 
 # Compact 5x7 uppercase bitmap font for overview labels (ASCII subset)
@@ -222,7 +222,7 @@ def build_overview(frames: list[tuple[str, int, int, bytes]], out_path: Path) ->
     cv.draw_text(
         pad,
         18,
-        "TEF6686-ESP32-IDF  320X240 V3 DX UI PREVIEW (SSB / CW / AIRBAND / LOCK)",
+        "TEF6686-ESP32-IDF  BATCH 1 P0 UI PREVIEW (MPX / BW PREVIEW / SQUELCH / 5-GROUP MENU)",
         accent,
         scale=3,
     )

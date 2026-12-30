@@ -1,8 +1,9 @@
 // Layer 3 Common UI Presenter (board- and panel-agnostic pure C).
-// Owns view state machines, radio control actions, V3 demod/band/filter/step
-// orchestration, CW/RTTY/PSK31 decoder text formatting, key lock, volume
-// quick-mode, auto-sleep/wake power saving, direct numeric frequency entry,
-// and bidirectional sync with Layer 1 Radio Core through injected callbacks.
+// Owns view state machines (Main, Presets, Spectrum, FM MPX, Grouped Settings),
+// BW live-preview selector overlay, squelch + fixed-squelch policy, V3 demod/
+// band/filter/step orchestration, CW/RTTY/PSK31 decoder formatting, key lock,
+// volume quick-mode, auto-sleep/wake, direct numeric entry, and bidirectional
+// sync with Layer 1 Radio Core through injected callbacks.
 #pragma once
 
 #include "ui_action.h"
@@ -11,78 +12,115 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define UI_SWEEP_MAX_POINTS     512U
-#define UI_SWEEP_LEVEL_NONE     (-32768)
-#define UI_DIRECT_MAX_DIGITS    6U
-#define UI_DIRECT_TIMEOUT_MS    4000U
-#define UI_VOL_MODE_TIMEOUT_MS  3500U
-#define UI_PEAK_HOLD_MS         1500U
-#define UI_PEAK_DECAY_STEP_MS   100U
-#define UI_PEAK_DECAY_DB10      30
-#define UI_LOCK_FLASH_MS        750U
-#define UI_DECODER_TEXT_MAX     192U
-#define UI_AM_FILTER_COUNT      14U
-#define UI_NFM_FILTER_COUNT     5U
+#define UI_SWEEP_MAX_POINTS        512U
+#define UI_SWEEP_LEVEL_NONE        (-32768)
+#define UI_MPX_DISPLAY_BINS        292U
+#define UI_DIRECT_MAX_DIGITS       6U
+#define UI_DIRECT_TIMEOUT_MS       4000U
+#define UI_VOL_MODE_TIMEOUT_MS     3500U
+#define UI_SQUELCH_MODE_TIMEOUT_MS 3500U
+#define UI_BW_PREVIEW_TIMEOUT_MS   5000U
+#define UI_PEAK_HOLD_MS            1500U
+#define UI_PEAK_DECAY_STEP_MS      100U
+#define UI_PEAK_DECAY_DB10         30
+#define UI_LOCK_FLASH_MS           750U
+#define UI_DECODER_TEXT_MAX        192U
+#define UI_FM_FILTER_COUNT         17U
+#define UI_AM_FILTER_COUNT         14U
+#define UI_NFM_FILTER_COUNT        5U
+#define UI_SQUELCH_OFF             (-1)
+#define UI_SQUELCH_MAX_DB          80
 
 // Band numeric values match tef_band_t in components/tef6686/tef6686.h
-#define UI_BAND_FM              0U
-#define UI_BAND_LW              1U
-#define UI_BAND_MW              2U
-#define UI_BAND_SW              3U
-#define UI_BAND_OIRT            4U
-#define UI_BAND_AIR             5U
+#define UI_BAND_FM                 0U
+#define UI_BAND_LW                 1U
+#define UI_BAND_MW                 2U
+#define UI_BAND_SW                 3U
+#define UI_BAND_OIRT               4U
+#define UI_BAND_AIR                5U
 
 // Demodulator numeric values match tef_demod_t in components/tef6686/tef6686.h
-#define UI_DEMOD_WFM            0U
-#define UI_DEMOD_AM             1U
-#define UI_DEMOD_USB            2U
-#define UI_DEMOD_LSB            3U
-#define UI_DEMOD_CW             4U
-#define UI_DEMOD_RTTY           5U
-#define UI_DEMOD_PSK            6U
-#define UI_DEMOD_SAM            7U
-#define UI_DEMOD_NFM            8U
+#define UI_DEMOD_WFM               0U
+#define UI_DEMOD_AM                1U
+#define UI_DEMOD_USB               2U
+#define UI_DEMOD_LSB               3U
+#define UI_DEMOD_CW                4U
+#define UI_DEMOD_RTTY              5U
+#define UI_DEMOD_PSK               6U
+#define UI_DEMOD_SAM               7U
+#define UI_DEMOD_NFM               8U
 
 // Decoder numeric values match cw_decoder_mode_t in cw_decoder.h
-#define UI_DECODER_OFF          0U
-#define UI_DECODER_CW           1U
-#define UI_DECODER_RTTY         2U
-#define UI_DECODER_PSK31        3U
+#define UI_DECODER_OFF             0U
+#define UI_DECODER_CW              1U
+#define UI_DECODER_RTTY            2U
+#define UI_DECODER_PSK31           3U
 
 // SAM sideband selection matches tef6686_set_sam_sideband()
-#define UI_SAM_SIDE_BOTH        0U
-#define UI_SAM_SIDE_USB         1U
-#define UI_SAM_SIDE_LSB         2U
+#define UI_SAM_SIDE_BOTH           0U
+#define UI_SAM_SIDE_USB            1U
+#define UI_SAM_SIDE_LSB            2U
 
 typedef enum {
     UI_VIEW_MAIN = 0,
     UI_VIEW_PRESETS,
     UI_VIEW_SPECTRUM,
+    UI_VIEW_MPX,
     UI_VIEW_MENU,
 } ui_view_t;
 
 typedef enum {
-    UI_MENU_DEMOD = 0,
-    UI_MENU_SAM_SIDE,
-    UI_MENU_SSB_AGC,
-    UI_MENU_KEY_LOCK,
+    UI_MENU_GRP_ROOT = 0,
+    UI_MENU_GRP_TUNER,
+    UI_MENU_GRP_FM_RDS,
+    UI_MENU_GRP_AM_SW,
+    UI_MENU_GRP_DISPLAY,
+    UI_MENU_GRP_DEVICE,
+    UI_MENU_GRP_COUNT,
+} ui_menu_group_t;
+
+typedef enum {
+    // Root group launchers
+    UI_MENU_OPEN_TUNER = 0,
+    UI_MENU_OPEN_FM_RDS,
+    UI_MENU_OPEN_AM_SW,
+    UI_MENU_OPEN_DISPLAY,
+    UI_MENU_OPEN_DEVICE,
+    // Action / setting items across groups
+    UI_MENU_DEMOD,
+    UI_MENU_NO_MUTE_TUNE,
+    UI_MENU_SQUELCH_THRESH,
+    UI_MENU_AUTO_SQUELCH,
+    UI_MENU_FIXED_SQUELCH,
     UI_MENU_VOLUME,
     UI_MENU_SEEK_UP,
     UI_MENU_SEEK_DOWN,
+    UI_MENU_OPEN_MPX,
     UI_MENU_DEEMPHASIS,
     UI_MENU_AGC,
     UI_MENU_IMS,
     UI_MENU_EQ,
     UI_MENU_STEREO_MODE,
+    UI_MENU_CW_NARROW,
+    UI_MENU_SAM_SIDE,
+    UI_MENU_SSB_AGC,
     UI_MENU_BACKLIGHT,
     UI_MENU_SLEEP_TIMEOUT,
     UI_MENU_ROTATION,
+    UI_MENU_KEY_LOCK,
     UI_MENU_WIFI,
     UI_MENU_XDR_TCP,
     UI_MENU_RTC_INFO,
+    UI_MENU_BACK_ROOT,
     UI_MENU_EXIT,
     UI_MENU_COUNT,
 } ui_menu_item_t;
+
+typedef enum {
+    UI_BW_KIND_FM = 0,   // 17-step FM: AUTO + 56..311 kHz
+    UI_BW_KIND_AM,       // 14-step AM/SSB: 1.8..17 kHz
+    UI_BW_KIND_NFM,      // 5-step NFM: 28..48 kHz
+} ui_bw_preview_kind_t;
 
 // Compact, ESP-IDF-free radio snapshot consumed by Layer 3 presenter & Layer 4 layouts.
 typedef struct {
@@ -109,12 +147,17 @@ typedef struct {
     bool eq_enabled;
     uint16_t fm_bw_khz;       // 0=AUTO or 56..311 (or 28..48 custom)
     uint16_t am_bw_khz;       // legacy 3/4/6/8 kHz
+    int16_t squelch_db;       // -1=OFF, 0..80 dBf
+    bool auto_squelch;
+    bool fixed_squelch;       // true: manual tuning keeps squelch threshold
     // V3 extended DSP state
     uint8_t am_filter;        // 0=legacy am_bw_khz, 1..14 custom AM/SSB filter
     uint16_t fm_custom_bw_khz;// 0=off, 28/32/36/42/48 kHz (NFM / narrow FM)
     uint32_t step_hz;         // 0=use active band/mode step table
+    bool no_mute_tuning;      // true: audio stays unmuted while tuning
     bool ssb_agc_fast;        // false=SLOW, true=FAST
     uint8_t sam_side;         // UI_SAM_SIDE_BOTH / USB / LSB
+    bool cw_narrow;           // true: 200 Hz CW DSP tone filter active
     // Live CW / RTTY / PSK31 decoder snapshot
     bool decoder_running;
     uint8_t decoder_mode;     // UI_DECODER_*
@@ -165,6 +208,32 @@ typedef struct {
 } ui_sweep_vm_t;
 
 typedef struct {
+    bool valid;
+    bool polar;
+    uint32_t freq_hz;
+    uint16_t peak_dev_khz10;  // 0.1 kHz
+    uint16_t pilot_khz10;     // 0.1 kHz
+    uint16_t rds_khz10;       // 0.1 kHz
+    bool mpx_power_valid;
+    int16_t mpx_power_dbr10;  // signed 0.1 dBr (ITU-R BS.412)
+    uint8_t range_db;         // e.g. 60 or 80 dB
+    uint8_t bins[UI_MPX_DISPLAY_BINS]; // 1..201 covering 0..73 kHz @ 250 Hz/bin
+} ui_mpx_vm_t;
+
+typedef struct {
+    bool active;
+    uint8_t kind;             // ui_bw_preview_kind_t
+    uint8_t count;            // 17 (FM), 14 (AM/SSB), or 5 (NFM)
+    uint8_t cursor_idx;
+    uint8_t orig_idx;
+    uint16_t orig_fm_bw_khz;
+    uint16_t orig_fm_custom_bw_khz;
+    uint8_t orig_am_filter;
+    uint16_t orig_am_bw_khz;
+    uint32_t expires_ms;
+} ui_bw_preview_t;
+
+typedef struct {
     bool active;
     char digits[UI_DIRECT_MAX_DIGITS + 1U];
     uint8_t len;
@@ -180,16 +249,23 @@ typedef struct {
     ui_battery_status_t battery;
     ui_radio_snapshot_t radio;
     ui_sweep_vm_t sweep;
+    ui_mpx_vm_t mpx;
+    bool mpx_reset_pending;
+    ui_bw_preview_t bw_preview;
     ui_direct_entry_t direct;
     bool vol_adjust_mode;
     uint32_t vol_mode_until_ms;
+    bool squelch_adjust_mode;
+    uint32_t squelch_mode_until_ms;
     bool key_locked;
     uint32_t lock_flash_until_ms;
     uint8_t ssb_step_idx;     // 0=10Hz, 1=100Hz, 2=1kHz, 3=5kHz
     uint8_t air_step_idx;     // 0=8.33k, 1=12.5k, 2=25k, 3=100k, 4=1M
     bool sleeping;
     uint32_t last_activity_ms;
-    uint8_t menu_cursor;
+    ui_menu_group_t menu_group;
+    uint8_t menu_group_cursor[UI_MENU_GRP_COUNT];
+    uint8_t menu_cursor;      // Mirror of active menu group's cursor
     uint8_t preset_cursor;
     uint16_t spec_cursor_idx;
     uint16_t rt_scroll_offset;
@@ -216,8 +292,13 @@ typedef struct {
     bool (*set_am_filter)(void *ctx, uint8_t choice);
     bool (*set_fm_custom_bw)(void *ctx, uint16_t bw_khz);
     bool (*set_step_hz)(void *ctx, uint32_t step_hz);
+    bool (*set_no_mute_tuning)(void *ctx, bool enabled);
     bool (*set_ssb_agc_fast)(void *ctx, bool fast);
     bool (*set_sam_side)(void *ctx, uint8_t side);
+    bool (*set_cw_narrow)(void *ctx, bool enabled);
+    bool (*set_squelch)(void *ctx, int16_t threshold_db);
+    bool (*set_auto_squelch)(void *ctx, bool enabled);
+    bool (*set_fixed_squelch)(void *ctx, bool fixed);
     bool (*set_decoder)(void *ctx, uint8_t decoder_mode, uint8_t rtty_mode,
                         bool reverse, uint32_t pitch_hz);
     bool (*set_volume)(void *ctx, uint8_t volume_pct);
@@ -270,13 +351,22 @@ uint8_t ui_decoder_mode_for_demod(uint8_t demod);
 uint16_t ui_am_filter_width_x10(uint8_t choice);
 uint8_t ui_am_filter_next_choice(uint8_t current_choice);
 uint16_t ui_nfm_filter_next_khz(uint16_t current_bw_khz);
+uint16_t ui_fm_filter_khz_at(uint8_t idx);
+void ui_bw_preview_item_label(uint8_t kind, uint8_t idx, char *buf, size_t len);
 void ui_format_bw_short(const ui_radio_snapshot_t *r, char *buf, size_t len);
 void ui_format_step_short(uint32_t step_hz, char *buf, size_t len);
+
+// Hierarchical menu group helpers
+const char *ui_menu_group_title(ui_menu_group_t grp);
+uint8_t ui_menu_group_item_count(ui_menu_group_t grp);
+ui_menu_item_t ui_menu_group_item_at(ui_menu_group_t grp, uint8_t index);
 
 uint32_t ui_radio_effective_freq_hz(const ui_radio_snapshot_t *r);
 uint32_t ui_presenter_active_step_hz(const ui_vm_t *vm);
 void ui_format_freq_str(uint8_t band, uint32_t freq_khz, char *buf, size_t len);
 void ui_format_freq_hz_str(uint8_t band, uint8_t demod, uint32_t freq_hz, char *buf, size_t len);
+void ui_format_freq_hz_str_step(uint8_t band, uint8_t demod, uint32_t freq_hz,
+                                uint32_t step_hz, char *buf, size_t len);
 bool ui_direct_freq_parse(uint8_t band, const char *digits, uint32_t *out_khz);
 // Return character index in freq_str corresponding to the active tuning step, or -1.
 int8_t ui_freq_step_digit_index(uint8_t band, const char *freq_str, uint32_t step_khz);
@@ -303,6 +393,6 @@ void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
 ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm);
 void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                                 ui_action_t act, int16_t value, uint32_t now_ms);
-// Periodic tick: checks auto-sleep timeout, vol-mode timeout, direct-entry timeout,
-// and RT scroll cadence.
+// Periodic tick: checks auto-sleep timeout, vol/squelch/BW-preview timeouts,
+// direct-entry timeout, and RT scroll cadence.
 void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms);

@@ -22,6 +22,8 @@
 #define TUNER_EXT_SETTINGS_NVS_KEY_BLOB  "ext"
 #define TUNER_EXT_SETTINGS_NVS_KEY_CRC   "ext_crc"
 #define TUNER_EXT_SETTINGS_NVS_KEY_FMSI  "fmsi"
+#define TUNER_EXT_SETTINGS_NVS_KEY_CWNAR "cw_nar"
+#define TUNER_EXT_SETTINGS_NVS_KEY_FXSQL "fix_sql"
 
 // Coalesce high-frequency tuning/slider updates into one flash commit.
 #define APP_SETTINGS_PERSIST_DEBOUNCE_US (2500 * 1000)
@@ -68,6 +70,14 @@ static bool s_fmsi_enabled = true;
 static bool s_fmsi_dirty;
 static bool s_fmsi_persisted;
 static bool s_fmsi_persisted_valid;
+static bool s_cw_narrow_enabled;
+static bool s_cw_narrow_dirty;
+static bool s_cw_narrow_persisted;
+static bool s_cw_narrow_persisted_valid;
+static bool s_fixed_squelch_enabled;
+static bool s_fixed_squelch_dirty;
+static bool s_fixed_squelch_persisted;
+static bool s_fixed_squelch_persisted_valid;
 static const char *s_tuner_reason;
 static const char *s_ext_reason;
 static tuner_settings_blob_t s_tuner_persisted;
@@ -527,6 +537,42 @@ static esp_err_t write_fmsi_if_changed_locked(const char *reason)
     return ESP_OK;
 }
 
+static esp_err_t write_u8_ext_flag_if_changed_locked(const char *key,
+                                                     bool value,
+                                                     bool *persisted,
+                                                     bool *persisted_valid,
+                                                     const char *reason)
+{
+    if (*persisted_valid && *persisted == value) {
+        s_skipped_unchanged_count++;
+        ESP_LOGD(TAG, "%s unchanged for %s; skipping NVS write", key, reason);
+        return ESP_OK;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open tuner_ext NVS for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    err = nvs_set_u8(handle, key, value ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "persist %s for %s failed: %s", key, reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    *persisted = value;
+    *persisted_valid = true;
+    s_commit_count++;
+    s_last_persist_error = ESP_OK;
+    return ESP_OK;
+}
+
 static esp_err_t flush_pending_locked(const char *reason)
 {
     esp_err_t first_err = ESP_OK;
@@ -549,6 +595,30 @@ static esp_err_t flush_pending_locked(const char *reason)
     if (s_fmsi_dirty) {
         s_fmsi_dirty = false;
         esp_err_t err = write_fmsi_if_changed_locked(reason != NULL ? reason : "set_fmsi");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_cw_narrow_dirty) {
+        s_cw_narrow_dirty = false;
+        esp_err_t err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_CWNAR,
+            s_cw_narrow_enabled,
+            &s_cw_narrow_persisted,
+            &s_cw_narrow_persisted_valid,
+            reason != NULL ? reason : "set_cw_narrow");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_fixed_squelch_dirty) {
+        s_fixed_squelch_dirty = false;
+        esp_err_t err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_FXSQL,
+            s_fixed_squelch_enabled,
+            &s_fixed_squelch_persisted,
+            &s_fixed_squelch_persisted_valid,
+            reason != NULL ? reason : "set_fixed_squelch");
         if (first_err == ESP_OK && err != ESP_OK) {
             first_err = err;
         }
@@ -885,6 +955,10 @@ esp_err_t app_settings_init(void)
     app_tuner_ext_settings_set_defaults(&loaded_ext);
     bool loaded_fmsi = true;
     bool fmsi_cache_valid = false;
+    bool loaded_cw_narrow = false;
+    bool cw_narrow_cache_valid = false;
+    bool loaded_fixed_squelch = false;
+    bool fixed_squelch_cache_valid = false;
     s_tuner_ext_loaded = false;
     err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
@@ -903,6 +977,18 @@ esp_err_t app_settings_init(void)
             }
         } else if (fmsi_err != ESP_ERR_NVS_NOT_FOUND) {
             ESP_LOGE(TAG, "read fmsi setting failed: %s", esp_err_to_name(fmsi_err));
+        }
+        uint8_t stored_flag = 0U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_CWNAR, &stored_flag) == ESP_OK &&
+            stored_flag <= 1U) {
+            loaded_cw_narrow = stored_flag != 0;
+            cw_narrow_cache_valid = true;
+        }
+        stored_flag = 0U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_FXSQL, &stored_flag) == ESP_OK &&
+            stored_flag <= 1U) {
+            loaded_fixed_squelch = stored_flag != 0;
+            fixed_squelch_cache_valid = true;
         }
         err = nvs_get_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &ext_blob, &ext_len);
         if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
@@ -976,9 +1062,17 @@ esp_err_t app_settings_init(void)
     s_fmsi_enabled = loaded_fmsi;
     s_fmsi_persisted = loaded_fmsi;
     s_fmsi_persisted_valid = fmsi_cache_valid;
+    s_cw_narrow_enabled = loaded_cw_narrow;
+    s_cw_narrow_persisted = loaded_cw_narrow;
+    s_cw_narrow_persisted_valid = cw_narrow_cache_valid;
+    s_fixed_squelch_enabled = loaded_fixed_squelch;
+    s_fixed_squelch_persisted = loaded_fixed_squelch;
+    s_fixed_squelch_persisted_valid = fixed_squelch_cache_valid;
     s_tuner_dirty = false;
     s_ext_dirty = false;
     s_fmsi_dirty = false;
+    s_cw_narrow_dirty = false;
+    s_fixed_squelch_dirty = false;
     s_busy_owner = APP_SETTINGS_BUSY_OWNER_NONE;
     s_initialized = true;
     xSemaphoreGive(s_settings_mutex);
@@ -1102,6 +1196,10 @@ esp_err_t app_settings_apply(void)
         if (fmsi_err != ESP_OK) {
             ESP_LOGW(TAG, "apply fmsi setting returned: %s", esp_err_to_name(fmsi_err));
         }
+    }
+    esp_err_t cw_err = tuner_controller_set_cw_narrow(app_settings_get_cw_narrow());
+    if (cw_err != ESP_OK && cw_err != ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW(TAG, "apply cw_narrow setting returned: %s", esp_err_to_name(cw_err));
     }
     return apply_device_settings(device_settings(&settings));
 }
@@ -1257,13 +1355,19 @@ esp_err_t app_settings_reset_all(void)
     s_tuner_dirty = false;
     s_ext_dirty = false;
     s_fmsi_dirty = false;
+    s_cw_narrow_dirty = false;
+    s_fixed_squelch_dirty = false;
     s_tuner_persisted_valid = false;
     s_device_persisted_valid = false;
     s_ext_persisted_valid = false;
     s_fmsi_persisted_valid = false;
+    s_cw_narrow_persisted_valid = false;
+    s_fixed_squelch_persisted_valid = false;
     s_settings = defaults;
     s_tuner_ext = ext_defaults;
     s_fmsi_enabled = true;
+    s_cw_narrow_enabled = false;
+    s_fixed_squelch_enabled = false;
     s_tuner_ext_loaded = false;
 
     // Hold the settings mutex across all key erases so a concurrent setter
@@ -1280,6 +1384,12 @@ esp_err_t app_settings_reset_all(void)
     }
     if (err == ESP_OK) {
         err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_FMSI);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_CWNAR);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_FXSQL);
     }
     xSemaphoreGive(s_settings_mutex);
     return err;
@@ -2170,6 +2280,84 @@ esp_err_t app_settings_set_fmsi(bool enabled)
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     s_fmsi_enabled = enabled;
     err = persist_fmsi_locked("set_fmsi");
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+bool app_settings_get_cw_narrow(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    bool enabled = s_cw_narrow_enabled;
+    xSemaphoreGive(s_settings_mutex);
+    return enabled;
+}
+
+esp_err_t app_settings_set_cw_narrow(bool enabled)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_cw_narrow(enabled);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_cw_narrow_enabled = enabled;
+    s_cw_narrow_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_cw_narrow_dirty = false;
+        err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_CWNAR,
+            s_cw_narrow_enabled,
+            &s_cw_narrow_persisted,
+            &s_cw_narrow_persisted_valid,
+            "set_cw_narrow");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+bool app_settings_get_fixed_squelch(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    bool fixed = s_fixed_squelch_enabled;
+    xSemaphoreGive(s_settings_mutex);
+    return fixed;
+}
+
+esp_err_t app_settings_set_fixed_squelch(bool fixed)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_fixed_squelch_enabled = fixed;
+    s_fixed_squelch_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_fixed_squelch_dirty = false;
+        err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_FXSQL,
+            s_fixed_squelch_enabled,
+            &s_fixed_squelch_persisted,
+            &s_fixed_squelch_persisted_valid,
+            "set_fixed_squelch");
+    }
     xSemaphoreGive(s_settings_mutex);
     return err;
 }

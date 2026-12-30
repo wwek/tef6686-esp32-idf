@@ -2397,7 +2397,8 @@ esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
     out->supports_polar_stereo = valid;
     out->polar_stereo_oirt_only = v102;
     out->polar_stereo_max_khz = v102 ? TEF_FREQ_OIRT_MAX_KHZ : TEF_FREQ_FM_MAX_HZ / 1000U;
-    out->supports_rds2 = v205;
+    // RDS2 decoder is not yet implemented; keep capability false until wired.
+    out->supports_rds2 = false;
     out->rds2_mutex_with_polar = valid;
     tef_iq_caps_t iq_caps;
     if (valid && tef6686_iq_get_caps((uint16_t)s_patch_version, &iq_caps) == ESP_OK) {

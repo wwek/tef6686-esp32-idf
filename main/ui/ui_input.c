@@ -21,7 +21,9 @@ static portMUX_TYPE s_rot_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static ui_button_sm_t s_btn_sm[UI_KEY_COUNT];
 static ui_combo_hold_sm_t s_keylock_combo_sm;
+static ui_combo_hold_sm_t s_mpx_combo_sm;
 #define UI_KEYLOCK_COMBO_HOLD_MS 1500U
+#define UI_MPX_COMBO_HOLD_MS     400U
 static const int s_key_pins[UI_KEY_COUNT] = {
     BOARD_UI_ROT_SW_PIN,
     BOARD_UI_BTN_BAND_PIN,
@@ -129,6 +131,7 @@ static void init_battery_adc(void)
 esp_err_t ui_input_hw_init(void)
 {
     ui_combo_hold_sm_init(&s_keylock_combo_sm);
+    ui_combo_hold_sm_init(&s_mpx_combo_sm);
     for (int i = 0; i < UI_KEY_COUNT; i++) {
         ui_button_sm_init(&s_btn_sm[i]);
         int pin = s_key_pins[i];
@@ -219,7 +222,7 @@ void ui_input_hw_poll_raw(ui_input_raw_poll_t *out)
     }
 
     // PE5PVB v3.0.0 key-lock gesture: hold BAND + MODE together for 1.5 s.
-    bool suppress_combo_keys = false;
+    bool suppress_lock_keys = false;
     if (s_key_pins[UI_KEY_BAND] >= 0 && s_key_pins[UI_KEY_MODE] >= 0) {
         out->keylock_combo_triggered = ui_combo_hold_sm_update(
             &s_keylock_combo_sm,
@@ -227,7 +230,19 @@ void ui_input_hw_poll_raw(ui_input_raw_poll_t *out)
             pressed_now[UI_KEY_MODE],
             now_ms,
             UI_KEYLOCK_COMBO_HOLD_MS,
-            &suppress_combo_keys);
+            &suppress_lock_keys);
+    }
+
+    // FM MPX spectrum shortcut: hold BW + BAND together for 0.4 s.
+    bool suppress_mpx_keys = false;
+    if (s_key_pins[UI_KEY_BW] >= 0 && s_key_pins[UI_KEY_BAND] >= 0) {
+        out->mpx_combo_triggered = ui_combo_hold_sm_update(
+            &s_mpx_combo_sm,
+            pressed_now[UI_KEY_BW],
+            pressed_now[UI_KEY_BAND],
+            now_ms,
+            UI_MPX_COMBO_HOLD_MS,
+            &suppress_mpx_keys);
     }
 
     for (int i = 0; i < UI_KEY_COUNT; i++) {
@@ -235,7 +250,9 @@ void ui_input_hw_poll_raw(ui_input_raw_poll_t *out)
         if (pin < 0) {
             continue;
         }
-        if (suppress_combo_keys && (i == UI_KEY_BAND || i == UI_KEY_MODE)) {
+        bool suppressed = (suppress_lock_keys && (i == UI_KEY_BAND || i == UI_KEY_MODE)) ||
+                          (suppress_mpx_keys && (i == UI_KEY_BW || i == UI_KEY_BAND));
+        if (suppressed) {
             // Reset single-key button SMs while combo is active to avoid spurious edges.
             ui_button_sm_init(&s_btn_sm[i]);
             out->key_events[i] = UI_BTN_EVENT_NONE;
@@ -255,6 +272,10 @@ void ui_input_hw_map_common_actions(ui_input_context_t ctx,
 
     if (raw->keylock_combo_triggered) {
         ui_action_batch_push(out, UI_ACT_KEY_LOCK_TOGGLE, 0);
+        return;
+    }
+    if (raw->mpx_combo_triggered) {
+        ui_action_batch_push(out, UI_ACT_MPX_TOGGLE, 0);
         return;
     }
 
@@ -298,7 +319,8 @@ void ui_input_hw_map_common_actions(ui_input_context_t ctx,
     }
     if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_SHORT) {
         ui_action_batch_push(out,
-                             ctx == UI_INPUT_CTX_SPECTRUM ? UI_ACT_RESCAN : UI_ACT_BACK,
+                             (ctx == UI_INPUT_CTX_SPECTRUM || ctx == UI_INPUT_CTX_MPX)
+                                 ? UI_ACT_RESCAN : UI_ACT_BACK,
                              0);
     }
     if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_LONG && ctx == UI_INPUT_CTX_PRESETS) {

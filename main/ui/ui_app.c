@@ -21,6 +21,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -104,6 +105,12 @@ static bool be_set_step_hz(void *ctx, uint32_t step_hz)
     return app_settings_set_ext_step_hz(step_hz) == ESP_OK;
 }
 
+static bool be_set_no_mute_tuning(void *ctx, bool enabled)
+{
+    (void)ctx;
+    return app_settings_set_ext_no_mute_tuning(enabled) == ESP_OK;
+}
+
 static bool be_set_ssb_agc_fast(void *ctx, bool fast)
 {
     (void)ctx;
@@ -114,6 +121,30 @@ static bool be_set_sam_side(void *ctx, uint8_t side)
 {
     (void)ctx;
     return app_settings_set_ext_sam_side(side) == ESP_OK;
+}
+
+static bool be_set_cw_narrow(void *ctx, bool enabled)
+{
+    (void)ctx;
+    return app_settings_set_cw_narrow(enabled) == ESP_OK;
+}
+
+static bool be_set_squelch(void *ctx, int16_t threshold_db)
+{
+    (void)ctx;
+    return app_settings_set_squelch(threshold_db) == ESP_OK;
+}
+
+static bool be_set_auto_squelch(void *ctx, bool enabled)
+{
+    (void)ctx;
+    return app_settings_set_auto_squelch(enabled) == ESP_OK;
+}
+
+static bool be_set_fixed_squelch(void *ctx, bool fixed)
+{
+    (void)ctx;
+    return app_settings_set_fixed_squelch(fixed) == ESP_OK;
 }
 
 static bool be_set_decoder(void *ctx, uint8_t decoder_mode, uint8_t rtty_mode,
@@ -293,8 +324,13 @@ static const ui_radio_backend_t s_backend = {
     .set_am_filter = be_set_am_filter,
     .set_fm_custom_bw = be_set_fm_custom_bw,
     .set_step_hz = be_set_step_hz,
+    .set_no_mute_tuning = be_set_no_mute_tuning,
     .set_ssb_agc_fast = be_set_ssb_agc_fast,
     .set_sam_side = be_set_sam_side,
+    .set_cw_narrow = be_set_cw_narrow,
+    .set_squelch = be_set_squelch,
+    .set_auto_squelch = be_set_auto_squelch,
+    .set_fixed_squelch = be_set_fixed_squelch,
     .set_decoder = be_set_decoder,
     .set_volume = be_set_volume,
     .set_mute = be_set_mute,
@@ -354,12 +390,17 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.eq_enabled = tcfg.eq_enabled;
     vm->radio.fm_bw_khz = tcfg.fm_bandwidth_khz;
     vm->radio.am_bw_khz = tcfg.am_bandwidth_khz;
+    vm->radio.squelch_db = tcfg.squelch_threshold_db;
+    vm->radio.auto_squelch = tcfg.auto_squelch_enabled;
+    vm->radio.fixed_squelch = app_settings_get_fixed_squelch();
 
     vm->radio.am_filter = ext.settings.am_filter;
     vm->radio.fm_custom_bw_khz = ext.settings.fm_custom_bw_khz;
     vm->radio.step_hz = ext.settings.step_hz;
+    vm->radio.no_mute_tuning = ext.settings.no_mute_tuning;
     vm->radio.ssb_agc_fast = ext.settings.ssb_agc_fast;
     vm->radio.sam_side = ext.settings.sam_side;
+    vm->radio.cw_narrow = ext.cw_narrow;
 
     vm->radio.decoder_running = ext.decoder_running;
     vm->radio.decoder_mode = (uint8_t)ext.decoder_mode;
@@ -428,6 +469,33 @@ static void snapshot_shared_state(ui_vm_t *vm)
         vm->sweep.total_points = sw.total_points;
         vm->sweep.scanned_points = sw.scanned_points;
         memcpy(vm->sweep.levels_db10, sw.levels_db10, sizeof(vm->sweep.levels_db10));
+    } else if (vm->view == UI_VIEW_MPX) {
+        tuner_mpx_spectrum_t mpx;
+        bool do_reset = vm->mpx_reset_pending;
+        vm->mpx_reset_pending = false;
+        if (tuner_spectrum_capture_mpx(do_reset, &mpx) == ESP_OK && mpx.valid) {
+            vm->mpx.valid = true;
+            vm->mpx.polar = mpx.polar;
+            vm->mpx.freq_hz = mpx.freq_hz;
+            vm->mpx.peak_dev_khz10 = mpx.peak_dev_khz10;
+            vm->mpx.pilot_khz10 = (mpx.pilot_khz > 0.0f && mpx.pilot_khz < 100.0f)
+                                  ? (uint16_t)(mpx.pilot_khz * 10.0f + 0.5f) : 0U;
+            vm->mpx.rds_khz10 = (mpx.rds_khz > 0.0f && mpx.rds_khz < 100.0f)
+                                ? (uint16_t)(mpx.rds_khz * 10.0f + 0.5f) : 0U;
+            if (!isnan(mpx.mpx_power_dbr) && mpx.mpx_power_dbr > -99.0f && mpx.mpx_power_dbr < 99.0f) {
+                vm->mpx.mpx_power_valid = true;
+                vm->mpx.mpx_power_dbr10 = (int16_t)(mpx.mpx_power_dbr * 10.0f +
+                                                    (mpx.mpx_power_dbr >= 0.0f ? 0.5f : -0.5f));
+            } else {
+                vm->mpx.mpx_power_valid = false;
+                vm->mpx.mpx_power_dbr10 = 0;
+            }
+            vm->mpx.range_db = mpx.range_db;
+            memcpy(vm->mpx.bins, mpx.bins, sizeof(vm->mpx.bins));
+        } else {
+            vm->mpx.valid = false;
+            vm->mpx.freq_hz = vm->radio.freq_hz;
+        }
     }
 
     // Keep hardware amp mute pin synchronized even when muted via Web/XDR-TCP.

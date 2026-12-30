@@ -113,6 +113,58 @@ static void init_common_vm(ui_vm_t *vm, const ui_preset_bank_t *presets)
     strncpy(vm->radio.rtc_chip, "PCF8563", sizeof(vm->radio.rtc_chip) - 1U);
 }
 
+static void populate_demo_mpx(ui_mpx_vm_t *mpx)
+{
+    memset(mpx, 0, sizeof(*mpx));
+    mpx->valid = true;
+    mpx->polar = false;
+    mpx->freq_hz = 103900000U;
+    mpx->peak_dev_khz10 = 714U;   // 71.4 kHz
+    mpx->pilot_khz10 = 68U;       // 6.8 kHz
+    mpx->rds_khz10 = 21U;         // 2.1 kHz
+    mpx->mpx_power_valid = true;
+    mpx->mpx_power_dbr10 = -14;   // -1.4 dBr (ITU-R BS.412)
+    mpx->range_db = 60U;
+
+    for (uint16_t b = 0; b < UI_MPX_DISPLAY_BINS; b++) {
+        // Realistic noise floor around -52 dB
+        int val = 24 + (int)((b * 37U + (b % 7U) * 11U) % 14U);
+
+        // 0..15 kHz L+R program audio (bins 1..60)
+        if (b >= 1U && b <= 60U) {
+            double norm = (double)b / 60.0;
+            double env = 148.0 * exp(-1.55 * norm);
+            double ripple = 22.0 * sin((double)b * 0.42) + 14.0 * cos((double)b * 0.91);
+            int lv = (int)(env + ripple + 26.0);
+            if (lv > val) val = lv;
+        }
+        // 19 kHz stereo pilot spike (bin 76)
+        int d19 = abs((int)b - 76);
+        if (d19 == 0) val = 176;
+        else if (d19 == 1) val = 132;
+        else if (d19 == 2) val = 72;
+
+        // 23..53 kHz L-R DSB-SC stereo subcarrier centered at 38 kHz (bin 152)
+        if (b >= 92U && b <= 212U) {
+            double dist38 = fabs((double)b - 152.0) / 60.0;
+            double env = 122.0 * exp(-1.7 * dist38);
+            double ripple = 18.0 * sin((double)b * 0.37) + 12.0 * cos((double)b * 0.83);
+            int lv = (int)(env + ripple + 20.0);
+            if (lv > val) val = lv;
+        }
+        // 57 kHz RDS subcarrier (bin 228, +/-2.4 kHz)
+        int d57 = abs((int)b - 228);
+        if (d57 <= 9) {
+            int lv = (int)(116.0 * exp(-0.14 * (double)(d57 * d57)) + 20.0);
+            if (lv > val) val = lv;
+        }
+
+        if (val < 1) val = 1;
+        if (val > 201) val = 201;
+        mpx->bins[b] = (uint8_t)val;
+    }
+}
+
 static int dump_scene(const char *out_dir, const char *name, const ui_vm_t *vm,
                       uint32_t now_ms, uint16_t *fb)
 {
@@ -140,19 +192,24 @@ int main(int argc, char **argv)
     populate_demo_presets(&presets);
     ui_vm_t vm;
 
-    // 1) FM + RDS + ECC + 100k step underline + S-Meter ruler & peak hold
+    // 1) FM 1 kHz fine step (100.001 MHz 3-decimal + underline) + S-Meter Squelch cursor + RDS + [CN] ECC
     init_common_vm(&vm, &presets);
     vm.view = UI_VIEW_MAIN;
     vm.radio.band = UI_BAND_FM;
     vm.radio.demod = UI_DEMOD_WFM;
-    vm.radio.freq_khz = 103900U;
-    vm.radio.freq_hz = 103900000U;
+    vm.radio.freq_khz = 100001U;
+    vm.radio.freq_hz = 100001000U;
+    vm.cfg.fm_step_idx = 4U; // 1 kHz
+    vm.radio.step_hz = 1000U;
+    vm.radio.no_mute_tuning = true;
+    vm.radio.squelch_db = 28;
+    vm.radio.fixed_squelch = true;
     vm.radio.stereo = true;
-    vm.radio.level_db10 = 685; // Seed peak at 68.5 dBf
-    vm.radio.snr_db = 34;
-    vm.radio.wam_pct = 12;
-    vm.radio.usn_pct = 8;
-    vm.radio.deviation_khz10 = 482;
+    vm.radio.level_db10 = 670;
+    vm.radio.snr_db = 33;
+    vm.radio.wam_pct = 11;
+    vm.radio.usn_pct = 7;
+    vm.radio.deviation_khz10 = 516;
     vm.radio.offset_khz = 0;
     vm.radio.rds_synced = true;
     vm.radio.rds_has_pi = true;
@@ -161,50 +218,59 @@ int main(int argc, char **argv)
     vm.radio.rds_has_pty = true;
     vm.radio.rds_has_ms = true;
     vm.radio.rds_has_ecc = true;
-    vm.radio.rds_ecc = 0xF0U; // CN (with PI Cxxx)
+    vm.radio.rds_ecc = 0xF0U;
     strncpy(vm.radio.rds_pi, "C001", sizeof(vm.radio.rds_pi) - 1U);
     strncpy(vm.radio.rds_ps, "CNR-1 FM", sizeof(vm.radio.rds_ps) - 1U);
-    strncpy(vm.radio.rds_rt, "Voice of China 103.9 MHz - Live Stereo DX",
+    strncpy(vm.radio.rds_rt, "FM 1 kHz Fine Step + Fixed Squelch Threshold",
             sizeof(vm.radio.rds_rt) - 1U);
-    vm.radio.rds_pty = 1; // News
+    vm.radio.rds_pty = 1;
     vm.radio.rds_tp = true;
-    vm.radio.rds_ta = false;
     vm.radio.rds_ms = true;
     vm.radio.rds_af_count = 6;
     ui_presenter_update_peak(&vm, 1000U);
-    vm.radio.level_db10 = 548; // Current signal 54.8 dBf, peak holds at 68.5 dBf
-    ui_presenter_update_peak(&vm, 1800U);
-    if (dump_scene(out_dir, "01_fm_main_rds", &vm, 1800U, fb) != 0) {
+    vm.radio.level_db10 = 542;
+    ui_presenter_update_peak(&vm, 1600U);
+    if (dump_scene(out_dir, "01_fm_1khz_squelch", &vm, 1600U, fb) != 0) {
         free(fb);
         return 1;
     }
 
-    // 2) SW 40m USB SSB (7105.0 kHz, 100 Hz step underline, 2.4 kHz filter, FAST AGC)
+    // 2) FM MPX 0..73 kHz real-time baseband spectrum view
+    init_common_vm(&vm, &presets);
+    vm.view = UI_VIEW_MPX;
+    vm.radio.band = UI_BAND_FM;
+    vm.radio.demod = UI_DEMOD_WFM;
+    vm.radio.freq_khz = 103900U;
+    vm.radio.freq_hz = 103900000U;
+    populate_demo_mpx(&vm.mpx);
+    if (dump_scene(out_dir, "02_fm_mpx_spectrum", &vm, 2000U, fb) != 0) {
+        free(fb);
+        return 1;
+    }
+
+    // 3) BW Live-Preview Selector Overlay (17-step FM auditioning 84 kHz, orig 114 kHz)
     init_common_vm(&vm, &presets);
     vm.view = UI_VIEW_MAIN;
-    vm.radio.band = UI_BAND_SW;
-    vm.radio.demod = UI_DEMOD_USB;
-    vm.radio.freq_khz = 7105U;
-    vm.radio.freq_hz = 7105000U;
-    vm.ssb_step_idx = 1U; // 100 Hz
-    vm.radio.step_hz = 100U;
-    vm.radio.am_filter = 7U; // 2.4 kHz SSB filter
-    vm.radio.ssb_agc_fast = true;
-    vm.radio.level_db10 = 515;
-    vm.radio.snr_db = 24;
-    vm.radio.wam_pct = 15;
-    vm.radio.usn_pct = 10;
-    vm.radio.mod_pct = 58;
-    vm.radio.offset_khz = 0;
-    ui_presenter_update_peak(&vm, 2000U);
-    vm.radio.level_db10 = 412;
+    vm.radio.band = UI_BAND_FM;
+    vm.radio.demod = UI_DEMOD_WFM;
+    vm.radio.freq_khz = 103900U;
+    vm.radio.freq_hz = 103900000U;
+    vm.radio.fm_bw_khz = 114U;
+    vm.radio.stereo = true;
+    vm.radio.level_db10 = 585;
+    vm.radio.snr_db = 31;
+    vm.radio.squelch_db = 22;
     ui_presenter_update_peak(&vm, 2500U);
-    if (dump_scene(out_dir, "02_sw_usb_ssb", &vm, 2500U, fb) != 0) {
+    // Open BW preview overlay and step down two notches (114k -> 97k -> 84k)
+    ui_presenter_handle_action(&vm, NULL, UI_ACT_BW_NEXT, 0, 2600U);
+    ui_presenter_handle_action(&vm, NULL, UI_ACT_TUNE_DELTA, -1, 2650U);
+    ui_presenter_handle_action(&vm, NULL, UI_ACT_TUNE_DELTA, -1, 2700U);
+    if (dump_scene(out_dir, "03_bw_live_preview", &vm, 2700U, fb) != 0) {
         free(fb);
         return 1;
     }
 
-    // 3) CW Live Decoder screen (7023.0 kHz, 100 Hz step, 1.8 kHz filter, callsign & QSO)
+    // 4) CW 200 Hz Narrow Filter + Live CW Decoder Card (7023.0 kHz)
     init_common_vm(&vm, &presets);
     vm.view = UI_VIEW_MAIN;
     vm.radio.band = UI_BAND_SW;
@@ -213,7 +279,8 @@ int main(int argc, char **argv)
     vm.radio.freq_hz = 7023000U;
     vm.ssb_step_idx = 1U; // 100 Hz
     vm.radio.step_hz = 100U;
-    vm.radio.am_filter = 5U; // 1.8 kHz narrow filter
+    vm.radio.am_filter = 5U;
+    vm.radio.cw_narrow = true;
     vm.radio.ssb_agc_fast = true;
     vm.radio.decoder_running = true;
     vm.radio.decoder_mode = UI_DECODER_CW;
@@ -224,95 +291,38 @@ int main(int argc, char **argv)
             "BG1DX DE JA1XYZ UR RST 599 599 BK",
             sizeof(vm.radio.decoder_text) - 1U);
     vm.radio.level_db10 = 468;
-    vm.radio.snr_db = 27;
-    vm.radio.wam_pct = 8;
-    vm.radio.usn_pct = 6;
-    vm.radio.mod_pct = 72;
-    vm.radio.offset_khz = 0;
+    vm.radio.snr_db = 28;
+    vm.radio.wam_pct = 7;
+    vm.radio.usn_pct = 5;
+    vm.radio.mod_pct = 74;
     ui_presenter_update_peak(&vm, 3000U);
-    vm.radio.level_db10 = 390;
+    vm.radio.level_db10 = 405;
     ui_presenter_update_peak(&vm, 3400U);
-    if (dump_scene(out_dir, "03_cw_live_decoder", &vm, 3400U, fb) != 0) {
+    if (dump_scene(out_dir, "04_cw_narrow_decoder", &vm, 3400U, fb) != 0) {
         free(fb);
         return 1;
     }
 
-    // 4) VHF Airband (118.400 MHz, AM, 8.33 kHz aviation step underline + Key Lock badge)
-    init_common_vm(&vm, &presets);
-    vm.view = UI_VIEW_MAIN;
-    vm.radio.band = UI_BAND_AIR;
-    vm.radio.demod = UI_DEMOD_AM;
-    vm.radio.freq_khz = 118400U;
-    vm.radio.freq_hz = 118400000U;
-    vm.air_step_idx = 0U; // 8.33 kHz
-    vm.radio.step_hz = 8333U;
-    vm.radio.am_filter = 3U; // 6.0 kHz AM airband filter
-    vm.key_locked = true;
-    vm.lock_flash_until_ms = 0U; // Steady amber LOCK badge
-    vm.radio.level_db10 = 560;
-    vm.radio.snr_db = 29;
-    vm.radio.wam_pct = 11;
-    vm.radio.usn_pct = 7;
-    vm.radio.mod_pct = 68;
-    vm.radio.offset_khz = 0;
-    ui_presenter_update_peak(&vm, 4000U);
-    vm.radio.level_db10 = 475;
-    ui_presenter_update_peak(&vm, 4500U);
-    if (dump_scene(out_dir, "04_vhf_airband", &vm, 4500U, fb) != 0) {
-        free(fb);
-        return 1;
-    }
-
-    // 5) FM Spectrum scan: 5 x-axis ticks + 20/50 dBf dashed lines + * MEM #02 badge
-    init_common_vm(&vm, &presets);
-    vm.view = UI_VIEW_SPECTRUM;
-    vm.sweep.running = false;
-    vm.sweep.band = UI_BAND_FM;
-    vm.sweep.start_khz = 88000U;
-    vm.sweep.step_khz = 100U;
-    vm.sweep.total_points = 201U;
-    vm.sweep.scanned_points = 201U;
-    struct {
-        uint16_t idx;
-        int16_t peak;
-    } stations[] = {
-        { 7,   580 }, // 88.7 MHz
-        { 32,  340 }, // 91.2 MHz
-        { 54,  490 }, // 93.4 MHz
-        { 76,  270 }, // 95.6 MHz
-        { 105, 624 }, // 98.5 MHz (MEM #02)
-        { 138, 440 }, // 101.8 MHz
-        { 159, 695 }, // 103.9 MHz (MEM #03)
-        { 186, 510 }, // 106.6 MHz
-    };
-    for (uint16_t i = 0; i < vm.sweep.total_points; i++) {
-        int16_t lv = (int16_t)(85 + ((i * 29U) % 45U));
-        for (size_t s = 0; s < sizeof(stations) / sizeof(stations[0]); s++) {
-            int dist = (int)i - (int)stations[s].idx;
-            if (dist < 0) dist = -dist;
-            if (dist == 0) {
-                if (stations[s].peak > lv) lv = stations[s].peak;
-            } else if (dist <= 3) {
-                int16_t skirt = (int16_t)(stations[s].peak - dist * 135);
-                if (skirt > lv) lv = skirt;
-            }
-        }
-        vm.sweep.levels_db10[i] = lv;
-    }
-    vm.spec_cursor_idx = 105U; // 98.50 MHz -> matches preset #02
-    if (dump_scene(out_dir, "05_fm_spectrum_mem", &vm, 5000U, fb) != 0) {
-        free(fb);
-        return 1;
-    }
-
-    // 6) Settings menu screen: showcases RTC Clock row & system settings
+    // 5) 5-Group Hierarchical Settings Menu (Root view)
     init_common_vm(&vm, &presets);
     vm.view = UI_VIEW_MENU;
-    vm.radio.demod = UI_DEMOD_USB;
-    vm.radio.sam_side = UI_SAM_SIDE_USB;
-    vm.radio.ssb_agc_fast = true;
-    vm.menu_cursor = UI_MENU_RTC_INFO;
-    if (dump_scene(out_dir, "06_settings_menu_rtc", &vm, 6000U, fb) != 0) {
+    vm.menu_group = UI_MENU_GRP_ROOT;
+    vm.menu_cursor = 1U; // Highlight 2. FM / RDS
+    if (dump_scene(out_dir, "05_menu_groups_root", &vm, 4000U, fb) != 0) {
+        free(fb);
+        return 1;
+    }
+
+    // 6) Hierarchical Submenu (SETTINGS > TUNER/MODE) showing No-Mute & Fixed Squelch
+    init_common_vm(&vm, &presets);
+    vm.view = UI_VIEW_MENU;
+    vm.menu_group = UI_MENU_GRP_TUNER;
+    vm.menu_cursor = 4U; // Highlight Fixed Squelch
+    vm.radio.demod = UI_DEMOD_WFM;
+    vm.radio.no_mute_tuning = true;
+    vm.radio.squelch_db = 28;
+    vm.radio.fixed_squelch = true;
+    if (dump_scene(out_dir, "06_menu_tuner_sub", &vm, 5000U, fb) != 0) {
         free(fb);
         return 1;
     }

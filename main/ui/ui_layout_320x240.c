@@ -67,7 +67,7 @@ static void render_top_bar(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     ui_gfx_draw_badge(g, 2, 4, 28, 16, ui_band_short_name(vm->radio.band),
                       UI_COL_ACCENT, UI_COL_BG, UI_COL_ACCENT);
 
-    // Demod mode pill (x: 32..64, w=32): WFM / NFM / AM / SAM / USB / LSB / CW / RTTY / PSK
+    // Demod mode pill (x: 32..64, w=32)
     uint16_t mode_bg = UI_COL_CARD_ALT;
     uint16_t mode_fg = UI_COL_ACCENT;
     uint16_t mode_bd = UI_COL_BORDER;
@@ -83,7 +83,10 @@ static void render_top_bar(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     // Bandwidth indicator (x: 102..136, w=34)
     char bw_buf[12];
     ui_format_bw_short(&vm->radio, bw_buf, sizeof(bw_buf));
-    ui_gfx_draw_badge(g, 102, 4, 34, 16, bw_buf, UI_COL_CARD_ALT, UI_COL_AMBER, UI_COL_BORDER);
+    uint16_t bw_fg = (vm->radio.demod == UI_DEMOD_CW && vm->radio.cw_narrow)
+                     ? UI_COL_GREEN : UI_COL_AMBER;
+    uint16_t bw_bd = vm->bw_preview.active ? UI_COL_ACCENT : UI_COL_BORDER;
+    ui_gfx_draw_badge(g, 102, 4, 34, 16, bw_buf, UI_COL_CARD_ALT, bw_fg, bw_bd);
 
     // Key-lock / Mute / Stereo / SAM-side / SSB-AGC status pill (x: 138..168, w=30)
     if (vm->key_locked) {
@@ -94,6 +97,8 @@ static void render_top_bar(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
                           flash ? UI_COL_TEXT : UI_COL_AMBER);
     } else if (vm->radio.muted) {
         ui_gfx_draw_badge(g, 138, 4, 30, 16, "MUTE", UI_COL_RED, UI_COL_TEXT, UI_COL_RED);
+    } else if (vm->radio.demod == UI_DEMOD_CW && vm->radio.cw_narrow) {
+        ui_gfx_draw_badge(g, 138, 4, 30, 16, "NAR", UI_COL_GREEN, UI_COL_BG, UI_COL_GREEN);
     } else if (vm->radio.demod == UI_DEMOD_SAM) {
         ui_gfx_draw_badge(g, 138, 4, 30, 16, ui_sam_side_name(vm->radio.sam_side),
                           UI_COL_CARD_ALT, UI_COL_ORANGE, UI_COL_ORANGE);
@@ -126,7 +131,7 @@ static void render_top_bar(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     ui_gfx_draw_badge(g, 196, 4, 24, 16, "TCP", tcp_bg, tcp_fg,
                       vm->radio.tcp_running ? UI_COL_ACCENT : UI_COL_BORDER);
 
-    // Clock badge (x: 222..258, w=36): HH:MM when valid, "--:--" when unset (never 1970)
+    // Clock badge (x: 222..258, w=36)
     char clk_buf[8];
     if (vm->radio.time_valid) {
         snprintf(clk_buf, sizeof(clk_buf), "%02u:%02u",
@@ -173,6 +178,81 @@ static void render_direct_entry_overlay(ui_gfx_t *g, const ui_vm_t *vm)
     }
 
     ui_gfx_draw_text(g, 26, 78, "ENT/ENC:Tune   DX:Del   ROT:Cancel", UI_COL_MUTED, 1);
+}
+
+static void render_bw_preview_overlay(ui_gfx_t *g, const ui_vm_t *vm)
+{
+    const ui_bw_preview_t *bp = &vm->bw_preview;
+    if (!bp->active || bp->count == 0U) {
+        return;
+    }
+
+    // Floating preview card sits cleanly below the S-Meter ruler (y: 133..220)
+    // so frequency, 24-segment S-Meter, and 0..80 dB scale ticks stay fully visible.
+    ui_gfx_fill_rect(g, 8, 133, 304, 88, UI_COL_CARD_ALT);
+    ui_gfx_draw_rect(g, 8, 133, 304, 88, UI_COL_ACCENT);
+    ui_gfx_draw_rect(g, 9, 134, 302, 86, UI_COL_BORDER);
+
+    const char *kind_hdr = (bp->kind == UI_BW_KIND_FM) ? "BW PREVIEW (FM 17-STEP)" :
+                           (bp->kind == UI_BW_KIND_NFM) ? "BW PREVIEW (NFM 5-STEP)" :
+                           "BW PREVIEW (AM/SSB 14-STEP)";
+    ui_gfx_draw_text(g, 16, 139, kind_hdr, UI_COL_ACCENT, 1);
+
+    char cur_lbl[12];
+    ui_bw_preview_item_label(bp->kind, bp->cursor_idx, cur_lbl, sizeof(cur_lbl));
+    char cur_full[16];
+    if (strcmp(cur_lbl, "AUTO") == 0) {
+        snprintf(cur_full, sizeof(cur_full), "AUTO");
+    } else {
+        snprintf(cur_full, sizeof(cur_full), "%sHz", cur_lbl);
+    }
+    int16_t cw = (int16_t)(strlen(cur_full) * 12U - 2U);
+    ui_gfx_draw_text(g, (int16_t)(304 - cw), 137, cur_full, UI_COL_FREQ, 2);
+
+    // 5-pill carousel centered on cursor_idx (cyclic wrap)
+    const int16_t pill_w = 52;
+    const int16_t pill_h = 22;
+    const int16_t pill_gap = 6;
+    const int16_t base_x = 18;
+    const int16_t pill_y = 158;
+    for (int offset = -2; offset <= 2; offset++) {
+        int idx = ((int)bp->cursor_idx + offset) % (int)bp->count;
+        if (idx < 0) idx += (int)bp->count;
+        char lbl[12];
+        ui_bw_preview_item_label(bp->kind, (uint8_t)idx, lbl, sizeof(lbl));
+        int16_t px = (int16_t)(base_x + (offset + 2) * (pill_w + pill_gap));
+        bool is_sel = (offset == 0);
+        bool is_orig = ((uint8_t)idx == bp->orig_idx);
+        uint16_t bg = is_sel ? UI_COL_ACCENT : UI_COL_CARD;
+        uint16_t fg = is_sel ? UI_COL_BG : (is_orig ? UI_COL_AMBER : UI_COL_TEXT);
+        uint16_t bd = is_sel ? UI_COL_FREQ : (is_orig ? UI_COL_AMBER : UI_COL_BORDER);
+        ui_gfx_draw_badge(g, px, pill_y, pill_w, pill_h, lbl, bg, fg, bd);
+    }
+
+    // Index counter + original bandwidth tag + horizontal position track
+    char orig_lbl[12];
+    char stat_buf[36];
+    ui_bw_preview_item_label(bp->kind, bp->orig_idx, orig_lbl, sizeof(orig_lbl));
+    snprintf(stat_buf, sizeof(stat_buf), "%u/%u  orig:%s",
+             (unsigned)(bp->cursor_idx + 1U), (unsigned)bp->count, orig_lbl);
+    ui_gfx_draw_text(g, 18, 187, stat_buf, UI_COL_AMBER, 1);
+
+    const int16_t track_x = 148;
+    const int16_t track_y = 188;
+    const int16_t track_w = 154;
+    ui_gfx_fill_rect(g, track_x, track_y, track_w, 5, UI_COL_BG);
+    ui_gfx_draw_rect(g, track_x, track_y, track_w, 5, UI_COL_BORDER);
+    int16_t thumb_w = (int16_t)(track_w / (int16_t)bp->count);
+    if (thumb_w < 8) thumb_w = 8;
+    int16_t span = (int16_t)(track_w - thumb_w - 2);
+    int16_t thumb_x = (bp->count > 1U)
+        ? (int16_t)(track_x + 1 + ((int32_t)bp->cursor_idx * span) / (int32_t)(bp->count - 1U))
+        : (int16_t)(track_x + 1);
+    ui_gfx_fill_rect(g, thumb_x, (int16_t)(track_y + 1), thumb_w, 3, UI_COL_ACCENT);
+
+    ui_gfx_draw_text_clipped(g, 18, 204, 286,
+                             "ROT:Live Audition   ENC:Save   MOD:Revert (5s)",
+                             UI_COL_MUTED, 1);
 }
 
 static int16_t big_freq_char_x(int16_t start_x, const char *freq_str, int8_t target_idx,
@@ -283,10 +363,10 @@ static void render_decoder_card(ui_gfx_t *g, const ui_vm_t *vm)
     if (vm->radio.demod == UI_DEMOD_CW) {
         uint16_t pitch = (vm->radio.decoder_pitch_hz > 0U) ? vm->radio.decoder_pitch_hz : 700U;
         if (vm->radio.decoder_wpm > 0U) {
-            snprintf(param_buf, sizeof(param_buf), "%u WPM  %uHz  BW:%s",
+            snprintf(param_buf, sizeof(param_buf), "%u WPM %uHz BW:%s",
                      (unsigned)vm->radio.decoder_wpm, (unsigned)pitch, bw_buf);
         } else {
-            snprintf(param_buf, sizeof(param_buf), "-- WPM  %uHz  BW:%s",
+            snprintf(param_buf, sizeof(param_buf), "-- WPM %uHz BW:%s",
                      (unsigned)pitch, bw_buf);
         }
     } else if (vm->radio.demod == UI_DEMOD_RTTY) {
@@ -299,7 +379,12 @@ static void render_decoder_card(ui_gfx_t *g, const ui_vm_t *vm)
         snprintf(param_buf, sizeof(param_buf), "%u.%02u Bd  BW:%s",
                  (unsigned)(b100 / 100U), (unsigned)(b100 % 100U), bw_buf);
     }
-    ui_gfx_draw_text_clipped(g, 60, 172, 204, param_buf, UI_COL_AMBER, 1);
+    int16_t param_w = (vm->radio.demod == UI_DEMOD_CW && vm->radio.cw_narrow) ? 168 : 204;
+    ui_gfx_draw_text_clipped(g, 60, 172, param_w, param_buf, UI_COL_AMBER, 1);
+
+    if (vm->radio.demod == UI_DEMOD_CW && vm->radio.cw_narrow) {
+        ui_gfx_draw_badge(g, 232, 169, 32, 14, "NAR", UI_COL_ACCENT, UI_COL_BG, UI_COL_ACCENT);
+    }
 
     ui_gfx_draw_badge(g, 268, 169, 44, 14, running ? "LIVE" : "IDLE",
                       running ? UI_COL_CARD_ALT : UI_COL_BG,
@@ -385,7 +470,7 @@ static void render_vhf_air_card(ui_gfx_t *g, const ui_vm_t *vm)
         ui_gfx_draw_text_clipped(g, 10, 208, 300, pbuf, UI_COL_TEXT, 1);
     } else {
         ui_gfx_draw_text_clipped(g, 10, 208, 300,
-                                 "VHF/AIR 108-327MHz  ENC:8.33k/12.5k  BW:Filter",
+                                 "VHF/AIR 108-327MHz  ENC:8.33k/12.5k  BW:Preview",
                                  UI_COL_MUTED, 1);
     }
 }
@@ -445,7 +530,7 @@ static void render_am_sw_dx_card(ui_gfx_t *g, const ui_vm_t *vm)
         ui_gfx_draw_text_clipped(g, 10, 208, 300, pbuf, UI_COL_TEXT, 1);
     } else if (vm->radio.demod == UI_DEMOD_USB || vm->radio.demod == UI_DEMOD_LSB) {
         ui_gfx_draw_text_clipped(g, 10, 208, 300,
-                                 "SSB FINE TUNE  ENC:100Hz/1kHz  BW:14-Step Filter",
+                                 "SSB FINE TUNE  ENC:100Hz/1kHz  BW:Live Preview",
                                  UI_COL_MUTED, 1);
     } else if (vm->radio.demod == UI_DEMOD_SAM) {
         ui_gfx_draw_text_clipped(g, 10, 208, 300,
@@ -453,7 +538,7 @@ static void render_am_sw_dx_card(ui_gfx_t *g, const ui_vm_t *vm)
                                  UI_COL_MUTED, 1);
     } else {
         ui_gfx_draw_text_clipped(g, 10, 208, 300,
-                                 "DX VFO  BW:14-Step  ENC:Step  MOD:Menu/Mode",
+                                 "DX VFO  BW:14-Step Preview  MOD:Grouped Menu",
                                  UI_COL_MUTED, 1);
     }
 }
@@ -498,8 +583,12 @@ static void render_freq_card_meta(ui_gfx_t *g, const ui_vm_t *vm)
             snprintf(meta, sizeof(meta), "31.25Bd");
         }
         ui_gfx_draw_text(g, 252, 45, meta, UI_COL_AMBER, 1);
-        ui_gfx_draw_text(g, 252, 56, vm->radio.ssb_agc_fast ? "AGC:FST" : "AGC:SLW",
-                         vm->radio.ssb_agc_fast ? UI_COL_ACCENT : UI_COL_MUTED, 1);
+        if (vm->radio.demod == UI_DEMOD_CW && vm->radio.cw_narrow) {
+            ui_gfx_draw_text(g, 252, 56, "FLT:NAR", UI_COL_GREEN, 1);
+        } else {
+            ui_gfx_draw_text(g, 252, 56, vm->radio.ssb_agc_fast ? "AGC:FST" : "AGC:SLW",
+                             vm->radio.ssb_agc_fast ? UI_COL_ACCENT : UI_COL_MUTED, 1);
+        }
     } else if (vm->radio.band == UI_BAND_AIR) {
         snprintf(meta, sizeof(meta), "VHF:%s", ui_demod_short_name(vm->radio.demod));
         ui_gfx_draw_text(g, 252, 34, meta, UI_COL_ACCENT, 1);
@@ -533,15 +622,19 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
 
     // ---- Frequency readout card (y: 28..94) ----
     ui_gfx_fill_rect(g, 4, 28, 312, 66, UI_COL_CARD);
-    uint16_t card_border = vm->key_locked ? UI_COL_AMBER : (vm->vol_adjust_mode ? UI_COL_AMBER : UI_COL_BORDER);
+    uint16_t card_border = (vm->key_locked || vm->vol_adjust_mode)
+                           ? UI_COL_AMBER
+                           : (vm->squelch_adjust_mode ? UI_COL_ORANGE : UI_COL_BORDER);
     ui_gfx_draw_rect(g, 4, 28, 312, 66, card_border);
 
     if (vm->direct.active) {
         render_direct_entry_overlay(g, vm);
     } else {
         uint32_t freq_hz = ui_radio_effective_freq_hz(&vm->radio);
+        uint32_t step_hz = ui_presenter_active_step_hz(vm);
         char freq_str[16];
-        ui_format_freq_hz_str(vm->radio.band, vm->radio.demod, freq_hz, freq_str, sizeof(freq_str));
+        ui_format_freq_hz_str_step(vm->radio.band, vm->radio.demod, freq_hz,
+                                   step_hz, freq_str, sizeof(freq_str));
         size_t flen = strlen(freq_str);
         const int16_t start_x = (flen >= 7U) ? 12 : 14;
         const int16_t digit_w = (flen >= 7U) ? 21 : 24;
@@ -550,11 +643,9 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
         int16_t fw = ui_gfx_draw_big_freq(g, start_x, 33, freq_str, digit_w, digit_h, thick, UI_COL_FREQ);
 
         // Cyan underline beneath the digit(s) matching the active tuning step
-        uint32_t step_hz = ui_presenter_active_step_hz(vm);
         int8_t hl_idx = ui_freq_step_digit_index_hz(vm->radio.band, vm->radio.demod, freq_str, step_hz);
         if (vm->radio.band == UI_BAND_AIR && (step_hz == 8333U || step_hz == 8330U) &&
             flen >= 7U && hl_idx >= 1 && freq_str[hl_idx - 1] != '.') {
-            // 8.33 kHz aviation channel steps vary the final two kHz digits (e.g. .4[00] -> .4[08])
             int16_t x0 = big_freq_char_x(start_x, freq_str, (int8_t)(hl_idx - 1), digit_w, thick);
             int16_t x1 = big_freq_char_x(start_x, freq_str, hl_idx, digit_w, thick);
             ui_gfx_fill_rect(g, (int16_t)(x0 + 1), 79, (int16_t)((x1 + digit_w - 1) - (x0 + 1)), 2, UI_COL_ACCENT);
@@ -577,15 +668,28 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
             ui_gfx_draw_segmented_bar(g, 72, 83, 120, 8, 10,
                                       (uint8_t)((vm->radio.volume_pct + 5U) / 10U),
                                       UI_COL_AMBER, UI_COL_YELLOW, UI_COL_GREEN);
+        } else if (vm->squelch_adjust_mode) {
+            char sbuf[28];
+            if (vm->radio.squelch_db < 0) {
+                snprintf(sbuf, sizeof(sbuf), "SQL OFF ");
+            } else {
+                snprintf(sbuf, sizeof(sbuf), "SQL %2ddB", (int)vm->radio.squelch_db);
+            }
+            ui_gfx_draw_text(g, 14, 84, sbuf, UI_COL_ORANGE, 1);
+            uint8_t s_segs = (vm->radio.squelch_db < 0)
+                             ? 0U : (uint8_t)(((int)vm->radio.squelch_db * 10 + 40) / 80);
+            ui_gfx_draw_segmented_bar(g, 72, 83, 120, 8, 10, s_segs,
+                                      UI_COL_ORANGE, UI_COL_AMBER, UI_COL_RED);
         } else if (vm->key_locked) {
             char lbuf[36];
             snprintf(lbuf, sizeof(lbuf), "KEYS LOCKED   VOL:%u%%", (unsigned)vm->radio.volume_pct);
             ui_gfx_draw_text(g, 14, 84, lbuf, UI_COL_AMBER, 1);
         } else {
             char agc_buf[36];
-            snprintf(agc_buf, sizeof(agc_buf), "AGC:%u  VOL:%u%%%s",
+            snprintf(agc_buf, sizeof(agc_buf), "AGC:%u  VOL:%u%%%s%s",
                      (unsigned)vm->radio.agc_index,
                      (unsigned)vm->radio.volume_pct,
+                     vm->radio.no_mute_tuning ? " NMT" : "",
                      vm->radio.muted ? " [MUTE]" : "");
             ui_gfx_draw_text(g, 14, 84, agc_buf, UI_COL_MUTED, 1);
         }
@@ -602,6 +706,16 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     snprintf(sig_buf, sizeof(sig_buf), "SIG %d.%d dBf  SNR %ddB",
              level_whole, level_frac, (int)vm->radio.snr_db);
     ui_gfx_draw_text(g, 10, 101, sig_buf, UI_COL_TEXT, 1);
+
+    // Squelch threshold readout on top-right of signal card
+    if (vm->radio.auto_squelch) {
+        ui_gfx_draw_text(g, 250, 101, "SQL:AUTO", UI_COL_ORANGE, 1);
+    } else if (vm->radio.squelch_db >= 0) {
+        char sql_txt[16];
+        snprintf(sql_txt, sizeof(sql_txt), "SQL:%d%s",
+                 (int)vm->radio.squelch_db, vm->radio.fixed_squelch ? "F" : "");
+        ui_gfx_draw_text(g, 252, 101, sql_txt, UI_COL_AMBER, 1);
+    }
 
     uint8_t sig_segs = smeter_segments_for_db10(vm->radio.level_db10);
     uint8_t peak_seg = 0U;
@@ -623,6 +737,22 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
         ui_gfx_draw_text(g, lx, 124, k_smeter_ticks[i], UI_COL_MUTED, 1);
     }
     ui_gfx_draw_text(g, 298, 124, "dB", UI_COL_BORDER, 1);
+
+    // S-Meter squelch threshold marker (crisp bar hairline + upward pointer below bar,
+    // staying completely clear of the SIG/SNR text line above)
+    if (vm->radio.squelch_db >= 0) {
+        int clamped_sql = vm->radio.squelch_db;
+        if (clamped_sql > UI_SQUELCH_MAX_DB) clamped_sql = UI_SQUELCH_MAX_DB;
+        int16_t sx = (int16_t)(10 + (clamped_sql * (smeter_actual_w - 1)) / UI_SQUELCH_MAX_DB);
+        uint16_t scol = vm->radio.fixed_squelch ? UI_COL_ORANGE : UI_COL_AMBER;
+        ui_gfx_hline(g, (int16_t)(sx - 1), 109, 4, scol);
+        ui_gfx_vline(g, sx, 110, 11, scol);
+        if (sx + 1 < 10 + smeter_actual_w) {
+            ui_gfx_vline(g, (int16_t)(sx + 1), 110, 11, scol);
+        }
+        ui_gfx_hline(g, (int16_t)(sx - 1), 121, 4, scol);
+        ui_gfx_hline(g, (int16_t)(sx - 2), 122, 6, scol);
+    }
 
     uint16_t wam_pct = vm->radio.wam_pct > 100U ? 100U : vm->radio.wam_pct;
     uint16_t usn_pct = vm->radio.usn_pct > 100U ? 100U : vm->radio.usn_pct;
@@ -655,8 +785,10 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
                                   UI_COL_GREEN, UI_COL_YELLOW, UI_COL_RED);
     }
 
-    // ---- Bottom context card (y: 166..222) ----
-    if (ui_demod_is_text_decoder(vm->radio.demod)) {
+    // ---- Bottom context card or BW live-preview overlay ----
+    if (vm->bw_preview.active) {
+        render_bw_preview_overlay(g, vm);
+    } else if (ui_demod_is_text_decoder(vm->radio.demod)) {
         render_decoder_card(g, vm);
     } else if (vm->radio.band == UI_BAND_AIR) {
         render_vhf_air_card(g, vm);
@@ -676,10 +808,15 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
         ui_gfx_draw_text_clipped(g, 6, 228, 308,
                                  "KEYS LOCKED  Hold BAND + MODE (1.5s) to unlock",
                                  UI_COL_AMBER, 1);
+    } else if (vm->bw_preview.active) {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
+        ui_gfx_draw_text_clipped(g, 6, 228, 308,
+                                 "BW PREVIEW: ROT/BW:Audition  ENC:Save  MOD:Revert",
+                                 UI_COL_ACCENT, 1);
     } else {
         ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
         ui_gfx_draw_text_clipped(g, 6, 228, 308,
-                                 "BND:Band BW:Filter MOD:Menu ENC:Step BND+MOD:Lock",
+                                 "BND:Band BW:Filt MOD:Menu BW+BND:MPX BND+MOD:Lock",
                                  UI_COL_MUTED, 1);
     }
 }
@@ -763,7 +900,6 @@ static void render_spectrum_view(ui_gfx_t *g, const ui_vm_t *vm)
     ui_gfx_fill_rect(g, px, py, pw, ph, UI_COL_CARD);
     ui_gfx_draw_rect(g, px, py, pw, ph, UI_COL_BORDER);
 
-    // Subtle dashed horizontal reference lines at 20 dBf and 50 dBf
     int16_t y20 = (int16_t)(py + ph - 2 - (200 * (ph - 4)) / 800);
     int16_t y50 = (int16_t)(py + ph - 2 - (500 * (ph - 4)) / 800);
     ui_gfx_hline_dashed(g, (int16_t)(px + 1), y20, (int16_t)(pw - 2), 3, 3, UI_COL_BORDER);
@@ -786,13 +922,11 @@ static void render_spectrum_view(ui_gfx_t *g, const ui_vm_t *vm)
             }
         }
 
-        // Crisp dBf labels over dashed reference lines with dark backing
         ui_gfx_fill_rect(g, (int16_t)(px + 2), (int16_t)(y20 - 9), 14, 9, UI_COL_CARD);
         ui_gfx_draw_text(g, (int16_t)(px + 3), (int16_t)(y20 - 8), "20", UI_COL_MUTED, 1);
         ui_gfx_fill_rect(g, (int16_t)(px + 2), (int16_t)(y50 - 9), 14, 9, UI_COL_CARD);
         ui_gfx_draw_text(g, (int16_t)(px + 3), (int16_t)(y50 - 8), "50", UI_COL_MUTED, 1);
 
-        // Five evenly-spaced horizontal frequency axis ticks & labels
         uint32_t span_khz = (total > 1U) ? ((uint32_t)(total - 1U) * vm->sweep.step_khz) : 0U;
         for (int i = 0; i < 5; i++) {
             int16_t tx = (int16_t)(px + ((pw - 1) * i) / 4);
@@ -838,24 +972,246 @@ static void render_spectrum_view(ui_gfx_t *g, const ui_vm_t *vm)
     ui_gfx_draw_text_clipped(g, 6, 228, 308, "ROT:Cursor  ENC:Tune  BND:Rescan  MOD:Back", UI_COL_MUTED, 1);
 }
 
+static void draw_mpx_vline_dashed(ui_gfx_t *g, int16_t x, int16_t y0, int16_t h, uint16_t col)
+{
+    for (int16_t dy = 0; dy < h; dy = (int16_t)(dy + 6)) {
+        int16_t seg = (dy + 3 <= h) ? 3 : (int16_t)(h - dy);
+        ui_gfx_vline(g, x, (int16_t)(y0 + dy), seg, col);
+    }
+}
+
+static void render_mpx_metric_box(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
+                                  const char *title, const char *val, const char *unit,
+                                  uint16_t accent_col)
+{
+    ui_gfx_fill_rect(g, x, y, w, h, UI_COL_CARD);
+    ui_gfx_draw_rect(g, x, y, w, h, UI_COL_BORDER);
+    ui_gfx_hline(g, (int16_t)(x + 1), (int16_t)(y + 1), (int16_t)(w - 2), accent_col);
+    ui_gfx_draw_text_clipped(g, (int16_t)(x + 5), (int16_t)(y + 5), (int16_t)(w - 10),
+                             title, UI_COL_MUTED, 1);
+    ui_gfx_draw_text_clipped(g, (int16_t)(x + 5), (int16_t)(y + 18), (int16_t)(w - 10),
+                             val, accent_col, 1);
+    ui_gfx_draw_text_clipped(g, (int16_t)(x + 5), (int16_t)(y + 31), (int16_t)(w - 10),
+                             unit, UI_COL_MUTED, 1);
+}
+
+static void render_mpx_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
+{
+    ui_gfx_clear(g, UI_COL_BG);
+    ui_gfx_fill_rect(g, 0, 0, UI_GFX_SCREEN_W, 24, UI_COL_CARD);
+    ui_gfx_hline(g, 0, 24, UI_GFX_SCREEN_W, UI_COL_BORDER);
+
+    ui_gfx_draw_text(g, 6, 8, "FM MPX 0-73kHz", UI_COL_ACCENT, 1);
+
+    char fbuf[16];
+    char flbl[24];
+    uint32_t fhz = vm->mpx.freq_hz > 0U ? vm->mpx.freq_hz : ui_radio_effective_freq_hz(&vm->radio);
+    ui_format_freq_hz_str_step(vm->radio.band, vm->radio.demod, fhz,
+                               ui_presenter_active_step_hz(vm), fbuf, sizeof(fbuf));
+    snprintf(flbl, sizeof(flbl), "%s MHz", fbuf);
+    ui_gfx_draw_text(g, 118, 8, flbl, UI_COL_FREQ, 1);
+
+    uint8_t range_db = vm->mpx.range_db > 0U ? vm->mpx.range_db : 60U;
+    char rbuf[10];
+    snprintf(rbuf, sizeof(rbuf), "%udB", (unsigned)range_db);
+    ui_gfx_draw_badge(g, 218, 4, 38, 16, rbuf, UI_COL_CARD_ALT, UI_COL_AMBER, UI_COL_BORDER);
+
+    if (vm->mpx.valid) {
+        ui_gfx_draw_badge(g, 260, 4, 54, 16, vm->mpx.polar ? "POLAR" : "LIVE",
+                          UI_COL_GREEN, UI_COL_BG, UI_COL_GREEN);
+    } else {
+        ui_gfx_draw_badge(g, 260, 4, 54, 16, "WFM",
+                          UI_COL_CARD_ALT, UI_COL_AMBER, UI_COL_AMBER);
+    }
+
+    // Main 0..73 kHz baseband spectrum plot (inner 292 px = 292 bins @ 250 Hz/bin)
+    const int16_t px = 12;
+    const int16_t py = 28;
+    const int16_t pw = 296; // 12..307, inner x: 14..305 (292 px)
+    const int16_t ph = 132; // 28..159, inner y: 30..157 (128 px)
+    const int16_t plot_x0 = (int16_t)(px + 2);
+    const int16_t plot_y0 = (int16_t)(py + 2);
+    const int16_t plot_h = (int16_t)(ph - 4);
+    ui_gfx_fill_rect(g, px, py, pw, ph, UI_COL_CARD);
+    ui_gfx_draw_rect(g, px, py, pw, ph, UI_COL_BORDER);
+
+    // Horizontal reference lines at -20 dB and -40 dB
+    int16_t y_m20 = (int16_t)(plot_y0 + (plot_h * 20) / (int16_t)range_db);
+    int16_t y_m40 = (int16_t)(plot_y0 + (plot_h * 40) / (int16_t)range_db);
+    if (y_m20 < plot_y0 + plot_h - 4) {
+        ui_gfx_hline_dashed(g, plot_x0, y_m20, UI_MPX_DISPLAY_BINS, 3, 3, UI_COL_BORDER);
+    }
+    if (y_m40 < plot_y0 + plot_h - 4) {
+        ui_gfx_hline_dashed(g, plot_x0, y_m40, UI_MPX_DISPLAY_BINS, 3, 3, UI_COL_BORDER);
+    }
+
+    // Vertical reference guides: 19 kHz pilot (bin 76), 38 kHz stereo (bin 152), 57 kHz RDS (bin 228)
+    const int16_t x19 = (int16_t)(plot_x0 + 76);
+    const int16_t x38 = (int16_t)(plot_x0 + 152);
+    const int16_t x57 = (int16_t)(plot_x0 + 228);
+    draw_mpx_vline_dashed(g, x19, plot_y0, plot_h, UI_COL_AMBER);
+    draw_mpx_vline_dashed(g, x38, plot_y0, plot_h, UI_COL_BORDER);
+    draw_mpx_vline_dashed(g, x57, plot_y0, plot_h, UI_COL_INDIGO);
+
+    if (vm->mpx.valid) {
+        for (uint16_t b = 0; b < UI_MPX_DISPLAY_BINS; b++) {
+            uint8_t v = vm->mpx.bins[b];
+            if (v == 0U) continue;
+            if (v > 201U) v = 201U;
+            int16_t bh = (int16_t)(((int32_t)v * (int32_t)(plot_h - 4)) / 201);
+            if (bh <= 0) bh = 1;
+            uint16_t col = UI_COL_MUTED;
+            if (b <= 60U) {
+                col = UI_COL_ACCENT;      // 0..15 kHz L+R baseband
+            } else if (b >= 73U && b <= 79U) {
+                col = UI_COL_AMBER;       // 19 kHz stereo pilot
+            } else if (b >= 92U && b <= 212U) {
+                col = UI_COL_GREEN;       // 23..53 kHz L-R stereo subcarrier
+            } else if (b >= 220U && b <= 236U) {
+                col = UI_COL_INDIGO;      // 57 kHz RDS subcarrier
+            }
+            ui_gfx_vline(g, (int16_t)(plot_x0 + b), (int16_t)(plot_y0 + plot_h - bh), bh, col);
+        }
+    } else {
+        ui_gfx_draw_text_clipped(g, 38, 88, 250,
+                                 "MPX spectrum requires WFM mode",
+                                 UI_COL_AMBER, 1);
+    }
+
+    // Crisp top badges for 19 kHz Pilot and 57 kHz RDS reference lines (drawn over bars)
+    ui_gfx_fill_rect(g, (int16_t)(x19 - 10), (int16_t)(plot_y0 + 1), 21, 9, UI_COL_BG);
+    ui_gfx_draw_text(g, (int16_t)(x19 - 8), (int16_t)(plot_y0 + 2), "19k", UI_COL_AMBER, 1);
+    ui_gfx_fill_rect(g, (int16_t)(x57 - 10), (int16_t)(plot_y0 + 1), 21, 9, UI_COL_BG);
+    ui_gfx_draw_text(g, (int16_t)(x57 - 8), (int16_t)(plot_y0 + 2), "57k", UI_COL_INDIGO, 1);
+
+    // Subtle dB labels on left edge
+    if (y_m20 < plot_y0 + plot_h - 10) {
+        ui_gfx_fill_rect(g, (int16_t)(plot_x0 + 1), (int16_t)(y_m20 - 8), 20, 9, UI_COL_CARD);
+        ui_gfx_draw_text(g, (int16_t)(plot_x0 + 2), (int16_t)(y_m20 - 7), "-20", UI_COL_MUTED, 1);
+    }
+    if (y_m40 < plot_y0 + plot_h - 10) {
+        ui_gfx_fill_rect(g, (int16_t)(plot_x0 + 1), (int16_t)(y_m40 - 8), 20, 9, UI_COL_CARD);
+        ui_gfx_draw_text(g, (int16_t)(plot_x0 + 2), (int16_t)(y_m40 - 7), "-40", UI_COL_MUTED, 1);
+    }
+
+    // Horizontal frequency axis ticks: 0k, 19k, 38k, 57k, 73k (y: 160..172)
+    static const struct {
+        int16_t bin;
+        const char *lbl;
+    } k_mpx_ticks[5] = {
+        { 0,   "0k"  },
+        { 76,  "19k" },
+        { 152, "38k" },
+        { 228, "57k" },
+        { 291, "73k" },
+    };
+    for (int i = 0; i < 5; i++) {
+        int16_t tx = (int16_t)(plot_x0 + k_mpx_ticks[i].bin);
+        ui_gfx_vline(g, tx, (int16_t)(py + ph), 2, UI_COL_MUTED);
+        int16_t lw = (int16_t)(strlen(k_mpx_ticks[i].lbl) * 6U - 1U);
+        int16_t lx = (i == 0) ? plot_x0 : ((i == 4) ? (int16_t)(plot_x0 + 291 - lw) : (int16_t)(tx - lw / 2));
+        ui_gfx_draw_text(g, lx, 163, k_mpx_ticks[i].lbl,
+                         (i == 1) ? UI_COL_AMBER : ((i == 3) ? UI_COL_INDIGO : UI_COL_MUTED), 1);
+    }
+
+    // Bottom 4 precision telemetry metric cards (y: 175..220, h=45)
+    char v_pilot[16], v_rds[16], v_pwr[16], v_dev[16];
+    if (vm->mpx.valid) {
+        snprintf(v_pilot, sizeof(v_pilot), "%u.%u kHz",
+                 (unsigned)(vm->mpx.pilot_khz10 / 10U), (unsigned)(vm->mpx.pilot_khz10 % 10U));
+        snprintf(v_rds, sizeof(v_rds), "%u.%u kHz",
+                 (unsigned)(vm->mpx.rds_khz10 / 10U), (unsigned)(vm->mpx.rds_khz10 % 10U));
+        if (vm->mpx.mpx_power_valid) {
+            int p = vm->mpx.mpx_power_dbr10;
+            snprintf(v_pwr, sizeof(v_pwr), "%s%d.%d dBr",
+                     (p < 0) ? "-" : "+", abs(p) / 10, abs(p) % 10);
+        } else {
+            snprintf(v_pwr, sizeof(v_pwr), "--.- dBr");
+        }
+        snprintf(v_dev, sizeof(v_dev), "%u.%u kHz",
+                 (unsigned)(vm->mpx.peak_dev_khz10 / 10U), (unsigned)(vm->mpx.peak_dev_khz10 % 10U));
+    } else {
+        snprintf(v_pilot, sizeof(v_pilot), "--.- kHz");
+        snprintf(v_rds, sizeof(v_rds), "--.- kHz");
+        snprintf(v_pwr, sizeof(v_pwr), "--.- dBr");
+        snprintf(v_dev, sizeof(v_dev), "--.- kHz");
+    }
+
+    uint16_t pwr_col = (vm->mpx.mpx_power_valid && vm->mpx.mpx_power_dbr10 > 0)
+                       ? UI_COL_RED : UI_COL_GREEN;
+    uint16_t dev_col = (vm->mpx.peak_dev_khz10 > 750U) ? UI_COL_RED : UI_COL_FREQ;
+
+    render_mpx_metric_box(g, 4,   175, 75, 45, "PILOT 19k", v_pilot, "Stereo",   UI_COL_AMBER);
+    render_mpx_metric_box(g, 83,  175, 75, 45, "RDS 57k",   v_rds,   "Subcar",   UI_COL_INDIGO);
+    render_mpx_metric_box(g, 162, 175, 75, 45, "MPX PWR",   v_pwr,   "BS.412",   pwr_col);
+    render_mpx_metric_box(g, 241, 175, 75, 45, "PEAK DEV",  v_dev,   "Max 75k",  dev_col);
+
+    if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_ACCENT);
+        ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
+    } else {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
+        ui_gfx_draw_text_clipped(g, 6, 228, 308,
+                                 "BND/ENC:Reset 60s Avg   BW+BND/MOD:Back to Main",
+                                 UI_COL_MUTED, 1);
+    }
+}
+
 static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, size_t len)
 {
     static const char *const k_rot_names[4] = { "0 deg", "180 deg", "Flip-X", "Flip-Y" };
     switch (item) {
+    case UI_MENU_OPEN_TUNER:
+        snprintf(buf, len, "1. Tuner / Mode    (Demod/SQL/NMT)  >");
+        break;
+    case UI_MENU_OPEN_FM_RDS:
+        snprintf(buf, len, "2. FM / RDS        (MPX/DE/iMS/EQ)  >");
+        break;
+    case UI_MENU_OPEN_AM_SW:
+        snprintf(buf, len, "3. AM / SW         (CW Nar/SAM/AGC) >");
+        break;
+    case UI_MENU_OPEN_DISPLAY:
+        snprintf(buf, len, "4. Display         (BL/Sleep/Rot)   >");
+        break;
+    case UI_MENU_OPEN_DEVICE:
+        snprintf(buf, len, "5. Device          (WiFi/TCP/RTC)   >");
+        break;
+    case UI_MENU_OPEN_MPX:
+        snprintf(buf, len, "FM MPX Spectrum    : Open 0-73kHz   >");
+        break;
     case UI_MENU_DEMOD:
-        snprintf(buf, len, "Demod Mode       : %s", ui_demod_short_name(vm->radio.demod));
+        snprintf(buf, len, "Demod Mode         : %s", ui_demod_short_name(vm->radio.demod));
+        break;
+    case UI_MENU_NO_MUTE_TUNE:
+        snprintf(buf, len, "No-Mute Tuning     : %s", vm->radio.no_mute_tuning ? "ON" : "OFF");
+        break;
+    case UI_MENU_SQUELCH_THRESH:
+        if (vm->radio.squelch_db < 0) {
+            snprintf(buf, len, "Squelch Threshold  : OFF");
+        } else {
+            snprintf(buf, len, "Squelch Threshold  : %d dBf", (int)vm->radio.squelch_db);
+        }
+        break;
+    case UI_MENU_AUTO_SQUELCH:
+        snprintf(buf, len, "Auto Squelch       : %s", vm->radio.auto_squelch ? "ON" : "OFF");
+        break;
+    case UI_MENU_FIXED_SQUELCH:
+        snprintf(buf, len, "Fixed Squelch      : %s", vm->radio.fixed_squelch ? "ON" : "OFF");
+        break;
+    case UI_MENU_CW_NARROW:
+        snprintf(buf, len, "CW Narrow 200Hz    : %s", vm->radio.cw_narrow ? "ON" : "OFF");
         break;
     case UI_MENU_SAM_SIDE:
-        snprintf(buf, len, "SAM Sideband     : %s", ui_sam_side_name(vm->radio.sam_side));
+        snprintf(buf, len, "SAM Sideband       : %s", ui_sam_side_name(vm->radio.sam_side));
         break;
     case UI_MENU_SSB_AGC:
-        snprintf(buf, len, "SSB / CW AGC     : %s", vm->radio.ssb_agc_fast ? "FAST" : "SLOW");
+        snprintf(buf, len, "SSB / CW AGC       : %s", vm->radio.ssb_agc_fast ? "FAST" : "SLOW");
         break;
     case UI_MENU_KEY_LOCK:
-        snprintf(buf, len, "Key Lock         : %s", vm->key_locked ? "LOCKED" : "OFF");
+        snprintf(buf, len, "Key Lock           : %s", vm->key_locked ? "LOCKED" : "OFF");
         break;
     case UI_MENU_VOLUME:
-        snprintf(buf, len, "Volume           : %u%%", (unsigned)vm->radio.volume_pct);
+        snprintf(buf, len, "Volume             : %u%%", (unsigned)vm->radio.volume_pct);
         break;
     case UI_MENU_SEEK_UP:
         snprintf(buf, len, "Auto Seek UP");
@@ -864,46 +1220,49 @@ static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, 
         snprintf(buf, len, "Auto Seek DOWN");
         break;
     case UI_MENU_DEEMPHASIS:
-        snprintf(buf, len, "De-emphasis      : %u us", (unsigned)vm->radio.deemphasis_us);
+        snprintf(buf, len, "De-emphasis        : %u us", (unsigned)vm->radio.deemphasis_us);
         break;
     case UI_MENU_AGC:
-        snprintf(buf, len, "RF AGC Level     : %u", (unsigned)vm->radio.agc_index);
+        snprintf(buf, len, "RF AGC Level       : %u", (unsigned)vm->radio.agc_index);
         break;
     case UI_MENU_IMS:
-        snprintf(buf, len, "iMS Multipath    : %s", vm->radio.ims_enabled ? "ON" : "OFF");
+        snprintf(buf, len, "iMS Multipath      : %s", vm->radio.ims_enabled ? "ON" : "OFF");
         break;
     case UI_MENU_EQ:
-        snprintf(buf, len, "Channel EQ       : %s", vm->radio.eq_enabled ? "ON" : "OFF");
+        snprintf(buf, len, "Channel EQ         : %s", vm->radio.eq_enabled ? "ON" : "OFF");
         break;
     case UI_MENU_STEREO_MODE:
-        snprintf(buf, len, "Audio Output     : %s", vm->radio.forced_mono ? "MONO" : "STEREO");
+        snprintf(buf, len, "Audio Output       : %s", vm->radio.forced_mono ? "MONO" : "STEREO");
         break;
     case UI_MENU_BACKLIGHT:
-        snprintf(buf, len, "Backlight        : %u%%", (unsigned)vm->cfg.backlight_pct);
+        snprintf(buf, len, "Backlight          : %u%%", (unsigned)vm->cfg.backlight_pct);
         break;
     case UI_MENU_SLEEP_TIMEOUT:
-        snprintf(buf, len, "Screen Sleep     : %s",
+        snprintf(buf, len, "Screen Sleep       : %s",
                  ui_storage_sleep_timeout_label(vm->cfg.sleep_timeout_idx));
         break;
     case UI_MENU_ROTATION:
-        snprintf(buf, len, "Screen Rotation  : %s", k_rot_names[vm->cfg.rotation & 0x03U]);
+        snprintf(buf, len, "Screen Rotation    : %s", k_rot_names[vm->cfg.rotation & 0x03U]);
         break;
     case UI_MENU_WIFI:
-        snprintf(buf, len, "Wi-Fi Radio      : %s", vm->radio.wifi_mode == 0U ? "OFF" : "ON");
+        snprintf(buf, len, "Wi-Fi Radio        : %s", vm->radio.wifi_mode == 0U ? "OFF" : "ON");
         break;
     case UI_MENU_XDR_TCP:
-        snprintf(buf, len, "XDR TCP Server   : %s", vm->radio.tcp_enabled ? "ON" : "OFF");
+        snprintf(buf, len, "XDR TCP Server     : %s", vm->radio.tcp_enabled ? "ON" : "OFF");
         break;
     case UI_MENU_RTC_INFO: {
         const char *chip = (vm->radio.rtc_chip[0] != '\0') ? vm->radio.rtc_chip : "None";
         if (vm->radio.time_valid) {
-            snprintf(buf, len, "RTC Clock        : %s (%02u:%02u)",
+            snprintf(buf, len, "RTC Clock          : %s (%02u:%02u)",
                      chip, (unsigned)vm->radio.time_hour, (unsigned)vm->radio.time_minute);
         } else {
-            snprintf(buf, len, "RTC Clock        : %s (--:--)", chip);
+            snprintf(buf, len, "RTC Clock          : %s (--:--)", chip);
         }
         break;
     }
+    case UI_MENU_BACK_ROOT:
+        snprintf(buf, len, "< Back to Groups");
+        break;
     case UI_MENU_EXIT:
     default:
         snprintf(buf, len, "< Exit Settings >");
@@ -911,35 +1270,54 @@ static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, 
     }
 }
 
-static void render_menu_view(ui_gfx_t *g, const ui_vm_t *vm)
+static void render_menu_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
 {
     ui_gfx_clear(g, UI_COL_BG);
     ui_gfx_fill_rect(g, 0, 0, UI_GFX_SCREEN_W, 24, UI_COL_CARD);
-    ui_gfx_draw_text(g, 8, 8, "TUNER & SYSTEM SETTINGS", UI_COL_ACCENT, 1);
+    ui_gfx_draw_text_clipped(g, 8, 8, 250, ui_menu_group_title(vm->menu_group), UI_COL_ACCENT, 1);
+
+    uint8_t total = ui_menu_group_item_count(vm->menu_group);
+    uint8_t cur = vm->menu_cursor;
+    if (total > 0U && cur >= total) {
+        cur = (uint8_t)(total - 1U);
+    }
+    char cnt_buf[12];
+    snprintf(cnt_buf, sizeof(cnt_buf), "%u/%u", (unsigned)(cur + 1U), (unsigned)total);
+    ui_gfx_draw_badge(g, 266, 4, 46, 16, cnt_buf, UI_COL_CARD_ALT, UI_COL_AMBER, UI_COL_BORDER);
     ui_gfx_hline(g, 0, 24, UI_GFX_SCREEN_W, UI_COL_BORDER);
 
     const uint8_t visible = 8U;
     uint8_t top = 0U;
-    if (vm->menu_cursor >= visible) {
-        top = (uint8_t)(vm->menu_cursor - visible + 1U);
+    if (cur >= visible) {
+        top = (uint8_t)(cur - visible + 1U);
     }
 
     for (uint8_t row = 0; row < visible; row++) {
         uint8_t idx = (uint8_t)(top + row);
-        if (idx >= UI_MENU_COUNT) break;
+        if (idx >= total) break;
         int16_t ry = (int16_t)(30 + row * 23);
-        bool sel = (idx == vm->menu_cursor);
+        bool sel = (idx == cur);
         ui_gfx_fill_rect(g, 6, ry, 308, 20, sel ? UI_COL_ACCENT : UI_COL_CARD);
         ui_gfx_draw_rect(g, 6, ry, 308, 20, sel ? UI_COL_TEXT : UI_COL_BORDER);
 
-        char line[48];
-        format_menu_item(vm, (ui_menu_item_t)idx, line, sizeof(line));
+        char line[56];
+        ui_menu_item_t item = ui_menu_group_item_at(vm->menu_group, idx);
+        format_menu_item(vm, item, line, sizeof(line));
         ui_gfx_draw_text_clipped(g, 14, (int16_t)(ry + 6), 292, line,
                                  sel ? UI_COL_BG : UI_COL_TEXT, 1);
     }
 
-    ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
-    ui_gfx_draw_text_clipped(g, 6, 228, 308, "ROT:Select  ENC:Toggle/Apply  MOD:Back", UI_COL_MUTED, 1);
+    if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_ACCENT);
+        ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
+    } else {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
+        ui_gfx_draw_text_clipped(g, 6, 228, 308,
+                                 vm->menu_group == UI_MENU_GRP_ROOT
+                                     ? "ROT:Select  ENC:Open Group  MOD:Exit"
+                                     : "ROT:Select  ENC:Toggle/Apply  BND:Up  MOD:Exit",
+                                 UI_COL_MUTED, 1);
+    }
 }
 
 void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
@@ -954,8 +1332,11 @@ void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
     case UI_VIEW_SPECTRUM:
         render_spectrum_view(g, vm);
         break;
+    case UI_VIEW_MPX:
+        render_mpx_view(g, vm, now_ms);
+        break;
     case UI_VIEW_MENU:
-        render_menu_view(g, vm);
+        render_menu_view(g, vm, now_ms);
         break;
     case UI_VIEW_MAIN:
     default:

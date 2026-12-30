@@ -4,9 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Full FM stock bandwidths (AUTO, 311..56 kHz)
-static const uint16_t s_fm_bw_steps[] = { 0, 311, 254, 200, 151, 114, 84, 56 };
-// Custom NFM / narrow FM filter widths matching tef6686_set_fm_filter_custom()
+// Full 17-step FM stock bandwidths matching PE5PVB FMWidths[0..16]: AUTO + 56..311 kHz
+static const uint16_t s_fm_bw_steps[UI_FM_FILTER_COUNT] = {
+    0, 56, 64, 72, 84, 97, 114, 133, 151, 168, 184, 200, 217, 236, 254, 287, 311
+};
+// Custom 5-step NFM / narrow FM filter widths matching tef6686_set_fm_filter_custom()
 static const uint16_t s_nfm_bw_steps[UI_NFM_FILTER_COUNT] = { 28, 32, 36, 42, 48 };
 // 14 custom AM/SSB filter widths (0.1 kHz units) indexed by choice 1..14
 static const uint16_t s_am_filter_widths_x10[UI_AM_FILTER_COUNT] = {
@@ -29,6 +31,105 @@ static const uint8_t s_demod_cycle_order[] = {
 static const uint32_t s_ssb_steps_hz[] = { 10U, 100U, 1000U, 5000U };
 static const uint32_t s_air_steps_hz[] = { 8333U, 12500U, 25000U, 100000U, 1000000U };
 
+// ---- Hierarchical 5-group menu tables --------------------------------------
+
+static const ui_menu_item_t s_menu_root_items[] = {
+    UI_MENU_OPEN_TUNER,
+    UI_MENU_OPEN_FM_RDS,
+    UI_MENU_OPEN_AM_SW,
+    UI_MENU_OPEN_DISPLAY,
+    UI_MENU_OPEN_DEVICE,
+    UI_MENU_EXIT,
+};
+
+static const ui_menu_item_t s_menu_tuner_items[] = {
+    UI_MENU_DEMOD,
+    UI_MENU_NO_MUTE_TUNE,
+    UI_MENU_SQUELCH_THRESH,
+    UI_MENU_AUTO_SQUELCH,
+    UI_MENU_FIXED_SQUELCH,
+    UI_MENU_VOLUME,
+    UI_MENU_SEEK_UP,
+    UI_MENU_SEEK_DOWN,
+    UI_MENU_KEY_LOCK,
+    UI_MENU_BACK_ROOT,
+};
+
+static const ui_menu_item_t s_menu_fm_rds_items[] = {
+    UI_MENU_OPEN_MPX,
+    UI_MENU_DEEMPHASIS,
+    UI_MENU_AGC,
+    UI_MENU_IMS,
+    UI_MENU_EQ,
+    UI_MENU_STEREO_MODE,
+    UI_MENU_BACK_ROOT,
+};
+
+static const ui_menu_item_t s_menu_am_sw_items[] = {
+    UI_MENU_CW_NARROW,
+    UI_MENU_SAM_SIDE,
+    UI_MENU_SSB_AGC,
+    UI_MENU_AGC,
+    UI_MENU_BACK_ROOT,
+};
+
+static const ui_menu_item_t s_menu_display_items[] = {
+    UI_MENU_BACKLIGHT,
+    UI_MENU_SLEEP_TIMEOUT,
+    UI_MENU_ROTATION,
+    UI_MENU_KEY_LOCK,
+    UI_MENU_BACK_ROOT,
+};
+
+static const ui_menu_item_t s_menu_device_items[] = {
+    UI_MENU_WIFI,
+    UI_MENU_XDR_TCP,
+    UI_MENU_RTC_INFO,
+    UI_MENU_BACK_ROOT,
+};
+
+typedef struct {
+    const char *title;
+    const ui_menu_item_t *items;
+    uint8_t count;
+} ui_menu_group_def_t;
+
+static const ui_menu_group_def_t s_menu_groups[UI_MENU_GRP_COUNT] = {
+    [UI_MENU_GRP_ROOT]    = { "SETTINGS (5 GROUPS)",    s_menu_root_items,    (uint8_t)(sizeof(s_menu_root_items) / sizeof(s_menu_root_items[0])) },
+    [UI_MENU_GRP_TUNER]   = { "SETTINGS > TUNER/MODE",  s_menu_tuner_items,   (uint8_t)(sizeof(s_menu_tuner_items) / sizeof(s_menu_tuner_items[0])) },
+    [UI_MENU_GRP_FM_RDS]  = { "SETTINGS > FM / RDS",    s_menu_fm_rds_items,  (uint8_t)(sizeof(s_menu_fm_rds_items) / sizeof(s_menu_fm_rds_items[0])) },
+    [UI_MENU_GRP_AM_SW]   = { "SETTINGS > AM / SW",     s_menu_am_sw_items,   (uint8_t)(sizeof(s_menu_am_sw_items) / sizeof(s_menu_am_sw_items[0])) },
+    [UI_MENU_GRP_DISPLAY] = { "SETTINGS > DISPLAY",     s_menu_display_items, (uint8_t)(sizeof(s_menu_display_items) / sizeof(s_menu_display_items[0])) },
+    [UI_MENU_GRP_DEVICE]  = { "SETTINGS > DEVICE",      s_menu_device_items,  (uint8_t)(sizeof(s_menu_device_items) / sizeof(s_menu_device_items[0])) },
+};
+
+const char *ui_menu_group_title(ui_menu_group_t grp)
+{
+    if (grp >= UI_MENU_GRP_COUNT) {
+        grp = UI_MENU_GRP_ROOT;
+    }
+    return s_menu_groups[grp].title;
+}
+
+uint8_t ui_menu_group_item_count(ui_menu_group_t grp)
+{
+    if (grp >= UI_MENU_GRP_COUNT) {
+        grp = UI_MENU_GRP_ROOT;
+    }
+    return s_menu_groups[grp].count;
+}
+
+ui_menu_item_t ui_menu_group_item_at(ui_menu_group_t grp, uint8_t index)
+{
+    if (grp >= UI_MENU_GRP_COUNT) {
+        grp = UI_MENU_GRP_ROOT;
+    }
+    if (index >= s_menu_groups[grp].count) {
+        return UI_MENU_EXIT;
+    }
+    return s_menu_groups[grp].items[index];
+}
+
 bool ui_band_is_fm_like(uint8_t band)
 {
     return band == UI_BAND_FM || band == UI_BAND_OIRT || band == UI_BAND_AIR;
@@ -50,10 +151,10 @@ const char *ui_band_short_name(uint8_t band)
 void ui_band_limits_khz(uint8_t band, uint32_t *min_khz, uint32_t *max_khz)
 {
     switch (band) {
-    case UI_BAND_FM:   *min_khz = 65000U;  *max_khz = 108000U; break;
+    case UI_BAND_FM:   *min_khz = 46000U;  *max_khz = 327100U; break;
     case UI_BAND_OIRT: *min_khz = 65000U;  *max_khz = 74000U;  break;
     case UI_BAND_AIR:  *min_khz = 108000U; *max_khz = 327100U; break;
-    case UI_BAND_LW:   *min_khz = 144U;    *max_khz = 513U;    break;
+    case UI_BAND_LW:   *min_khz = 5U;      *max_khz = 513U;    break;
     case UI_BAND_MW:   *min_khz = 520U;    *max_khz = 1720U;   break;
     case UI_BAND_SW:
     default:
@@ -194,7 +295,6 @@ uint8_t ui_am_filter_next_choice(uint8_t current_choice)
             return s_am_filter_order[(i + 1U) % UI_AM_FILTER_COUNT];
         }
     }
-    // Start at narrowest 1.8 kHz (choice 5) if previously unset
     return s_am_filter_order[0];
 }
 
@@ -208,9 +308,50 @@ uint16_t ui_nfm_filter_next_khz(uint16_t current_bw_khz)
     return s_nfm_bw_steps[0];
 }
 
+uint16_t ui_fm_filter_khz_at(uint8_t idx)
+{
+    if (idx >= UI_FM_FILTER_COUNT) {
+        return 0U;
+    }
+    return s_fm_bw_steps[idx];
+}
+
+void ui_bw_preview_item_label(uint8_t kind, uint8_t idx, char *buf, size_t len)
+{
+    if (buf == NULL || len == 0U) {
+        return;
+    }
+    if (kind == UI_BW_KIND_FM) {
+        if (idx >= UI_FM_FILTER_COUNT) idx = 0U;
+        uint16_t bw = s_fm_bw_steps[idx];
+        if (bw == 0U) {
+            snprintf(buf, len, "AUTO");
+        } else {
+            snprintf(buf, len, "%uk", (unsigned)bw);
+        }
+        return;
+    }
+    if (kind == UI_BW_KIND_NFM) {
+        if (idx >= UI_NFM_FILTER_COUNT) idx = 0U;
+        snprintf(buf, len, "%uk", (unsigned)s_nfm_bw_steps[idx]);
+        return;
+    }
+    if (idx >= UI_AM_FILTER_COUNT) idx = 0U;
+    uint16_t w10 = ui_am_filter_width_x10(s_am_filter_order[idx]);
+    if (w10 % 10U == 0U) {
+        snprintf(buf, len, "%uk", (unsigned)(w10 / 10U));
+    } else {
+        snprintf(buf, len, "%u.%uk", (unsigned)(w10 / 10U), (unsigned)(w10 % 10U));
+    }
+}
+
 void ui_format_bw_short(const ui_radio_snapshot_t *r, char *buf, size_t len)
 {
     if (r == NULL || buf == NULL || len == 0U) {
+        return;
+    }
+    if (r->demod == UI_DEMOD_CW && r->cw_narrow) {
+        snprintf(buf, len, "0.2k");
         return;
     }
     if (r->demod == UI_DEMOD_NFM) {
@@ -232,7 +373,6 @@ void ui_format_bw_short(const ui_radio_snapshot_t *r, char *buf, size_t len)
         return;
     }
 
-    // AM / SAM / USB / LSB / CW / RTTY / PSK31 (14-step custom AM/SSB filter)
     uint16_t w10 = ui_am_filter_width_x10(r->am_filter);
     if (w10 == 0U) {
         uint16_t legacy = (r->am_bw_khz > 0U) ? r->am_bw_khz : 4U;
@@ -304,7 +444,7 @@ uint32_t ui_presenter_active_step_hz(const ui_vm_t *vm)
 
 void ui_format_freq_str(uint8_t band, uint32_t freq_khz, char *buf, size_t len)
 {
-    if (band == UI_BAND_AIR) {
+    if (band == UI_BAND_AIR || (ui_band_is_fm_like(band) && (freq_khz % 10U) != 0U)) {
         uint32_t mhz = freq_khz / 1000U;
         uint32_t rem = freq_khz % 1000U;
         snprintf(buf, len, "%u.%03u", (unsigned)mhz, (unsigned)rem);
@@ -317,21 +457,20 @@ void ui_format_freq_str(uint8_t band, uint32_t freq_khz, char *buf, size_t len)
     }
 }
 
-void ui_format_freq_hz_str(uint8_t band, uint8_t demod, uint32_t freq_hz, char *buf, size_t len)
+void ui_format_freq_hz_str_step(uint8_t band, uint8_t demod, uint32_t freq_hz,
+                                uint32_t step_hz, char *buf, size_t len)
 {
     if (buf == NULL || len == 0U) {
         return;
     }
     if (band == UI_BAND_AIR) {
         uint32_t khz = (freq_hz + 500U) / 1000U;
-        uint32_t mhz = khz / 1000U;
-        uint32_t rem = khz % 1000U;
-        snprintf(buf, len, "%u.%03u", (unsigned)mhz, (unsigned)rem);
+        snprintf(buf, len, "%u.%03u", (unsigned)(khz / 1000U), (unsigned)(khz % 1000U));
         return;
     }
     if (ui_band_is_fm_like(band)) {
         uint32_t khz = (freq_hz + 500U) / 1000U;
-        if ((khz % 10U) != 0U) {
+        if (step_hz == 1000U || (khz % 10U) != 0U) {
             snprintf(buf, len, "%u.%03u", (unsigned)(khz / 1000U), (unsigned)(khz % 1000U));
         } else {
             snprintf(buf, len, "%u.%02u", (unsigned)(khz / 1000U), (unsigned)((khz % 1000U) / 10U));
@@ -339,13 +478,17 @@ void ui_format_freq_hz_str(uint8_t band, uint8_t demod, uint32_t freq_hz, char *
         return;
     }
 
-    // LW / MW / SW
     if (ui_demod_is_ssb_family(demod) || demod == UI_DEMOD_SAM || (freq_hz % 1000U) != 0U) {
         uint32_t khz_x10 = (freq_hz + 50U) / 100U;
         snprintf(buf, len, "%u.%u", (unsigned)(khz_x10 / 10U), (unsigned)(khz_x10 % 10U));
     } else {
         snprintf(buf, len, "%u", (unsigned)(freq_hz / 1000U));
     }
+}
+
+void ui_format_freq_hz_str(uint8_t band, uint8_t demod, uint32_t freq_hz, char *buf, size_t len)
+{
+    ui_format_freq_hz_str_step(band, demod, freq_hz, 0U, buf, len);
 }
 
 int8_t ui_freq_step_digit_index_hz(uint8_t band, uint8_t demod, const char *freq_str, uint32_t step_hz)
@@ -366,7 +509,7 @@ int8_t ui_freq_step_digit_index_hz(uint8_t band, uint8_t demod, const char *freq
         size_t dot = (size_t)(dot_ptr - freq_str);
         size_t frac = len - dot - 1U;
         if (frac >= 3U) {
-            // e.g. "118.400" (MHz with 3 decimals)
+            // e.g. "100.001" (FM 1 kHz) or "118.400" (VHF Airband)
             if (step_hz <= 8333U) {
                 return (int8_t)(dot + 3U); // 1 kHz / 8.33 kHz digit
             }
@@ -374,7 +517,7 @@ int8_t ui_freq_step_digit_index_hz(uint8_t band, uint8_t demod, const char *freq
                 return (int8_t)(dot + 2U); // 10 kHz / 12.5 kHz / 25 kHz digit
             }
             if (step_hz < 1000000U) {
-                return (int8_t)(dot + 1U); // 100 kHz digit
+                return (int8_t)(dot + 1U); // 50/100/200 kHz digit
             }
             return (dot > 0U) ? (int8_t)(dot - 1U) : 0; // 1 MHz digit
         }
@@ -390,22 +533,20 @@ int8_t ui_freq_step_digit_index_hz(uint8_t band, uint8_t demod, const char *freq
 
     // LW / MW / SW
     if (dot_ptr != NULL) {
-        // Fine kHz display with 1 decimal e.g. "7105.0"
         size_t dot = (size_t)(dot_ptr - freq_str);
         if (step_hz < 1000U) {
-            return (dot + 1U < len) ? (int8_t)(dot + 1U) : (int8_t)(len - 1U); // 10Hz / 100Hz
+            return (dot + 1U < len) ? (int8_t)(dot + 1U) : (int8_t)(len - 1U);
         }
         if (step_hz < 10000U) {
-            return (dot >= 1U) ? (int8_t)(dot - 1U) : 0; // 1kHz / 5kHz / 9kHz
+            return (dot >= 1U) ? (int8_t)(dot - 1U) : 0;
         }
         if (step_hz < 100000U) {
-            return (dot >= 2U) ? (int8_t)(dot - 2U) : 0; // 10 kHz
+            return (dot >= 2U) ? (int8_t)(dot - 2U) : 0;
         }
         return (dot >= 3U) ? (int8_t)(dot - 3U) : 0;
     }
 
     (void)demod;
-    // Integer kHz string e.g. "9550"
     if (step_hz < 10000U) {
         return (int8_t)(len - 1U);
     }
@@ -427,6 +568,9 @@ const char *ui_am_sw_meter_band_name(uint8_t band, uint32_t freq_khz)
         return NULL;
     }
     if (band == UI_BAND_LW) {
+        if (freq_khz < 144U) {
+            return "VLF / LF Utility (5-144 kHz)";
+        }
         if (freq_khz >= 148U && freq_khz <= 283U) {
             return "LW Broadcast (148-283 kHz)";
         }
@@ -436,7 +580,6 @@ const char *ui_am_sw_meter_band_name(uint8_t band, uint32_t freq_khz)
         return "MW Broadcast (520-1720 kHz)";
     }
 
-    // Shortwave ITU broadcast & amateur allocations
     if (freq_khz >= 1800U && freq_khz <= 2000U)   return "160m Amateur (1800-2000 kHz)";
     if (freq_khz >= 2300U && freq_khz <= 2495U)   return "120m Tropical (2300-2495 kHz)";
     if (freq_khz >= 3200U && freq_khz <= 3400U)   return "90m Tropical (3200-3400 kHz)";
@@ -495,12 +638,9 @@ const char *ui_rds_ecc_country_code(const char *pi_hex, bool has_ecc, uint8_t ec
     }
 
     switch (ecc) {
-    case 0xA0U:
-        return "US";
-    case 0xA1U:
-        return "CA";
-    case 0xA2U:
-        return "MX";
+    case 0xA0U: return "US";
+    case 0xA1U: return "CA";
+    case 0xA2U: return "MX";
     case 0xE0U:
         switch (cc) {
         case 0x1: case 0xD: return "DE";
@@ -637,7 +777,6 @@ void ui_decoder_format_two_lines(const char *raw_text,
             continue;
         }
         if (cur_len >= row_limit) {
-            // Soft word-wrap on last space if within last 12 characters
             size_t split = 0U;
             for (size_t k = cur_len; k > 0U && (cur_len - k) <= 12U; k--) {
                 if (rows[cur_row][k - 1U] == ' ') {
@@ -821,6 +960,15 @@ static void update_direct_preview(ui_vm_t *vm)
     vm->direct.preview_khz = vm->direct.preview_valid ? khz : 0U;
 }
 
+static void maybe_reset_squelch_on_manual_tune(ui_vm_t *vm, const ui_radio_backend_t *be)
+{
+    if (!vm->radio.fixed_squelch && vm->radio.squelch_db >= 0) {
+        if (be == NULL || be->set_squelch == NULL || be->set_squelch(be->ctx, UI_SQUELCH_OFF)) {
+            vm->radio.squelch_db = UI_SQUELCH_OFF;
+        }
+    }
+}
+
 static bool apply_tune_hz(ui_vm_t *vm, const ui_radio_backend_t *be,
                           uint8_t band, uint8_t demod, uint32_t freq_hz)
 {
@@ -856,6 +1004,184 @@ static void sync_decoder_for_demod(ui_vm_t *vm, const ui_radio_backend_t *be, ui
     }
 }
 
+// ---- BW Live-Preview Selector Overlay --------------------------------------
+
+static bool bw_preview_apply_index(ui_vm_t *vm, const ui_radio_backend_t *be, uint8_t idx)
+{
+    ui_bw_preview_t *bp = &vm->bw_preview;
+    if (idx >= bp->count) {
+        idx = 0U;
+    }
+    if (bp->kind == UI_BW_KIND_NFM) {
+        uint16_t bw = s_nfm_bw_steps[idx];
+        bool ok = true;
+        if (be != NULL && be->set_fm_custom_bw != NULL) {
+            ok = be->set_fm_custom_bw(be->ctx, bw);
+        } else if (be != NULL && be->set_bandwidth != NULL) {
+            ok = be->set_bandwidth(be->ctx, vm->radio.band, bw);
+        }
+        if (ok) {
+            vm->radio.fm_custom_bw_khz = bw;
+            vm->radio.fm_bw_khz = bw;
+            bp->cursor_idx = idx;
+        }
+        return ok;
+    }
+    if (bp->kind == UI_BW_KIND_FM) {
+        uint16_t bw = s_fm_bw_steps[idx];
+        bool ok = true;
+        if (be != NULL && be->set_fm_custom_bw != NULL && vm->radio.fm_custom_bw_khz != 0U) {
+            (void)be->set_fm_custom_bw(be->ctx, 0U);
+        }
+        if (be != NULL && be->set_bandwidth != NULL) {
+            ok = be->set_bandwidth(be->ctx, vm->radio.band, bw);
+        }
+        if (ok) {
+            vm->radio.fm_custom_bw_khz = 0U;
+            vm->radio.fm_bw_khz = bw;
+            bp->cursor_idx = idx;
+        }
+        return ok;
+    }
+
+    // AM / SAM / SSB / CW / RTTY / PSK31 (14-step width-sorted filter table)
+    uint8_t choice = s_am_filter_order[idx];
+    uint16_t w10 = ui_am_filter_width_x10(choice);
+    bool ok = true;
+    if (be != NULL && be->set_am_filter != NULL) {
+        ok = be->set_am_filter(be->ctx, choice);
+    } else if (be != NULL && be->set_bandwidth != NULL) {
+        ok = be->set_bandwidth(be->ctx, vm->radio.band, (uint16_t)((w10 + 5U) / 10U));
+    }
+    if (ok) {
+        vm->radio.am_filter = choice;
+        vm->radio.am_bw_khz = (uint16_t)((w10 + 5U) / 10U);
+        bp->cursor_idx = idx;
+    }
+    return ok;
+}
+
+static void bw_preview_open(ui_vm_t *vm, uint32_t now_ms)
+{
+    ui_bw_preview_t *bp = &vm->bw_preview;
+    memset(bp, 0, sizeof(*bp));
+    bp->active = true;
+    bp->orig_fm_bw_khz = vm->radio.fm_bw_khz;
+    bp->orig_fm_custom_bw_khz = vm->radio.fm_custom_bw_khz;
+    bp->orig_am_filter = vm->radio.am_filter;
+    bp->orig_am_bw_khz = vm->radio.am_bw_khz;
+    bp->expires_ms = now_ms + UI_BW_PREVIEW_TIMEOUT_MS;
+
+    if (vm->radio.demod == UI_DEMOD_NFM) {
+        bp->kind = UI_BW_KIND_NFM;
+        bp->count = UI_NFM_FILTER_COUNT;
+        uint16_t cur = vm->radio.fm_custom_bw_khz ? vm->radio.fm_custom_bw_khz : 28U;
+        bp->cursor_idx = 0U;
+        for (uint8_t i = 0; i < UI_NFM_FILTER_COUNT; i++) {
+            if (s_nfm_bw_steps[i] == cur) {
+                bp->cursor_idx = i;
+                break;
+            }
+        }
+    } else if (vm->radio.demod == UI_DEMOD_WFM && ui_band_is_fm_like(vm->radio.band)) {
+        bp->kind = UI_BW_KIND_FM;
+        bp->count = UI_FM_FILTER_COUNT;
+        bp->cursor_idx = 0U;
+        for (uint8_t i = 0; i < UI_FM_FILTER_COUNT; i++) {
+            if (s_fm_bw_steps[i] == vm->radio.fm_bw_khz) {
+                bp->cursor_idx = i;
+                break;
+            }
+        }
+    } else {
+        bp->kind = UI_BW_KIND_AM;
+        bp->count = UI_AM_FILTER_COUNT;
+        bp->cursor_idx = 3U; // 3.0 kHz fallback
+        uint8_t target_choice = vm->radio.am_filter;
+        if (target_choice == 0U) {
+            uint16_t w10 = (uint16_t)((vm->radio.am_bw_khz > 0U ? vm->radio.am_bw_khz : 4U) * 10U);
+            for (uint8_t i = 0; i < UI_AM_FILTER_COUNT; i++) {
+                if (ui_am_filter_width_x10(s_am_filter_order[i]) == w10) {
+                    bp->cursor_idx = i;
+                    break;
+                }
+            }
+        } else {
+            for (uint8_t i = 0; i < UI_AM_FILTER_COUNT; i++) {
+                if (s_am_filter_order[i] == target_choice) {
+                    bp->cursor_idx = i;
+                    break;
+                }
+            }
+        }
+    }
+    bp->orig_idx = bp->cursor_idx;
+    vm->vol_adjust_mode = false;
+    vm->squelch_adjust_mode = false;
+    clear_direct_entry(vm);
+    vm->force_redraw = true;
+}
+
+static void bw_preview_step(ui_vm_t *vm, const ui_radio_backend_t *be, int16_t delta, uint32_t now_ms)
+{
+    ui_bw_preview_t *bp = &vm->bw_preview;
+    if (!bp->active || bp->count == 0U || delta == 0) {
+        return;
+    }
+    int next = (int)bp->cursor_idx + (int)delta;
+    while (next < 0) next += (int)bp->count;
+    next %= (int)bp->count;
+    (void)bw_preview_apply_index(vm, be, (uint8_t)next);
+    bp->expires_ms = now_ms + UI_BW_PREVIEW_TIMEOUT_MS;
+    vm->force_redraw = true;
+}
+
+static void bw_preview_confirm(ui_vm_t *vm, uint32_t now_ms)
+{
+    if (!vm->bw_preview.active) {
+        return;
+    }
+    char lbl[12];
+    char msg[32];
+    ui_bw_preview_item_label(vm->bw_preview.kind, vm->bw_preview.cursor_idx, lbl, sizeof(lbl));
+    snprintf(msg, sizeof(msg), "BW Saved: %s", lbl);
+    vm->bw_preview.active = false;
+    show_toast(vm, msg, now_ms);
+}
+
+static void bw_preview_revert(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
+{
+    ui_bw_preview_t *bp = &vm->bw_preview;
+    if (!bp->active) {
+        return;
+    }
+    if (bp->kind == UI_BW_KIND_NFM) {
+        if (be != NULL && be->set_fm_custom_bw != NULL) {
+            (void)be->set_fm_custom_bw(be->ctx, bp->orig_fm_custom_bw_khz);
+        }
+        vm->radio.fm_custom_bw_khz = bp->orig_fm_custom_bw_khz;
+        vm->radio.fm_bw_khz = bp->orig_fm_bw_khz;
+    } else if (bp->kind == UI_BW_KIND_FM) {
+        if (be != NULL && be->set_fm_custom_bw != NULL && bp->orig_fm_custom_bw_khz != 0U) {
+            (void)be->set_fm_custom_bw(be->ctx, bp->orig_fm_custom_bw_khz);
+        } else if (be != NULL && be->set_bandwidth != NULL) {
+            (void)be->set_bandwidth(be->ctx, vm->radio.band, bp->orig_fm_bw_khz);
+        }
+        vm->radio.fm_custom_bw_khz = bp->orig_fm_custom_bw_khz;
+        vm->radio.fm_bw_khz = bp->orig_fm_bw_khz;
+    } else {
+        if (be != NULL && be->set_am_filter != NULL) {
+            (void)be->set_am_filter(be->ctx, bp->orig_am_filter);
+        } else if (be != NULL && be->set_bandwidth != NULL) {
+            (void)be->set_bandwidth(be->ctx, vm->radio.band, bp->orig_am_bw_khz);
+        }
+        vm->radio.am_filter = bp->orig_am_filter;
+        vm->radio.am_bw_khz = bp->orig_am_bw_khz;
+    }
+    bp->active = false;
+    show_toast(vm, "BW Reverted", now_ms);
+}
+
 static void cycle_demod_mode(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
 {
     uint8_t next = ui_demod_next_for_band(vm->radio.band, vm->radio.demod);
@@ -868,10 +1194,9 @@ static void cycle_demod_mode(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t
         return;
     }
     vm->radio.demod = next;
-    vm->radio.step_hz = 0U; // Let the new mode pick its natural step table
+    vm->radio.step_hz = 0U;
     sync_decoder_for_demod(vm, be, next);
 
-    // Ensure NFM gets a valid custom filter width and SSB gets a sensible default
     if (next == UI_DEMOD_NFM && vm->radio.fm_custom_bw_khz == 0U) {
         vm->radio.fm_custom_bw_khz = 28U;
         if (be != NULL && be->set_fm_custom_bw != NULL) {
@@ -895,6 +1220,37 @@ static void cycle_demod_mode(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t
     show_toast(vm, msg, now_ms);
 }
 
+static void adjust_squelch(ui_vm_t *vm, const ui_radio_backend_t *be, int16_t delta_db, uint32_t now_ms)
+{
+    int cur = (int)vm->radio.squelch_db;
+    int next = cur;
+    if (cur < 0 && delta_db > 0) {
+        next = 0;
+    } else {
+        next = cur + (int)delta_db;
+        if (next < 0) next = UI_SQUELCH_OFF;
+        if (next > UI_SQUELCH_MAX_DB) next = UI_SQUELCH_MAX_DB;
+    }
+
+    if (next >= 0 && vm->radio.auto_squelch) {
+        if (be == NULL || be->set_auto_squelch == NULL || be->set_auto_squelch(be->ctx, false)) {
+            vm->radio.auto_squelch = false;
+        }
+    }
+    bool ok = (be == NULL || be->set_squelch == NULL) ? true : be->set_squelch(be->ctx, (int16_t)next);
+    if (ok) {
+        vm->radio.squelch_db = (int16_t)next;
+    }
+
+    char msg[28];
+    if (vm->radio.squelch_db < 0) {
+        snprintf(msg, sizeof(msg), "Squelch: OFF");
+    } else {
+        snprintf(msg, sizeof(msg), "Squelch: %d dBf", (int)vm->radio.squelch_db);
+    }
+    show_toast(vm, msg, now_ms);
+}
+
 void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
                        const ui_preset_bank_t *presets, uint32_t now_ms)
 {
@@ -914,8 +1270,10 @@ void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
         ui_storage_default_presets(&vm->presets);
     }
     vm->view = UI_VIEW_MAIN;
+    vm->menu_group = UI_MENU_GRP_ROOT;
     vm->ssb_step_idx = 1U; // 100 Hz default for SSB/CW/RTTY/PSK31
     vm->air_step_idx = 0U; // 8.33 kHz default for VHF Airband
+    vm->radio.squelch_db = UI_SQUELCH_OFF;
     vm->radio.decoder_pitch_hz = 700U;
     vm->last_activity_ms = now_ms;
     vm->force_redraw = true;
@@ -929,6 +1287,7 @@ ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm)
     switch (vm->view) {
     case UI_VIEW_PRESETS:  return UI_INPUT_CTX_PRESETS;
     case UI_VIEW_SPECTRUM: return UI_INPUT_CTX_SPECTRUM;
+    case UI_VIEW_MPX:      return UI_INPUT_CTX_MPX;
     case UI_VIEW_MENU:     return UI_INPUT_CTX_MENU;
     case UI_VIEW_MAIN:
     default:               return UI_INPUT_CTX_MAIN;
@@ -969,7 +1328,6 @@ static void tune_by_steps(ui_vm_t *vm, const ui_radio_backend_t *be, int16_t ste
     int64_t next_hz = 0;
 
     if (band == UI_BAND_AIR && (step_hz == 8333U || step_hz == 8330U)) {
-        // Exact 25 kHz / 3 aviation channel raster (e.g. 118.400 -> 118.408 -> 118.417 -> 118.425)
         int64_t rel_hz = (int64_t)cur_hz - (int64_t)min_hz;
         int64_t ch = (rel_hz * 3 + 12500) / 25000;
         int64_t next_ch = ch + (int64_t)steps;
@@ -980,7 +1338,6 @@ static void tune_by_steps(ui_vm_t *vm, const ui_radio_backend_t *be, int16_t ste
             next_ch = 0;
         }
         int64_t exact_hz = (int64_t)min_hz + (next_ch * 25000 + 1) / 3;
-        // Round to nominal 1 kHz aviation channel readout (e.g. 118408 kHz)
         next_hz = ((exact_hz + 500) / 1000) * 1000;
     } else {
         next_hz = (int64_t)cur_hz + (int64_t)steps * (int64_t)step_hz;
@@ -991,14 +1348,19 @@ static void tune_by_steps(ui_vm_t *vm, const ui_radio_backend_t *be, int16_t ste
         }
     }
 
+    maybe_reset_squelch_on_manual_tune(vm, be);
     (void)apply_tune_hz(vm, be, band, demod, (uint32_t)next_hz);
     vm->force_redraw = true;
 }
 
-static void toggle_key_lock(ui_vm_t *vm, uint32_t now_ms)
+static void toggle_key_lock(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
 {
+    if (vm->bw_preview.active) {
+        bw_preview_revert(vm, be, now_ms);
+    }
     vm->key_locked = !vm->key_locked;
     vm->vol_adjust_mode = false;
+    vm->squelch_adjust_mode = false;
     clear_direct_entry(vm);
     if (vm->key_locked) {
         vm->view = UI_VIEW_MAIN;
@@ -1010,12 +1372,87 @@ static void toggle_key_lock(ui_vm_t *vm, uint32_t now_ms)
     }
 }
 
+static void open_menu_group(ui_vm_t *vm, ui_menu_group_t grp)
+{
+    if (grp >= UI_MENU_GRP_COUNT) {
+        grp = UI_MENU_GRP_ROOT;
+    }
+    vm->menu_group = grp;
+    uint8_t cnt = ui_menu_group_item_count(grp);
+    if (vm->menu_group_cursor[grp] >= cnt) {
+        vm->menu_group_cursor[grp] = 0U;
+    }
+    vm->menu_cursor = vm->menu_group_cursor[grp];
+    vm->force_redraw = true;
+}
+
 static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
 {
-    switch ((ui_menu_item_t)vm->menu_cursor) {
+    ui_menu_item_t item = ui_menu_group_item_at(vm->menu_group, vm->menu_cursor);
+    switch (item) {
+    case UI_MENU_OPEN_TUNER:   open_menu_group(vm, UI_MENU_GRP_TUNER);   return;
+    case UI_MENU_OPEN_FM_RDS:  open_menu_group(vm, UI_MENU_GRP_FM_RDS);  return;
+    case UI_MENU_OPEN_AM_SW:   open_menu_group(vm, UI_MENU_GRP_AM_SW);   return;
+    case UI_MENU_OPEN_DISPLAY: open_menu_group(vm, UI_MENU_GRP_DISPLAY); return;
+    case UI_MENU_OPEN_DEVICE:  open_menu_group(vm, UI_MENU_GRP_DEVICE);  return;
+    case UI_MENU_BACK_ROOT:    open_menu_group(vm, UI_MENU_GRP_ROOT);    return;
+    case UI_MENU_OPEN_MPX:
+        vm->view = UI_VIEW_MPX;
+        vm->mpx_reset_pending = true;
+        vm->force_redraw = true;
+        return;
     case UI_MENU_DEMOD:
         cycle_demod_mode(vm, be, now_ms);
         break;
+    case UI_MENU_NO_MUTE_TUNE: {
+        bool next = !vm->radio.no_mute_tuning;
+        bool ok = (be == NULL || be->set_no_mute_tuning == NULL) ? true : be->set_no_mute_tuning(be->ctx, next);
+        if (ok) {
+            vm->radio.no_mute_tuning = next;
+            show_toast(vm, next ? "No-Mute Tuning: ON" : "No-Mute Tuning: OFF", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_SQUELCH_THRESH: {
+        int16_t step = (vm->radio.squelch_db < 0) ? 1 : (vm->radio.squelch_db >= 75 ? -81 : 5);
+        if (vm->radio.squelch_db < 0) {
+            adjust_squelch(vm, be, 1, now_ms);
+        } else if (vm->radio.squelch_db >= 75) {
+            adjust_squelch(vm, be, -81, now_ms);
+        } else {
+            adjust_squelch(vm, be, step, now_ms);
+        }
+        break;
+    }
+    case UI_MENU_AUTO_SQUELCH: {
+        bool next = !vm->radio.auto_squelch;
+        bool ok = (be == NULL || be->set_auto_squelch == NULL) ? true : be->set_auto_squelch(be->ctx, next);
+        if (ok) {
+            vm->radio.auto_squelch = next;
+            show_toast(vm, next ? "Auto Squelch: ON" : "Auto Squelch: OFF", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_FIXED_SQUELCH: {
+        bool next = !vm->radio.fixed_squelch;
+        bool ok = (be == NULL || be->set_fixed_squelch == NULL) ? true : be->set_fixed_squelch(be->ctx, next);
+        if (ok) {
+            vm->radio.fixed_squelch = next;
+            show_toast(vm, next ? "Fixed Squelch: ON" : "Fixed Squelch: OFF", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_CW_NARROW: {
+        bool next = !vm->radio.cw_narrow;
+        bool ok = (be == NULL || be->set_cw_narrow == NULL) ? true : be->set_cw_narrow(be->ctx, next);
+        if (ok) {
+            vm->radio.cw_narrow = next;
+            show_toast(vm, next ? "CW Narrow 200Hz: ON" : "CW Narrow 200Hz: OFF", now_ms);
+        } else {
+            show_toast(vm, "CW Narrow unavailable", now_ms);
+        }
+        break;
+    }
     case UI_MENU_SAM_SIDE: {
         uint8_t next = (uint8_t)((vm->radio.sam_side + 1U) % 3U);
         bool ok = (be == NULL || be->set_sam_side == NULL) ? true : be->set_sam_side(be->ctx, next);
@@ -1037,7 +1474,7 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
         break;
     }
     case UI_MENU_KEY_LOCK:
-        toggle_key_lock(vm, now_ms);
+        toggle_key_lock(vm, be, now_ms);
         break;
     case UI_MENU_VOLUME: {
         int next = (int)vm->radio.volume_pct + 10;
@@ -1047,7 +1484,7 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
     }
     case UI_MENU_SEEK_UP:
     case UI_MENU_SEEK_DOWN: {
-        bool up = (vm->menu_cursor == UI_MENU_SEEK_UP);
+        bool up = (item == UI_MENU_SEEK_UP);
         vm->view = UI_VIEW_MAIN;
         bool started = false;
         if (be != NULL && be->start_or_abort_seek != NULL) {
@@ -1156,6 +1593,7 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
     case UI_MENU_EXIT:
     default:
         vm->view = UI_VIEW_MAIN;
+        vm->menu_group = UI_MENU_GRP_ROOT;
         break;
     }
     vm->force_redraw = true;
@@ -1167,6 +1605,7 @@ static void handle_direct_digit(ui_vm_t *vm, uint8_t digit, uint32_t now_ms)
         vm->view = UI_VIEW_MAIN;
     }
     vm->vol_adjust_mode = false;
+    vm->squelch_adjust_mode = false;
     if (!vm->direct.active) {
         memset(&vm->direct, 0, sizeof(vm->direct));
         vm->direct.active = true;
@@ -1188,6 +1627,7 @@ static void handle_direct_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uin
     }
     uint32_t target_khz = 0U;
     if (ui_direct_freq_parse(vm->radio.band, vm->direct.digits, &target_khz)) {
+        maybe_reset_squelch_on_manual_tune(vm, be);
         (void)apply_tune_hz(vm, be, vm->radio.band, vm->radio.demod, target_khz * 1000U);
         char fbuf[16];
         char msg[32];
@@ -1199,77 +1639,6 @@ static void handle_direct_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uin
     } else {
         clear_direct_entry(vm);
         show_toast(vm, "Out of band range", now_ms);
-    }
-}
-
-static void handle_bw_next(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
-{
-    char msg[32];
-    if (vm->radio.demod == UI_DEMOD_NFM) {
-        uint16_t cur = vm->radio.fm_custom_bw_khz;
-        uint16_t next = ui_nfm_filter_next_khz(cur);
-        bool ok = true;
-        if (be != NULL && be->set_fm_custom_bw != NULL) {
-            ok = be->set_fm_custom_bw(be->ctx, next);
-        } else if (be != NULL && be->set_bandwidth != NULL) {
-            ok = be->set_bandwidth(be->ctx, vm->radio.band, next);
-        }
-        if (ok) {
-            vm->radio.fm_custom_bw_khz = next;
-            vm->radio.fm_bw_khz = next;
-            snprintf(msg, sizeof(msg), "NFM BW: %u kHz", (unsigned)next);
-            show_toast(vm, msg, now_ms);
-        }
-        return;
-    }
-
-    if (vm->radio.demod == UI_DEMOD_WFM && ui_band_is_fm_like(vm->radio.band)) {
-        size_t n = sizeof(s_fm_bw_steps) / sizeof(s_fm_bw_steps[0]);
-        size_t idx = 0;
-        for (size_t i = 0; i < n; i++) {
-            if (s_fm_bw_steps[i] == vm->radio.fm_bw_khz) {
-                idx = (i + 1U) % n;
-                break;
-            }
-        }
-        uint16_t bw = s_fm_bw_steps[idx];
-        bool ok = true;
-        if (be != NULL && be->set_fm_custom_bw != NULL && vm->radio.fm_custom_bw_khz != 0U) {
-            (void)be->set_fm_custom_bw(be->ctx, 0U);
-        }
-        if (be != NULL && be->set_bandwidth != NULL) {
-            ok = be->set_bandwidth(be->ctx, vm->radio.band, bw);
-        }
-        if (ok) {
-            vm->radio.fm_custom_bw_khz = 0U;
-            vm->radio.fm_bw_khz = bw;
-            if (bw == 0U) snprintf(msg, sizeof(msg), "FM BW: AUTO");
-            else snprintf(msg, sizeof(msg), "FM BW: %u kHz", (unsigned)bw);
-            show_toast(vm, msg, now_ms);
-        }
-        return;
-    }
-
-    // All 14 custom AM / SAM / SSB / CW / RTTY / PSK31 filter choices (1.8..17 kHz)
-    uint8_t next_choice = ui_am_filter_next_choice(vm->radio.am_filter);
-    uint16_t w10 = ui_am_filter_width_x10(next_choice);
-    bool ok = true;
-    if (be != NULL && be->set_am_filter != NULL) {
-        ok = be->set_am_filter(be->ctx, next_choice);
-    } else if (be != NULL && be->set_bandwidth != NULL) {
-        ok = be->set_bandwidth(be->ctx, vm->radio.band, (uint16_t)((w10 + 5U) / 10U));
-    }
-    if (ok) {
-        vm->radio.am_filter = next_choice;
-        vm->radio.am_bw_khz = (uint16_t)((w10 + 5U) / 10U);
-        if (w10 % 10U == 0U) {
-            snprintf(msg, sizeof(msg), "%s BW: %u kHz",
-                     ui_demod_short_name(vm->radio.demod), (unsigned)(w10 / 10U));
-        } else {
-            snprintf(msg, sizeof(msg), "%s BW: %u.%u kHz",
-                     ui_demod_short_name(vm->radio.demod), (unsigned)(w10 / 10U), (unsigned)(w10 % 10U));
-        }
-        show_toast(vm, msg, now_ms);
     }
 }
 
@@ -1299,7 +1668,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
 
     // Key-lock toggle always works from any view (PE5PVB v3 convention: Hold MODE+BAND 1.5s)
     if (act == UI_ACT_KEY_LOCK_TOGGLE) {
-        toggle_key_lock(vm, now_ms);
+        toggle_key_lock(vm, be, now_ms);
         return;
     }
 
@@ -1307,6 +1676,24 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
     if (vm->key_locked) {
         vm->lock_flash_until_ms = now_ms + UI_LOCK_FLASH_MS;
         show_toast(vm, "LOCKED: Hold BND+MOD 1.5s", now_ms);
+        return;
+    }
+
+    // Global FM MPX spectrum shortcut (BW + BAND combo)
+    if (act == UI_ACT_MPX_TOGGLE) {
+        if (vm->bw_preview.active) {
+            bw_preview_revert(vm, be, now_ms);
+        }
+        if (vm->view == UI_VIEW_MPX) {
+            vm->view = UI_VIEW_MAIN;
+        } else {
+            clear_direct_entry(vm);
+            vm->vol_adjust_mode = false;
+            vm->squelch_adjust_mode = false;
+            vm->view = UI_VIEW_MPX;
+            vm->mpx_reset_pending = true;
+        }
+        vm->force_redraw = true;
         return;
     }
 
@@ -1322,6 +1709,32 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
     if (act == UI_ACT_VOL_DELTA) {
         adjust_volume(vm, be, value, now_ms);
         return;
+    }
+
+    // Active BW live-preview selector intercepts navigation / confirm / cancel cleanly
+    if (vm->view == UI_VIEW_MAIN && vm->bw_preview.active) {
+        switch (act) {
+        case UI_ACT_TUNE_DELTA:
+        case UI_ACT_NAV_DELTA:
+            bw_preview_step(vm, be, value > 0 ? 1 : -1, now_ms);
+            return;
+        case UI_ACT_BW_NEXT:
+            bw_preview_step(vm, be, 1, now_ms);
+            return;
+        case UI_ACT_STEP_NEXT:
+        case UI_ACT_CONFIRM:
+        case UI_ACT_DIRECT_FREQ_ENTER:
+            bw_preview_confirm(vm, now_ms);
+            return;
+        case UI_ACT_BACK:
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+        case UI_ACT_BAND_NEXT:
+            bw_preview_revert(vm, be, now_ms);
+            return;
+        default:
+            break;
+        }
     }
 
     // Direct numeric keypad entry actions
@@ -1374,14 +1787,25 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                 vm->vol_mode_until_ms = now_ms + UI_VOL_MODE_TIMEOUT_MS;
                 int16_t step_v = (value > 0) ? 5 : -5;
                 adjust_volume(vm, be, step_v, now_ms);
+            } else if (vm->squelch_adjust_mode) {
+                vm->squelch_mode_until_ms = now_ms + UI_SQUELCH_MODE_TIMEOUT_MS;
+                int16_t step_s = (value > 0) ? 2 : -2;
+                adjust_squelch(vm, be, step_s, now_ms);
             } else {
                 tune_by_steps(vm, be, value);
             }
             break;
         case UI_ACT_VOL_MODE_TOGGLE:
+            vm->squelch_adjust_mode = false;
             vm->vol_adjust_mode = !vm->vol_adjust_mode;
             vm->vol_mode_until_ms = now_ms + UI_VOL_MODE_TIMEOUT_MS;
             show_toast(vm, vm->vol_adjust_mode ? "VOL MODE: Turn ENC" : "TUNE MODE", now_ms);
+            break;
+        case UI_ACT_SQUELCH_MODE_TOGGLE:
+            vm->vol_adjust_mode = false;
+            vm->squelch_adjust_mode = !vm->squelch_adjust_mode;
+            vm->squelch_mode_until_ms = now_ms + UI_SQUELCH_MODE_TIMEOUT_MS;
+            show_toast(vm, vm->squelch_adjust_mode ? "SQL MODE: Turn ENC" : "TUNE MODE", now_ms);
             break;
         case UI_ACT_DEMOD_NEXT:
             cycle_demod_mode(vm, be, now_ms);
@@ -1407,14 +1831,17 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                     (void)be->set_step_hz(be->ctx, vm->radio.step_hz);
                 }
             } else if (ui_band_is_fm_like(vm->radio.band)) {
-                vm->cfg.fm_step_idx = (uint8_t)((vm->cfg.fm_step_idx + 1U) % 4U);
-                vm->radio.step_hz = 0U;
+                vm->cfg.fm_step_idx = (uint8_t)((vm->cfg.fm_step_idx + 1U) % UI_FM_STEP_COUNT);
                 next_step_hz = ui_storage_fm_step_khz(vm->cfg.fm_step_idx) * 1000U;
+                vm->radio.step_hz = (next_step_hz == 1000U) ? 1000U : 0U;
+                if (be != NULL && be->set_step_hz != NULL) {
+                    (void)be->set_step_hz(be->ctx, vm->radio.step_hz);
+                }
                 if (be != NULL && be->save_cfg != NULL) {
                     (void)be->save_cfg(be->ctx, &vm->cfg);
                 }
             } else {
-                vm->cfg.am_step_idx = (uint8_t)((vm->cfg.am_step_idx + 1U) % 4U);
+                vm->cfg.am_step_idx = (uint8_t)((vm->cfg.am_step_idx + 1U) % UI_AM_STEP_COUNT);
                 vm->radio.step_hz = 0U;
                 next_step_hz = ui_storage_am_step_khz(vm->cfg.am_step_idx) * 1000U;
                 if (be != NULL && be->save_cfg != NULL) {
@@ -1439,6 +1866,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             uint8_t next_band = s_band_cycle[idx];
             bool ok = (be == NULL || be->switch_band == NULL) ? true : be->switch_band(be->ctx, next_band);
             if (ok) {
+                maybe_reset_squelch_on_manual_tune(vm, be);
                 vm->radio.band = next_band;
                 if (!ui_demod_is_allowed(next_band, vm->radio.demod)) {
                     vm->radio.demod = ui_demod_default_for_band(next_band);
@@ -1463,7 +1891,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             break;
         }
         case UI_ACT_BW_NEXT:
-            handle_bw_next(vm, be, now_ms);
+            bw_preview_open(vm, now_ms);
             break;
         case UI_ACT_STEREO_TOGGLE: {
             bool next = !vm->radio.forced_mono;
@@ -1476,14 +1904,16 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         case UI_ACT_VIEW_NEXT:
             clear_direct_entry(vm);
             vm->vol_adjust_mode = false;
+            vm->squelch_adjust_mode = false;
             vm->view = UI_VIEW_PRESETS;
             vm->force_redraw = true;
             break;
         case UI_ACT_MENU_TOGGLE:
             clear_direct_entry(vm);
             vm->vol_adjust_mode = false;
+            vm->squelch_adjust_mode = false;
             vm->view = UI_VIEW_MENU;
-            vm->force_redraw = true;
+            open_menu_group(vm, UI_MENU_GRP_ROOT);
             break;
         default:
             break;
@@ -1609,12 +2039,37 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         return;
     }
 
+    if (vm->view == UI_VIEW_MPX) {
+        switch (act) {
+        case UI_ACT_RESCAN:
+        case UI_ACT_CONFIRM:
+            vm->mpx_reset_pending = true;
+            show_toast(vm, "MPX 60s Avg Reset", now_ms);
+            break;
+        case UI_ACT_BACK:
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
     if (vm->view == UI_VIEW_MENU) {
+        uint8_t count = ui_menu_group_item_count(vm->menu_group);
+        if (count == 0U) {
+            vm->view = UI_VIEW_MAIN;
+            return;
+        }
         switch (act) {
         case UI_ACT_NAV_DELTA: {
             int next = (int)vm->menu_cursor + (int)value;
-            while (next < 0) next += (int)UI_MENU_COUNT;
-            vm->menu_cursor = (uint8_t)(next % (int)UI_MENU_COUNT);
+            while (next < 0) next += (int)count;
+            vm->menu_cursor = (uint8_t)(next % (int)count);
+            vm->menu_group_cursor[vm->menu_group] = vm->menu_cursor;
             vm->force_redraw = true;
             break;
         }
@@ -1622,9 +2077,17 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             handle_menu_confirm(vm, be, now_ms);
             break;
         case UI_ACT_BACK:
+            if (vm->menu_group != UI_MENU_GRP_ROOT) {
+                open_menu_group(vm, UI_MENU_GRP_ROOT);
+            } else {
+                vm->view = UI_VIEW_MAIN;
+                vm->force_redraw = true;
+            }
+            break;
         case UI_ACT_MENU_TOGGLE:
         case UI_ACT_VIEW_NEXT:
             vm->view = UI_VIEW_MAIN;
+            vm->menu_group = UI_MENU_GRP_ROOT;
             vm->force_redraw = true;
             break;
         default:
@@ -1641,8 +2104,17 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
 
     ui_presenter_update_peak(vm, now_ms);
 
+    if (vm->bw_preview.active && ui_time_reached(now_ms, vm->bw_preview.expires_ms)) {
+        bw_preview_revert(vm, be, now_ms);
+    }
+
     if (vm->vol_adjust_mode && ui_time_reached(now_ms, vm->vol_mode_until_ms)) {
         vm->vol_adjust_mode = false;
+        vm->force_redraw = true;
+    }
+
+    if (vm->squelch_adjust_mode && ui_time_reached(now_ms, vm->squelch_mode_until_ms)) {
+        vm->squelch_adjust_mode = false;
         vm->force_redraw = true;
     }
 
@@ -1665,8 +2137,12 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
     if (timeout_sec > 0U && !vm->sleeping) {
         uint32_t elapsed_ms = now_ms - vm->last_activity_ms;
         if (elapsed_ms >= timeout_sec * 1000U) {
+            if (vm->bw_preview.active) {
+                bw_preview_revert(vm, be, now_ms);
+            }
             vm->sleeping = true;
             vm->vol_adjust_mode = false;
+            vm->squelch_adjust_mode = false;
             clear_direct_entry(vm);
             if (be != NULL && be->display_sleep != NULL) {
                 be->display_sleep(be->ctx);

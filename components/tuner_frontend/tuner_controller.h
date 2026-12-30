@@ -61,6 +61,7 @@ typedef struct {
     bool polar_active;
     bool polar_locked;
     bool fmsi_enabled;
+    bool cw_narrow;
     cw_decoder_mode_t decoder_mode;
     bool decoder_running;
     uint8_t decoder_rtty_mode;
@@ -149,6 +150,8 @@ esp_err_t tuner_controller_set_sam_side(uint8_t side);
 esp_err_t tuner_controller_set_polar_mode(uint8_t mode);
 esp_err_t tuner_controller_set_fmsi(bool enabled);
 bool tuner_controller_get_fmsi(void);
+esp_err_t tuner_controller_set_cw_narrow(bool enabled);
+bool tuner_controller_get_cw_narrow(void);
 esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settings, bool apply_demod);
 // Experimental IQ over soundcard. mode=TEF_IQ_OFF exits and restores the saved
 // tuning/audio/filter state. Never writes NVS. Rejects while seeking or when
