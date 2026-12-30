@@ -5,11 +5,11 @@
 [![Targets](https://img.shields.io/badge/Targets-ESP32--S3%20%7C%20ESP32-00979d)](#hardware-board-support-matrix)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**English** | [简体中文](README_zh.md)
+**English** | [简体中文](README_zh.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)
 
-> **Early Preview / Experimental Notice**: All boards in `tef6686-esp32-idf` are currently in **early development and hardware verification**. This firmware is **not yet mature** — expect rough edges and breaking changes. Community bench testing, bug reports, pinout feedback, and pull requests are warmly welcome!
+> **Early Preview / Experimental Notice**: All board targets in `tef6686-esp32-idf` are currently in **early development and hardware verification**. This firmware is **not yet mature** — expect rough edges and breaking changes. Community bench testing, pinout feedback, bug reports, and pull requests are warmly welcome!
 
-Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / TEF6688 / TEF6689 (TEF668x)** tuners — built with zero Arduino dependencies for **headless USB/network tuners** (`ESP32-S3`) as well as **portable/desktop display+encoder radios** (`ESP32` + ILI9341, including `PE5PVB/TEF6686_ESP32` reference boards and **Deepelec DP-666**).
+Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / TEF6688 / TEF6689 (TEF668x)** tuners — built with zero Arduino dependencies for **headless USB-C / network tuners** (`ESP32-S3`) as well as **portable/desktop display + encoder radios** (`ESP32` + ILI9341, including `PE5PVB/TEF6686_ESP32` DIY boards and **Deepelec DP-666**).
 
 ---
 
@@ -21,8 +21,8 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686 / TEF6687 / T
 | **RF Bands & Modes** | `FM` (65–108 MHz), `OIRT`, `AIR` (108–137+ MHz), `LW`, `MW`, `SW`; WFM / AM / USB / LSB / CW / RTTY / PSK / SAM / NFM / Polar Stereo; experimental IQ & Discriminator tap |
 | **DSP & Signal Processing** | Auto/manual IF bandwidths, custom FM/AM filters, De-emphasis (`50/75 us`), RF AGC, iMS multipath suppression, Channel EQ, FMSI, soft-mute, FM peak deviation & MPX spectrum |
 | **RDS / RBDS Decoding** | `PI`, `PS`, scrolling `RadioText (RT)`, `PTY` / `PTYN`, `TP` / `TA` / `M/S`, `CT`, and `AF` alternative-frequency counter |
-| **Remote Control Protocols** | `XDR-GTK` over USB CDC / BLE SPP / `xdrd`-compatible TCP (`:7373`), V3 `@`-prefixed extended protocol, embedded responsive Web UI & REST API |
-| **Audio Paths** | `headless_esp32s3`: Digital I2S (TEF6686 master) or external ADC (PCM1808) -> USB UAC 48 kHz 16-bit stereo + WebSocket / RTP / RTSP; `pe5pvb_esp32_ili9341` & `dp666`: Direct TEF668x analog L/R output with hardware amp mute control |
+| **Remote Control Protocols** | `XDR-GTK` over USB CDC / `xdrd`-compatible TCP (`:7373`) / BLE SPP, V3 `@`-prefixed extended protocol, embedded responsive Web UI & REST API |
+| **Audio Paths** | `headless_esp32s3`: TEF668x native digital I2S -> USB-C UAC 48 kHz 16-bit stereo + WebSocket / RTP / RTSP; `pe5pvb_esp32_ili9341` & `dp666`: Direct TEF668x analog L/R output with hardware amp mute control |
 | **4-Layer Local Instrument UI** | Native `esp_lcd` ILI9341 320×240 driver (`ui_display_ops_t`, ping-pong DMA sync), semantic input actions (`ui_action_t`), shared `ui_presenter` + `ui_layout_320x240`, local volume control + mute, configurable auto-sleep/wake (Off/30s/60s/5m), DP-666 PCA9555 direct numeric frequency entry, 16-slot NVS presets, live band spectrum sweep, and settings menu |
 | **Dual-Control Sync** | Local rotary/buttons/keypad and remote `TEFDeck` / `xdr-gtk` / Web UI share one thread-safe `tuner_controller` state source — changes on either side sync immediately without deadlocks |
 
@@ -65,7 +65,7 @@ Select a board profile via `-DBOARD=<board_id>` or `./scripts/build_board.sh <bo
 
 | Board ID | MCU | Display | Local Input | Audio Path | Comms & Control | One-Line Build Command | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `headless_esp32s3` | ESP32-S3 (`N16R8` 16MB / `--flash8m` `N8R8` 8MB, 8MB PSRAM) | None (Headless) | None | TEF I2S / PCM1808 -> USB UAC, RTP, RTSP, WS | USB CDC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Experimental / Verification** |
+| `headless_esp32s3` ([Guide](boards/headless_esp32s3/README.md)) | ESP32-S3 (`N16R8` 16MB / `--flash8m` `N8R8` 8MB, 8MB PSRAM) | None (Headless) | None | TEF668x digital I2S -> USB-C UAC, RTP, RTSP, WS | USB CDC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Experimental / Verification** |
 | `pe5pvb_esp32_ili9341` | ESP32 (`WROOM-32`, 4MB Flash, no PSRAM required) | ILI9341 320×240 SPI TFT + PWM Backlight | Quadrature Rotary Encoder + 4 Buttons (ENC/BAND/BW/MODE) + Battery ADC | Analog L/R out + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **Experimental / Build Verified, Pending Hardware Test** |
 | `dp666` | ESP32 (Deepelec DP-666, 4MB Flash) | ILI9341 320×240 SPI TFT (`INVON`, 180°) + PWM Backlight | Rotary Encoder (inverted) + 4 Buttons + PCA9555 I2C 12-Key Numeric Keypad + Battery ADC | Analog L/R + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh dp666` | **Experimental / Build Verified, Pending Hardware Test** |
 | `esp32s3_st7789` / `esp32_oled_ssd1306` | ESP32-S3 / ESP32 (Custom & Compact Builds) | ST7789 (320×240 / 240×240) or SSD1306 (128×64 OLED) | Encoder / Buttons / I2C Keypad | Analog / I2S | Local UI, USB/Wi-Fi Web UI, XDR-TCP | *Upcoming* | **Planned** |
@@ -84,11 +84,8 @@ Select a board profile via `-DBOARD=<board_id>` or `./scripts/build_board.sh <bo
 ### One-Line Build
 
 ```bash
-# Headless ESP32-S3 (16MB N16R8)
+# Headless ESP32-S3 (16MB N16R8; add --flash8m for 8MB N8R8)
 ./scripts/build_board.sh headless_esp32s3
-
-# Headless ESP32-S3 (8MB N8R8)
-./scripts/build_board.sh headless_esp32s3 --flash8m
 
 # PE5PVB-compatible ESP32 + ILI9341 320x240 display + encoder + buttons
 ./scripts/build_board.sh pe5pvb_esp32_ili9341
@@ -116,9 +113,10 @@ Each board build produces standalone `app.bin` and merged single-file `flash.bin
 | Function | ESP32-S3 GPIO | Target / Notes |
 | --- | --- | --- |
 | I2C SDA / SCL | `GPIO 8` / `GPIO 9` | TEF668x `SDA` / `SCL` (4.7 kΩ pull-up to 3.3 V) |
-| I2S WS / BCLK / DATA | `GPIO 4` / `GPIO 5` / `GPIO 6` | TEF668x digital I2S (slave) or external PCM1808 ADC (master) |
-| I2S MCLK | `GPIO 7` | External ADC (`tef-analog-adc` profile only) |
+| I2S WS / BCLK / DATA | `GPIO 4` / `GPIO 5` / `GPIO 6` | TEF668x digital I2S audio input |
 | Native USB D- / D+ | `GPIO 19` / `GPIO 20` | USB-C composite CDC + UAC |
+
+> Building with a bare TEF668x module that lacks digital I2S breakout pins? See the standalone external analog ADC DIY guide: [docs/DIY_ANALOG_ADC.md](docs/DIY_ANALOG_ADC.md) ([中文](docs/DIY_ANALOG_ADC.zh.md)).
 
 ### 2. `pe5pvb_esp32_ili9341` & `dp666` (Classic ESP32, Upstream Reference Pinout)
 
@@ -171,15 +169,25 @@ cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
 
 ---
 
+## Documentation & Security
+
+- Architecture (4-layer decoupling & board porting guide): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | [docs/ARCHITECTURE.zh.md](docs/ARCHITECTURE.zh.md)
+- Headless ESP32-S3 Board Guide: [boards/headless_esp32s3/README.md](boards/headless_esp32s3/README.md)
+- Bare-Module DIY External PCM1808 Analog ADC Guide: [docs/DIY_ANALOG_ADC.md](docs/DIY_ANALOG_ADC.md) | [docs/DIY_ANALOG_ADC.zh.md](docs/DIY_ANALOG_ADC.zh.md)
+- Security policy & network exposure boundaries: [SECURITY.md](SECURITY.md) | [SECURITY.zh.md](SECURITY.zh.md)
+- Release history & upcoming changes: [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG_zh.md](CHANGELOG_zh.md)
+
+---
+
 ## Repository Layout
 
-- `boards/` — Per-board `board.cmake`, `sdkconfig.defaults`, partition tables, and board-specific HAL (`headless_esp32s3`, `pe5pvb_esp32_ili9341`, `dp666`)
+- `boards/` — Per-board `board.cmake`, `sdkconfig.defaults`, partition tables, board-specific HAL, and per-board docs (`headless_esp32s3`, `pe5pvb_esp32_ili9341`, `dp666`)
 - `components/tef6686/` — Native ESP-IDF TEF668x I2C driver, V102/V205 patches, crystal config, IQ/DISC/FMSI support
 - `components/tuner_frontend/` — Unified `tuner_controller`, RDS decoder, spectrum sweep, CW/RTTY/PSK decoder, I2S/UAC/RTP/RTSP audio pipeline
 - `main/` — Application entry, `board_config.h`, NVS `app_settings`, Wi-Fi/HTTP server, XDR core & transports (`usb`, `ble`, `tcp`)
 - `main/ui/` — 4-layer local UI stack (`ui_display.h`, `ui_display_ili9341.c`, `ui_action.h`, `ui_input.*`, `ui_presenter.*`, `ui_layout_320x240.c`, `ui_app.c`; compiled only when `CONFIG_TEF_UI_ENABLED=y`)
-- `scripts/` — Multi-board build scripts (`build_board.sh`, `build_firmware.sh`) and automated verification suites
-- `docs/` — 4-layer architecture docs (`ARCHITECTURE.md` / `ARCHITECTURE.zh.md`), schematics, protocol references, and module pinouts
+- `scripts/` — Multi-board build scripts (`build_board.sh`, `build_firmware.sh`), release note extractor, and automated verification suites
+- `docs/` — 4-layer architecture docs, schematics, protocol references, and module pinouts
 
 ---
 
@@ -188,7 +196,7 @@ cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
 This project is open-source **receive-only (RX-Only)** DIY firmware and a reference implementation for NXP TEF668x broadcast receiver ICs. It has **no RF transmission capability** and is not a certified commercial product or legal advice.
 
 - Before building, flashing, modifying, operating, or networking a receiver, you are solely responsible for complying with all applicable radio spectrum, broadcasting, telecom, privacy, copyright, and import/export regulations in your jurisdiction.
-- The default operating boundary is local reception and trusted-LAN/USB control. Do **not** expose control endpoints, audio streams, or received broadcast content to the public Internet, rebroadcast protected content, or use this project for unlawful monitoring or interference.
+- The default operating boundary is local reception and trusted-LAN/USB control. Do **not** expose control endpoints (`:7373`, `:80`), audio streams, or received broadcast content to the public Internet, rebroadcast protected content, or use this project for unlawful monitoring or interference. See [SECURITY.md](SECURITY.md) for recommended encrypted tunneling (Tailscale / VPN / SSH).
 - Hardware assembly, soldering, power supply wiring, and USB connection are performed entirely at your own risk. The authors and contributors provide this software **"AS IS"**, without warranty of any kind, as stated in the GNU General Public License v3.0.
 
 ---

@@ -5,11 +5,11 @@
 [![Targets](https://img.shields.io/badge/Targets-ESP32--S3%20%7C%20ESP32-00979d)](#板级硬件适配清单与状态)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)
 
 > **早期开发与实验验证提示（Early Preview / Experimental）**：`tef6686-esp32-idf` 当前所有板级均处于**早期开发与硬件验证阶段**，尚未成熟，后续仍可能有接口与配置调整。非常欢迎社区朋友在真实硬件上实测反馈、提交 Issue 或 PR！
 
-面向 **NXP TEF6686 / TEF6687 / TEF6688 / TEF6689（TEF668x）** 系列调谐器的原生 **ESP-IDF** 多板级固件——零 Arduino 依赖，一套核心代码同时覆盖 **无头 USB/网络调谐器（`ESP32-S3`）** 与 **带屏带旋钮便携/桌面收音机（`ESP32` + ILI9341，包含经典 `PE5PVB/TEF6686_ESP32` 参考板与 Deepelec `DP-666`）**。
+面向 **NXP TEF6686 / TEF6687 / TEF6688 / TEF6689（TEF668x）** 系列调谐器的原生 **ESP-IDF** 多板级固件——零 Arduino 依赖，一套核心代码同时覆盖 **无头 USB-C / 网络调谐器（`ESP32-S3`）** 与 **带屏带旋钮便携/桌面收音机（`ESP32` + ILI9341，含经典 `PE5PVB/TEF6686_ESP32` DIY 参考板与 Deepelec `DP-666`）**。
 
 ---
 
@@ -21,8 +21,8 @@
 | **波段与解调模式** | `FM`（65–108 MHz）、`OIRT`、`AIR`（航空 108–137+ MHz）、`LW`、`MW`、`SW`；支持 WFM / AM / USB / LSB / CW / RTTY / PSK / SAM / NFM / Polar 立体声；实验性 IQ 与鉴频器（DISC）输出 |
 | **信号与 DSP 处理** | 自动/手动 IF 带宽、自定义 FM/AM 滤波器、去加重（`50/75 us`）、RF AGC、iMS 多径抑制、信道 EQ、FMSI、软静音、FM 峰值频偏与 MPX 频谱采集 |
 | **完整 RDS / RBDS** | `PI`、`PS`、`RadioText (RT)` 滚动显示、`PTY` / `PTYN`、`TP` / `TA` / `M/S`（音乐/语音）、`CT` 时钟及 `AF` 备选频点计数 |
-| **远程控制协议** | USB CDC / BLE SPP / `xdrd` 兼容 TCP（`:7373`）承载 `XDR-GTK` 协议与 V3 `@` 扩展指令；内嵌响应式 Web 控制台与 REST API |
-| **音频通路** | `headless_esp32s3`：支持 TEF6686 数字 I2S 或外置 PCM1808 ADC -> USB UAC（48 kHz 16-bit 立体声）+ WebSocket / RTP / RTSP；`pe5pvb_esp32_ili9341` 与 `dp666`：TEF668x 模拟 L/R 直出 + 硬件功放静音控制 |
+| **远程控制协议** | USB CDC / `xdrd` 兼容 TCP（`:7373`）/ BLE SPP 承载 `XDR-GTK` 与 V3 `@` 扩展指令；内嵌响应式 Web 控制台与 REST API |
+| **音频通路** | `headless_esp32s3`：TEF668x 原生数字 I2S -> USB-C UAC（48 kHz 16-bit 立体声）+ WebSocket / RTP / RTSP；`pe5pvb_esp32_ili9341` 与 `dp666`：TEF668x 模拟 L/R 直出 + 硬件功放静音控制 |
 | **四层解耦本地精密仪器 UI** | 原生 `esp_lcd` ILI9341 320×240 显示抽象（`ui_display_ops_t` + 乒乓双缓冲 DMA 同步）、语义化输入事件（`ui_action_t`）、跨板级共享 `ui_presenter` + `ui_layout_320x240`、本地音量调节与静音、可配自动息屏休眠/首下仅唤醒（Off/30s/60s/5m）、DP-666 PCA9555 数字键盘直输频率、16 槽位 NVS 收藏台、本地实时频谱扫描、设置菜单 |
 | **双控无缝共存** | 本地旋钮/按键/数字键盘与通过 USB / XDR-TCP（`TEFDeck`）/ Web UI 发来的远程指令共享同一线程安全 `tuner_controller` 状态源，任意一端改频/改带宽/调音量/静音均实时双向同步，零死锁 |
 
@@ -65,7 +65,7 @@
 
 | 板级 ID (`BOARD`) | 主控芯片 (MCU) | 屏幕 | 本地输入 | 音频通路 | 通信与控制 | 一行编译命令 | 当前状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `headless_esp32s3` | ESP32-S3（`N16R8` 16MB / `--flash8m` `N8R8` 8MB，8MB PSRAM） | 无（Headless） | 无 | TEF 数字 I2S / PCM1808 -> USB UAC、RTP、RTSP、WS | USB CDC、Wi-Fi Web UI、XDR-TCP、BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **验证阶段（Experimental / Verification）** |
+| `headless_esp32s3`（[详细说明](boards/headless_esp32s3/README.md)） | ESP32-S3（`N16R8` 16MB / `--flash8m` `N8R8` 8MB，8MB PSRAM） | 无（Headless） | 无 | TEF668x 数字 I2S -> USB-C UAC、RTP、RTSP、WS | USB CDC、Wi-Fi Web UI、XDR-TCP、BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **验证阶段（Experimental / Verification）** |
 | `pe5pvb_esp32_ili9341` | ESP32（`WROOM-32`，4MB Flash，无需 PSRAM） | ILI9341 320×240 SPI TFT + PWM 背光 | 四倍频旋转编码器 + 4 按键（ENC/BAND/BW/MODE）+ 电池 ADC | TEF 模拟 L/R 直出 + 功放静音 GPIO | 本地精密仪器 UI、Wi-Fi Web UI、XDR-TCP（`TEFDeck`） | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **验证阶段 · 待实板测试** |
 | `dp666` | ESP32（Deepelec DP-666，4MB Flash） | ILI9341 320×240 SPI TFT（反色 `INVON`、180°）+ PWM 背光 | 反转旋转编码器 + 4 按键 + PCA9555 I2C 12 键数字键盘 + 电池 ADC | TEF 模拟 L/R 直出 + 功放静音 GPIO | 本地精密仪器 UI、Wi-Fi Web UI、XDR-TCP（`TEFDeck`） | `./scripts/build_board.sh dp666` | **验证阶段 · 待实板测试** |
 | `esp32s3_st7789` / `esp32_oled_ssd1306` | ESP32-S3 / ESP32（通用彩屏 / 极简 OLED 衍生板） | ST7789（320×240 / 240×240）或 SSD1306（128×64 OLED） | 编码器 / 按键 / I2C 键盘 | 模拟 / I2S | 本地 UI、USB/Wi-Fi Web UI、XDR-TCP | *规划中* | **规划中（Planned）** |
@@ -84,11 +84,8 @@
 ### 一行编译命令
 
 ```bash
-# 无头板 ESP32-S3 (16MB N16R8)
+# 无头板 ESP32-S3（默认 16MB N16R8；8MB N8R8 加 --flash8m）
 ./scripts/build_board.sh headless_esp32s3
-
-# 无头板 ESP32-S3 (8MB N8R8)
-./scripts/build_board.sh headless_esp32s3 --flash8m
 
 # 经典 PE5PVB 兼容带屏带按键板 ESP32 + ILI9341 320x240
 ./scripts/build_board.sh pe5pvb_esp32_ili9341
@@ -116,9 +113,10 @@ idf.py -DBOARD=dp666 -B build/dp666 -DSDKCONFIG=sdkconfig.dp666 build flash
 | 功能 | ESP32-S3 GPIO | 说明 |
 | --- | --- | --- |
 | I2C SDA / SCL | `GPIO 8` / `GPIO 9` | 接 TEF668x `SDA` / `SCL`（建议 4.7 kΩ 上拉至 3.3 V） |
-| I2S WS / BCLK / DATA | `GPIO 4` / `GPIO 5` / `GPIO 6` | 默认接 TEF668x 数字 I2S（ESP32-S3 从机）或 PCM1808 ADC（主机） |
-| I2S MCLK | `GPIO 7` | 仅外置 ADC（`tef-analog-adc` 模式）输出 |
+| I2S WS / BCLK / DATA | `GPIO 4` / `GPIO 5` / `GPIO 6` | TEF668x 数字 I2S 音频输入（`TEF668x digital I2S audio input`） |
 | 原生 USB D- / D+ | `GPIO 19` / `GPIO 20` | USB-C 复合设备（CDC 串口 + UAC 声卡） |
+
+> 如果你的 TEF668x 裸模组未引出数字 I2S 引脚，需要通过外置 PCM1808 模拟 ADC 采集音频，请参见独立指南：[docs/DIY_ANALOG_ADC.zh.md](docs/DIY_ANALOG_ADC.zh.md)（[English](docs/DIY_ANALOG_ADC.md)）。
 
 ### 2. `pe5pvb_esp32_ili9341` 与 `dp666`（经典 ESP32，对标上游参考接线）
 
@@ -171,12 +169,22 @@ cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
 
 ---
 
+## 文档与安全边界
+
+- 4 层解耦架构与新板级移植指南：[docs/ARCHITECTURE.zh.md](docs/ARCHITECTURE.zh.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- 无头 ESP32-S3 板级说明：[boards/headless_esp32s3/README.md](boards/headless_esp32s3/README.md)
+- 裸模组 DIY 外置 PCM1808 模拟 ADC 指南：[docs/DIY_ANALOG_ADC.zh.md](docs/DIY_ANALOG_ADC.zh.md) | [docs/DIY_ANALOG_ADC.md](docs/DIY_ANALOG_ADC.md)
+- 安全策略与网络暴露边界：[SECURITY.zh.md](SECURITY.zh.md) | [SECURITY.md](SECURITY.md)
+- 版本更新日志：[CHANGELOG_zh.md](CHANGELOG_zh.md) | [CHANGELOG.md](CHANGELOG.md)
+
+---
+
 ## 纯接收（RX-Only）合规与免责声明
 
 本项目为面向 NXP TEF668x 广播接收芯片的开源 **纯接收（RX-Only）** DIY 固件与参考实现，**不具备任何射频发射能力**，亦非商业认证设备或法律意见。
 
 - 使用、改装、烧录、部署或联网前，使用者须自行确认并遵守所在地无线电管理、广播电视、电信、网络安全、隐私保护、著作权及进出口等相关法律法规。
-- 默认产品边界为本地接收与可信局域网/USB 本地控制。除非已取得合法授权与资质，请勿将控制接口、音频流、RDS 或频谱数据暴露至公网，亦不得用于公开转播、侵权录制、干扰或任何违法用途。
+- 默认产品边界为本地接收与可信局域网/USB 本地控制。除非已取得合法授权与资质，请勿将控制接口（`:7373` / `:80`）、音频流、RDS 或频谱数据直接暴露至公网，亦不得用于公开转播、侵权录制、干扰或任何违法用途；远程访问请套用 Tailscale / VPN / SSH 加密隧道（详见 [SECURITY.zh.md](SECURITY.zh.md)）。
 - 硬件组装、焊接、供电接线与 USB 连接均由使用者自行承担风险。本软件依据 GNU GPL-3.0 协议按“现状（AS IS）”提供，不附带任何明示或默示担保。
 
 ---

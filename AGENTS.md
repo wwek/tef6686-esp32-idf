@@ -1,107 +1,94 @@
 # AGENTS.md
 
-## 项目范围
+Project-level engineering rules for AI coding assistants and human contributors working on **`tef6686-esp32-idf`** (native ESP-IDF v5.3.1 multi-board receiver firmware for NXP TEF6686/6687/6688/6689).
 
-- 本仓库是基于 `ESP-IDF` 的 `ESP32-S3` 固件项目。
-- 当前目标是围绕 `TEF6686` 构建一个 headless 调谐器设备。
-- 用户可见的主路径应保持简单、稳定、可预期：
-  - `USB CDC` 负责命令与状态交互
-  - `TEF6686` 通过 `I2C` 控制
-  - 优先保证 headless 运行，其次再考虑 UI 和周边工具
+---
 
-## 核心优先级
+## 1. Scope & Product Priorities
 
-- 优先缩短从上电到可用调谐器的路径。
-- 保持主机侧交互稳定、清晰、可预测。
-- 把 `USB CDC`、`I2C` 和命令处理视为产品行为，而不只是内部实现细节。
-- 优先选择适合当前固件阶段的简单方案，避免为了未来假设提前抽象。
-- 改动保持最小化，并与现有代码风格一致。
+- **Receive-Only (RX-Only)**: Never add RF transmission features, illegal bypasses, or hardcoded third-party public servers.
+- **Multi-Board Single Core**: One ESP-IDF codebase builds both headless (`headless_esp32s3` on ESP32-S3) and display+input boards (`pe5pvb_esp32_ili9341`, `dp666` on classic ESP32) via `-DBOARD=<board_id>`.
+- **Zero-Regression Headless Guarantee**: When `CONFIG_TEF_UI_ENABLED=n` (`headless_esp32s3`), **zero** UI/display/input `.c` files may be compiled or linked.
+- **Honest Release Posture**: All boards are currently in **Early Preview / Experimental / Verification**. Never label any board `Stable` or `Beta` in docs until explicit maintainer sign-off.
+- **Minimal, Direct Changes**: Reuse existing modules (`tuner_controller`, `app_settings`, `board_config.h`, `ui_presenter`). Do not introduce speculative abstractions or revert unrelated changes.
 
-## 仓库事实
+---
 
-- 顶层构建入口：`CMakeLists.txt`
-- 主固件组件目录：`main/`
-- 设计说明与补充文档：`docs/`
-- 当前默认目标芯片：`esp32s3`
+## 2. Four-Layer Decoupled Architecture (Strict One-Way Dependencies)
 
-## 工作规则
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details. Dependency flow must never reverse:
 
-- 修改前先阅读当前生效的 `AGENTS.md`。
-- 新增逻辑前先搜索已有实现。
-- 优先复用现有模块和接口。
-- 不回退无关的用户修改。
-- 非任务必要，不重命名文件、不移动模块、不新增抽象层。
-- 依赖保持项目内声明，遵循现有项目配置方式。
+1. **Layer 1 — Radio Core** (`components/tef6686/`, `components/tuner_frontend/`, `main/xdr_*`, `main/wifi_manager.*`, `main/web_server.*`, `main/app_settings.*`):
+   - 100% UI-agnostic. Must never `#include` anything from `main/ui/`.
+   - Single source of truth for tuner state (`tuner_controller`), shared cleanly by USB CDC, BLE, XDR-TCP, Web UI, and local UI.
+2. **Layer 2 — Board BSP & HAL** (`boards/<board_id>/`, `main/board_config.h`, `main/ui/ui_display.h`, `main/ui/ui_display_ili9341.c`, `main/ui/ui_action.h`, `main/ui/ui_input.*`):
+   - Encapsulates GPIO/SPI/I2C/ADC/PWM hardware details and translates physical inputs (rotary, buttons, PCA9555 keypad) into semantic `ui_action_t` events.
+   - `ui_app.c` must **never** include concrete panel headers (such as `esp_lcd_panel_ili9341.h`).
+3. **Layer 3 — Common UI Logic** (`main/ui/ui_presenter.*`, `main/ui/ui_storage.*`, `main/ui/ui_input_logic.*`):
+   - Pure C state machines (views, menus, volume, auto-sleep wake guard, direct frequency entry, presets) — host-compilable without ESP-IDF headers.
+4. **Layer 4 — Screen Profile Layouts** (`main/ui/ui_layout_320x240.c`, `main/ui/ui_gfx.*`):
+   - Resolution-specific rendering shared across all boards with that screen profile (`pe5pvb_esp32_ili9341` and `dp666` share 100% of Layers 3–4).
 
-## 固件实现约束
+---
 
-- 保持模块职责清晰：
-  - `tef6686.*` 负责调谐器控制和调谐器相关数据结构
-  - `usb_cdc.*` 负责 USB CDC 传输原语
-  - `xdr_core.*` 负责 XDR-GTK 协议核心（命令分发、状态推送、扫描任务）
-  - `xdr_usb.*` 负责 USB CDC 上的 XDR-GTK transport（读循环、15Hz 推送、连接/断连）
-- 硬件假设必须显式表达，不要藏在隐式状态里。
-- 失败路径必须通过返回值或日志明确暴露。
-- 避免跨模块隐藏状态变更。
-- 优先稳定、可阻塞安全的实现，不追求技巧性并发。
-- 对静态缓冲区、协议边界和任务时序保持谨慎。
+## 3. Embedded ESP-IDF Hard Red Lines
 
-## NVS 使用约束
+- **IRAM-Safe ISRs**: Any `IRAM_ATTR` GPIO ISR must never call non-IRAM APIs (e.g., `gpio_get_level()`) or read Flash `.rodata` tables. Use `gpio_ll_get_level(&GPIO, pin)` + `DRAM_ATTR` tables, or defer work via `xTaskNotifyFromISR` / queue.
+- **SPI DMA Synchronization**: Never overwrite a display transfer buffer while asynchronous `esp_lcd` SPI DMA may still read it. Use ping-pong buffers synchronized with `on_color_trans_done` semaphore, draining stale tokens cleanly before flushing.
+- **PSRAM-Optional Compatibility**: Classic ESP32 boards (`pe5pvb_esp32_ili9341`, `dp666`) have **no PSRAM**. Never require `MALLOC_CAP_SPIRAM` unconditionally; prefer PSRAM with automatic fallback to `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT`.
+- **I2C Bus Discipline**: All shared I2C transactions (TEF668x + board peripherals such as PCA9555) must hold `tef_i2c_lock`, pass milliseconds (not FreeRTOS ticks) to millisecond timeout APIs, and apply failure backoff/throttling so a missing or faulty peripheral never starves the tuner.
+- **32-Bit Tick Wrap Safety**: Always compare `uint32_t` millisecond deadlines using signed modular differences `(int32_t)(now_ms - deadline_ms) >= 0` (or `uint64_t`), never raw `now_ms >= deadline_ms`.
+- **Task Lifecycle Cleanup**: Tasks that can be stopped and restarted (e.g., `xdr_tcp_task`) must safely clear their task handle before `vTaskDelete(NULL)`.
+- **No Silent Failures**: Propagate `esp_err_t` and log actionable context (module, pin/bus, error name).
 
-- NVS 只用于必须跨重启保留的少量配置，不用于高频状态、运行日志、缓存或可重新推导的数据。
-- 每类配置必须有清晰 namespace、key、默认值和唯一 owner；不要跨模块复用同一个 key，也不要让多个模块同时解释同一段数据。
-- 缺失 key 必须是合法状态。读取不到可选配置时使用明确默认值继续启动，不能把空配置当成损坏。
-- 保存值必须先校验范围和版本；非法值只能忽略并回落默认值，不能静默套用。
-- 写入必须来自明确用户动作或必要的状态迁移；禁止在启动循环、轮询、状态推送或失败重试里反复写 NVS。
-- 写入流程必须检查 `nvs_set_*` 和 `nvs_commit` 的返回值，失败要记录具体 namespace/key 和错误码。
-- 功能模块不得因为自身配置读取失败而擦除整个 NVS 分区。`nvs_flash_erase()` 只能放在明确的集中恢复路径里，并且要考虑会清掉 Wi-Fi、音频 profile 和其它持久配置。
-- 清空配置优先删除具体 key；不要用擦 namespace 或擦分区替代单项 reset。
-- 新增 NVS 字段时优先使用小而稳定的枚举或整数，不保存长字符串或结构体快照，除非有明确版本迁移策略。
-- 对硬件 profile 这类可能造成接线冲突的配置，空值应回落到最安全默认；切换后如影响 USB 描述符、I2S 主从或 GPIO 驱动角色，必须要求重启生效。
+---
 
-## 代码风格
+## 4. NVS Discipline
 
-- 默认使用 ASCII。
-- 代码注释仅使用英文。
-- `import` 或 `#include` 放在文件顶部。
-- 命名优先表达真实硬件语义或协议语义。
-- 非必要不新增 flag 驱动的多模式函数。
-- 注释只用于补充不直观的约束、硬件行为或协议意图。
+- Store only small, reboot-persistent user settings in NVS — never high-frequency telemetry, logs, or caches.
+- Every NVS key has one explicit namespace, key name, default value, range check, and single owning module.
+- Missing keys are valid first-boot states; invalid values fall back to safe defaults without crashing.
+- Never write NVS inside boot loops, telemetry polling, or retry loops. Always check `nvs_set_*` and `nvs_commit` return codes.
+- Feature modules must **never** call `nvs_flash_erase()`; single-item reset deletes only its own key.
+- Changes affecting hardware roles (USB descriptors, I2S master/slave, GPIO directions) require a reboot to take effect.
 
-## 错误处理
+---
 
-- 禁止静默失败。
-- 能返回 `esp_err_t` 的地方优先返回具体错误。
-- 日志要包含足够上下文，便于定位硬件和协议问题。
-- 默认外部依赖都可能失败：
-  - USB 连接状态可能变化
-  - I2C 传输可能失败
-  - 主机输入可能不合法
+## 5. Code Style, Privacy & Git Hygiene
 
-## 验证原则
+- **ASCII & English Comments**: Source files use ASCII with concise English comments explaining non-obvious hardware/protocol constraints.
+- **English Conventional Commits**: All Git commits and PR titles use concise English Conventional Commits (`feat(ui): ...`, `fix(xdr_tcp): ...`, `docs: ...`, `ci: ...`).
+- **Privacy & Secret Hygiene**: Never commit personal Wi-Fi SSIDs/passwords, private LAN/corporate IPs or domains, local absolute paths (`/Users/...`), tokens, or private keys. Example docs/UI placeholders must use RFC 5737 or generic `192.168.1.50` / `127.0.0.1` only.
 
-- 改动后执行最小但有意义的验证。
-- 对可构建的改动，优先执行 `idf.py build`。
-- 对硬件相关改动，要明确区分“本地已验证”和“仍需上板验证”。
-- 不默认新增测试。
-- 只有在确实存在回归风险且仓库已有合适验证路径时，才补充测试。
+---
 
-## 常用命令
+## 6. Build & Verification Commands
 
-- source ~/esp/esp-idf-v5.3.1/export.sh
-- `idf.py set-target esp32s3`
-- `idf.py build`
-- `idf.py flash`
-- `idf.py monitor`
+Activate ESP-IDF v5.3.1 first (`source ~/esp/esp-idf-v5.3.1/export.sh` or your EIM script):
 
-## 文档原则
+```bash
+# Multi-board firmware builds (verify all 3 targets when touching shared code)
+./scripts/build_board.sh headless_esp32s3
+./scripts/build_board.sh pe5pvb_esp32_ili9341
+./scripts/build_board.sh dp666
 
-- 文档应描述当前事实，而不是记录过程。
-- 优先通过代码、命名和类型表达语义。
-- 只有在行为、约束或工作流真实变化时才更新文档。
+# 5 host regression & unit test suites
+python3 scripts/test_nvs_guard.py --check
+python3 scripts/test_xdr_compat.py
 
-## 任务倾向
+cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
+   scripts/test_board_ui.c main/ui/ui_input_logic.c main/ui/ui_gfx.c \
+   main/ui/ui_storage.c main/ui/ui_presenter.c main/ui/ui_layout_320x240.c \
+   components/tuner_frontend/rds_decoder.c -o /tmp/test_board_ui && /tmp/test_board_ui
 
-- 默认直接完成用户请求，不先做大范围重构提案。
-- 存在多种实现方案时，优先选择对当前固件运行风险最低的方案。
-- 优化目标是让设备更易控制、更易调试、更不容易被误操作。
+cc -std=c99 -Wall -Wextra -Werror -Icomponents/tuner_frontend \
+   scripts/test_cw_decoder.c components/tuner_frontend/cw_decoder.c -lm \
+   -o /tmp/test_cw_decoder && /tmp/test_cw_decoder
+
+cc -Wall -Wextra -pthread -Icomponents/tuner_frontend \
+   scripts/test_audio_fanout.c components/tuner_frontend/audio_fanout.c \
+   components/tuner_frontend/ima_adpcm.c -lm \
+   -o /tmp/test_audio_fanout && /tmp/test_audio_fanout
+```
+
+Clearly distinguish **build/host-verified** from **pending physical hardware verification** in PRs and summaries.
