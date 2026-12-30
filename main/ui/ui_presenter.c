@@ -123,6 +123,8 @@ static const ui_menu_item_t s_menu_display_items[] = {
     UI_MENU_SLEEP_TIMEOUT,
     UI_MENU_ROTATION,
     UI_MENU_KEY_LOCK,
+    UI_MENU_THEME,
+    UI_MENU_BATTERY_DISPLAY,
     UI_MENU_BACK_ROOT,
 };
 
@@ -131,6 +133,12 @@ static const ui_menu_item_t s_menu_device_items[] = {
     UI_MENU_XDR_TCP,
     UI_MENU_RTC_INFO,
     UI_MENU_OPEN_ABOUT,
+    UI_MENU_OPEN_NETWORK,
+    UI_MENU_TIMEZONE,
+    UI_MENU_OPEN_LOGBOOK,
+    UI_MENU_EIBI_DOWNLOAD,
+    UI_MENU_LOGBOOK_UDP,
+    UI_MENU_FACTORY_RESET,
     UI_MENU_BACK_ROOT,
 };
 
@@ -284,6 +292,42 @@ const char *ui_rds_group_label(uint8_t group_idx)
         "12A", "12B", "13A", "13B", "14A", "14B", "15A", "15B",
     };
     return (group_idx < UI_RDS_GROUP_SLOTS) ? k_names[group_idx] : "--";
+}
+
+const char *ui_battery_mode_name(uint8_t mode)
+{
+    switch (mode) {
+    case UI_BAT_DISPLAY_VOLT: return "Voltage (V)";
+    case UI_BAT_DISPLAY_OFF:  return "Hidden";
+    case UI_BAT_DISPLAY_PCT:
+    default:                  return "Percent (%)";
+    }
+}
+
+void ui_apply_tz_offset(uint8_t utc_h, uint8_t utc_m, int16_t offset_min,
+                        uint8_t *out_h, uint8_t *out_m)
+{
+    int total = (int)(utc_h % 24U) * 60 + (int)(utc_m % 60U) + (int)offset_min;
+    total %= 1440;
+    if (total < 0) {
+        total += 1440;
+    }
+    if (out_h != NULL) {
+        *out_h = (uint8_t)(total / 60);
+    }
+    if (out_m != NULL) {
+        *out_m = (uint8_t)(total % 60);
+    }
+}
+
+void ui_format_tz_offset(int16_t offset_min, char *buf, size_t len)
+{
+    if (buf == NULL || len == 0U) {
+        return;
+    }
+    char sign = (offset_min < 0) ? '-' : '+';
+    int abs_m = (offset_min < 0) ? -(int)offset_min : (int)offset_min;
+    snprintf(buf, len, "UTC%c%02d:%02d", sign, abs_m / 60, abs_m % 60);
 }
 
 void ui_format_ps_display(const ui_vm_t *vm, char *buf, size_t len)
@@ -1370,6 +1414,9 @@ static void dxscan_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_
             }
             vm->dxscan.state = UI_DXSCAN_HOLD;
             vm->dxscan.state_since_ms = now_ms;
+            if (be != NULL && be->log_current != NULL) {
+                (void)be->log_current(be->ctx, "DX Scan");
+            }
             char msg[36];
             snprintf(msg, sizeof(msg), "DX PI:%s Confirmed (Hold)", vm->dxscan.pi);
             show_toast(vm, msg, now_ms);
@@ -1704,6 +1751,9 @@ ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm)
     if (vm == NULL) {
         return UI_INPUT_CTX_MAIN;
     }
+    if (vm->confirm.active) {
+        return UI_INPUT_CTX_MENU;
+    }
     switch (vm->view) {
     case UI_VIEW_PRESETS:   return UI_INPUT_CTX_PRESETS;
     case UI_VIEW_SPECTRUM:  return UI_INPUT_CTX_SPECTRUM;
@@ -1714,6 +1764,8 @@ ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm)
     case UI_VIEW_AF_LIST:   return UI_INPUT_CTX_AF_LIST;
     case UI_VIEW_EON_LIST:  return UI_INPUT_CTX_EON_LIST;
     case UI_VIEW_ABOUT:     return UI_INPUT_CTX_ABOUT;
+    case UI_VIEW_LOGBOOK:   return UI_INPUT_CTX_LOGBOOK;
+    case UI_VIEW_NETWORK:   return UI_INPUT_CTX_NETWORK;
     case UI_VIEW_MAIN:
     default:                return UI_INPUT_CTX_MAIN;
     }
@@ -1795,6 +1847,117 @@ static void toggle_key_lock(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t 
         vm->lock_flash_until_ms = now_ms;
         show_toast(vm, "KEYS UNLOCKED", now_ms);
     }
+}
+
+static void open_confirm_modal(ui_vm_t *vm, ui_confirm_kind_t kind, uint8_t target_index,
+                               const char *title, const char *detail)
+{
+    if (vm == NULL) {
+        return;
+    }
+    memset(&vm->confirm, 0, sizeof(vm->confirm));
+    vm->confirm.active = true;
+    vm->confirm.kind = kind;
+    vm->confirm.confirm_yes = false; // Safe default: NO
+    vm->confirm.target_index = target_index;
+    if (title != NULL) {
+        strncpy(vm->confirm.title, title, sizeof(vm->confirm.title) - 1U);
+    }
+    if (detail != NULL) {
+        strncpy(vm->confirm.detail, detail, sizeof(vm->confirm.detail) - 1U);
+    }
+    vm->force_redraw = true;
+}
+
+static void save_preset_slot_now(ui_vm_t *vm, const ui_radio_backend_t *be,
+                                 uint8_t slot_idx, uint32_t now_ms)
+{
+    if (slot_idx >= UI_PRESET_SLOTS) {
+        return;
+    }
+    const char *lbl = vm->radio.rds_has_ps ? vm->radio.rds_ps : ui_band_short_name(vm->radio.band);
+    const char *pi = (ui_band_is_fm_like(vm->radio.band) && vm->radio.rds_has_pi)
+                     ? vm->radio.rds_pi : "";
+    bool ok = false;
+    if (be != NULL && be->save_preset_pi != NULL) {
+        ok = be->save_preset_pi(be->ctx, slot_idx, vm->radio.band,
+                                vm->radio.freq_khz, lbl, pi);
+    } else if (be != NULL && be->save_preset != NULL) {
+        ok = be->save_preset(be->ctx, slot_idx, vm->radio.band,
+                             vm->radio.freq_khz, lbl);
+    }
+    if (ok) {
+        ui_preset_t *dst = &vm->presets.slots[slot_idx];
+        dst->band = vm->radio.band;
+        dst->freq_khz = vm->radio.freq_khz;
+        strncpy(dst->label, lbl, UI_PRESET_LABEL_MAX - 1U);
+        dst->label[UI_PRESET_LABEL_MAX - 1U] = '\0';
+        ui_storage_sanitize_pi(pi, dst->pi);
+        if (dst->pi[0] != '\0') {
+            char msg[32];
+            snprintf(msg, sizeof(msg), "Saved w/ PI:%s", dst->pi);
+            show_toast(vm, msg, now_ms);
+        } else {
+            show_toast(vm, "Preset saved!", now_ms);
+        }
+    }
+}
+
+static void execute_confirm_modal(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
+{
+    ui_confirm_kind_t kind = vm->confirm.kind;
+    uint8_t idx = vm->confirm.target_index;
+    vm->confirm.active = false;
+    vm->confirm.kind = UI_CONFIRM_NONE;
+
+    switch (kind) {
+    case UI_CONFIRM_CLEAR_PRESET:
+        if (idx < UI_PRESET_SLOTS &&
+            (be == NULL || be->clear_preset == NULL || be->clear_preset(be->ctx, idx))) {
+            memset(&vm->presets.slots[idx], 0, sizeof(vm->presets.slots[idx]));
+            show_toast(vm, "Preset cleared", now_ms);
+        }
+        break;
+    case UI_CONFIRM_OVERWRITE_PRESET:
+        save_preset_slot_now(vm, be, idx, now_ms);
+        break;
+    case UI_CONFIRM_CLEAR_LOGBOOK:
+        if (be != NULL && be->clear_logbook != NULL && be->clear_logbook(be->ctx)) {
+            vm->logbook.record_count = 0U;
+            vm->logbook.file_bytes = 0U;
+            vm->logbook.quota_full = false;
+            vm->logbook.row_count = 0U;
+            vm->logbook_cursor = 0U;
+            show_toast(vm, "Logbook cleared", now_ms);
+        } else {
+            show_toast(vm, "Clear logbook failed", now_ms);
+        }
+        break;
+    case UI_CONFIRM_FACTORY_RESET:
+        if (be == NULL || be->factory_reset == NULL || be->factory_reset(be->ctx)) {
+            ui_storage_default_cfg(&vm->cfg);
+            ui_storage_default_presets(&vm->presets);
+            if (be != NULL && be->save_cfg != NULL) {
+                (void)be->save_cfg(be->ctx, &vm->cfg);
+            }
+            if (be != NULL && be->display_set_backlight != NULL) {
+                be->display_set_backlight(be->ctx, vm->cfg.backlight_pct);
+            }
+            if (be != NULL && be->display_set_rotation != NULL) {
+                be->display_set_rotation(be->ctx, vm->cfg.rotation);
+            }
+            vm->view = UI_VIEW_MAIN;
+            vm->menu_group = UI_MENU_GRP_ROOT;
+            show_toast(vm, "Factory defaults restored", now_ms);
+        } else {
+            show_toast(vm, "Factory reset failed", now_ms);
+        }
+        break;
+    case UI_CONFIRM_NONE:
+    default:
+        break;
+    }
+    vm->force_redraw = true;
 }
 
 static void open_menu_group(ui_vm_t *vm, ui_menu_group_t grp)
@@ -1880,6 +2043,82 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
     case UI_MENU_OPEN_ABOUT:
         vm->view = UI_VIEW_ABOUT;
         vm->force_redraw = true;
+        return;
+    case UI_MENU_OPEN_NETWORK:
+        vm->view = UI_VIEW_NETWORK;
+        vm->force_redraw = true;
+        return;
+    case UI_MENU_OPEN_LOGBOOK:
+        vm->view = UI_VIEW_LOGBOOK;
+        vm->logbook_cursor = 0U;
+        vm->force_redraw = true;
+        return;
+    case UI_MENU_THEME: {
+        vm->cfg.theme_idx = (uint8_t)((vm->cfg.theme_idx + 1U) % 6U);
+        if (be != NULL && be->save_cfg != NULL) {
+            (void)be->save_cfg(be->ctx, &vm->cfg);
+        }
+        static const char *const k_tnames[6] = {
+            "Dark Instrument", "Essence", "Daylight", "Amber", "Green-DX", "High-Contrast"
+        };
+        char msg[36];
+        snprintf(msg, sizeof(msg), "Theme: %s", k_tnames[vm->cfg.theme_idx]);
+        show_toast(vm, msg, now_ms);
+        break;
+    }
+    case UI_MENU_BATTERY_DISPLAY: {
+        vm->cfg.battery_mode = (uint8_t)((vm->cfg.battery_mode + 1U) % UI_BAT_DISPLAY_COUNT);
+        if (be != NULL && be->save_cfg != NULL) {
+            (void)be->save_cfg(be->ctx, &vm->cfg);
+        }
+        char msg[36];
+        snprintf(msg, sizeof(msg), "Battery: %s", ui_battery_mode_name(vm->cfg.battery_mode));
+        show_toast(vm, msg, now_ms);
+        break;
+    }
+    case UI_MENU_TIMEZONE: {
+        int next_tz = (int)vm->cfg.tz_offset_min + UI_TZ_OFFSET_STEP_MIN;
+        if (next_tz > UI_TZ_OFFSET_MAX_LIMIT) {
+            next_tz = UI_TZ_OFFSET_MIN_LIMIT;
+        }
+        vm->cfg.tz_offset_min = (int16_t)next_tz;
+        if (be != NULL && be->save_cfg != NULL) {
+            (void)be->save_cfg(be->ctx, &vm->cfg);
+        }
+        char tz[16];
+        char msg[36];
+        ui_format_tz_offset(vm->cfg.tz_offset_min, tz, sizeof(tz));
+        snprintf(msg, sizeof(msg), "Timezone: %s", tz);
+        show_toast(vm, msg, now_ms);
+        break;
+    }
+    case UI_MENU_EIBI_DOWNLOAD: {
+        if (be != NULL && be->start_eibi_download != NULL) {
+            if (be->start_eibi_download(be->ctx)) {
+                vm->net.eibi_syncing = true;
+                show_toast(vm, "EiBi download started...", now_ms);
+            } else {
+                show_toast(vm, "EiBi needs Wi-Fi & Storage", now_ms);
+            }
+        } else {
+            show_toast(vm, "EiBi sync unavailable", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_LOGBOOK_UDP: {
+        bool next = !vm->net.logbook_udp;
+        bool ok = (be == NULL || be->set_logbook_udp == NULL)
+                      ? true : be->set_logbook_udp(be->ctx, next);
+        if (ok) {
+            vm->net.logbook_udp = next;
+            show_toast(vm, next ? "Logbook UDP :7374 ON" : "Logbook UDP OFF", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_FACTORY_RESET:
+        open_confirm_modal(vm, UI_CONFIRM_FACTORY_RESET, 0U,
+                           "FACTORY RESET?",
+                           "Reset all tuner & display settings?");
         return;
     case UI_MENU_RDS_MODE: {
         uint8_t next = (uint8_t)((vm->radio.rds_mode + 1U) % 3U);
@@ -2287,6 +2526,36 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         return;
     }
 
+    // Active destructive-action confirmation modal intercepts all local inputs.
+    if (vm->confirm.active) {
+        switch (act) {
+        case UI_ACT_NAV_DELTA:
+        case UI_ACT_TUNE_DELTA:
+            vm->confirm.confirm_yes = !vm->confirm.confirm_yes;
+            vm->force_redraw = true;
+            return;
+        case UI_ACT_CONFIRM:
+        case UI_ACT_DIRECT_FREQ_ENTER:
+            if (vm->confirm.confirm_yes) {
+                execute_confirm_modal(vm, be, now_ms);
+            } else {
+                vm->confirm.active = false;
+                vm->confirm.kind = UI_CONFIRM_NONE;
+                show_toast(vm, "Cancelled", now_ms);
+            }
+            return;
+        case UI_ACT_BACK:
+        case UI_ACT_MENU_TOGGLE:
+        case UI_ACT_VIEW_NEXT:
+            vm->confirm.active = false;
+            vm->confirm.kind = UI_CONFIRM_NONE;
+            show_toast(vm, "Cancelled", now_ms);
+            return;
+        default:
+            return;
+        }
+    }
+
     // Global FM MPX spectrum shortcut (BW + BAND combo)
     if (act == UI_ACT_MPX_TOGGLE) {
         if (vm->bw_preview.active) {
@@ -2591,40 +2860,33 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             break;
         }
         case UI_ACT_SAVE_PRESET: {
-            const char *lbl = vm->radio.rds_has_ps ? vm->radio.rds_ps : ui_band_short_name(vm->radio.band);
-            const char *pi = (ui_band_is_fm_like(vm->radio.band) && vm->radio.rds_has_pi)
-                             ? vm->radio.rds_pi : "";
-            bool ok = false;
-            if (be != NULL && be->save_preset_pi != NULL) {
-                ok = be->save_preset_pi(be->ctx, vm->preset_cursor, vm->radio.band,
-                                        vm->radio.freq_khz, lbl, pi);
-            } else if (be != NULL && be->save_preset != NULL) {
-                ok = be->save_preset(be->ctx, vm->preset_cursor, vm->radio.band,
-                                     vm->radio.freq_khz, lbl);
-            }
-            if (ok) {
-                ui_preset_t *dst = &vm->presets.slots[vm->preset_cursor];
-                dst->band = vm->radio.band;
-                dst->freq_khz = vm->radio.freq_khz;
-                strncpy(dst->label, lbl, UI_PRESET_LABEL_MAX - 1U);
-                dst->label[UI_PRESET_LABEL_MAX - 1U] = '\0';
-                ui_storage_sanitize_pi(pi, dst->pi);
-                if (dst->pi[0] != '\0') {
-                    char msg[32];
-                    snprintf(msg, sizeof(msg), "Saved w/ PI:%s", dst->pi);
-                    show_toast(vm, msg, now_ms);
-                } else {
-                    show_toast(vm, "Preset saved!", now_ms);
-                }
+            const ui_preset_t *existing = &vm->presets.slots[vm->preset_cursor];
+            if (ui_storage_preset_is_valid(existing)) {
+                char detail[48];
+                snprintf(detail, sizeof(detail), "Overwrite MEM #%02u (%s)?",
+                         (unsigned)(vm->preset_cursor + 1U),
+                         existing->label[0] ? existing->label : "Saved");
+                open_confirm_modal(vm, UI_CONFIRM_OVERWRITE_PRESET, vm->preset_cursor,
+                                   "OVERWRITE PRESET?", detail);
+            } else {
+                save_preset_slot_now(vm, be, vm->preset_cursor, now_ms);
             }
             break;
         }
-        case UI_ACT_CLEAR_PRESET:
-            if (be != NULL && be->clear_preset != NULL && be->clear_preset(be->ctx, vm->preset_cursor)) {
-                memset(&vm->presets.slots[vm->preset_cursor], 0, sizeof(vm->presets.slots[vm->preset_cursor]));
-                show_toast(vm, "Preset cleared", now_ms);
+        case UI_ACT_CLEAR_PRESET: {
+            const ui_preset_t *existing = &vm->presets.slots[vm->preset_cursor];
+            if (ui_storage_preset_is_valid(existing)) {
+                char detail[48];
+                snprintf(detail, sizeof(detail), "Clear MEM #%02u (%s)?",
+                         (unsigned)(vm->preset_cursor + 1U),
+                         existing->label[0] ? existing->label : "Saved");
+                open_confirm_modal(vm, UI_CONFIRM_CLEAR_PRESET, vm->preset_cursor,
+                                   "CLEAR PRESET?", detail);
+            } else {
+                show_toast(vm, "Slot already empty", now_ms);
             }
             break;
+        }
         case UI_ACT_VIEW_NEXT:
             dxscan_stop(vm, true);
             vm->view = UI_VIEW_SPECTRUM;
@@ -2966,6 +3228,74 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             vm->force_redraw = true;
             break;
         case UI_ACT_CONFIRM:
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    if (vm->view == UI_VIEW_LOGBOOK) {
+        switch (act) {
+        case UI_ACT_NAV_DELTA:
+            if (vm->logbook.row_count > 0U) {
+                int next = (int)vm->logbook_cursor + (int)value;
+                while (next < 0) next += (int)vm->logbook.row_count;
+                vm->logbook_cursor = (uint8_t)(next % (int)vm->logbook.row_count);
+                vm->force_redraw = true;
+            }
+            break;
+        case UI_ACT_RESCAN:
+        case UI_ACT_CONFIRM:
+            if (be != NULL && be->log_current != NULL && be->log_current(be->ctx, NULL)) {
+                show_toast(vm, "Station logged to CSV", now_ms);
+            } else {
+                show_toast(vm, "Log failed / quota full", now_ms);
+            }
+            break;
+        case UI_ACT_CLEAR_PRESET:
+            if (vm->logbook.record_count > 0U) {
+                open_confirm_modal(vm, UI_CONFIRM_CLEAR_LOGBOOK, 0U,
+                                   "CLEAR LOGBOOK?",
+                                   "Delete all saved CSV DX records?");
+            } else {
+                show_toast(vm, "Logbook is empty", now_ms);
+            }
+            break;
+        case UI_ACT_BACK:
+            vm->view = UI_VIEW_MENU;
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    if (vm->view == UI_VIEW_NETWORK) {
+        switch (act) {
+        case UI_ACT_CONFIRM:
+            if (be != NULL && be->start_eibi_download != NULL &&
+                be->start_eibi_download(be->ctx)) {
+                vm->net.eibi_syncing = true;
+                show_toast(vm, "EiBi download started...", now_ms);
+            } else {
+                show_toast(vm, "EiBi sync needs Wi-Fi", now_ms);
+            }
+            break;
+        case UI_ACT_BACK:
+            vm->view = UI_VIEW_MENU;
+            vm->force_redraw = true;
+            break;
         case UI_ACT_VIEW_NEXT:
         case UI_ACT_MENU_TOGGLE:
             vm->view = UI_VIEW_MAIN;

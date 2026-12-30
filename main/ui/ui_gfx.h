@@ -17,22 +17,59 @@
 #define UI_RGB565(r, g, b) \
     ((uint16_t)((UI_RGB565_RAW((r), (g), (b)) >> 8) | (UI_RGB565_RAW((r), (g), (b)) << 8)))
 
-// Precision radio instrument color palette (dark studio theme)
-#define UI_COL_BG           UI_RGB565(10, 14, 20)
-#define UI_COL_CARD         UI_RGB565(18, 25, 35)
-#define UI_COL_CARD_ALT     UI_RGB565(24, 34, 48)
-#define UI_COL_BORDER       UI_RGB565(40, 56, 76)
-#define UI_COL_TEXT         UI_RGB565(240, 245, 250)
-#define UI_COL_MUTED        UI_RGB565(128, 146, 168)
-#define UI_COL_ACCENT       UI_RGB565(56, 189, 248)   // Sky cyan
-#define UI_COL_FREQ         UI_RGB565(248, 250, 252)  // High-contrast white
-#define UI_COL_AMBER        UI_RGB565(245, 158, 11)
-#define UI_COL_GREEN        UI_RGB565(34, 197, 94)
-#define UI_COL_YELLOW       UI_RGB565(234, 179, 8)
-#define UI_COL_ORANGE       UI_RGB565(249, 115, 22)
-#define UI_COL_RED          UI_RGB565(239, 68, 68)
-#define UI_COL_INDIGO       UI_RGB565(129, 140, 248)
-#define UI_COL_BAR_OFF      UI_RGB565(30, 41, 56)
+// Runtime themeable RGB565 palette (6 built-in themes + custom override hook
+// for future on-device theme editor).
+#define UI_THEME_COUNT 6U
+
+typedef enum {
+    UI_THEME_DARK_INSTRUMENT = 0,
+    UI_THEME_ESSENCE         = 1,
+    UI_THEME_DAYLIGHT        = 2,
+    UI_THEME_AMBER           = 3,
+    UI_THEME_GREEN_DX        = 4,
+    UI_THEME_HIGH_CONTRAST   = 5,
+} ui_theme_id_t;
+
+typedef struct {
+    uint16_t bg;
+    uint16_t card;
+    uint16_t card_alt;
+    uint16_t border;
+    uint16_t text;
+    uint16_t muted;
+    uint16_t accent;
+    uint16_t freq;
+    uint16_t amber;
+    uint16_t green;
+    uint16_t yellow;
+    uint16_t orange;
+    uint16_t red;
+    uint16_t indigo;
+    uint16_t bar_off;
+} ui_theme_palette_t;
+
+const ui_theme_palette_t *ui_gfx_palette(void);
+void ui_gfx_set_theme(uint8_t theme_idx);
+uint8_t ui_gfx_get_theme(void);
+const char *ui_gfx_theme_name(uint8_t theme_idx);
+// Pass non-NULL to install a runtime custom palette, or NULL to return to built-in theme.
+void ui_gfx_set_custom_palette(const ui_theme_palette_t *custom);
+
+#define UI_COL_BG           (ui_gfx_palette()->bg)
+#define UI_COL_CARD         (ui_gfx_palette()->card)
+#define UI_COL_CARD_ALT     (ui_gfx_palette()->card_alt)
+#define UI_COL_BORDER       (ui_gfx_palette()->border)
+#define UI_COL_TEXT         (ui_gfx_palette()->text)
+#define UI_COL_MUTED        (ui_gfx_palette()->muted)
+#define UI_COL_ACCENT       (ui_gfx_palette()->accent)
+#define UI_COL_FREQ         (ui_gfx_palette()->freq)
+#define UI_COL_AMBER        (ui_gfx_palette()->amber)
+#define UI_COL_GREEN        (ui_gfx_palette()->green)
+#define UI_COL_YELLOW       (ui_gfx_palette()->yellow)
+#define UI_COL_ORANGE       (ui_gfx_palette()->orange)
+#define UI_COL_RED          (ui_gfx_palette()->red)
+#define UI_COL_INDIGO       (ui_gfx_palette()->indigo)
+#define UI_COL_BAR_OFF      (ui_gfx_palette()->bar_off)
 
 typedef struct {
     uint16_t *buf;

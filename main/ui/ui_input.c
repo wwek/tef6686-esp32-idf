@@ -321,7 +321,7 @@ void ui_input_hw_map_common_actions(ui_input_context_t ctx,
         ui_action_batch_push(out,
                              (ctx == UI_INPUT_CTX_SPECTRUM || ctx == UI_INPUT_CTX_MPX ||
                               ctx == UI_INPUT_CTX_SW_GRID || ctx == UI_INPUT_CTX_AF_LIST ||
-                              ctx == UI_INPUT_CTX_EON_LIST)
+                              ctx == UI_INPUT_CTX_EON_LIST || ctx == UI_INPUT_CTX_LOGBOOK)
                                  ? UI_ACT_RESCAN : UI_ACT_BACK,
                              0);
     } else if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_LONG &&
@@ -335,7 +335,7 @@ void ui_input_hw_map_common_actions(ui_input_context_t ctx,
             ui_action_batch_push(out, UI_ACT_PRESET_SEEK_PI, 0);
         }
     } else if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_LONG) {
-        if (ctx == UI_INPUT_CTX_PRESETS) {
+        if (ctx == UI_INPUT_CTX_PRESETS || ctx == UI_INPUT_CTX_LOGBOOK) {
             ui_action_batch_push(out, UI_ACT_CLEAR_PRESET, 0);
         } else if (ctx == UI_INPUT_CTX_SPECTRUM) {
             ui_action_batch_push(out, UI_ACT_SPEC_SCALE_TOGGLE, 0);
@@ -373,6 +373,7 @@ void ui_input_hw_sample_battery(ui_battery_status_t *out)
     out->voltage_mv = s_bat_filter.filtered_mv;
     out->percent = s_bat_filter.percent;
     out->valid = s_bat_filter.valid;
+    out->low_battery = s_bat_filter.low_battery;
 }
 
 #if !defined(CONFIG_TEF_BOARD_DP666)

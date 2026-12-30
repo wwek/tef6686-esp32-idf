@@ -2,6 +2,163 @@
 
 #include <string.h>
 
+static const ui_theme_palette_t s_themes[UI_THEME_COUNT] = {
+    [UI_THEME_DARK_INSTRUMENT] = {
+        .bg       = UI_RGB565(10, 14, 20),
+        .card     = UI_RGB565(18, 25, 35),
+        .card_alt = UI_RGB565(24, 34, 48),
+        .border   = UI_RGB565(40, 56, 76),
+        .text     = UI_RGB565(240, 245, 250),
+        .muted    = UI_RGB565(128, 146, 168),
+        .accent   = UI_RGB565(56, 189, 248),
+        .freq     = UI_RGB565(248, 250, 252),
+        .amber    = UI_RGB565(245, 158, 11),
+        .green    = UI_RGB565(34, 197, 94),
+        .yellow   = UI_RGB565(234, 179, 8),
+        .orange   = UI_RGB565(249, 115, 22),
+        .red      = UI_RGB565(239, 68, 68),
+        .indigo   = UI_RGB565(129, 140, 248),
+        .bar_off  = UI_RGB565(30, 41, 56),
+    },
+    [UI_THEME_ESSENCE] = {
+        .bg       = UI_RGB565(12, 16, 28),
+        .card     = UI_RGB565(20, 28, 46),
+        .card_alt = UI_RGB565(28, 40, 66),
+        .border   = UI_RGB565(54, 78, 118),
+        .text     = UI_RGB565(236, 244, 255),
+        .muted    = UI_RGB565(138, 160, 196),
+        .accent   = UI_RGB565(96, 165, 250),
+        .freq     = UI_RGB565(255, 255, 255),
+        .amber    = UI_RGB565(251, 191, 36),
+        .green    = UI_RGB565(52, 211, 153),
+        .yellow   = UI_RGB565(250, 204, 21),
+        .orange   = UI_RGB565(251, 146, 60),
+        .red      = UI_RGB565(248, 113, 113),
+        .indigo   = UI_RGB565(165, 180, 252),
+        .bar_off  = UI_RGB565(34, 48, 76),
+    },
+    [UI_THEME_DAYLIGHT] = {
+        .bg       = UI_RGB565(238, 242, 247),
+        .card     = UI_RGB565(255, 255, 255),
+        .card_alt = UI_RGB565(224, 232, 242),
+        .border   = UI_RGB565(156, 174, 196),
+        .text     = UI_RGB565(15, 23, 42),
+        .muted    = UI_RGB565(71, 85, 105),
+        .accent   = UI_RGB565(2, 112, 198),
+        .freq     = UI_RGB565(10, 18, 34),
+        .amber    = UI_RGB565(180, 83, 9),
+        .green    = UI_RGB565(21, 128, 61),
+        .yellow   = UI_RGB565(161, 98, 7),
+        .orange   = UI_RGB565(194, 65, 12),
+        .red      = UI_RGB565(185, 28, 28),
+        .indigo   = UI_RGB565(67, 56, 202),
+        .bar_off  = UI_RGB565(203, 213, 225),
+    },
+    [UI_THEME_AMBER] = {
+        .bg       = UI_RGB565(16, 10, 4),
+        .card     = UI_RGB565(28, 18, 8),
+        .card_alt = UI_RGB565(42, 26, 10),
+        .border   = UI_RGB565(92, 58, 20),
+        .text     = UI_RGB565(254, 235, 200),
+        .muted    = UI_RGB565(186, 134, 72),
+        .accent   = UI_RGB565(245, 158, 11),
+        .freq     = UI_RGB565(255, 210, 112),
+        .amber    = UI_RGB565(251, 191, 36),
+        .green    = UI_RGB565(163, 230, 53),
+        .yellow   = UI_RGB565(253, 224, 71),
+        .orange   = UI_RGB565(251, 146, 60),
+        .red      = UI_RGB565(248, 81, 73),
+        .indigo   = UI_RGB565(217, 119, 6),
+        .bar_off  = UI_RGB565(52, 34, 14),
+    },
+    [UI_THEME_GREEN_DX] = {
+        .bg       = UI_RGB565(6, 16, 10),
+        .card     = UI_RGB565(12, 28, 18),
+        .card_alt = UI_RGB565(18, 42, 28),
+        .border   = UI_RGB565(36, 84, 54),
+        .text     = UI_RGB565(214, 252, 226),
+        .muted    = UI_RGB565(104, 166, 128),
+        .accent   = UI_RGB565(34, 197, 94),
+        .freq     = UI_RGB565(134, 239, 172),
+        .amber    = UI_RGB565(234, 179, 8),
+        .green    = UI_RGB565(74, 222, 128),
+        .yellow   = UI_RGB565(250, 204, 21),
+        .orange   = UI_RGB565(249, 115, 22),
+        .red      = UI_RGB565(239, 68, 68),
+        .indigo   = UI_RGB565(45, 212, 191),
+        .bar_off  = UI_RGB565(22, 48, 32),
+    },
+    [UI_THEME_HIGH_CONTRAST] = {
+        .bg       = UI_RGB565(0, 0, 0),
+        .card     = UI_RGB565(14, 14, 14),
+        .card_alt = UI_RGB565(28, 28, 28),
+        .border   = UI_RGB565(148, 148, 148),
+        .text     = UI_RGB565(255, 255, 255),
+        .muted    = UI_RGB565(192, 192, 192),
+        .accent   = UI_RGB565(0, 229, 255),
+        .freq     = UI_RGB565(255, 255, 0),
+        .amber    = UI_RGB565(255, 196, 0),
+        .green    = UI_RGB565(0, 255, 96),
+        .yellow   = UI_RGB565(255, 255, 0),
+        .orange   = UI_RGB565(255, 128, 0),
+        .red      = UI_RGB565(255, 56, 56),
+        .indigo   = UI_RGB565(168, 168, 255),
+        .bar_off  = UI_RGB565(44, 44, 44),
+    },
+};
+
+static const char *const s_theme_names[UI_THEME_COUNT] = {
+    "Dark Instrument",
+    "Essence",
+    "Daylight",
+    "Amber",
+    "Green-DX",
+    "High-Contrast",
+};
+
+static uint8_t s_active_theme = UI_THEME_DARK_INSTRUMENT;
+static bool s_has_custom_palette;
+static ui_theme_palette_t s_custom_palette;
+
+const ui_theme_palette_t *ui_gfx_palette(void)
+{
+    if (s_has_custom_palette) {
+        return &s_custom_palette;
+    }
+    return &s_themes[s_active_theme < UI_THEME_COUNT ? s_active_theme : 0U];
+}
+
+void ui_gfx_set_theme(uint8_t theme_idx)
+{
+    if (theme_idx >= UI_THEME_COUNT) {
+        theme_idx = UI_THEME_DARK_INSTRUMENT;
+    }
+    s_active_theme = theme_idx;
+}
+
+uint8_t ui_gfx_get_theme(void)
+{
+    return s_active_theme;
+}
+
+const char *ui_gfx_theme_name(uint8_t theme_idx)
+{
+    if (theme_idx >= UI_THEME_COUNT) {
+        theme_idx = UI_THEME_DARK_INSTRUMENT;
+    }
+    return s_theme_names[theme_idx];
+}
+
+void ui_gfx_set_custom_palette(const ui_theme_palette_t *custom)
+{
+    if (custom == NULL) {
+        s_has_custom_palette = false;
+        return;
+    }
+    s_custom_palette = *custom;
+    s_has_custom_palette = true;
+}
+
 // Compact 5x7(+1 descender row) ASCII bitmap font (0x20..0x7E), 5 bytes per glyph,
 // column-major, LSB = top row (bit 0..6 regular, bit 7 descender for g/p/q/y).
 static const uint8_t s_font5x7[95][5] = {

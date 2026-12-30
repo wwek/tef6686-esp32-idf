@@ -139,25 +139,36 @@ static void render_top_bar(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     ui_gfx_draw_badge(g, 192, 4, 24, 16, "TCP", tcp_bg, tcp_fg,
                       vm->radio.tcp_running ? UI_COL_ACCENT : UI_COL_BORDER);
 
-    // Clock badge (x: 218..254, w=36)
+    // Clock badge (x: 218..254, w=36) using configured local timezone offset
     char clk_buf[8];
     if (vm->radio.time_valid) {
-        snprintf(clk_buf, sizeof(clk_buf), "%02u:%02u",
-                 (unsigned)vm->radio.time_hour, (unsigned)vm->radio.time_minute);
+        uint8_t lh = 0U, lm = 0U;
+        ui_apply_tz_offset(vm->radio.time_hour, vm->radio.time_minute,
+                           vm->cfg.tz_offset_min, &lh, &lm);
+        snprintf(clk_buf, sizeof(clk_buf), "%02u:%02u", (unsigned)lh, (unsigned)lm);
     } else {
         snprintf(clk_buf, sizeof(clk_buf), "--:--");
     }
     ui_gfx_draw_badge(g, 218, 4, 36, 16, clk_buf, UI_COL_CARD_ALT,
                       vm->radio.time_valid ? UI_COL_TEXT : UI_COL_MUTED, UI_COL_BORDER);
 
-    // Battery icon & percent (x: 258..318)
-    ui_gfx_draw_battery(g, 258, 6, vm->battery.percent, vm->battery.valid);
-    if (vm->battery.valid) {
-        char bat_buf[8];
-        snprintf(bat_buf, sizeof(bat_buf), "%u%%", (unsigned)vm->battery.percent);
-        ui_gfx_draw_text(g, 286, 8, bat_buf, UI_COL_TEXT, 1);
-    } else {
-        ui_gfx_draw_text(g, 286, 8, "USB", UI_COL_MUTED, 1);
+    // Battery icon & mode readout (x: 258..318): %, x.xxV, or Off
+    if (vm->cfg.battery_mode != UI_BAT_DISPLAY_OFF) {
+        ui_gfx_draw_battery(g, 258, 6, vm->battery.percent, vm->battery.valid);
+        if (vm->battery.valid) {
+            uint16_t bcol = vm->battery.low_battery ? UI_COL_RED : UI_COL_TEXT;
+            char bat_buf[10];
+            if (vm->cfg.battery_mode == UI_BAT_DISPLAY_VOLT) {
+                uint16_t v_whole = vm->battery.voltage_mv / 1000U;
+                uint16_t v_centi = (vm->battery.voltage_mv % 1000U) / 10U;
+                snprintf(bat_buf, sizeof(bat_buf), "%u.%02uV", (unsigned)v_whole, (unsigned)v_centi);
+            } else {
+                snprintf(bat_buf, sizeof(bat_buf), "%u%%", (unsigned)vm->battery.percent);
+            }
+            ui_gfx_draw_text(g, 285, 8, bat_buf, bcol, 1);
+        } else {
+            ui_gfx_draw_text(g, 286, 8, "USB", UI_COL_MUTED, 1);
+        }
     }
 }
 
@@ -574,6 +585,8 @@ static void render_am_sw_dx_card(ui_gfx_t *g, const ui_vm_t *vm)
         char mem_buf[12];
         snprintf(mem_buf, sizeof(mem_buf), "MEM #%02u", (unsigned)(mem_idx + 1));
         ui_gfx_draw_badge(g, 250, 169, 60, 15, mem_buf, UI_COL_ACCENT, UI_COL_BG, UI_COL_ACCENT);
+    } else if (vm->radio.eibi_has_match && vm->radio.eibi_station[0] != '\0') {
+        ui_gfx_draw_badge(g, 250, 169, 60, 15, "EiBi", UI_COL_GREEN, UI_COL_BG, UI_COL_GREEN);
     } else {
         ui_gfx_draw_badge(g, 250, 169, 60, 15, "VFO", UI_COL_CARD_ALT, UI_COL_MUTED, UI_COL_BORDER);
     }
@@ -611,6 +624,18 @@ static void render_am_sw_dx_card(ui_gfx_t *g, const ui_vm_t *vm)
         snprintf(pbuf, sizeof(pbuf), "PRESET #%02u: %s",
                  (unsigned)(mem_idx + 1), (lbl[0] != '\0') ? lbl : ui_band_short_name(vm->radio.band));
         ui_gfx_draw_text_clipped(g, 10, 208, 300, pbuf, UI_COL_TEXT, 1);
+    } else if (vm->radio.eibi_has_match && vm->radio.eibi_station[0] != '\0') {
+        char ebuf[96];
+        if (vm->radio.eibi_window[0] != '\0' && vm->radio.eibi_meta[0] != '\0') {
+            snprintf(ebuf, sizeof(ebuf), "%s [%s %s]",
+                     vm->radio.eibi_station, vm->radio.eibi_window, vm->radio.eibi_meta);
+        } else if (vm->radio.eibi_window[0] != '\0') {
+            snprintf(ebuf, sizeof(ebuf), "%s [%s]",
+                     vm->radio.eibi_station, vm->radio.eibi_window);
+        } else {
+            snprintf(ebuf, sizeof(ebuf), "%s", vm->radio.eibi_station);
+        }
+        ui_gfx_draw_text_clipped(g, 10, 208, 300, ebuf, UI_COL_GREEN, 1);
     } else if (vm->radio.demod == UI_DEMOD_USB || vm->radio.demod == UI_DEMOD_LSB) {
         ui_gfx_draw_text_clipped(g, 10, 208, 300,
                                  "SSB FINE TUNE  ENC:100Hz/1kHz  BW:Live Preview",
@@ -897,11 +922,19 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
         render_am_sw_dx_card(g, vm);
     }
 
-    // ---- Footer hint or toast (y: 224..239) ----
+    // ---- Footer hint, non-blocking low-battery alert, or toast (y: 224..239) ----
     if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
         uint16_t tbg = vm->key_locked ? UI_COL_AMBER : UI_COL_ACCENT;
         ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, tbg);
         ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
+    } else if (vm->battery.valid && vm->battery.low_battery) {
+        char lbat[52];
+        uint16_t vw = vm->battery.voltage_mv / 1000U;
+        uint16_t vc = (vm->battery.voltage_mv % 1000U) / 10U;
+        snprintf(lbat, sizeof(lbat), "LOW BATTERY %u.%02uV (%u%%) - Charge Soon",
+                 (unsigned)vw, (unsigned)vc, (unsigned)vm->battery.percent);
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_RED);
+        ui_gfx_draw_text_clipped(g, 8, 228, 304, lbat, UI_COL_TEXT, 1);
     } else if (vm->key_locked) {
         ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
         ui_gfx_draw_text_clipped(g, 6, 228, 308,
@@ -1487,7 +1520,7 @@ static void render_rds_raw_popup(ui_gfx_t *g, const ui_vm_t *vm)
     }
 
     static const char *const k_err_lbl[4] = { "0:OK ", "1:SML", "2:LRG", "3:BAD" };
-    static const uint16_t k_err_col[4] = { UI_COL_GREEN, UI_COL_ACCENT, UI_COL_AMBER, UI_COL_RED };
+    const uint16_t k_err_col[4] = { UI_COL_GREEN, UI_COL_ACCENT, UI_COL_AMBER, UI_COL_RED };
     const uint16_t words[4] = { f->block_a, f->block_b, f->block_c, f->block_d };
     const char blk_ch[4] = { 'A', 'B', 'C', 'D' };
     const uint8_t errs[4] = {
@@ -1557,7 +1590,7 @@ static void render_rds_stats_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_m
     ui_gfx_draw_text(g, 262, 32, "BAD", UI_COL_MUTED, 1);
 
     static const char k_blk_lbl[4] = { 'A', 'B', 'C', 'D' };
-    static const uint16_t k_bin_col[4] = { UI_COL_GREEN, UI_COL_ACCENT, UI_COL_AMBER, UI_COL_RED };
+    const uint16_t k_bin_col[4] = { UI_COL_GREEN, UI_COL_ACCENT, UI_COL_AMBER, UI_COL_RED };
     for (int b = 0; b < 4; b++) {
         int16_t by = (int16_t)(44 + b * 12);
         char bl[8];
@@ -2022,6 +2055,43 @@ static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, 
     case UI_MENU_OPEN_ABOUT:
         snprintf(buf, len, "About / Chip Info  : Silicon & FW   >");
         break;
+    case UI_MENU_OPEN_NETWORK:
+        snprintf(buf, len, "Network & Storage  : IP/mDNS/EiBi   >");
+        break;
+    case UI_MENU_TIMEZONE: {
+        char tz[16];
+        ui_format_tz_offset(vm->cfg.tz_offset_min, tz, sizeof(tz));
+        snprintf(buf, len, "Local Timezone     : %s", tz);
+        break;
+    }
+    case UI_MENU_OPEN_LOGBOOK:
+        snprintf(buf, len, "DX Logbook (CSV)   : %u Records     >",
+                 (unsigned)vm->logbook.record_count);
+        break;
+    case UI_MENU_EIBI_DOWNLOAD:
+        if (vm->net.eibi_syncing) {
+            snprintf(buf, len, "EiBi Schedule      : Sync %u%%...",
+                     (unsigned)vm->net.eibi_sync_pct);
+        } else if (vm->net.eibi_available) {
+            snprintf(buf, len, "EiBi Schedule      : %s (%u) [Upd]",
+                     vm->net.eibi_season[0] ? vm->net.eibi_season : "OK",
+                     (unsigned)vm->net.eibi_records);
+        } else {
+            snprintf(buf, len, "EiBi Schedule      : Download (WiFi)");
+        }
+        break;
+    case UI_MENU_LOGBOOK_UDP:
+        snprintf(buf, len, "Logbook UDP :7374  : %s", vm->net.logbook_udp ? "ON" : "OFF");
+        break;
+    case UI_MENU_FACTORY_RESET:
+        snprintf(buf, len, "Factory Reset      : Restore Defaults");
+        break;
+    case UI_MENU_THEME:
+        snprintf(buf, len, "Color Theme        : %s", ui_gfx_theme_name(vm->cfg.theme_idx));
+        break;
+    case UI_MENU_BATTERY_DISPLAY:
+        snprintf(buf, len, "Battery Readout    : %s", ui_battery_mode_name(vm->cfg.battery_mode));
+        break;
     case UI_MENU_AM_NR:
         snprintf(buf, len, "AM Dynamic NR      : %s", vm->radio.am_nr ? "ON" : "OFF");
         break;
@@ -2183,11 +2253,246 @@ static void render_menu_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     }
 }
 
+static void render_logbook_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
+{
+    ui_gfx_clear(g, UI_COL_BG);
+    ui_gfx_fill_rect(g, 0, 0, UI_GFX_SCREEN_W, 24, UI_COL_CARD);
+    ui_gfx_hline(g, 0, 24, UI_GFX_SCREEN_W, UI_COL_BORDER);
+
+    ui_gfx_draw_text(g, 6, 8, "DX LOGBOOK", UI_COL_ACCENT, 1);
+
+    char qbuf[40];
+    uint16_t max_r = vm->logbook.max_records > 0U ? vm->logbook.max_records : 1000U;
+    uint32_t max_kb = vm->logbook.max_bytes > 0U ? (vm->logbook.max_bytes / 1024U) : 128U;
+    uint32_t used_kb = (vm->logbook.file_bytes + 512U) / 1024U;
+    snprintf(qbuf, sizeof(qbuf), "%u/%u %u/%uK",
+             (unsigned)vm->logbook.record_count, (unsigned)max_r,
+             (unsigned)used_kb, (unsigned)max_kb);
+    ui_gfx_draw_badge(g, 194, 4, 120, 16, qbuf,
+                      vm->logbook.quota_full ? UI_COL_RED : UI_COL_CARD_ALT,
+                      vm->logbook.quota_full ? UI_COL_TEXT : UI_COL_AMBER,
+                      vm->logbook.quota_full ? UI_COL_RED : UI_COL_BORDER);
+
+    // Quota bar (y: 28..42)
+    ui_gfx_fill_rect(g, 6, 28, 308, 12, UI_COL_CARD);
+    ui_gfx_draw_rect(g, 6, 28, 308, 12, UI_COL_BORDER);
+    uint32_t pct_rec = (max_r > 0U) ? ((uint32_t)vm->logbook.record_count * 100U) / max_r : 0U;
+    uint32_t pct_b = (vm->logbook.max_bytes > 0U)
+                         ? ((vm->logbook.file_bytes * 100U) / vm->logbook.max_bytes) : 0U;
+    uint32_t pct = pct_rec > pct_b ? pct_rec : pct_b;
+    if (pct > 100U) pct = 100U;
+    int16_t fill_w = (int16_t)((pct * 304U) / 100U);
+    if (fill_w > 0) {
+        uint16_t qcol = (pct >= 90U) ? UI_COL_RED : ((pct >= 70U) ? UI_COL_AMBER : UI_COL_GREEN);
+        ui_gfx_fill_rect(g, 8, 30, fill_w, 8, qcol);
+    }
+
+    if (!vm->logbook.mounted) {
+        ui_gfx_fill_rect(g, 16, 86, 288, 66, UI_COL_CARD);
+        ui_gfx_draw_rect(g, 16, 86, 288, 66, UI_COL_AMBER);
+        ui_gfx_draw_text(g, 52, 106, "LittleFS storage unavailable", UI_COL_AMBER, 1);
+        ui_gfx_draw_text(g, 42, 124, "Flash 4MB storage partition first", UI_COL_MUTED, 1);
+    } else if (vm->logbook.row_count == 0U) {
+        ui_gfx_fill_rect(g, 16, 86, 288, 66, UI_COL_CARD);
+        ui_gfx_draw_rect(g, 16, 86, 288, 66, UI_COL_BORDER);
+        ui_gfx_draw_text(g, 58, 106, "No DX logbook entries yet", UI_COL_MUTED, 1);
+        ui_gfx_draw_text(g, 34, 124, "Press ENC or BND to log current freq", UI_COL_ACCENT, 1);
+    } else {
+        uint8_t cur = vm->logbook_cursor;
+        if (cur >= vm->logbook.row_count) {
+            cur = (uint8_t)(vm->logbook.row_count - 1U);
+        }
+        uint8_t max_rows = vm->logbook.row_count < 7U ? vm->logbook.row_count : 7U;
+        uint8_t top = (cur >= max_rows) ? (uint8_t)(cur - max_rows + 1U) : 0U;
+        for (uint8_t r = 0U; r < max_rows; r++) {
+            uint8_t idx = (uint8_t)(top + r);
+            if (idx >= vm->logbook.row_count) break;
+            const ui_logbook_row_t *row = &vm->logbook.rows[idx];
+            int16_t ry = (int16_t)(46 + r * 25);
+            bool sel = (idx == cur);
+
+            ui_gfx_fill_rect(g, 6, ry, 308, 22, sel ? UI_COL_ACCENT : UI_COL_CARD);
+            ui_gfx_draw_rect(g, 6, ry, 308, 22, sel ? UI_COL_FREQ : UI_COL_BORDER);
+
+            char fbuf[16];
+            uint8_t b_id = UI_BAND_FM;
+            if (strcmp(row->band, "LW") == 0) b_id = UI_BAND_LW;
+            else if (strcmp(row->band, "MW") == 0) b_id = UI_BAND_MW;
+            else if (strcmp(row->band, "SW") == 0) b_id = UI_BAND_SW;
+            else if (strcmp(row->band, "OIRT") == 0) b_id = UI_BAND_OIRT;
+            else if (strcmp(row->band, "AIR") == 0) b_id = UI_BAND_AIR;
+            ui_format_freq_str(b_id, row->freq_khz, fbuf, sizeof(fbuf));
+
+            char l1[96];
+            snprintf(l1, sizeof(l1), "%-5s %6s %2ddB %4s %s",
+                     row->utc_short[0] ? (row->utc_short + (strlen(row->utc_short) >= 11U ? 6U : 0U)) : "--:--",
+                     fbuf,
+                     (int)row->level_dbf,
+                     row->pi[0] ? row->pi : row->band,
+                     row->label[0] ? row->label : "-");
+            ui_gfx_draw_text_clipped(g, 10, (int16_t)(ry + 7), 300, l1,
+                                     sel ? UI_COL_BG : UI_COL_TEXT, 1);
+        }
+    }
+
+    if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_ACCENT);
+        ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
+    } else {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
+        ui_gfx_draw_text_clipped(g, 6, 228, 308,
+                                 "ENC:Log  HoldBW:Clear  Web:/logbook  MOD:Back",
+                                 UI_COL_MUTED, 1);
+    }
+}
+
+static void render_network_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
+{
+    ui_gfx_clear(g, UI_COL_BG);
+    ui_gfx_fill_rect(g, 0, 0, UI_GFX_SCREEN_W, 24, UI_COL_CARD);
+    ui_gfx_hline(g, 0, 24, UI_GFX_SCREEN_W, UI_COL_BORDER);
+
+    ui_gfx_draw_text(g, 8, 8, "DEVICE > NETWORK & STORAGE", UI_COL_ACCENT, 1);
+    ui_gfx_draw_badge(g, 246, 4, 68, 16,
+                      vm->net.wifi_connected ? "ONLINE" : (vm->radio.wifi_mode == 1U ? "AP MODE" : "OFFLINE"),
+                      vm->net.wifi_connected ? UI_COL_GREEN : UI_COL_CARD_ALT,
+                      vm->net.wifi_connected ? UI_COL_BG : UI_COL_AMBER,
+                      vm->net.wifi_connected ? UI_COL_GREEN : UI_COL_BORDER);
+
+    // Card 1: Wi-Fi, IPv4, mDNS, IPv6 (y: 28..134, h=106)
+    ui_gfx_fill_rect(g, 4, 28, 312, 106, UI_COL_CARD);
+    ui_gfx_draw_rect(g, 4, 28, 312, 106, UI_COL_INDIGO);
+    ui_gfx_draw_text(g, 12, 34, "WI-FI & NETWORK STACK", UI_COL_ACCENT, 1);
+    ui_gfx_draw_badge(g, 246, 31, 64, 15,
+                      vm->net.static_ip_enabled ? "STATIC" : "DHCP",
+                      UI_COL_CARD_ALT,
+                      vm->net.static_ip_enabled ? UI_COL_AMBER : UI_COL_GREEN,
+                      UI_COL_BORDER);
+    ui_gfx_hline(g, 10, 49, 300, UI_COL_BORDER);
+
+    char val[80];
+    ui_gfx_draw_text(g, 12, 56, "SSID  :", UI_COL_MUTED, 1);
+    const char *ssid = vm->net.ssid[0] ? vm->net.ssid
+                       : (vm->net.ap_ssid[0] ? vm->net.ap_ssid : "<unconfigured>");
+    ui_gfx_draw_text_clipped(g, 60, 56, 250, ssid, UI_COL_FREQ, 1);
+
+    ui_gfx_draw_text(g, 12, 74, "IPv4  :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text_clipped(g, 60, 74, 250,
+                             vm->net.ip[0] ? vm->net.ip : "0.0.0.0 (disconnected)",
+                             vm->net.ip[0] ? UI_COL_GREEN : UI_COL_MUTED, 1);
+
+    ui_gfx_draw_text(g, 12, 92, "mDNS  :", UI_COL_MUTED, 1);
+    snprintf(val, sizeof(val), "http://%s/  (%s)",
+             vm->net.mdns_host[0] ? vm->net.mdns_host : "tef.local",
+             vm->net.mdns_active ? "active" : "idle");
+    ui_gfx_draw_text_clipped(g, 60, 92, 250, val, UI_COL_ACCENT, 1);
+
+    ui_gfx_draw_text(g, 12, 110, "IPv6  :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text_clipped(g, 60, 110, 250,
+                             vm->net.ipv6[0] ? vm->net.ipv6 : "<pending SLAAC>",
+                             vm->net.ipv6[0] ? UI_COL_TEXT : UI_COL_MUTED, 1);
+
+    // Card 2: LittleFS Storage, EiBi & Timezone (y: 138..220, h=82)
+    ui_gfx_fill_rect(g, 4, 138, 312, 82, UI_COL_CARD);
+    ui_gfx_draw_rect(g, 4, 138, 312, 82, UI_COL_BORDER);
+    ui_gfx_draw_text(g, 12, 144, "STORAGE, EIBI & CLOCK", UI_COL_ACCENT, 1);
+    ui_gfx_hline(g, 10, 157, 300, UI_COL_BORDER);
+
+    ui_gfx_draw_text(g, 12, 164, "Flash :", UI_COL_MUTED, 1);
+    if (vm->net.storage_mounted) {
+        snprintf(val, sizeof(val), "LittleFS %u / %u KB used",
+                 (unsigned)vm->net.storage_used_kb, (unsigned)vm->net.storage_total_kb);
+        ui_gfx_draw_text_clipped(g, 60, 164, 250, val, UI_COL_TEXT, 1);
+    } else {
+        ui_gfx_draw_text_clipped(g, 60, 164, 250, "Not mounted (no storage part)", UI_COL_AMBER, 1);
+    }
+
+    ui_gfx_draw_text(g, 12, 182, "EiBi  :", UI_COL_MUTED, 1);
+    if (vm->net.eibi_syncing) {
+        snprintf(val, sizeof(val), "Downloading %u%%...", (unsigned)vm->net.eibi_sync_pct);
+        ui_gfx_draw_text_clipped(g, 60, 182, 250, val, UI_COL_AMBER, 1);
+    } else if (vm->net.eibi_available) {
+        snprintf(val, sizeof(val), "%s (%u stns)  ENC:Update",
+                 vm->net.eibi_season[0] ? vm->net.eibi_season : "Loaded",
+                 (unsigned)vm->net.eibi_records);
+        ui_gfx_draw_text_clipped(g, 60, 182, 250, val, UI_COL_GREEN, 1);
+    } else {
+        snprintf(val, sizeof(val), "Empty%s%s  ENC:Download",
+                 vm->net.eibi_error[0] ? " (" : "",
+                 vm->net.eibi_error[0] ? vm->net.eibi_error : "");
+        ui_gfx_draw_text_clipped(g, 60, 182, 250, val, UI_COL_MUTED, 1);
+    }
+
+    char tz[16];
+    ui_format_tz_offset(vm->cfg.tz_offset_min, tz, sizeof(tz));
+    ui_gfx_draw_text(g, 12, 200, "Clock :", UI_COL_MUTED, 1);
+    if (vm->radio.time_valid) {
+        uint8_t lh = 0U, lm = 0U;
+        ui_apply_tz_offset(vm->radio.time_hour, vm->radio.time_minute,
+                           vm->cfg.tz_offset_min, &lh, &lm);
+        snprintf(val, sizeof(val), "%02u:%02u %s  UDP:%s",
+                 (unsigned)lh, (unsigned)lm, tz,
+                 vm->net.logbook_udp ? "ON" : "OFF");
+    } else {
+        snprintf(val, sizeof(val), "--:-- %s  UDP:%s",
+                 tz, vm->net.logbook_udp ? "ON" : "OFF");
+    }
+    ui_gfx_draw_text_clipped(g, 60, 200, 250, val, UI_COL_AMBER, 1);
+
+    if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_ACCENT);
+        ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
+    } else {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
+        ui_gfx_draw_text_clipped(g, 6, 228, 308,
+                                 "ENC:Sync EiBi  BND/MOD:Back to Device Menu",
+                                 UI_COL_MUTED, 1);
+    }
+}
+
+static void render_confirm_modal(ui_gfx_t *g, const ui_vm_t *vm)
+{
+    if (!vm->confirm.active) {
+        return;
+    }
+    // Centered high-contrast confirmation dialog (x: 22..298, y: 62..178)
+    ui_gfx_fill_rect(g, 20, 60, 280, 120, UI_COL_BG);
+    ui_gfx_fill_rect(g, 22, 62, 276, 116, UI_COL_CARD_ALT);
+    ui_gfx_draw_rect(g, 22, 62, 276, 116, UI_COL_RED);
+    ui_gfx_draw_rect(g, 23, 63, 274, 114, UI_COL_AMBER);
+
+    // Warning header strip
+    ui_gfx_fill_rect(g, 24, 64, 272, 22, UI_COL_RED);
+    ui_gfx_draw_text_clipped(g, 32, 71, 256,
+                             vm->confirm.title[0] ? vm->confirm.title : "CONFIRM ACTION?",
+                             UI_COL_TEXT, 1);
+
+    // Detail text
+    ui_gfx_draw_text_clipped(g, 32, 98, 256,
+                             vm->confirm.detail[0] ? vm->confirm.detail : "Proceed with operation?",
+                             UI_COL_FREQ, 1);
+    ui_gfx_draw_text_clipped(g, 32, 114, 256,
+                             "ROT:Switch NO/YES   ENC:Select   MOD:Cancel",
+                             UI_COL_MUTED, 1);
+
+    // Two clear action buttons: NO (safe default) on left, YES (destructive) on right
+    bool yes_sel = vm->confirm.confirm_yes;
+    ui_gfx_draw_badge(g, 36, 138, 112, 28, "NO (Cancel)",
+                      !yes_sel ? UI_COL_ACCENT : UI_COL_CARD,
+                      !yes_sel ? UI_COL_BG : UI_COL_TEXT,
+                      !yes_sel ? UI_COL_FREQ : UI_COL_BORDER);
+    ui_gfx_draw_badge(g, 172, 138, 112, 28, "YES (Confirm)",
+                      yes_sel ? UI_COL_RED : UI_COL_CARD,
+                      yes_sel ? UI_COL_TEXT : UI_COL_AMBER,
+                      yes_sel ? UI_COL_FREQ : UI_COL_RED);
+}
+
 void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
 {
     if (vm == NULL || g == NULL) {
         return;
     }
+    ui_gfx_set_theme(vm->cfg.theme_idx);
     switch (vm->view) {
     case UI_VIEW_PRESETS:
         render_presets_view(g, vm, now_ms);
@@ -2213,6 +2518,12 @@ void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
     case UI_VIEW_ABOUT:
         render_about_view(g, vm, now_ms);
         break;
+    case UI_VIEW_LOGBOOK:
+        render_logbook_view(g, vm, now_ms);
+        break;
+    case UI_VIEW_NETWORK:
+        render_network_view(g, vm, now_ms);
+        break;
     case UI_VIEW_MENU:
         render_menu_view(g, vm, now_ms);
         break;
@@ -2220,5 +2531,8 @@ void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
     default:
         render_main_view(g, vm, now_ms);
         break;
+    }
+    if (vm->confirm.active) {
+        render_confirm_modal(g, vm);
     }
 }

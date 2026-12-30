@@ -77,6 +77,7 @@ typedef struct {
     uint16_t voltage_mv;
     uint8_t percent;
     bool valid;
+    bool low_battery;
 } ui_battery_status_t;
 
 typedef enum {
@@ -90,6 +91,8 @@ typedef enum {
     UI_INPUT_CTX_AF_LIST,
     UI_INPUT_CTX_EON_LIST,
     UI_INPUT_CTX_ABOUT,
+    UI_INPUT_CTX_LOGBOOK,
+    UI_INPUT_CTX_NETWORK,
 } ui_input_context_t;
 
 typedef struct {

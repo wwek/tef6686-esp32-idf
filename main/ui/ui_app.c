@@ -6,6 +6,10 @@
 #include "app_settings.h"
 #include "board_config.h"
 #include "board_rtc.h"
+#include "dx_logbook.h"
+#include "eibi_sync.h"
+#include "logbook_service.h"
+#include "storage_fs.h"
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
@@ -25,8 +29,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static const char *TAG = "ui_app";
 
@@ -47,6 +53,15 @@ static bool s_last_amp_muted;
 // Keep large snapshots off the UI task stack (classic ESP32 has no PSRAM).
 static tuner_rds_state_t s_rds_snap;
 static tuner_rds_stats_t s_rds_stats_snap;
+static dx_log_entry_t s_lb_rows_snap[UI_LOGBOOK_VIEW_MAX];
+static uint32_t s_eibi_cache_freq_khz;
+static uint8_t s_eibi_cache_band = 0xFFU;
+static int s_eibi_cache_hour = -2;
+static int s_eibi_cache_min = -2;
+static uint32_t s_eibi_cache_records = 0xFFFFFFFFU;
+static bool s_eibi_cache_hit;
+static eibi_match_t s_eibi_cache_match;
+static uint32_t s_lb_last_refresh_ms;
 
 // ---- Layer 1 backend callbacks injected into ui_presenter ------------------
 
@@ -396,6 +411,47 @@ static void be_display_wake(void *ctx, uint8_t pct)
     }
 }
 
+static bool be_log_current(void *ctx, const char *info_override)
+{
+    (void)ctx;
+    dx_log_result_t res = DX_LOG_ERR_IO;
+    esp_err_t err = logbook_service_log_current(info_override, &res);
+    s_lb_last_refresh_ms = 0U; // force refresh on next logbook view render
+    return err == ESP_OK && (res == DX_LOG_OK || res == DX_LOG_DUPLICATE);
+}
+
+static bool be_clear_logbook(void *ctx)
+{
+    (void)ctx;
+    s_lb_last_refresh_ms = 0U;
+    return logbook_service_clear() == ESP_OK;
+}
+
+static bool be_set_logbook_udp(void *ctx, bool enabled)
+{
+    (void)ctx;
+    return app_settings_set_logbook_udp(enabled) == ESP_OK;
+}
+
+static bool be_start_eibi_download(void *ctx)
+{
+    (void)ctx;
+    return eibi_sync_start(NULL) == ESP_OK;
+}
+
+static bool be_factory_reset(void *ctx)
+{
+    (void)ctx;
+    esp_err_t err = app_settings_reset_all();
+    ui_display_cfg_t def_cfg;
+    ui_storage_default_cfg(&def_cfg);
+    (void)ui_storage_save_cfg(&def_cfg);
+    for (uint8_t i = 0U; i < UI_PRESET_SLOTS; i++) {
+        (void)ui_storage_clear_preset(i);
+    }
+    return err == ESP_OK;
+}
+
 static const ui_radio_backend_t s_backend = {
     .ctx = NULL,
     .tune_freq = be_tune_freq,
@@ -445,6 +501,11 @@ static const ui_radio_backend_t s_backend = {
     .display_set_rotation = be_display_set_rotation,
     .display_sleep = be_display_sleep,
     .display_wake = be_display_wake,
+    .log_current = be_log_current,
+    .clear_logbook = be_clear_logbook,
+    .set_logbook_udp = be_set_logbook_udp,
+    .start_eibi_download = be_start_eibi_download,
+    .factory_reset = be_factory_reset,
 };
 
 // ---- Snapshot sync & ping-pong rendering -----------------------------------
@@ -594,6 +655,129 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.time_minute = vm->radio.time_valid ? clk_m : 0U;
     strncpy(vm->radio.rtc_chip, board_rtc_get_chip_name(), sizeof(vm->radio.rtc_chip) - 1U);
     vm->radio.rtc_chip[sizeof(vm->radio.rtc_chip) - 1U] = '\0';
+
+    // Throttled EiBi lookup for LW/MW/SW (only re-queries flash when freq/minute/DB changes).
+    eibi_sync_info_t eibi_info;
+    eibi_sync_get_info(&eibi_info);
+    if (!ui_band_is_fm_like(vm->radio.band) && eibi_info.available) {
+        int q_h = vm->radio.time_valid ? (int)vm->radio.time_hour : -1;
+        int q_m = vm->radio.time_valid ? (int)vm->radio.time_minute : -1;
+        if (s_eibi_cache_band != vm->radio.band ||
+            s_eibi_cache_freq_khz != vm->radio.freq_khz ||
+            s_eibi_cache_hour != q_h ||
+            s_eibi_cache_min != q_m ||
+            s_eibi_cache_records != eibi_info.record_count) {
+            int dow = 0;
+            if (vm->radio.time_valid) {
+                time_t now_t = 0;
+                struct tm tm_utc;
+                if (time(&now_t) > 0 && gmtime_r(&now_t, &tm_utc) != NULL) {
+                    dow = (tm_utc.tm_wday == 0) ? 7 : tm_utc.tm_wday;
+                }
+            }
+            s_eibi_cache_hit = eibi_sync_lookup(vm->radio.freq_khz, q_h, q_m, dow, &s_eibi_cache_match);
+            s_eibi_cache_band = vm->radio.band;
+            s_eibi_cache_freq_khz = vm->radio.freq_khz;
+            s_eibi_cache_hour = q_h;
+            s_eibi_cache_min = q_m;
+            s_eibi_cache_records = eibi_info.record_count;
+        }
+        vm->radio.eibi_has_match = s_eibi_cache_hit;
+        if (s_eibi_cache_hit) {
+            strncpy(vm->radio.eibi_station, s_eibi_cache_match.name, sizeof(vm->radio.eibi_station) - 1U);
+            vm->radio.eibi_station[sizeof(vm->radio.eibi_station) - 1U] = '\0';
+            eibi_format_window(s_eibi_cache_match.start_min, s_eibi_cache_match.end_min,
+                               vm->radio.eibi_window, sizeof(vm->radio.eibi_window));
+            snprintf(vm->radio.eibi_meta, sizeof(vm->radio.eibi_meta), "%s %s %s",
+                     s_eibi_cache_match.itu, s_eibi_cache_match.lang, s_eibi_cache_match.tgt);
+        } else {
+            vm->radio.eibi_station[0] = '\0';
+            vm->radio.eibi_window[0] = '\0';
+            vm->radio.eibi_meta[0] = '\0';
+        }
+    } else {
+        vm->radio.eibi_has_match = false;
+        vm->radio.eibi_station[0] = '\0';
+        vm->radio.eibi_window[0] = '\0';
+        vm->radio.eibi_meta[0] = '\0';
+    }
+
+    if (vm->view == UI_VIEW_NETWORK || vm->view == UI_VIEW_MENU) {
+        wifi_static_ip_cfg_t st_ip = {0};
+        wifi_manager_get_static_ip(&st_ip);
+        wifi_manager_get_sta_ssid(vm->net.ssid, sizeof(vm->net.ssid));
+        wifi_manager_get_ap_ssid(vm->net.ap_ssid, sizeof(vm->net.ap_ssid));
+        const char *ip4 = wifi_manager_get_ip();
+        const char *ip6 = wifi_manager_get_ipv6();
+        strncpy(vm->net.ip, ip4 ? ip4 : "", sizeof(vm->net.ip) - 1U);
+        vm->net.ip[sizeof(vm->net.ip) - 1U] = '\0';
+        strncpy(vm->net.ipv6, ip6 ? ip6 : "", sizeof(vm->net.ipv6) - 1U);
+        vm->net.ipv6[sizeof(vm->net.ipv6) - 1U] = '\0';
+        strncpy(vm->net.mdns_host, wifi_manager_get_mdns_host(), sizeof(vm->net.mdns_host) - 1U);
+        vm->net.mdns_host[sizeof(vm->net.mdns_host) - 1U] = '\0';
+        vm->net.mdns_active = wifi_manager_is_mdns_active();
+        vm->net.static_ip_enabled = st_ip.enabled;
+        vm->net.wifi_connected = wifi_manager_is_connected();
+
+        size_t fs_tot = 0, fs_used = 0;
+        vm->net.storage_mounted = (storage_fs_get_info(&fs_tot, &fs_used) == ESP_OK);
+        vm->net.storage_total_kb = (uint16_t)(fs_tot / 1024U);
+        vm->net.storage_used_kb = (uint16_t)((fs_used + 512U) / 1024U);
+
+        vm->net.eibi_available = eibi_info.available;
+        vm->net.eibi_syncing = (eibi_info.state == EIBI_SYNC_DOWNLOADING);
+        vm->net.eibi_sync_pct = eibi_info.progress_pct;
+        vm->net.eibi_records = eibi_info.record_count;
+        strncpy(vm->net.eibi_season, eibi_info.season, sizeof(vm->net.eibi_season) - 1U);
+        vm->net.eibi_season[sizeof(vm->net.eibi_season) - 1U] = '\0';
+        strncpy(vm->net.eibi_error, eibi_info.last_error, sizeof(vm->net.eibi_error) - 1U);
+        vm->net.eibi_error[sizeof(vm->net.eibi_error) - 1U] = '\0';
+        vm->net.logbook_udp = app_settings_get_logbook_udp();
+
+        dx_log_stats_t lbs = {0};
+        dx_logbook_global_get_stats(&lbs);
+        vm->logbook.mounted = vm->net.storage_mounted;
+        vm->logbook.record_count = (uint16_t)lbs.entries;
+        vm->logbook.max_records = (uint16_t)lbs.max_entries;
+        vm->logbook.file_bytes = lbs.bytes;
+        vm->logbook.max_bytes = lbs.max_bytes;
+        vm->logbook.quota_full = (lbs.entries >= lbs.max_entries || lbs.bytes >= lbs.max_bytes);
+    }
+
+    if (vm->view == UI_VIEW_LOGBOOK) {
+        uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+        if (s_lb_last_refresh_ms == 0U || (now_ms - s_lb_last_refresh_ms) >= 1000U) {
+            dx_log_stats_t lbs = {0};
+            dx_logbook_global_get_stats(&lbs);
+            vm->logbook.mounted = storage_fs_is_mounted();
+            vm->logbook.record_count = (uint16_t)lbs.entries;
+            vm->logbook.max_records = (uint16_t)lbs.max_entries;
+            vm->logbook.file_bytes = lbs.bytes;
+            vm->logbook.max_bytes = lbs.max_bytes;
+            vm->logbook.quota_full = (lbs.entries >= lbs.max_entries || lbs.bytes >= lbs.max_bytes);
+            size_t n = vm->logbook.mounted
+                           ? dx_logbook_global_read_recent(s_lb_rows_snap, UI_LOGBOOK_VIEW_MAX)
+                           : 0U;
+            vm->logbook.row_count = (uint8_t)n;
+            for (size_t i = 0U; i < n; i++) {
+                ui_logbook_row_t *dst = &vm->logbook.rows[i];
+                memset(dst, 0, sizeof(*dst));
+                if (strlen(s_lb_rows_snap[i].utc) >= 16U) {
+                    snprintf(dst->utc_short, sizeof(dst->utc_short), "%.5s %.5s",
+                             s_lb_rows_snap[i].utc + 5, s_lb_rows_snap[i].utc + 11);
+                }
+                strncpy(dst->band, s_lb_rows_snap[i].band, sizeof(dst->band) - 1U);
+                dst->freq_khz = s_lb_rows_snap[i].freq_khz;
+                dst->level_dbf = (int16_t)(s_lb_rows_snap[i].level_db10 / 10);
+                strncpy(dst->pi, s_lb_rows_snap[i].pi, sizeof(dst->pi) - 1U);
+                const char *lbl = s_lb_rows_snap[i].ps[0] ? s_lb_rows_snap[i].ps
+                                : (s_lb_rows_snap[i].long_ps[0] ? s_lb_rows_snap[i].long_ps
+                                : s_lb_rows_snap[i].info);
+                strncpy(dst->label, lbl, sizeof(dst->label) - 1U);
+            }
+            s_lb_last_refresh_ms = now_ms ? now_ms : 1U;
+        }
+    }
 
     if (vm->view == UI_VIEW_RDS_STATS) {
         tuner_controller_get_rds_stats(&s_rds_stats_snap);

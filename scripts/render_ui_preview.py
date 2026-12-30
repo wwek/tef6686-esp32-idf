@@ -19,12 +19,12 @@ import zlib
 from pathlib import Path
 
 SCENES = [
-    ("01_rds_stats_raw_popup", "01 RDS STATS + BLOCK ERR + RAW HEX/ASCII"),
-    ("02_rds_af_list", "02 RDS AF METHOD B LIST + AUDITION/HOME"),
-    ("03_rds_eon_ta_hold", "03 RDS EON NETWORKS + TA 10S COUNTDOWN"),
-    ("04_fm_longps_oirt_polar", "04 OIRT POLAR LOCK + LONG PS + RAW RT"),
-    ("05_presets_pi_squelch", "05 MEMORY PRESETS + PI SQUELCH GATE"),
-    ("06_device_about_chip", "06 DEVICE > ABOUT (CHIP / V205 / FMSI)"),
+    ("01_theme_daylight_eibi_sw", "01 DAYLIGHT THEME + SW 49M EIBI ON-AIR"),
+    ("02_theme_amber_lowbat_volt", "02 AMBER THEME + 3.28V + LOW BAT ALERT"),
+    ("03_logbook_records_quota", "03 DX LOGBOOK CSV + 128KB/1000 QUOTA"),
+    ("04_modal_confirm_clear", "04 MODAL CONFIRM DIALOG (SAFE NO DEF)"),
+    ("05_device_net_ip_tz", "05 DEVICE NET / STATIC IP / MDNS / EIBI"),
+    ("06_theme_green_dx_menu", "06 GREEN-DX THEME + DISPLAY MENU"),
 ]
 
 # Compact 5x7 uppercase bitmap font for overview labels (ASCII subset)
@@ -223,7 +223,7 @@ def build_overview(frames: list[tuple[str, int, int, bytes]], out_path: Path) ->
     cv.draw_text(
         pad,
         18,
-        "TEF6686-ESP32-IDF  BATCH 3 P1 PREVIEW (RDS SUITE / AF / EON / PI-SQL / POLAR / ABOUT)",
+        "TEF6686-ESP32-IDF  BATCH 4 PREVIEW (THEMES / EIBI / LOGBOOK / MODAL / NET / TZ)",
         accent,
         scale=3,
     )

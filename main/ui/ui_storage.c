@@ -69,6 +69,10 @@ void ui_storage_default_cfg(ui_display_cfg_t *cfg)
     cfg->fm_step_idx = 2U; // 100 kHz
     cfg->am_step_idx = 2U; // 9 kHz
     cfg->sleep_timeout_idx = 0U; // Off by default
+    cfg->theme_idx = 0U; // Dark Instrument
+    cfg->battery_mode = UI_BAT_DISPLAY_PCT;
+    cfg->reserved = 0U;
+    cfg->tz_offset_min = 0; // UTC+00:00
 }
 
 void ui_storage_sanitize_cfg(ui_display_cfg_t *cfg)
@@ -95,7 +99,50 @@ void ui_storage_sanitize_cfg(ui_display_cfg_t *cfg)
     if (cfg->sleep_timeout_idx >= UI_SLEEP_TIMEOUT_COUNT) {
         cfg->sleep_timeout_idx = 0U;
     }
+    if (cfg->theme_idx >= 6U) {
+        cfg->theme_idx = 0U;
+    }
+    if (cfg->battery_mode >= UI_BAT_DISPLAY_COUNT) {
+        cfg->battery_mode = UI_BAT_DISPLAY_PCT;
+    }
+    if (cfg->tz_offset_min < UI_TZ_OFFSET_MIN_LIMIT || cfg->tz_offset_min > UI_TZ_OFFSET_MAX_LIMIT ||
+        (cfg->tz_offset_min % UI_TZ_OFFSET_STEP_MIN) != 0) {
+        cfg->tz_offset_min = 0;
+    }
     cfg->reserved = 0U;
+}
+
+bool ui_storage_decode_cfg_blob(const void *blob, size_t len, ui_display_cfg_t *out)
+{
+    if (blob == NULL || out == NULL) {
+        return false;
+    }
+    if (len == sizeof(ui_display_cfg_t)) {
+        ui_display_cfg_t v2;
+        memcpy(&v2, blob, sizeof(v2));
+        if (v2.version != UI_STORAGE_VERSION) {
+            return false;
+        }
+        ui_storage_sanitize_cfg(&v2);
+        *out = v2;
+        return true;
+    }
+    if (len == sizeof(ui_display_cfg_v1_t)) {
+        ui_display_cfg_v1_t v1;
+        memcpy(&v1, blob, sizeof(v1));
+        if (v1.version != UI_STORAGE_VERSION_V1) {
+            return false;
+        }
+        ui_storage_default_cfg(out);
+        out->backlight_pct = v1.backlight_pct;
+        out->rotation = v1.rotation;
+        out->fm_step_idx = v1.fm_step_idx;
+        out->am_step_idx = v1.am_step_idx;
+        out->sleep_timeout_idx = v1.sleep_timeout_idx;
+        ui_storage_sanitize_cfg(out);
+        return true;
+    }
+    return false;
 }
 
 void ui_storage_default_presets(ui_preset_bank_t *bank)
@@ -242,12 +289,25 @@ esp_err_t ui_storage_init(void)
         return err;
     }
 
-    ui_display_cfg_t loaded_cfg;
-    size_t cfg_len = sizeof(loaded_cfg);
-    err = nvs_get_blob(handle, UI_NVS_KEY_CFG, &loaded_cfg, &cfg_len);
-    if (err == ESP_OK && cfg_len == sizeof(loaded_cfg)) {
-        ui_storage_sanitize_cfg(&loaded_cfg);
-        s_cfg = loaded_cfg;
+    size_t cfg_len = 0U;
+    err = nvs_get_blob(handle, UI_NVS_KEY_CFG, NULL, &cfg_len);
+    if (err == ESP_OK &&
+        (cfg_len == sizeof(ui_display_cfg_t) || cfg_len == sizeof(ui_display_cfg_v1_t))) {
+        union {
+            ui_display_cfg_t v2;
+            ui_display_cfg_v1_t v1;
+        } raw_cfg;
+        memset(&raw_cfg, 0, sizeof(raw_cfg));
+        size_t read_len = cfg_len;
+        if (nvs_get_blob(handle, UI_NVS_KEY_CFG, &raw_cfg, &read_len) == ESP_OK) {
+            ui_display_cfg_t decoded_cfg;
+            if (ui_storage_decode_cfg_blob(&raw_cfg, read_len, &decoded_cfg)) {
+                s_cfg = decoded_cfg;
+                if (read_len == sizeof(ui_display_cfg_v1_t)) {
+                    ESP_LOGI(TAG, "migrated legacy v1 UI cfg to v2 (theme/bat/tz)");
+                }
+            }
+        }
     }
 
     size_t presets_len = 0U;

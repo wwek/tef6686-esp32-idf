@@ -238,11 +238,21 @@ void ui_battery_filter_push_adc_mv(ui_battery_filter_t *flt, uint16_t adc_mv,
     if (scaled > 65535U) {
         scaled = 65535U;
     }
-    if (scaled < 500U) {
+    // Floating-pin debounce: reject out-of-range Li-Ion readings (<2.50V or >4.60V)
+    // and require UI_BAT_VALID_STREAK_REQ consecutive valid readings before reporting valid.
+    if (scaled < UI_BAT_VALID_MIN_MV || scaled > UI_BAT_VALID_MAX_MV) {
         flt->valid = false;
+        flt->low_battery = false;
+        flt->valid_streak = 0U;
+        flt->count = 0U;
+        flt->head = 0U;
         flt->filtered_mv = (uint16_t)scaled;
         flt->percent = 0U;
         return;
+    }
+
+    if (flt->valid_streak < UI_BAT_VALID_STREAK_REQ) {
+        flt->valid_streak++;
     }
 
     flt->history_mv[flt->head] = (uint16_t)scaled;
@@ -257,7 +267,14 @@ void ui_battery_filter_push_adc_mv(ui_battery_filter_t *flt, uint16_t adc_mv,
     }
     flt->filtered_mv = (uint16_t)(sum / flt->count);
     flt->percent = ui_battery_mv_to_percent(flt->filtered_mv);
-    flt->valid = true;
+    flt->valid = (flt->valid_streak >= UI_BAT_VALID_STREAK_REQ);
+    if (!flt->valid) {
+        flt->low_battery = false;
+    } else if (flt->filtered_mv < UI_BAT_LOW_WARN_MV) {
+        flt->low_battery = true;
+    } else if (flt->filtered_mv >= UI_BAT_LOW_CLEAR_MV) {
+        flt->low_battery = false;
+    }
 }
 
 void ui_pca9555_sm_init(ui_pca9555_sm_t *sm)

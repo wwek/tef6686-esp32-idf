@@ -39,6 +39,7 @@
 #define UI_RDS_AF_MAX              50U
 #define UI_RDS_EON_MAX             12U
 #define UI_RDS_GROUP_SLOTS         32U
+#define UI_LOGBOOK_VIEW_MAX        8U
 
 // Long PS display policy: 0=PS only, 1=Long PS preferred, 2=PS+Long PS scroll
 #define UI_LONG_PS_OFF             0U
@@ -96,6 +97,8 @@ typedef enum {
     UI_VIEW_AF_LIST,
     UI_VIEW_EON_LIST,
     UI_VIEW_ABOUT,
+    UI_VIEW_LOGBOOK,
+    UI_VIEW_NETWORK,
 } ui_view_t;
 
 typedef enum {
@@ -151,15 +154,81 @@ typedef enum {
     UI_MENU_BACKLIGHT,
     UI_MENU_SLEEP_TIMEOUT,
     UI_MENU_ROTATION,
+    UI_MENU_THEME,
+    UI_MENU_BATTERY_DISPLAY,
     UI_MENU_KEY_LOCK,
     UI_MENU_WIFI,
     UI_MENU_XDR_TCP,
     UI_MENU_RTC_INFO,
     UI_MENU_OPEN_ABOUT,
+    UI_MENU_OPEN_NETWORK,
+    UI_MENU_TIMEZONE,
+    UI_MENU_OPEN_LOGBOOK,
+    UI_MENU_EIBI_DOWNLOAD,
+    UI_MENU_LOGBOOK_UDP,
+    UI_MENU_FACTORY_RESET,
     UI_MENU_BACK_ROOT,
     UI_MENU_EXIT,
     UI_MENU_COUNT,
 } ui_menu_item_t;
+
+typedef enum {
+    UI_CONFIRM_NONE = 0,
+    UI_CONFIRM_CLEAR_PRESET,
+    UI_CONFIRM_OVERWRITE_PRESET,
+    UI_CONFIRM_CLEAR_LOGBOOK,
+    UI_CONFIRM_FACTORY_RESET,
+} ui_confirm_kind_t;
+
+typedef struct {
+    bool active;
+    ui_confirm_kind_t kind;
+    bool confirm_yes;       // safe default: false (NO)
+    uint8_t target_index;
+    char title[32];
+    char detail[48];
+} ui_confirm_modal_t;
+
+typedef struct {
+    char utc_short[14];     // "MM-DD HH:MM"
+    char band[6];
+    uint32_t freq_khz;
+    int16_t level_dbf;
+    char pi[5];
+    char label[28];
+} ui_logbook_row_t;
+
+typedef struct {
+    bool mounted;
+    uint16_t record_count;
+    uint16_t max_records;
+    uint32_t file_bytes;
+    uint32_t max_bytes;
+    bool quota_full;
+    uint8_t row_count;
+    ui_logbook_row_t rows[UI_LOGBOOK_VIEW_MAX];
+} ui_logbook_vm_t;
+
+typedef struct {
+    char ssid[33];
+    char ap_ssid[33];
+    char ip[16];
+    char ipv6[48];
+    char mdns_host[24];
+    bool mdns_active;
+    bool static_ip_enabled;
+    bool wifi_connected;
+    bool storage_mounted;
+    uint16_t storage_used_kb;
+    uint16_t storage_total_kb;
+    bool eibi_available;
+    bool eibi_syncing;
+    uint8_t eibi_sync_pct;
+    uint32_t eibi_records;
+    char eibi_season[12];
+    char eibi_error[32];
+    bool logbook_udp;
+} ui_network_vm_t;
 
 typedef enum {
     UI_BW_KIND_FM = 0,   // 17-step FM: AUTO + 56..311 kHz
@@ -327,6 +396,11 @@ typedef struct {
     uint8_t time_hour;
     uint8_t time_minute;
     char rtc_chip[12];
+    // EiBi shortwave schedule on-air match (LW/MW/SW)
+    bool eibi_has_match;
+    char eibi_station[28];
+    char eibi_window[12];
+    char eibi_meta[20];
 } ui_radio_snapshot_t;
 
 typedef struct {
@@ -444,6 +518,11 @@ typedef struct {
     ui_af_view_vm_t af_view;
     uint8_t eon_cursor;
     ui_about_info_t about;
+    // Batch 4 logbook, network/storage info & destructive-action modal
+    ui_logbook_vm_t logbook;
+    uint8_t logbook_cursor;
+    ui_network_vm_t net;
+    ui_confirm_modal_t confirm;
     // S-Meter 1.5s peak-hold state (32-bit tick wrap-safe)
     bool peak_valid;
     int16_t peak_level_db10;
@@ -509,6 +588,12 @@ typedef struct {
     void (*display_set_rotation)(void *ctx, uint8_t rot);
     void (*display_sleep)(void *ctx);
     void (*display_wake)(void *ctx, uint8_t pct);
+    // Batch 4 storage / logbook / EiBi / factory-reset hooks (optional)
+    bool (*log_current)(void *ctx, const char *info_override);
+    bool (*clear_logbook)(void *ctx);
+    bool (*set_logbook_udp)(void *ctx, bool enabled);
+    bool (*start_eibi_download)(void *ctx);
+    bool (*factory_reset)(void *ctx);
 } ui_radio_backend_t;
 
 // Helper utilities (pure C, shared with layouts and host unit tests)
@@ -534,6 +619,10 @@ const char *ui_rds_mode_short_name(uint8_t mode);
 const char *ui_long_ps_mode_name(uint8_t mode);
 const char *ui_polar_mode_name(uint8_t mode);
 const char *ui_rds_group_label(uint8_t group_idx);
+const char *ui_battery_mode_name(uint8_t mode);
+void ui_apply_tz_offset(uint8_t utc_h, uint8_t utc_m, int16_t offset_min,
+                        uint8_t *out_h, uint8_t *out_m);
+void ui_format_tz_offset(int16_t offset_min, char *buf, size_t len);
 void ui_format_ps_display(const ui_vm_t *vm, char *buf, size_t len);
 void ui_format_rds_raw_ascii(const ui_rds_group_frame_t *frame, char out[9]);
 const ui_sw_band_def_t *ui_sw_band_get(uint8_t idx);

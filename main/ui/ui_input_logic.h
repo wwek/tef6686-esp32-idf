@@ -38,15 +38,22 @@ typedef struct {
     uint32_t press_start_ms;
 } ui_button_sm_t;
 
-#define UI_BAT_FILTER_SAMPLES 4U
+#define UI_BAT_FILTER_SAMPLES      4U
+#define UI_BAT_VALID_MIN_MV        2500U
+#define UI_BAT_VALID_MAX_MV        4600U
+#define UI_BAT_VALID_STREAK_REQ    3U
+#define UI_BAT_LOW_WARN_MV         3350U
+#define UI_BAT_LOW_CLEAR_MV        3420U
 
 typedef struct {
     uint16_t history_mv[UI_BAT_FILTER_SAMPLES];
     uint8_t count;
     uint8_t head;
+    uint8_t valid_streak;
     uint16_t filtered_mv;
     uint8_t percent;
     bool valid;
+    bool low_battery;
 } ui_battery_filter_t;
 
 typedef struct {

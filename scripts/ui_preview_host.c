@@ -1,4 +1,4 @@
-// Host-side zero-hardware pixel preview renderer for the 320x240 UI profile (Batch 3).
+// Host-side zero-hardware pixel preview renderer for the 320x240 UI profile (Batch 4).
 // Compiles and executes the real ui_gfx.c, ui_storage.c, ui_presenter.c, and
 // ui_layout_320x240.c sources to dump raw 320x240 RGB888 PPM frames.
 #include "ui_gfx.h"
@@ -67,11 +67,8 @@ static void populate_demo_presets(ui_preset_bank_t *bank)
         { 0, UI_BAND_FM,   103900U, "CNR-1 FM",  "C001" },
         { 1, UI_BAND_FM,    98500U, "WDR 2",     "D3A1" },
         { 2, UI_BAND_FM,    88700U, "HIT FM",    "C088" },
-        { 3, UI_BAND_OIRT,  68480U, "RADIO 1",   "7012" },
-        { 4, UI_BAND_FM,    94600U, "TRAFFIC",   "D302" },
-        { 5, UI_BAND_SW,     9550U, "CNR-1 SW",  ""     },
-        { 6, UI_BAND_AIR,  118400U, "TWR 118.4", ""     },
-        { 7, UI_BAND_MW,     1008U, "CRI AM",    ""     },
+        { 3, UI_BAND_SW,     9550U, "CNR-1 SW",  ""     },
+        { 4, UI_BAND_MW,     1008U, "CRI AM",    ""     },
     };
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
         ui_preset_t *slot = &bank->slots[items[i].idx];
@@ -89,13 +86,17 @@ static void init_common_vm(ui_vm_t *vm, const ui_preset_bank_t *presets)
     ui_storage_default_cfg(&cfg);
     cfg.fm_step_idx = 2; // 100 kHz
     cfg.am_step_idx = 1; // 5 kHz
-    cfg.backlight_pct = 80;
+    cfg.backlight_pct = 85;
     cfg.sleep_timeout_idx = 2; // 60s
+    cfg.theme_idx = UI_THEME_DARK_INSTRUMENT;
+    cfg.battery_mode = UI_BAT_DISPLAY_PCT;
+    cfg.tz_offset_min = 480; // UTC+08:00
     ui_presenter_init(vm, &cfg, presets, 1000U);
 
     vm->battery.valid = true;
-    vm->battery.percent = 86;
-    vm->battery.voltage_mv = 4060;
+    vm->battery.percent = 84;
+    vm->battery.voltage_mv = 4030;
+    vm->battery.low_battery = false;
 
     vm->radio.volume_pct = 65;
     vm->radio.deemphasis_us = 50;
@@ -109,9 +110,45 @@ static void init_common_vm(ui_vm_t *vm, const ui_preset_bank_t *presets)
     vm->radio.tcp_running = true;
     vm->radio.tcp_connected = true;
     vm->radio.time_valid = true;
-    vm->radio.time_hour = 22;
-    vm->radio.time_minute = 30;
+    vm->radio.time_hour = 13; // 13:45 UTC -> 21:45 UTC+08:00
+    vm->radio.time_minute = 45;
     strncpy(vm->radio.rtc_chip, "DS3231", sizeof(vm->radio.rtc_chip) - 1U);
+}
+
+static void populate_demo_logbook(ui_logbook_vm_t *lb)
+{
+    memset(lb, 0, sizeof(*lb));
+    lb->mounted = true;
+    lb->record_count = 142U;
+    lb->max_records = 1000U;
+    lb->file_bytes = 18432U;
+    lb->max_bytes = 131072U;
+    lb->quota_full = false;
+    struct {
+        const char *utc;
+        const char *band;
+        uint32_t freq;
+        int16_t dbf;
+        const char *pi;
+        const char *label;
+    } rows[] = {
+        { "05-12 13:44", "SW",  6070U, 46, "",     "BBC World Service" },
+        { "05-12 13:41", "FM", 98500U, 62, "D3A1", "WDR 2 Rhein-Ruhr"  },
+        { "05-12 13:36", "SW", 11750U, 39, "",     "Voice of Turkey"   },
+        { "05-12 13:29", "FM", 88700U, 54, "C088", "HIT FM 88.7"       },
+        { "05-12 13:20", "MW",   999U, 51, "",     "CNR Voice of China"},
+        { "05-12 13:12", "FM",103900U, 68, "C001", "CNR-1 News Radio"  },
+        { "05-12 13:05", "SW",  7250U, 34, "",     "NHK World Japan"   },
+    };
+    lb->row_count = (uint8_t)(sizeof(rows) / sizeof(rows[0]));
+    for (uint8_t i = 0U; i < lb->row_count; i++) {
+        strncpy(lb->rows[i].utc_short, rows[i].utc, sizeof(lb->rows[i].utc_short) - 1U);
+        strncpy(lb->rows[i].band, rows[i].band, sizeof(lb->rows[i].band) - 1U);
+        lb->rows[i].freq_khz = rows[i].freq;
+        lb->rows[i].level_dbf = rows[i].dbf;
+        strncpy(lb->rows[i].pi, rows[i].pi, sizeof(lb->rows[i].pi) - 1U);
+        strncpy(lb->rows[i].label, rows[i].label, sizeof(lb->rows[i].label) - 1U);
+    }
 }
 
 static int dump_scene(const char *out_dir, const char *name, const ui_vm_t *vm,
@@ -145,200 +182,131 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    // 1) RDS Stats + Block Error Histogram + Raw Group 2A Hex/ASCII Popup
+    // 1) Daylight Theme + SW 49m EiBi On-Air Station Card + Local Time (UTC+08:00)
     init_common_vm(vm, &presets);
-    vm->view = UI_VIEW_RDS_STATS;
-    vm->rds_stats.total_groups = 1482U;
-    vm->rds_stats.group_counts[0] = 612U;   // 0A
-    vm->rds_stats.group_counts[2] = 48U;    // 1A
-    vm->rds_stats.group_counts[4] = 394U;   // 2A
-    vm->rds_stats.group_counts[6] = 22U;    // 3A
-    vm->rds_stats.group_counts[8] = 6U;     // 4A
-    vm->rds_stats.group_counts[20] = 18U;   // 10A
-    vm->rds_stats.group_counts[28] = 196U;  // 14A
-    vm->rds_stats.group_counts[29] = 14U;   // 14B
-    vm->rds_stats.group_counts[30] = 172U;  // 15A Long PS
-    vm->rds_stats.block_total[0] = 1482U;
-    vm->rds_stats.block_err_bins[0][0] = 1420U;
-    vm->rds_stats.block_err_bins[0][1] = 42U;
-    vm->rds_stats.block_err_bins[0][2] = 14U;
-    vm->rds_stats.block_err_bins[0][3] = 6U;
-    vm->rds_stats.block_total[1] = 1482U;
-    vm->rds_stats.block_err_bins[1][0] = 1340U;
-    vm->rds_stats.block_err_bins[1][1] = 96U;
-    vm->rds_stats.block_err_bins[1][2] = 32U;
-    vm->rds_stats.block_err_bins[1][3] = 14U;
-    vm->rds_stats.block_total[2] = 1482U;
-    vm->rds_stats.block_err_bins[2][0] = 1260U;
-    vm->rds_stats.block_err_bins[2][1] = 124U;
-    vm->rds_stats.block_err_bins[2][2] = 66U;
-    vm->rds_stats.block_err_bins[2][3] = 32U;
-    vm->rds_stats.block_total[3] = 1482U;
-    vm->rds_stats.block_err_bins[3][0] = 1190U;
-    vm->rds_stats.block_err_bins[3][1] = 152U;
-    vm->rds_stats.block_err_bins[3][2] = 88U;
-    vm->rds_stats.block_err_bins[3][3] = 52U;
-    vm->rds_stats_cursor = 4U; // 2A selected
-    vm->rds_stats.last_frame[4].valid = true;
-    vm->rds_stats.last_frame[4].block_a = 0xD3A1U;
-    vm->rds_stats.last_frame[4].block_b = 0x2084U;
-    vm->rds_stats.last_frame[4].block_c = 0x5744U; // "WD"
-    vm->rds_stats.last_frame[4].block_d = 0x5232U; // "R2"
-    vm->rds_stats.last_frame[4].dec_error = 0x0400U; // Block C small corr (1)
-    vm->rds_raw_popup = true;
-    if (dump_scene(out_dir, "01_rds_stats_raw_popup", vm, 1500U, fb) != 0) {
-        free(vm);
-        free(fb);
-        return 1;
-    }
-
-    // 2) RDS AF Method B Frequency List (with frozen home, regional [R], and audition highlight)
-    init_common_vm(vm, &presets);
-    vm->view = UI_VIEW_AF_LIST;
-    vm->af_view.frozen = true;
-    vm->af_view.origin_band = UI_BAND_FM;
-    vm->af_view.origin_freq_khz = 98500U;
-    strncpy(vm->af_view.origin_pi, "D3A1", sizeof(vm->af_view.origin_pi) - 1U);
-    strncpy(vm->af_view.origin_ps, "WDR 2", sizeof(vm->af_view.origin_ps) - 1U);
-    vm->af_view.method_b = true;
-    const uint32_t af_demo[] = {
-        87800U, 88600U, 91800U, 93200U, 94100U, 95700U, 99200U,
-        100400U, 100800U, 101000U, 102100U, 103300U, 104700U, 106700U,
-    };
-    const bool af_reg[] = {
-        false, true, false, false, true, false, false,
-        false, true, false, false, true, false, false,
-    };
-    vm->af_view.count = (uint8_t)(sizeof(af_demo) / sizeof(af_demo[0]));
-    for (uint8_t i = 0U; i < vm->af_view.count; i++) {
-        vm->af_view.freqs_khz[i] = af_demo[i];
-        vm->af_view.is_regional[i] = af_reg[i];
-    }
-    vm->af_view.cursor = 4U;         // 94.10 MHz [R] selected
-    vm->af_view.audition_khz = 99200U; // Auditioning 99.20 MHz
-    if (dump_scene(out_dir, "02_rds_af_list", vm, 2000U, fb) != 0) {
-        free(vm);
-        free(fb);
-        return 1;
-    }
-
-    // 3) RDS EON Linked Networks + Active TA Auto-Switch 10s Countdown Banner
-    init_common_vm(vm, &presets);
-    vm->view = UI_VIEW_EON_LIST;
-    vm->radio.eon_ta_enabled = true;
-    vm->radio.eon_ta_switched = true;
-    vm->radio.eon_ta_origin_khz = 98500U;
-    vm->radio.eon_ta_target_khz = 94600U;
-    vm->radio.eon_ta_target_pi = 0xD302U;
-    vm->radio.eon_ta_rem_sec = 7U;
-    vm->radio.rds_eon_count = 5U;
-    const struct {
-        uint16_t pi;
-        const char *pi_hex;
-        const char *ps;
-        uint32_t freq;
-        uint8_t pty;
-        bool tp;
-        bool ta;
-    } eon_demo[5] = {
-        { 0xD302U, "D302", "WDR 4",    94600U,  1, true,  true  },
-        { 0xD391U, "D391", "1LIVE",   106700U, 10, true,  false },
-        { 0xD393U, "D393", "WDR 3",    95100U, 14, true,  false },
-        { 0xD395U, "D395", "WDR 5",    88800U,  3, true,  false },
-        { 0xD396U, "D396", "COSMO",   103300U,  7, false, false },
-    };
-    for (uint8_t i = 0U; i < 5U; i++) {
-        vm->radio.rds_eon[i].pi = eon_demo[i].pi;
-        strncpy(vm->radio.rds_eon[i].pi_hex, eon_demo[i].pi_hex, 5U);
-        strncpy(vm->radio.rds_eon[i].ps, eon_demo[i].ps, 16U);
-        vm->radio.rds_eon[i].mapped_freq_khz = eon_demo[i].freq;
-        vm->radio.rds_eon[i].pty = eon_demo[i].pty;
-        vm->radio.rds_eon[i].has_pty = true;
-        vm->radio.rds_eon[i].tp = eon_demo[i].tp;
-        vm->radio.rds_eon[i].ta = eon_demo[i].ta;
-    }
-    vm->eon_cursor = 0U;
-    if (dump_scene(out_dir, "03_rds_eon_ta_hold", vm, 3000U, fb) != 0) {
-        free(vm);
-        free(fb);
-        return 1;
-    }
-
-    // 4) OIRT Polar Stereo Locked Main Screen + Group 15A Long PS (32B) + Raw RT + FMSI
-    init_common_vm(vm, &presets);
+    vm->cfg.theme_idx = UI_THEME_DAYLIGHT;
+    vm->cfg.battery_mode = UI_BAT_DISPLAY_PCT;
     vm->view = UI_VIEW_MAIN;
-    vm->radio.band = UI_BAND_OIRT;
+    vm->radio.band = UI_BAND_SW;
+    vm->radio.demod = UI_DEMOD_AM;
+    vm->radio.freq_khz = 6070U;
+    vm->radio.freq_hz = 6070000U;
+    vm->radio.am_filter = 2U; // 4.0 kHz
+    vm->radio.am_nr = true;
+    vm->radio.level_db10 = 465;
+    vm->radio.snr_db = 22;
+    vm->radio.wam_pct = 14;
+    vm->radio.usn_pct = 11;
+    vm->radio.mod_pct = 62;
+    vm->radio.eibi_has_match = true;
+    strncpy(vm->radio.eibi_station, "BBC World Service", sizeof(vm->radio.eibi_station) - 1U);
+    strncpy(vm->radio.eibi_window, "1200-1400", sizeof(vm->radio.eibi_window) - 1U);
+    strncpy(vm->radio.eibi_meta, "GBR E As", sizeof(vm->radio.eibi_meta) - 1U);
+    ui_presenter_update_peak(vm, 1500U);
+    if (dump_scene(out_dir, "01_theme_daylight_eibi_sw", vm, 1500U, fb) != 0) {
+        free(vm);
+        free(fb);
+        return 1;
+    }
+
+    // 2) Amber Night Theme + Battery Voltage (3.28V) + Non-Blocking Low Battery Bar
+    init_common_vm(vm, &presets);
+    vm->cfg.theme_idx = UI_THEME_AMBER;
+    vm->cfg.battery_mode = UI_BAT_DISPLAY_VOLT;
+    vm->battery.valid = true;
+    vm->battery.voltage_mv = 3280U;
+    vm->battery.percent = 6U;
+    vm->battery.low_battery = true;
+    vm->view = UI_VIEW_MAIN;
+    vm->radio.band = UI_BAND_FM;
     vm->radio.demod = UI_DEMOD_WFM;
-    vm->radio.freq_khz = 68480U;
-    vm->radio.freq_hz = 68480000U;
-    vm->radio.polar_mode = UI_POLAR_STEREO;
-    vm->radio.polar_active = true;
-    vm->radio.polar_locked = true;
-    vm->radio.fmsi_supported = true;
-    vm->radio.fmsi_unlocked = true;
-    vm->radio.fmsi_enabled = true;
-    vm->radio.long_ps_mode = UI_LONG_PS_PREFER;
-    vm->radio.raw_rt_enabled = true;
+    vm->radio.freq_khz = 98500U;
+    vm->radio.freq_hz = 98500000U;
+    vm->radio.stereo = true;
+    vm->radio.level_db10 = 582;
+    vm->radio.snr_db = 34;
+    vm->radio.wam_pct = 6;
+    vm->radio.usn_pct = 4;
+    vm->radio.deviation_khz10 = 612;
     vm->radio.rds_synced = true;
     vm->radio.rds_has_pi = true;
     vm->radio.rds_has_ps = true;
-    vm->radio.rds_has_long_ps = true;
     vm->radio.rds_has_rt = true;
     vm->radio.rds_has_pty = true;
-    vm->radio.rds_has_ms = true;
     vm->radio.rds_has_ecc = true;
     vm->radio.rds_ecc = 0xE0U;
-    strncpy(vm->radio.rds_pi, "7012", sizeof(vm->radio.rds_pi) - 1U);
-    strncpy(vm->radio.rds_ps, "RADIO 1", sizeof(vm->radio.rds_ps) - 1U);
-    strncpy(vm->radio.rds_long_ps, "OIRT Polar Stereo 31.25kHz",
-            sizeof(vm->radio.rds_long_ps) - 1U);
-    strncpy(vm->radio.rds_rt, "OIRT Polar Stereo 68.48 MHz", sizeof(vm->radio.rds_rt) - 1U);
-    strncpy(vm->radio.rds_rt_raw, "OIRT Polar Stereo<0B>68.48 MHz<0D>",
-            sizeof(vm->radio.rds_rt_raw) - 1U);
-    vm->radio.rds_pty = 14; // Classics
-    vm->radio.rds_tp = true;
-    vm->radio.rds_ms = true;
-    vm->radio.rds_af_count = 6;
-    vm->radio.level_db10 = 548;
-    vm->radio.snr_db = 31;
-    vm->radio.wam_pct = 9;
-    vm->radio.usn_pct = 7;
-    vm->radio.deviation_khz10 = 504;
-    ui_presenter_update_peak(vm, 4000U);
-    if (dump_scene(out_dir, "04_fm_longps_oirt_polar", vm, 4000U, fb) != 0) {
+    strncpy(vm->radio.rds_pi, "D3A1", sizeof(vm->radio.rds_pi) - 1U);
+    strncpy(vm->radio.rds_ps, "WDR 2", sizeof(vm->radio.rds_ps) - 1U);
+    strncpy(vm->radio.rds_rt, "Night DX Session - Amber Low-Glare Mode", sizeof(vm->radio.rds_rt) - 1U);
+    vm->radio.rds_pty = 10; // Pop M
+    ui_presenter_update_peak(vm, 2000U);
+    if (dump_scene(out_dir, "02_theme_amber_lowbat_volt", vm, 2000U, fb) != 0) {
         free(vm);
         free(fb);
         return 1;
     }
 
-    // 5) PI Squelch Memory Presets View (showing [PI] badges & active PI-SQL gate)
+    // 3) DX Logbook Records List + 128 KB / 1000-Record Quota Bar
     init_common_vm(vm, &presets);
-    vm->view = UI_VIEW_PRESETS;
-    vm->preset_cursor = 1U;
-    vm->radio.pi_squelch_enabled = true;
-    strncpy(vm->radio.pi_squelch_target, "D3A1", sizeof(vm->radio.pi_squelch_target) - 1U);
-    if (dump_scene(out_dir, "05_presets_pi_squelch", vm, 5000U, fb) != 0) {
+    vm->view = UI_VIEW_LOGBOOK;
+    populate_demo_logbook(&vm->logbook);
+    vm->logbook_cursor = 1U;
+    if (dump_scene(out_dir, "03_logbook_records_quota", vm, 3000U, fb) != 0) {
         free(vm);
         free(fb);
         return 1;
     }
 
-    // 6) Device > About Chip & Firmware Info Page (TEA685x / V205 / FMSI Unlocked / RTC)
+    // 4) Generic Destructive-Action Confirmation Modal (Safe Default NO Highlighted)
     init_common_vm(vm, &presets);
-    vm->view = UI_VIEW_ABOUT;
-    strncpy(vm->about.chip_name, "TEA685x", sizeof(vm->about.chip_name) - 1U);
-    vm->about.chip_model_id = 0x0001U;
-    vm->about.active_dev_id = 0x0009U;
-    vm->about.patch_version = 205U;
-    vm->about.supports_fmsi = true;
-    vm->about.fmsi_unlocked = true;
-    vm->about.fmsi_enabled = true;
-    strncpy(vm->about.rtc_chip, "DS3231", sizeof(vm->about.rtc_chip) - 1U);
-    strncpy(vm->about.board_id, "dp666", sizeof(vm->about.board_id) - 1U);
-    strncpy(vm->about.fw_version, "v0.1.0-preview", sizeof(vm->about.fw_version) - 1U);
-    strncpy(vm->about.fw_commit, "batch3", sizeof(vm->about.fw_commit) - 1U);
-    strncpy(vm->about.xtal_name, "9.216 MHz", sizeof(vm->about.xtal_name) - 1U);
-    if (dump_scene(out_dir, "06_device_about_chip", vm, 6000U, fb) != 0) {
+    vm->view = UI_VIEW_LOGBOOK;
+    populate_demo_logbook(&vm->logbook);
+    vm->logbook_cursor = 0U;
+    vm->confirm.active = true;
+    vm->confirm.kind = UI_CONFIRM_CLEAR_LOGBOOK;
+    vm->confirm.confirm_yes = false;
+    strncpy(vm->confirm.title, "CLEAR LOGBOOK?", sizeof(vm->confirm.title) - 1U);
+    strncpy(vm->confirm.detail, "Delete all 142 saved CSV DX records?",
+            sizeof(vm->confirm.detail) - 1U);
+    if (dump_scene(out_dir, "04_modal_confirm_clear", vm, 4000U, fb) != 0) {
+        free(vm);
+        free(fb);
+        return 1;
+    }
+
+    // 5) Device > Network & Storage Page (Static IPv4 / IPv6 / tef.local / LittleFS / EiBi / TZ)
+    init_common_vm(vm, &presets);
+    vm->view = UI_VIEW_NETWORK;
+    vm->cfg.tz_offset_min = 480; // UTC+08:00
+    strncpy(vm->net.ssid, "DX-Shack-WiFi", sizeof(vm->net.ssid) - 1U);
+    strncpy(vm->net.ip, "192.168.1.50", sizeof(vm->net.ip) - 1U);
+    strncpy(vm->net.ipv6, "2001:db8::1234", sizeof(vm->net.ipv6) - 1U);
+    strncpy(vm->net.mdns_host, "tef.local", sizeof(vm->net.mdns_host) - 1U);
+    vm->net.mdns_active = true;
+    vm->net.static_ip_enabled = true;
+    vm->net.wifi_connected = true;
+    vm->net.storage_mounted = true;
+    vm->net.storage_used_kb = 186U;
+    vm->net.storage_total_kb = 448U;
+    vm->net.eibi_available = true;
+    vm->net.eibi_syncing = false;
+    vm->net.eibi_records = 8420U;
+    strncpy(vm->net.eibi_season, "A26", sizeof(vm->net.eibi_season) - 1U);
+    vm->net.logbook_udp = true;
+    if (dump_scene(out_dir, "05_device_net_ip_tz", vm, 5000U, fb) != 0) {
+        free(vm);
+        free(fb);
+        return 1;
+    }
+
+    // 6) Green-DX Theme + Display Settings Menu (Theme / Battery Mode / Backlight / Sleep)
+    init_common_vm(vm, &presets);
+    vm->cfg.theme_idx = UI_THEME_GREEN_DX;
+    vm->cfg.battery_mode = UI_BAT_DISPLAY_VOLT;
+    vm->view = UI_VIEW_MENU;
+    vm->menu_group = UI_MENU_GRP_DISPLAY;
+    vm->menu_cursor = 4U; // Color Theme: Green-DX
+    if (dump_scene(out_dir, "06_theme_green_dx_menu", vm, 6000U, fb) != 0) {
         free(vm);
         free(fb);
         return 1;

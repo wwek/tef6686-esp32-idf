@@ -1857,6 +1857,206 @@ static int test_batch3_rds_suite_pi_squelch_polar_fmsi_about(void)
     return 0;
 }
 
+typedef struct {
+    int log_calls;
+    int clear_lb_calls;
+    int eibi_calls;
+    int factory_calls;
+    int udp_calls;
+    bool udp_val;
+    int clear_preset_calls;
+    int save_preset_calls;
+} b4_mock_t;
+
+static bool b4_log_current(void *ctx, const char *info) { (void)info; ((b4_mock_t *)ctx)->log_calls++; return true; }
+static bool b4_clear_lb(void *ctx) { ((b4_mock_t *)ctx)->clear_lb_calls++; return true; }
+static bool b4_set_udp(void *ctx, bool en) { b4_mock_t *m = (b4_mock_t *)ctx; m->udp_calls++; m->udp_val = en; return true; }
+static bool b4_start_eibi(void *ctx) { ((b4_mock_t *)ctx)->eibi_calls++; return true; }
+static bool b4_factory(void *ctx) { ((b4_mock_t *)ctx)->factory_calls++; return true; }
+static bool b4_clear_preset(void *ctx, uint8_t idx) { (void)idx; ((b4_mock_t *)ctx)->clear_preset_calls++; return true; }
+static bool b4_save_preset_pi(void *ctx, uint8_t idx, uint8_t band, uint32_t f, const char *l, const char *pi)
+{ (void)idx; (void)band; (void)f; (void)l; (void)pi; ((b4_mock_t *)ctx)->save_preset_calls++; return true; }
+
+static int test_batch4_themes_battery_tz_modal_views(void)
+{
+    // 1) Runtime palette switching across all 6 built-in themes + custom override hook
+    uint16_t dark_bg = ui_gfx_palette()->bg;
+    ui_gfx_set_theme(UI_THEME_DAYLIGHT);
+    CHECK(ui_gfx_get_theme() == UI_THEME_DAYLIGHT);
+    CHECK(ui_gfx_palette()->bg != dark_bg);
+    CHECK(strcmp(ui_gfx_theme_name(UI_THEME_AMBER), "Amber") == 0);
+    ui_theme_palette_t custom = *ui_gfx_palette();
+    custom.accent = UI_RGB565(255, 0, 255);
+    ui_gfx_set_custom_palette(&custom);
+    CHECK(UI_COL_ACCENT == UI_RGB565(255, 0, 255));
+    ui_gfx_set_custom_palette(NULL);
+    ui_gfx_set_theme(UI_THEME_DARK_INSTRUMENT);
+
+    // 2) ui_display_cfg_t v1 -> v2 lossless migration + sanitization
+    ui_display_cfg_v1_t v1 = {
+        .version = UI_STORAGE_VERSION_V1,
+        .backlight_pct = 70U,
+        .rotation = 1U,
+        .fm_step_idx = 3U,
+        .am_step_idx = 1U,
+        .sleep_timeout_idx = 2U,
+        .reserved = 0U,
+    };
+    ui_display_cfg_t cfg;
+    CHECK(ui_storage_decode_cfg_blob(&v1, sizeof(v1), &cfg));
+    CHECK(cfg.version == UI_STORAGE_VERSION);
+    CHECK(cfg.backlight_pct == 70U && cfg.rotation == 1U && cfg.sleep_timeout_idx == 2U);
+    CHECK(cfg.theme_idx == 0U && cfg.battery_mode == UI_BAT_DISPLAY_PCT && cfg.tz_offset_min == 0);
+
+    cfg.theme_idx = 99U;
+    cfg.battery_mode = 9U;
+    cfg.tz_offset_min = 123; // not multiple of 30
+    ui_storage_sanitize_cfg(&cfg);
+    CHECK(cfg.theme_idx == 0U && cfg.battery_mode == UI_BAT_DISPLAY_PCT && cfg.tz_offset_min == 0);
+
+    // 3) Battery floating-pin debounce & low-battery hysteresis (<3.35V on, >=3.42V off)
+    ui_battery_filter_t bflt;
+    ui_battery_filter_init(&bflt);
+    ui_battery_filter_push_adc_mv(&bflt, 900U, 2U, 1U);   // 1800 mV floating -> rejected
+    CHECK(!bflt.valid && !bflt.low_battery);
+    ui_battery_filter_push_adc_mv(&bflt, 2400U, 2U, 1U);  // 4800 mV overrange -> rejected
+    CHECK(!bflt.valid);
+    ui_battery_filter_push_adc_mv(&bflt, 1650U, 2U, 1U);  // 3300 mV (1/3)
+    CHECK(!bflt.valid);
+    ui_battery_filter_push_adc_mv(&bflt, 1650U, 2U, 1U);  // 3300 mV (2/3)
+    CHECK(!bflt.valid);
+    ui_battery_filter_push_adc_mv(&bflt, 1650U, 2U, 1U);  // 3300 mV (3/3) -> valid & low!
+    CHECK(bflt.valid && bflt.low_battery);
+    // Rising slightly to 3380 mV stays in low-battery hysteresis band
+    for (int i = 0; i < 4; i++) ui_battery_filter_push_adc_mv(&bflt, 1690U, 2U, 1U);
+    CHECK(bflt.valid && bflt.low_battery);
+    // Rising to 3440 mV clears low-battery warning
+    for (int i = 0; i < 4; i++) ui_battery_filter_push_adc_mv(&bflt, 1720U, 2U, 1U);
+    CHECK(bflt.valid && !bflt.low_battery);
+
+    // 4) Local timezone offset wraparound & formatting
+    uint8_t lh = 0U, lm = 0U;
+    ui_apply_tz_offset(20U, 15U, 480, &lh, &lm); // 20:15 UTC + 8h -> 04:15
+    CHECK(lh == 4U && lm == 15U);
+    ui_apply_tz_offset(2U, 10U, -300, &lh, &lm); // 02:10 UTC - 5h -> 21:10
+    CHECK(lh == 21U && lm == 10U);
+    char tz_str[16];
+    ui_format_tz_offset(330, tz_str, sizeof(tz_str));
+    CHECK(strcmp(tz_str, "UTC+05:30") == 0);
+    ui_format_tz_offset(-240, tz_str, sizeof(tz_str));
+    CHECK(strcmp(tz_str, "UTC-04:00") == 0);
+
+    // 5) Modal confirmation dialog for overwrite preset, clear preset, clear logbook, factory reset
+    ui_vm_t *vm = calloc(1, sizeof(ui_vm_t));
+    CHECK(vm != NULL);
+    ui_preset_bank_t presets;
+    ui_storage_default_presets(&presets);
+    presets.slots[0].band = UI_BAND_FM;
+    presets.slots[0].freq_khz = 101100U;
+    strcpy(presets.slots[0].label, "OLD");
+    ui_storage_default_cfg(&cfg);
+    ui_presenter_init(vm, &cfg, &presets, 1000U);
+
+    b4_mock_t m = {0};
+    ui_radio_backend_t be = {
+        .ctx = &m,
+        .log_current = b4_log_current,
+        .clear_logbook = b4_clear_lb,
+        .set_logbook_udp = b4_set_udp,
+        .start_eibi_download = b4_start_eibi,
+        .factory_reset = b4_factory,
+        .clear_preset = b4_clear_preset,
+        .save_preset_pi = b4_save_preset_pi,
+    };
+
+    // Overwrite non-empty preset triggers modal (safe default NO -> cancel)
+    vm->view = UI_VIEW_PRESETS;
+    vm->preset_cursor = 0U;
+    vm->radio.band = UI_BAND_FM;
+    vm->radio.freq_khz = 99900U;
+    ui_presenter_handle_action(vm, &be, UI_ACT_SAVE_PRESET, 0, 1100U);
+    CHECK(vm->confirm.active && vm->confirm.kind == UI_CONFIRM_OVERWRITE_PRESET && !vm->confirm.confirm_yes);
+    CHECK(ui_presenter_input_context(vm) == UI_INPUT_CTX_MENU);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1110U); // NO -> cancelled
+    CHECK(!vm->confirm.active && m.save_preset_calls == 0);
+
+    // Clear non-empty preset -> rotate to YES -> confirm executes
+    ui_presenter_handle_action(vm, &be, UI_ACT_CLEAR_PRESET, 0, 1120U);
+    CHECK(vm->confirm.active && vm->confirm.kind == UI_CONFIRM_CLEAR_PRESET);
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, 1, 1130U);
+    CHECK(vm->confirm.confirm_yes);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1140U);
+    CHECK(!vm->confirm.active && m.clear_preset_calls == 1 && vm->presets.slots[0].freq_khz == 0U);
+
+    // Logbook view: manual log + modal clear
+    vm->view = UI_VIEW_LOGBOOK;
+    vm->logbook.mounted = true;
+    vm->logbook.record_count = 3U;
+    vm->logbook.max_records = 1000U;
+    vm->logbook.max_bytes = 131072U;
+    ui_presenter_handle_action(vm, &be, UI_ACT_RESCAN, 0, 1200U);
+    CHECK(m.log_calls == 1);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CLEAR_PRESET, 0, 1210U);
+    CHECK(vm->confirm.active && vm->confirm.kind == UI_CONFIRM_CLEAR_LOGBOOK);
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, 1, 1220U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1230U);
+    CHECK(!vm->confirm.active && m.clear_lb_calls == 1 && vm->logbook.record_count == 0U);
+
+    // Device menu: Network view, Timezone, EiBi download, Logbook UDP, Factory Reset modal
+    vm->view = UI_VIEW_MENU;
+    vm->menu_group = UI_MENU_GRP_DEVICE;
+    vm->menu_cursor = 5U; // UI_MENU_TIMEZONE
+    CHECK(ui_menu_group_item_at(UI_MENU_GRP_DEVICE, 5U) == UI_MENU_TIMEZONE);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1300U);
+    CHECK(vm->cfg.tz_offset_min == 30);
+    vm->menu_cursor = 7U; // UI_MENU_EIBI_DOWNLOAD
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1310U);
+    CHECK(m.eibi_calls == 1);
+    vm->menu_cursor = 8U; // UI_MENU_LOGBOOK_UDP
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1320U);
+    CHECK(m.udp_calls == 1 && m.udp_val);
+    vm->menu_cursor = 9U; // UI_MENU_FACTORY_RESET
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1330U);
+    CHECK(vm->confirm.active && vm->confirm.kind == UI_CONFIRM_FACTORY_RESET);
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, 1, 1340U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1350U);
+    CHECK(!vm->confirm.active && m.factory_calls == 1 && vm->cfg.tz_offset_min == 0);
+
+    // 6) Full-frame render sanity for Logbook, Network, Modal, and all 6 themes
+    static uint16_t band_buf[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    ui_gfx_t g;
+    vm->battery.valid = true;
+    vm->battery.voltage_mv = 3280U;
+    vm->battery.percent = 6U;
+    vm->battery.low_battery = true;
+    vm->cfg.battery_mode = UI_BAT_DISPLAY_VOLT;
+    vm->radio.band = UI_BAND_SW;
+    vm->radio.freq_khz = 6070U;
+    vm->radio.eibi_has_match = true;
+    strcpy(vm->radio.eibi_station, "BBC World Service");
+    strcpy(vm->radio.eibi_window, "1200-1400");
+    const ui_view_t views[3] = { UI_VIEW_MAIN, UI_VIEW_LOGBOOK, UI_VIEW_NETWORK };
+    for (uint8_t t = 0U; t < UI_THEME_COUNT; t++) {
+        vm->cfg.theme_idx = t;
+        vm->view = views[t % 3U];
+        vm->confirm.active = (t == 5U);
+        size_t lit = 0;
+        for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+            ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+            ui_layout_render_band(vm, &g, 2000U);
+            uint16_t bg_c = UI_COL_BG;
+            for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
+                if (band_buf[i] != bg_c) lit++;
+            }
+        }
+        CHECK(lit > 4000U);
+    }
+
+    free(vm);
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -1876,6 +2076,7 @@ int main(void)
     if (test_batch1_mpx_bw_preview_squelch_and_grouped_menu() != 0) return 1;
     if (test_batch2_am_nr_rds_mode_dxscan_and_sw_grid() != 0) return 1;
     if (test_batch3_rds_suite_pi_squelch_polar_fmsi_about() != 0) return 1;
+    if (test_batch4_themes_battery_tz_modal_views() != 0) return 1;
 
     printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;
