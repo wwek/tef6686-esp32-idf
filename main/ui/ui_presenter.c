@@ -2080,6 +2080,8 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
         vm->theme_ed.editing_channel = false;
         if (vm->cfg.theme_idx >= UI_THEME_BUILTIN_COUNT && vm->cfg.theme_idx < UI_THEME_COUNT) {
             vm->theme_ed.slot = (uint8_t)(vm->cfg.theme_idx - UI_THEME_BUILTIN_COUNT);
+        } else if (vm->theme_ed.slot >= UI_THEME_CUSTOM_SLOTS) {
+            vm->theme_ed.slot = 0U;
         }
         vm->cfg.theme_idx = (uint8_t)(UI_THEME_BUILTIN_COUNT + vm->theme_ed.slot);
         ui_gfx_set_custom_slot(vm->theme_ed.slot, &vm->theme_ed.bank.slots[vm->theme_ed.slot]);
@@ -2601,6 +2603,13 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
 
     // Global FM MPX spectrum shortcut (BW + BAND combo)
     if (act == UI_ACT_MPX_TOGGLE) {
+        if (vm->view == UI_VIEW_GAME_PLAY) {
+            ui_games_stop(&vm->games);
+            if (be != NULL && be->set_mute != NULL) {
+                (void)be->set_mute(be->ctx, vm->game_saved_muted);
+            }
+            vm->radio.muted = vm->game_saved_muted;
+        }
         if (vm->bw_preview.active) {
             bw_preview_revert(vm, be, now_ms);
         }
@@ -3352,6 +3361,9 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
 
     if (vm->view == UI_VIEW_THEME_EDITOR) {
         static const uint8_t s_row_count = 8U; // 0=Slot, 1..5=Colors, 6=Save, 7=Reset
+        if (vm->theme_ed.slot >= UI_THEME_CUSTOM_SLOTS) {
+            vm->theme_ed.slot = 0U;
+        }
         ui_custom_theme_t *ct = &vm->theme_ed.bank.slots[vm->theme_ed.slot];
         switch (act) {
         case UI_ACT_NAV_DELTA:
@@ -3611,6 +3623,8 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
             if (vm->bw_preview.active) {
                 bw_preview_revert(vm, be, now_ms);
             }
+            ui_audiocues_stop_all(&vm->cues,
+                                  be ? be->set_tone : NULL, be ? be->ctx : NULL);
             vm->sleeping = true;
             vm->vol_adjust_mode = false;
             vm->squelch_adjust_mode = false;

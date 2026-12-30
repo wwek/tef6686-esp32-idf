@@ -6,10 +6,13 @@
 #include "ui_audiocues.h"
 #include "ui_games.h"
 #include "ui_gfx.h"
+#include "ui_layout.h"
+#include "ui_presenter.h"
 #include "ui_storage.h"
 #include "ui_touch.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 _Static_assert(sizeof(ui_games_vm_t) < 2048U, "ui_games_vm_t must stay under 2 KB RAM");
@@ -32,7 +35,24 @@ typedef struct {
     bool last_on;
     int16_t last_amp;
     uint16_t last_freq;
+    bool last_muted;
+    int mute_calls;
+    bool slept;
 } mock_tone_t;
+
+static bool mock_set_mute(void *ctx, bool muted)
+{
+    mock_tone_t *m = (mock_tone_t *)ctx;
+    m->last_muted = muted;
+    m->mute_calls++;
+    return true;
+}
+
+static void mock_display_sleep(void *ctx)
+{
+    mock_tone_t *m = (mock_tone_t *)ctx;
+    m->slept = true;
+}
 
 static void mock_tone_cb(void *ctx, bool on, int16_t amp, uint16_t freq_hz)
 {
@@ -255,12 +275,77 @@ static void test_touch_numpad(void)
     CHECK(ui_touch_map_numpad(113U, 60U) == UI_TOUCH_KEY_NONE);
 }
 
+static void test_l2_regressions(void)
+{
+    ui_vm_t *vm = (ui_vm_t *)calloc(1, sizeof(ui_vm_t));
+    CHECK(vm != NULL);
+    if (vm == NULL) {
+        return;
+    }
+    ui_display_cfg_t cfg;
+    ui_preset_bank_t presets;
+    ui_storage_default_cfg(&cfg);
+    ui_storage_default_presets(&presets);
+    cfg.sleep_timeout_idx = 1U; // 30s
+    cfg.audio_cues_mode = UI_AUDIOCUES_MORSE;
+
+    mock_tone_t mt;
+    memset(&mt, 0, sizeof(mt));
+    ui_radio_backend_t be;
+    memset(&be, 0, sizeof(be));
+    be.ctx = &mt;
+    be.set_tone = mock_tone_cb;
+    be.set_mute = mock_set_mute;
+    be.display_sleep = mock_display_sleep;
+
+    ui_presenter_init(vm, &cfg, &presets, 1000U);
+
+    // P1-1: Auto-sleep stops active Morse/wavegen tone immediately.
+    ui_audiocues_speak_morse(&vm->cues, "CQ DX");
+    ui_presenter_tick(vm, &be, 1010U);
+    CHECK(mt.last_on && ui_audiocues_is_busy(&vm->cues));
+    ui_presenter_tick(vm, &be, 32000U); // triggers 30s auto-sleep
+    CHECK(vm->sleeping && mt.slept);
+    CHECK(!mt.last_on && !ui_audiocues_is_busy(&vm->cues));
+
+    // Wake back up and start a game while radio is unmuted.
+    ui_presenter_handle_action(vm, &be, UI_ACT_WAKE, 0, 33000U);
+    vm->radio.muted = false;
+    vm->view = UI_VIEW_GAMES_MENU;
+    vm->games_cursor = UI_GAME_SNAKE;
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 33100U);
+    CHECK(vm->view == UI_VIEW_GAME_PLAY && vm->games.running);
+    CHECK(vm->radio.muted && !vm->game_saved_muted);
+
+    // P1-2: Global UI_ACT_MPX_TOGGLE exits game cleanly and restores saved mute.
+    ui_presenter_handle_action(vm, &be, UI_ACT_MPX_TOGGLE, 0, 33200U);
+    CHECK(vm->view == UI_VIEW_MPX);
+    CHECK(!vm->games.running);
+    CHECK(!vm->radio.muted && !mt.last_muted);
+
+    // Defensive theme_ed.slot clamp under ASan/UBSan.
+    vm->view = UI_VIEW_THEME_EDITOR;
+    vm->theme_ed.slot = 99U;
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, 1, 33300U);
+    CHECK(vm->theme_ed.slot == 0U);
+    vm->theme_ed.slot = 250U;
+    uint16_t strip[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    ui_gfx_t g;
+    for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+        ui_gfx_begin_band(&g, strip, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+        ui_layout_render_band(vm, &g, 33400U);
+    }
+
+    free(vm);
+}
+
 int main(void)
 {
     test_audiocues();
     test_custom_themes();
     test_games();
     test_touch_numpad();
+    test_l2_regressions();
 
     printf("test_batch5_p2: %d passed, %d failed (sizeof(ui_games_vm_t)=%zu B)\n",
            s_passed, s_failed, sizeof(ui_games_vm_t));

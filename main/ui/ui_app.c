@@ -1017,6 +1017,16 @@ static void ui_task_fn(void *arg)
         vTaskDelay(pdMS_TO_TICKS(UI_INPUT_POLL_MS));
     }
 
+    // Ensure wavegen tone and temporary game mute are always restored on exit.
+    ui_audiocues_stop_all(&vm->cues, s_backend.set_tone, s_backend.ctx);
+    if (vm->view == UI_VIEW_GAME_PLAY) {
+        ui_games_stop(&vm->games);
+        if (s_backend.set_mute != NULL) {
+            (void)s_backend.set_mute(s_backend.ctx, vm->game_saved_muted);
+        }
+        vm->radio.muted = vm->game_saved_muted;
+    }
+
     free(vm);
     s_ui_task = NULL;
     vTaskDelete(NULL);

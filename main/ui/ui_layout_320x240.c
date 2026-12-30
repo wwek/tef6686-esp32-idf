@@ -2503,11 +2503,12 @@ static void render_theme_editor_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t no
     ui_gfx_hline(g, 0, 24, UI_GFX_SCREEN_W, UI_COL_BORDER);
     ui_gfx_draw_text(g, 8, 8, "DISPLAY > THEME EDITOR", UI_COL_ACCENT, 1);
 
+    uint8_t slot = (vm->theme_ed.slot < UI_THEME_CUSTOM_SLOTS) ? vm->theme_ed.slot : 0U;
     char slot_badge[20];
-    snprintf(slot_badge, sizeof(slot_badge), "CUSTOM %u", (unsigned)(vm->theme_ed.slot + 1U));
+    snprintf(slot_badge, sizeof(slot_badge), "CUSTOM %u", (unsigned)(slot + 1U));
     ui_gfx_draw_badge(g, 244, 4, 68, 16, slot_badge, UI_COL_CARD_ALT, UI_COL_FREQ, UI_COL_ACCENT);
 
-    const ui_custom_theme_t *ct = &vm->theme_ed.bank.slots[vm->theme_ed.slot];
+    const ui_custom_theme_t *ct = &vm->theme_ed.bank.slots[slot];
     const uint16_t raw_cols[5] = { ct->bg, ct->card, ct->accent, ct->text, ct->border };
     static const char *const s_labels[5] = { "Background", "Card Panel", "Accent", "Main Text", "Border" };
     static const char *const s_ch_names[3] = { "R", "G", "B" };
@@ -2518,7 +2519,7 @@ static void render_theme_editor_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t no
     ui_gfx_draw_rect(g, 6, 29, 308, 20, sel0 ? UI_COL_ACCENT : UI_COL_BORDER);
     ui_gfx_draw_text(g, 14, 35, "Slot:", sel0 ? UI_COL_FREQ : UI_COL_MUTED, 1);
     for (uint8_t s = 0U; s < UI_THEME_CUSTOM_SLOTS; s++) {
-        bool act = (s == vm->theme_ed.slot);
+        bool act = (s == slot);
         char lbl[16];
         snprintf(lbl, sizeof(lbl), "C%u", (unsigned)(s + 1U));
         ui_gfx_draw_badge(g, (int16_t)(60 + s * 46), 31, 40, 16, lbl,
