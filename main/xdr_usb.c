@@ -142,7 +142,7 @@ static bool version_mgmt_handle_line(const char *line)
         return false;
     }
 
-    char resp[256];
+    char resp[320];
     firmware_info_format_line(resp, sizeof(resp), "VI");
     (void)usb_cdc_write_fmt("%s\n", resp);
     return true;

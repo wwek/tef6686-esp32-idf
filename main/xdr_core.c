@@ -12,6 +12,7 @@
 
 #include "app_settings.h"
 #include "audio_profile.h"
+#include "board_config.h"
 #include "firmware_info.h"
 #include "quality_history.h"
 #include "tef6686.h"
@@ -659,7 +660,7 @@ static void ext_tx_raw(xdr_ext_ctx_t *e, const char *buf)
 
 static void ext_printf(xdr_ext_ctx_t *e, const char *fmt, ...)
 {
-    char buf[512];
+    char buf[640];
     va_list args;
     va_start(args, fmt);
     int len = vsnprintf(buf, sizeof(buf), fmt, args);
@@ -799,7 +800,7 @@ static void ext_handle_cap(xdr_ext_ctx_t *e)
                "iq_lowif12=%d,iq_stereo_offset=%d,iq_zero_if=%d,iq_draft_q=%d,"
                "iq_modes=%s,iq_offset_choices=%s,"
                "disc_supported=1,mode_parallel_disc_iq=1,iq_bw_options=12|17,"
-               "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48\n",
+               "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,i2s=%d\n",
                FIRMWARE_VERSION,
                (unsigned)caps.patch_version,
                tef6686_chip_model_name(caps.chip_model),
@@ -820,7 +821,8 @@ static void ext_handle_cap(xdr_ext_ctx_t *e)
                iq_zero_if,
                iq_draft_q,
                iq_modes,
-               off_choices);
+               off_choices,
+               BOARD_HAS_I2S_AUDIO ? 1 : 0);
 }
 
 static void ext_handle_mode(xdr_ext_ctx_t *e, char **tokens, int count)
@@ -1785,7 +1787,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
     }
     case 'V': {
         if (arg[0] == '?') {
-            char resp[256];
+            char resp[320];
             firmware_info_format_line(resp, sizeof(resp), "VER");
             size_t len = strlen(resp);
             if (len < sizeof(resp) - 1) {

@@ -6,7 +6,7 @@
 
 `headless_esp32s3` pairs an **ESP32-S3 (`N16R8` 16MB Flash or `N8R8` 8MB Flash, 8MB Octal PSRAM)** with an **NXP TEF6686** tuner module (`CONFIG_TEF_UI_ENABLED=n`, zero local display/input object files compiled).
 
-Default architecture:
+Default architecture (`BOARD_HAS_I2S_AUDIO=1`, reported via `@CAP` as `i2s=1`):
 - **TEF6686 native digital I2S audio** -> ESP32-S3 **USB-C composite CDC (XDR-GTK + V3 `@`) + UAC 48 kHz 16-bit stereo audio**
 - Wi-Fi responsive Web UI, REST API, **XDR-GTK TCP (`:7373`)**, BLE SPP
 - Network audio streaming (**WebSocket / RTP / RTSP**)

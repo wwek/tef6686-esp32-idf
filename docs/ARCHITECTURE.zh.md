@@ -110,7 +110,7 @@
 
 | 层级 | 当前状态 | 已落地的解耦事实 | 后续演进方向 |
 | --- | --- | --- | --- |
-| **Layer 1：Radio Core** | **已完全解耦（100%）** | 零 UI 头文件引用、`headless_esp32s3` 编入 `0` 个 UI 目标文件、`tuner_controller` 线程安全、提供共享 I2C 总线互斥原语（`tef6686_i2c_*`）、`xdr_tcp` 无 PSRAM 自动回退、无 I2S 板级 HTTP 501 门控 | 持续由多板级构建与 `test_nvs_guard.py` / `test_xdr_compat.py` 守护 |
+| **Layer 1：Radio Core** | **已完全解耦（100%）** | 零 UI 头文件引用、`headless_esp32s3` 编入 `0` 个 UI 目标文件、`tuner_controller` 线程安全、提供共享 I2C 总线互斥原语（`tef6686_i2c_*`）、`xdr_tcp` 无 PSRAM 自动回退、无 I2S 板级 HTTP 501 门控与 `@CAP`（`i2s=0\|1`）能力透出 | 持续由多板级构建与 `test_nvs_guard.py` / `test_xdr_compat.py` 守护 |
 | **Layer 2：Board BSP & HAL** | **已落地 3 块板级（`headless_esp32s3`、`pe5pvb_esp32_ili9341`、`dp666`）** | `boards/<id>/`、`board_config.h`、`board_rtc.*` + 纯 C `board_rtc_codec.*`（共享 I2C 自动探测 `PCF8563@0x51`/`DS3231@0x68`/`RX8010SJ@0x32` 与 SNTP/RDS-CT 双向校时）、`scripts/build_board.sh`、面板无关 `ui_display_ops_t`（`ui_display.h`）+ ILI9341 乒乓双缓冲 DMA/休眠唤醒/反色、语义化 `ui_action_t`/`ui_input_ops_t`（`ui_action.h`）、IRAM 安全编码器 ISR + 按键 + 电池 ADC + DP-666 PCA9555 I2C 数字键盘 | 新增 `ui_display_st7789.c`、`ui_display_ssd1306.c` 及 `dp666` 可选 XPT2046 触摸适配 |
 | **Layer 3：Common UI Logic** | **已完全解耦（100% 纯 C，全 Host 单测）** | `ui_presenter.*`、`ui_input_logic.*`、`ui_gfx.*`、`ui_storage.*` 零 ESP-IDF/面板依赖，`pe5pvb_esp32_ili9341` 与 `dp666` 100% 共享同一套逻辑（音量快捷模式、自动息屏防误触唤醒、直接数字键频率解析、收藏台、频谱、设置菜单） | 后续新增 DX 工具（AF 列表、RDS2/RT+）直接在 Layer 3 沉淀，所有带屏板级同步受益 |
 | **Layer 4：Screen Profile** | **已完全解耦（`320×240` 独立模板）** | `ui_layout.h` + `ui_layout_320x240.c` 收敛全部 320×240 像素坐标与配色；`ui_app.c` 为轻量面板无关 FreeRTOS 胶水任务 | 后续按 `CONFIG_TEF_UI_LAYOUT_*` 扩展 `ui_layout_240x240.c` / `ui_layout_128x64.c` |

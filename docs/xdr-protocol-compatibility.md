@@ -118,7 +118,7 @@
 
 | 命令 | 说明 | 成功回显 | 失败 |
 | --- | --- | --- | --- |
-| `@CAP` | 查询能力：`chip_version`、`air`、`ssb`、`sam`、`nfm`、`polar`、`am_filters=14`、`fm_own_filters=5`、`decoder=1`、`iq_supported`、`iq_lowif12`、`iq_stereo_offset`、`iq_zero_if`、`iq_draft_q`、`iq_modes`、`iq_offset_choices`、`disc_supported=1`、`mode_parallel_disc_iq=1`、`iq_bw_options=12|17`、`disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48` | `@CAP,key=value,...` | — |
+| `@CAP` | 查询能力：`chip_version`、`air`、`ssb`、`sam`、`nfm`、`polar`、`am_filters=14`、`fm_own_filters=5`、`decoder=1`、`iq_supported`、`iq_lowif12`、`iq_stereo_offset`、`iq_zero_if`、`iq_draft_q`、`iq_modes`、`iq_offset_choices`、`disc_supported=1`、`mode_parallel_disc_iq=1`、`iq_bw_options=12|17`、`disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48`、`i2s=0\|1`（对齐 `BOARD_HAS_I2S_AUDIO`：`1` 表示支持数字 I2S 音频/UAC/网络音频的板级如 `headless_esp32s3`，`0` 表示无 I2S 的模拟输出板级如 `dp666`/`pe5pvb_esp32_ili9341`） | `@CAP,key=value,...` | — |
 | `@MODE,<wfm\|am\|usb\|lsb\|cw\|rtty\|psk\|sam\|nfm\|disc\|iq>[,<param>]` | 切换解调模式并按需重调当前频率；并列模式 `disc` 可带可选 `disc_profile`，`iq` 可带可选 `12`/`17` kHz 带宽；在 `IQ`/`DISC` 激活时切回普通模式会先静音、退出并恢复后处理/滤波/音量、关闭 raw passthrough，再切目标模式 | `@MODE,<mode>`（`disc`/`iq` 回显 `@MODE,disc`/`@MODE,iq`） | `@ERR,mode` / `@ERR,range` / `@ERR,state` / `@ERR,busy` / `@ERR,iq_am_band_only` |
 | `@DISC,<off\|nfm12\|nfm17\|fm28\|fm32\|fm36\|fm42\|fm48>` | 并列 DISC 模式精细切换：`off` 退出；`nfm12`/`nfm17` 走 VHF/AM NFM 前端 + 12/17 kHz AM 滤波；`fm28..fm48` 走 FM 前端 + 28/32/36/42/48 kHz 自定义 FM 滤波 | `@DISC,<profile>` | `@ERR,arg` / `@ERR,busy` / `@ERR,range` / `@ERR,state` |
 | `@BAND,<FM\|LW\|MW\|SW\|OIRT\|AIR>` | 切换波段（LW/MW/SW 回到 AM 解调，FM/OIRT 回到 WFM） | `@BAND,<band>,<hz>` | `@ERR,band` / `@ERR,state` |
@@ -178,7 +178,7 @@
 - 旧 XDR 命令 switch 未新增/修改任何 case；`@` 行在进入旧命令 switch 前单独分发。
 - 握手前 `@` 命令由 `xdr_usb` 的 pre-handshake 路径处理，旧管理命令（`VI/AI/.../RP`）行为不变。
 - 旧 NVS `tuner_cfg/settings` v1 blob 结构未改动；V3 偏好保存在独立的 `tuner_ext/ext` v1 blob 中，缺键或版本不符回落安全默认且不擦除旧配置。
-- 旧 HTTP `/api/state` 字段名/类型/单位/语义不变，仅追加 `demod`、`ext_band`、`am_filter`、`fm_custom_bw_khz`、`mute_while_tuning`、`decoder`、`decoder_text`、`iq_mode`、`iq_offset_hz`、`iq_audio_profile`、`raw_mode`、`disc_profile`、`iq_bw_khz`、`capabilities`；`capabilities` 中 `iq_supported` 如实反映当前芯片（V102/V205 均支持 `lowif12`，V205 另含 `iq_stereo_offset`/`iq_zero_if`/`iq_draft_q`）；新增 `/api/tuner-ext` GET/POST（缺省字段保持现值）。
+- 旧 HTTP `/api/state` 字段名/类型/单位/语义不变，仅追加 `demod`、`ext_band`、`am_filter`、`fm_custom_bw_khz`、`mute_while_tuning`、`decoder`、`decoder_text`、`iq_mode`、`iq_offset_hz`、`iq_audio_profile`、`raw_mode`、`disc_profile`、`iq_bw_khz`、`capabilities`；`capabilities` 中 `iq_supported` 如实反映当前芯片（V102/V205 均支持 `lowif12`，V205 另含 `iq_stereo_offset`/`iq_zero_if`/`iq_draft_q`），`i2s`（布尔）对齐 `BOARD_HAS_I2S_AUDIO`；`/api/system` 同步追加 `has_i2s_audio`，`VI`/`VER` 末尾追加 `i2s=0|1`；新增 `/api/tuner-ext` GET/POST（缺省字段保持现值）。
 
 ## 状态推送帧
 

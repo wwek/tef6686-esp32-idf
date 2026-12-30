@@ -18,7 +18,10 @@ Usage:
 
 import argparse
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -145,22 +148,25 @@ def extract_c_string_literals(src, start_index):
     return "".join(out)
 
 
-def validate_cap_template(core_text):
-    """Validate the @CAP response template as comma-separated key=value fields."""
+def extract_cap_template(core_text):
+    """Extract the @CAP format string literal from main/xdr_core.c."""
     marker = 'ext_printf(e,'
     search_from = 0
-    fmt = None
     while True:
         idx = core_text.find(marker, search_from)
         if idx < 0:
-            break
+            return None
         quote = core_text.find('"', idx + len(marker))
         if quote >= 0:
             candidate = extract_c_string_literals(core_text, quote)
             if candidate.startswith("@CAP,"):
-                fmt = candidate
-                break
+                return candidate
         search_from = idx + len(marker)
+
+
+def validate_cap_template(core_text):
+    """Validate the @CAP response template as comma-separated key=value fields."""
+    fmt = extract_cap_template(core_text)
     if fmt is None:
         return False, "@CAP template not found"
     fmt = fmt.rstrip("\r\n")
@@ -183,7 +189,98 @@ def validate_cap_template(core_text):
         return False, "iq_bw_options must be 12|17"
     if "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48" not in tokens:
         return False, "disc_bw_options must use '|' separators"
+    if "i2s=%d" not in tokens:
+        return False, "i2s=%d must be present in @CAP"
     return True, ""
+
+
+def check_cap_i2s_compile_modes(checker, core_text):
+    """Host-compile main/board_config.h with the extracted @CAP template for i2s=1 and i2s=0 boards."""
+    cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+    if not checker.check(cc is not None, "host C compiler available for @CAP i2s compile-mode check"):
+        return
+
+    fmt = extract_cap_template(core_text)
+    if not checker.check(fmt is not None, "extract @CAP format template for compile-mode check"):
+        return
+
+    # Escape template for embedding as a single C string literal.
+    c_fmt = fmt.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    ext_buf_match = re.search(
+        r"static\s+void\s+ext_printf\b.*?char\s+buf\[(\d+)\]",
+        core_text,
+        re.S,
+    )
+    ext_buf_size = int(ext_buf_match.group(1)) if ext_buf_match else 512
+
+    harness = f"""#include "board_config.h"
+#include <stdio.h>
+int main(void) {{
+    char buf[1024];
+    int n = snprintf(buf, sizeof(buf), "{c_fmt}",
+                     "0.1.0-alpha.1",
+                     205U,
+                     "TEF6686",
+                     1, 1, 1, 1,
+                     1, 1, 1, 1, 1,
+                     14U, 5U,
+                     1, 1, 1, 1, 1,
+                     "off|lowif12|stereo_offset|zero_if",
+                     "6000|8000|12000",
+                     BOARD_HAS_I2S_AUDIO ? 1 : 0);
+    if (n <= 0 || n >= (int)sizeof(buf)) return 2;
+    fputs(buf, stdout);
+    return 0;
+}}
+"""
+    targets = [
+        ("headless_esp32s3", ["-DCONFIG_TEF_BOARD_HEADLESS_ESP32S3=1"], "1"),
+        ("dp666", ["-DCONFIG_TEF_BOARD_DP666=1"], "0"),
+        ("pe5pvb_esp32_ili9341", ["-DCONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341=1"], "0"),
+    ]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src_path = Path(tmpdir) / "cap_i2s_check.c"
+        src_path.write_text(harness, encoding="utf-8")
+        for board_name, defines, want_i2s in targets:
+            bin_path = Path(tmpdir) / f"cap_check_{board_name}"
+            compile_cmd = [
+                cc, "-Wall", "-Wextra", "-Werror",
+                f"-I{REPO_ROOT / 'main'}",
+                *defines,
+                str(src_path), "-o", str(bin_path),
+            ]
+            res = subprocess.run(compile_cmd, capture_output=True, text=True)
+            if not checker.check(
+                res.returncode == 0,
+                f"@CAP compile check ({board_name}) builds cleanly",
+                res.stderr.strip(),
+            ):
+                continue
+            run_res = subprocess.run([str(bin_path)], capture_output=True, text=True)
+            out = run_res.stdout
+            line = out.rstrip("\r\n")
+            tokens = line.split(",")
+            kv = {}
+            dup = False
+            for tok in tokens[1:]:
+                if "=" in tok:
+                    k, v = tok.split("=", 1)
+                    if k in kv:
+                        dup = True
+                    kv[k] = v
+            ok = (
+                run_res.returncode == 0
+                and out.endswith("\n")
+                and len(out) < ext_buf_size
+                and tokens[0] == "@CAP"
+                and not dup
+                and kv.get("i2s") == want_i2s
+            )
+            checker.check(
+                ok,
+                f"@CAP runtime output ({board_name}): i2s={want_i2s} and fits ext_printf[{ext_buf_size}] (len={len(out)})",
+                f"rc={run_res.returncode} got_i2s={kv.get('i2s')!r} len={len(out)} line={line!r}",
+            )
 
 
 def static_checks(checker):
@@ -352,19 +449,28 @@ def static_checks(checker):
                   and "tuner_controller_set_iq_mode_bw" in core,
                   "xdr_core: @IQ 12/17 kHz bandwidth parsing")
     cap_ok, cap_detail = validate_cap_template(core)
+    cap_fn = slice_function(core, "static void ext_handle_cap(")
     checker.check("disc_supported=1" in core
                   and "mode_parallel_disc_iq=1" in core
                   and "iq_bw_options=12|17" in core
                   and "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48" in core
+                  and "i2s=%d" in cap_fn
+                  and "BOARD_HAS_I2S_AUDIO" in cap_fn
                   and cap_ok,
-                  "xdr_core: @CAP disc/iq parallel capability fields + key=value syntax",
+                  "xdr_core: @CAP disc/iq/i2s capability fields + key=value syntax",
                   cap_detail)
+    check_cap_i2s_compile_modes(checker, core)
+    fw_info = (REPO_ROOT / "main" / "firmware_info.c").read_text(encoding="utf-8")
+    checker.check(",i2s=%d" in fw_info and "BOARD_HAS_I2S_AUDIO" in fw_info,
+                  "firmware_info: VI/VER exposes i2s=0|1 aligned with BOARD_HAS_I2S_AUDIO")
     checker.check('tuner_controller_set_disc_profile' in core
                   and 'tuner_controller_enter_iq_preferred' in core,
                   "xdr_core: raw mode controller wiring")
     checker.check('raw_control_cmd' in core and 'xdr_raw_mode_active' in core,
                   "xdr_core: raw mode command guard")
     web = (REPO_ROOT / "main" / "web_server.c").read_text(encoding="utf-8")
+    checker.check('"has_i2s_audio"' in web and 'cJSON_AddBoolToObject(caps_obj, "i2s"' in web,
+                  "web_server: /api/system has_i2s_audio and /api/state capabilities.i2s exposed")
     checker.check('"raw_mode"' in web and '"disc_profile"' in web
                   and '"iq_bw_khz"' in web,
                   "web_server: /api/state raw_mode/disc_profile/iq_bw_khz appended")
@@ -610,7 +716,8 @@ def protocol_stream_checks(checker):
         "G12",
         "Q",
         "unknown-legacy-line",
-        "@CAP,version=0.1.4,decoder=1,iq_supported=0",
+        "@CAP,version=0.1.4,decoder=1,iq_supported=0,i2s=1",
+        "@CAP,version=0.1.4,decoder=1,iq_supported=0,i2s=0",
         "@DEC,CW,CQ DE TEF",
         "@DEC,RTTY,HELLO WORLD",
         "@DEC,PSK31,CQ 73",
@@ -658,7 +765,7 @@ def protocol_stream_checks(checker):
     for i, (line, _) in enumerate(expected):
         mixed.append(line)
         if i % 2 == 0:
-            mixed.append("@CAP,version=0.1.4,decoder=1,iq_supported=0")
+            mixed.append(f"@CAP,version=0.1.4,decoder=1,iq_supported=0,i2s={i % 2}")
             mixed.append(f"@DEC,CW,CQ DE TEF {i}")
             if i % 4 == 0:
                 mixed.append("@IQ,off")

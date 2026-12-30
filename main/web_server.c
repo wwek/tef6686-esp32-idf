@@ -880,6 +880,7 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "cpu_cores", chip_info.cores);
     cJSON_AddNumberToObject(root, "flash_size_bytes", get_flash_size_bytes());
     cJSON_AddStringToObject(root, "board_id", BOARD_ID_STR);
+    cJSON_AddBoolToObject(root, "has_i2s_audio", BOARD_HAS_I2S_AUDIO != 0);
     board_rtc_status_t rtc_st = {0};
     board_rtc_get_status(&rtc_st);
     cJSON_AddStringToObject(root, "rtc_chip", board_rtc_get_chip_name());
@@ -1844,6 +1845,7 @@ static void add_ext_capabilities(cJSON *root)
     cJSON_AddBoolToObject(caps_obj, "iq_stereo_offset", have_iq && iq.stereo_offset_supported);
     cJSON_AddBoolToObject(caps_obj, "iq_zero_if", have_iq && iq.zero_if_supported);
     cJSON_AddBoolToObject(caps_obj, "iq_draft_q", have_iq && iq.stereo_modes_draft_on_silicon);
+    cJSON_AddBoolToObject(caps_obj, "i2s", BOARD_HAS_I2S_AUDIO != 0);
     cJSON_AddItemToObject(root, "capabilities", caps_obj);
 }
 
