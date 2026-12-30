@@ -68,9 +68,9 @@
 ├── scripts/                       # build_firmware.sh / build_release_profiles.sh / 打包 / 双音频分析
 ├── host/                          # tef_control.py / RTP 音频测试工具
 ├── docs/                          # 设计、XDR 兼容矩阵、音频流设计、接线/模块手册/PDF
-├── hardware/pcb/                  # ESP32-S3 + TEF6686 主载板 KiCad 工程
-├── .github/workflows/             # CI: N16R8 build；Release: N16R8+N8R8
-└── other/TEF6686GTK102/           # 参考 Arduino 文件
+├── pcb/                           # ESP32-S3 + TEF6686 主载板 KiCad 工程
+├── .github/workflows/             # CI & Release workflows
+└── other/firmware-arduino-nano/   # 参考 Arduino Nano 固件
 ```
 
 ### 1.2 git log 最近 15 条（HEAD `c137895`）
@@ -195,7 +195,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 | I2S BCLK / WS / DIN | GPIO 5 / 4 / 6 | `components/tuner_frontend/Kconfig.projbuild` |
 | I2S MCLK | `tef-digital-i2s` 不接；`tef-analog-adc` 默认 GPIO 7 输出给 PCM1808 | 同上 |
 | 音频 profile | 默认 `tef-digital-i2s`（TEF6686 I2S 主模式，ESP32 从模式，48 kHz 16-bit stereo）；可选 `tef-analog-adc`（ESP32 主模式，48k/32-bit I2S 读 PCM1808，UAC 16-bit） | `audio_profile.c`，NVS `audio/profile`，需重启切换 |
-| 模拟音频口 | 主载板 J6 引出 `TEF_L_MON/R_MON/GND`（3.5mm AUX）；模块自身通常带隔直/耦合电容 | `hardware/pcb/tef-headless-tuner-carrier` |
+| 模拟音频口 | 主载板 J6 引出 `TEF_L_MON/R_MON/GND`（3.5mm AUX）；模块自身通常带隔直/耦合电容 | `pcb/esp32s3-tef6686-carrier` |
 | 支持的 TEF 模块 | 高信昌 10-pin 金属壳（B+5V，常见 4 MHz 晶振，模拟 L/R，未必引出数字 I2S）；XF TDQ-230V-186(R) 10-pin；XF TDQ-230V-86(R) 19-pin（原 N.C 的 Pin6/7/8 改装引出 I2S WS/BCLK/DATA） | `README.md`、`docs/` |
 | USB 音频链路 | TEF6686 I2S/模拟 -> ESP32 `audio_task`（core 1, prio 6, 4096B stack）-> 16-bit PCM -> `audio_enhancer_process_i16()` -> `audio_buffer` 32KB ring -> UAC2 48k stereo 16-bit 输入端点 EP 0x83 -> 主机看到 `TEF668X Audio` | `audio.c`, `audio_enhancer.c`, `audio_buffer.c`, `usb_descriptors.c` |
 | 音频采样率 | 固定 **48000 Hz**（`AUDIO_PROFILE_FIXED_SAMPLE_RATE`），没有 44.1 kHz 运行时配置；TEF I2S 输出 API 支持 44100/48000，但项目只配 48000 | `audio_profile.h`, `tef6686.c:set_i2s_output` |
@@ -564,7 +564,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 
 **文档/主机工具**
 - `README.md`、`README_zh.md`、`docs/xdr-protocol-compatibility.md`、`docs/audio-streaming-design.md`、`docs/wifi-web-control-design.md`、`docs/项目设计.md`、`docs/User_Manual_TEF6686.pdf`（用于手册核对）、`docs/stm32-tef6686-接线参考.md`
-- `hardware/pcb/tef-headless-tuner-carrier/README.md`、`docs/module-interface.md`、`.kicad_sch`
+- `pcb/esp32s3-tef6686-carrier/README.md`、`docs/module-interface.md`、`.kicad_sch`
 - `host/tef_control.py`、`host/rtp-test.py`、`host/rtp-listen.sh`、`host/tef.sdp`、`fm-dx-webserver-plugins/`
 
 **上游参考（外部，未放入仓库）**

@@ -20,8 +20,8 @@
 当前板子是 old Arduino Nano，优先烧录：
 
 ```sh
-arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
-arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
+arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old other/firmware-arduino-nano/TEF6686-arduino-F8602-plus
+arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old other/firmware-arduino-nano/TEF6686-arduino-F8602-plus
 ```
 
 如果串口号变化，先查看：
@@ -75,8 +75,8 @@ arduino-cli board list
 在本机已验证 F8602-plus old bootloader 编译和上传：
 
 ```sh
-arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
-arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
+arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old other/firmware-arduino-nano/TEF6686-arduino-F8602-plus
+arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old other/firmware-arduino-nano/TEF6686-arduino-F8602-plus
 ```
 
 编译结果：
@@ -100,7 +100,7 @@ F8602 上电后如果 TEF6686 停在 `state=2`，`Get_Cmd(32, 128, ...)` 会返�
 本机当前板子验证：
 
 ```sh
-arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old firmware-arduino-nano/TEF6686-arduino-F8602-plus
+arduino-cli upload -p /dev/cu.usbserial-1120 --fqbn arduino:avr:nano:cpu=atmega328old other/firmware-arduino-nano/TEF6686-arduino-F8602-plus
 ```
 
 烧录后实测 `x\r\n` 和 `x\n` 都会返回 `OK`，随后开始输出 `S` / `P` / `R` 状态流。

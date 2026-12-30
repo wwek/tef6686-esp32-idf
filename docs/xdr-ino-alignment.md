@@ -1,6 +1,6 @@
 # XDR 协议对齐与参考固件修正记录
 
-本文档记录一次围绕 `firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` 参考固件与当前 ESP-IDF 固件
+本文档记录一次围绕 `other/firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` 参考固件与当前 ESP-IDF 固件
 的 XDR 协议对齐工作:核对 `.ino` 缺失/偏离的命令、纠正语义错位、并在当前固件补齐
 长期缺失的 RSSI level offset 调用。
 
