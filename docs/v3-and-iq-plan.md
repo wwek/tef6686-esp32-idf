@@ -564,7 +564,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 **文档/主机工具**
 - `README.md`、`README_zh.md`、`docs/xdr-protocol-compatibility.md`、`docs/audio-streaming-design.md`、`docs/wifi-web-control-design.md`、`docs/项目设计.md`、`docs/User_Manual_TEF6686.pdf`（用于手册核对）、`docs/stm32-tef6686-接线参考.md`
 - `docs/module-interface.md`
-- `host/tef_control.py`、`host/rtp-test.py`、`host/rtp-listen.sh`、`host/tef.sdp`、`fm-dx-webserver-plugins/`
+- `host/tef_control.py`、`host/rtp-test.py`、`host/rtp-listen.sh`、`host/tef.sdp`
 
 **上游参考（外部，未放入仓库）**
 - `PE5PVB/TEF6686_ESP32` v300：`src/Tuner_Interface.cpp`（1653 行，含全部补丁/内存/DSP hook/polar/RDS2/MPX）、`src/Tuner_Interface.h`、`src/Tuner_Patch_Base.h`、`src/TEF668X.cpp/.h`、`src/Tuner_Drv_Lithio.cpp/.h`、`src/cw.cpp/.h`、`src/rds2.cpp/.h`、`src/constants.h`、`src/config.h`、`platformio.ini`、`TEF6686_ESP32.ino`、`src/gui.cpp`、`src/comms.cpp`
