@@ -332,6 +332,10 @@ static esp_err_t ili_flush_rect(int16_t x0, int16_t y0, int16_t w, int16_t h, co
     if (err != ESP_OK) {
         return err;
     }
+    // Drain any stale token left by a late ISR after a previous timeout.
+    if (s_tx_done_sem != NULL) {
+        (void)xSemaphoreTake(s_tx_done_sem, 0);
+    }
     s_tx_inflight = true;
     err = esp_lcd_panel_io_tx_color(s_io, ILI9341_CMD_RAMWR, pixels,
                                     (size_t)w * (size_t)h * sizeof(uint16_t));

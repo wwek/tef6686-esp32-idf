@@ -154,6 +154,16 @@ typedef struct {
 } ui_radio_backend_t;
 
 // Helper utilities (pure C, shared with layouts and host unit tests)
+static inline bool ui_time_reached(uint32_t now_ms, uint32_t deadline_ms)
+{
+    return (int32_t)(now_ms - deadline_ms) >= 0;
+}
+
+static inline bool ui_time_before(uint32_t now_ms, uint32_t deadline_ms)
+{
+    return (int32_t)(deadline_ms - now_ms) > 0;
+}
+
 bool ui_band_is_fm_like(uint8_t band);
 const char *ui_band_short_name(uint8_t band);
 void ui_band_limits_khz(uint8_t band, uint32_t *min_khz, uint32_t *max_khz);

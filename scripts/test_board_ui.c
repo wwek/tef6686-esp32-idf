@@ -479,6 +479,54 @@ static int test_rds_ms_and_af_count(void)
     return 0;
 }
 
+static int test_tick_wraparound_safety(void)
+{
+    mock_be_t mock = { .volume_pct = 40U };
+    ui_radio_backend_t be = {
+        .ctx = &mock,
+        .set_volume = mock_set_vol,
+    };
+
+    ui_vm_t vm;
+    const uint32_t t0 = UINT32_MAX - 500U;
+    ui_presenter_init(&vm, NULL, NULL, t0);
+    vm.radio.volume_pct = 40U;
+
+    // Enter quick-volume mode 500 ms before 32-bit wrap:
+    // toast_until_ms wraps to ~999, vol_mode_until_ms wraps to ~2999.
+    ui_presenter_handle_action(&vm, &be, UI_ACT_VOL_MODE_TOGGLE, 0, t0);
+    CHECK(vm.vol_adjust_mode);
+    CHECK(vm.toast[0] != '\0');
+    CHECK(ui_time_before(t0, vm.toast_until_ms));
+    CHECK(!ui_time_reached(t0, vm.vol_mode_until_ms));
+
+    // 20 ms later (still before wrap): neither toast nor vol_adjust_mode may expire
+    ui_presenter_tick(&vm, &be, t0 + 20U);
+    CHECK(vm.vol_adjust_mode);
+    CHECK(vm.toast[0] != '\0');
+    CHECK(ui_time_before(t0 + 20U, vm.toast_until_ms));
+
+    // 700 ms later (now wrapped past 0 to ~199): still active
+    uint32_t t_wrapped_active = t0 + 700U;
+    CHECK(t_wrapped_active < t0);
+    ui_presenter_tick(&vm, &be, t_wrapped_active);
+    CHECK(vm.vol_adjust_mode);
+    CHECK(vm.toast[0] != '\0');
+    CHECK(ui_time_before(t_wrapped_active, vm.toast_until_ms));
+
+    // 1600 ms after t0: toast (1500 ms) must expire and clear; vol mode (3500 ms) still active
+    ui_presenter_tick(&vm, &be, t0 + 1600U);
+    CHECK(vm.toast[0] == '\0');
+    CHECK(vm.vol_adjust_mode);
+
+    // 3600 ms after t0: vol_adjust_mode must expire cleanly
+    ui_presenter_tick(&vm, &be, t0 + 3600U);
+    CHECK(!vm.vol_adjust_mode);
+
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -489,6 +537,7 @@ int main(void)
     if (test_ui_storage_rules() != 0) return 1;
     if (test_direct_freq_parser() != 0) return 1;
     if (test_presenter_sleep_volume_and_digits() != 0) return 1;
+    if (test_tick_wraparound_safety() != 0) return 1;
     if (test_gfx_and_layout_320x240() != 0) return 1;
     if (test_rds_ms_and_af_count() != 0) return 1;
 

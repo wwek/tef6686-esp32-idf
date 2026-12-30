@@ -254,7 +254,7 @@ static void render_main_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     }
 
     // ---- Footer hint or toast (y: 224..239) ----
-    if (now_ms < vm->toast_until_ms && vm->toast[0] != '\0') {
+    if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
         ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_ACCENT);
         ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
     } else {
@@ -298,7 +298,7 @@ static void render_presets_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
         ui_gfx_draw_text_clipped(g, 12, (int16_t)(ry + 6), 296, line, fg, 1);
     }
 
-    if (now_ms < vm->toast_until_ms && vm->toast[0] != '\0') {
+    if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
         ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_ACCENT);
         ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
     } else {

@@ -741,8 +741,13 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
         return;
     }
 
-    if (vm->vol_adjust_mode && now_ms >= vm->vol_mode_until_ms) {
+    if (vm->vol_adjust_mode && ui_time_reached(now_ms, vm->vol_mode_until_ms)) {
         vm->vol_adjust_mode = false;
+        vm->force_redraw = true;
+    }
+
+    if (vm->toast[0] != '\0' && ui_time_reached(now_ms, vm->toast_until_ms)) {
+        vm->toast[0] = '\0';
         vm->force_redraw = true;
     }
 

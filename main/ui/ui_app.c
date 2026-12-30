@@ -30,6 +30,7 @@ static const char *TAG = "ui_app";
 #define UI_INPUT_POLL_MS        20
 #define UI_RENDER_INTERVAL_MS   100
 #define UI_BAT_SAMPLE_MS        2000
+#define UI_SLEEP_MUTE_SYNC_MS   500
 
 static TaskHandle_t s_ui_task;
 static volatile bool s_ui_running;
@@ -364,6 +365,7 @@ static void ui_task_fn(void *arg)
 
     uint32_t last_render_ms = 0;
     uint32_t last_bat_ms = boot_ms;
+    uint32_t last_mute_sync_ms = boot_ms;
 
     while (s_ui_running) {
         uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
@@ -392,11 +394,25 @@ static void ui_task_fn(void *arg)
             last_bat_ms = now_ms;
         }
 
-        if (!vm->sleeping && (vm->force_redraw || (now_ms - last_render_ms) >= UI_RENDER_INTERVAL_MS)) {
+        if (vm->sleeping) {
+            // Keep physical amp mute pin synced to remote XDR-TCP/Web mute while asleep.
+            if ((now_ms - last_mute_sync_ms) >= UI_SLEEP_MUTE_SYNC_MS) {
+                app_tuner_settings_t tcfg;
+                app_settings_get_tuner(&tcfg);
+                if (tcfg.muted != s_last_amp_muted) {
+                    if (s_disp != NULL && s_disp->set_amp_mute != NULL) {
+                        s_disp->set_amp_mute(tcfg.muted);
+                    }
+                    s_last_amp_muted = tcfg.muted;
+                }
+                last_mute_sync_ms = now_ms;
+            }
+        } else if (vm->force_redraw || (now_ms - last_render_ms) >= UI_RENDER_INTERVAL_MS) {
             snapshot_shared_state(vm);
             render_frame(vm, now_ms);
             vm->force_redraw = false;
             last_render_ms = now_ms;
+            last_mute_sync_ms = now_ms;
         }
 
         vTaskDelay(pdMS_TO_TICKS(UI_INPUT_POLL_MS));

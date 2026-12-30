@@ -3804,8 +3804,9 @@ esp_err_t tef6686_i2c_bus_transmit(void *dev, const uint8_t *tx, size_t tx_len, 
         return ESP_ERR_INVALID_ARG;
     }
     tef_i2c_lock();
+    // ESP-IDF v5 i2c_master_transmit takes xfer_timeout_ms directly in milliseconds.
     esp_err_t err = i2c_master_transmit((i2c_master_dev_handle_t)dev, tx, tx_len,
-                                        pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : 50));
+                                        timeout_ms > 0 ? timeout_ms : 50);
     tef_i2c_unlock();
     return err;
 }
@@ -3817,9 +3818,10 @@ esp_err_t tef6686_i2c_bus_transmit_receive(void *dev, const uint8_t *tx, size_t 
         return ESP_ERR_INVALID_ARG;
     }
     tef_i2c_lock();
+    // ESP-IDF v5 i2c_master_transmit_receive takes xfer_timeout_ms directly in milliseconds.
     esp_err_t err = i2c_master_transmit_receive((i2c_master_dev_handle_t)dev, tx, tx_len,
                                                 rx, rx_len,
-                                                pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : 50));
+                                                timeout_ms > 0 ? timeout_ms : 50);
     tef_i2c_unlock();
     return err;
 }
