@@ -28,6 +28,7 @@ set(MAIN_SRCS
     "main.c"
     "app_settings.c"
     "auth_manager.c"
+    "board_rtc.c"
     "firmware_info.c"
     "wifi_manager.c"
     "web_server.c"
@@ -36,6 +37,10 @@ set(MAIN_SRCS
     "xdr_ble.c"
     "xdr_tcp.c"
 )
+
+if(CONFIG_TEF_RTC_AUTODETECT)
+    list(APPEND MAIN_SRCS "board_rtc_codec.c")
+endif()
 
 set(MAIN_INCLUDE_DIRS ".")
 

@@ -37,6 +37,7 @@ typedef enum {
     UI_MENU_ROTATION,
     UI_MENU_WIFI,
     UI_MENU_XDR_TCP,
+    UI_MENU_RTC_INFO,
     UI_MENU_EXIT,
     UI_MENU_COUNT,
 } ui_menu_item_t;
@@ -84,6 +85,11 @@ typedef struct {
     bool rds_ta;
     bool rds_ms;
     uint8_t rds_af_count;
+    // Clock & detected RTC chip snapshot
+    bool time_valid;
+    uint8_t time_hour;
+    uint8_t time_minute;
+    char rtc_chip[12];
 } ui_radio_snapshot_t;
 
 typedef struct {

@@ -336,6 +336,18 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
         }
         break;
     }
+    case UI_MENU_RTC_INFO: {
+        const char *chip = (vm->radio.rtc_chip[0] != '\0') ? vm->radio.rtc_chip : "None";
+        char msg[36];
+        if (vm->radio.time_valid) {
+            snprintf(msg, sizeof(msg), "RTC: %s (%02u:%02u UTC)",
+                     chip, (unsigned)vm->radio.time_hour, (unsigned)vm->radio.time_minute);
+        } else {
+            snprintf(msg, sizeof(msg), "RTC: %s (unsynced)", chip);
+        }
+        show_toast(vm, msg, now_ms);
+        break;
+    }
     case UI_MENU_EXIT:
     default:
         vm->view = UI_VIEW_MAIN;

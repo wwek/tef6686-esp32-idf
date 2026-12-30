@@ -23,19 +23,19 @@ static void render_top_bar(ui_gfx_t *g, const ui_vm_t *vm)
     ui_gfx_fill_rect(g, 0, 0, UI_GFX_SCREEN_W, 24, UI_COL_CARD);
     ui_gfx_hline(g, 0, 24, UI_GFX_SCREEN_W, UI_COL_BORDER);
 
-    // Band pill
-    ui_gfx_draw_badge(g, 4, 4, 38, 16, ui_band_short_name(vm->radio.band),
+    // Band pill (x: 3..35, w=32)
+    ui_gfx_draw_badge(g, 3, 4, 32, 16, ui_band_short_name(vm->radio.band),
                       UI_COL_ACCENT, UI_COL_BG, UI_COL_ACCENT);
 
-    // Step indicator
+    // Step indicator (x: 38..68, w=30)
     char step_buf[12];
     uint32_t step = ui_band_is_fm_like(vm->radio.band)
                     ? ui_storage_fm_step_khz(vm->cfg.fm_step_idx)
                     : ui_storage_am_step_khz(vm->cfg.am_step_idx);
     snprintf(step_buf, sizeof(step_buf), "%uk", (unsigned)step);
-    ui_gfx_draw_badge(g, 46, 4, 34, 16, step_buf, UI_COL_CARD_ALT, UI_COL_TEXT, UI_COL_BORDER);
+    ui_gfx_draw_badge(g, 38, 4, 30, 16, step_buf, UI_COL_CARD_ALT, UI_COL_TEXT, UI_COL_BORDER);
 
-    // Bandwidth indicator
+    // Bandwidth indicator (x: 71..105, w=34)
     char bw_buf[12];
     if (ui_band_is_fm_like(vm->radio.band)) {
         if (vm->radio.fm_bw_khz == 0U) {
@@ -46,18 +46,18 @@ static void render_top_bar(ui_gfx_t *g, const ui_vm_t *vm)
     } else {
         snprintf(bw_buf, sizeof(bw_buf), "%uk", (unsigned)vm->radio.am_bw_khz);
     }
-    ui_gfx_draw_badge(g, 84, 4, 38, 16, bw_buf, UI_COL_CARD_ALT, UI_COL_AMBER, UI_COL_BORDER);
+    ui_gfx_draw_badge(g, 71, 4, 34, 16, bw_buf, UI_COL_CARD_ALT, UI_COL_AMBER, UI_COL_BORDER);
 
-    // Stereo / Mono / Mute badge
+    // Stereo / Mono / Mute badge (x: 108..138, w=30)
     if (vm->radio.muted) {
-        ui_gfx_draw_badge(g, 126, 4, 36, 16, "MUTE", UI_COL_RED, UI_COL_TEXT, UI_COL_RED);
+        ui_gfx_draw_badge(g, 108, 4, 30, 16, "MUTE", UI_COL_RED, UI_COL_TEXT, UI_COL_RED);
     } else if (vm->radio.stereo && !vm->radio.forced_mono) {
-        ui_gfx_draw_badge(g, 126, 4, 36, 16, "ST", UI_COL_GREEN, UI_COL_BG, UI_COL_GREEN);
+        ui_gfx_draw_badge(g, 108, 4, 30, 16, "ST", UI_COL_GREEN, UI_COL_BG, UI_COL_GREEN);
     } else {
-        ui_gfx_draw_badge(g, 126, 4, 36, 16, "MONO", UI_COL_CARD_ALT, UI_COL_MUTED, UI_COL_BORDER);
+        ui_gfx_draw_badge(g, 108, 4, 30, 16, "MONO", UI_COL_CARD_ALT, UI_COL_MUTED, UI_COL_BORDER);
     }
 
-    // Wi-Fi status
+    // Wi-Fi status (x: 141..167, w=26)
     const char *wf_lbl = "OFF";
     uint16_t wf_col = UI_COL_MUTED;
     if (vm->radio.wifi_mode == 2U || vm->radio.wifi_mode == 3U) {
@@ -67,22 +67,33 @@ static void render_top_bar(ui_gfx_t *g, const ui_vm_t *vm)
         wf_lbl = "AP";
         wf_col = UI_COL_AMBER;
     }
-    ui_gfx_draw_badge(g, 168, 4, 32, 16, wf_lbl, UI_COL_CARD_ALT, wf_col, UI_COL_BORDER);
+    ui_gfx_draw_badge(g, 141, 4, 26, 16, wf_lbl, UI_COL_CARD_ALT, wf_col, UI_COL_BORDER);
 
-    // XDR-TCP status (TEFDeck link)
+    // XDR-TCP status (x: 170..196, w=26)
     uint16_t tcp_bg = vm->radio.tcp_connected ? UI_COL_GREEN : UI_COL_CARD_ALT;
     uint16_t tcp_fg = vm->radio.tcp_connected ? UI_COL_BG : (vm->radio.tcp_running ? UI_COL_ACCENT : UI_COL_MUTED);
-    ui_gfx_draw_badge(g, 204, 4, 34, 16, "TCP", tcp_bg, tcp_fg,
+    ui_gfx_draw_badge(g, 170, 4, 26, 16, "TCP", tcp_bg, tcp_fg,
                       vm->radio.tcp_running ? UI_COL_ACCENT : UI_COL_BORDER);
 
-    // Battery icon & percent
-    ui_gfx_draw_battery(g, 246, 6, vm->battery.percent, vm->battery.valid);
+    // Clock badge (x: 200..238, w=38): HH:MM when valid, "--:--" when unset (never 1970)
+    char clk_buf[8];
+    if (vm->radio.time_valid) {
+        snprintf(clk_buf, sizeof(clk_buf), "%02u:%02u",
+                 (unsigned)vm->radio.time_hour, (unsigned)vm->radio.time_minute);
+    } else {
+        snprintf(clk_buf, sizeof(clk_buf), "--:--");
+    }
+    ui_gfx_draw_badge(g, 200, 4, 38, 16, clk_buf, UI_COL_CARD_ALT,
+                      vm->radio.time_valid ? UI_COL_TEXT : UI_COL_MUTED, UI_COL_BORDER);
+
+    // Battery icon & percent (x: 244..318)
+    ui_gfx_draw_battery(g, 244, 6, vm->battery.percent, vm->battery.valid);
     if (vm->battery.valid) {
         char bat_buf[8];
         snprintf(bat_buf, sizeof(bat_buf), "%u%%", (unsigned)vm->battery.percent);
-        ui_gfx_draw_text(g, 274, 8, bat_buf, UI_COL_TEXT, 1);
+        ui_gfx_draw_text(g, 272, 8, bat_buf, UI_COL_TEXT, 1);
     } else {
-        ui_gfx_draw_text(g, 274, 8, "USB", UI_COL_MUTED, 1);
+        ui_gfx_draw_text(g, 272, 8, "USB", UI_COL_MUTED, 1);
     }
 }
 
@@ -420,6 +431,16 @@ static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, 
     case UI_MENU_XDR_TCP:
         snprintf(buf, len, "XDR TCP Server   : %s", vm->radio.tcp_enabled ? "ON" : "OFF");
         break;
+    case UI_MENU_RTC_INFO: {
+        const char *chip = (vm->radio.rtc_chip[0] != '\0') ? vm->radio.rtc_chip : "None";
+        if (vm->radio.time_valid) {
+            snprintf(buf, len, "RTC Clock        : %s (%02u:%02u)",
+                     chip, (unsigned)vm->radio.time_hour, (unsigned)vm->radio.time_minute);
+        } else {
+            snprintf(buf, len, "RTC Clock        : %s (--:--)", chip);
+        }
+        break;
+    }
     case UI_MENU_EXIT:
     default:
         snprintf(buf, len, "< Exit Settings >");

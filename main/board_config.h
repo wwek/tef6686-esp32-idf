@@ -54,6 +54,12 @@
 #define BOARD_HAS_BLE           0
 #endif
 
+#if defined(CONFIG_TEF_RTC_AUTODETECT) && CONFIG_TEF_RTC_AUTODETECT
+#define BOARD_HAS_RTC_AUTODETECT 1
+#else
+#define BOARD_HAS_RTC_AUTODETECT 0
+#endif
+
 // ---- Display / Input / Power pin mapping (active when BOARD_HAS_UI == 1) ---
 
 #define BOARD_UI_LCD_WIDTH      320
@@ -159,6 +165,7 @@ typedef struct {
     bool has_i2s_audio;
     bool has_ui;
     bool has_ble;
+    bool has_rtc_autodetect;
 } board_bsp_info_t;
 
 static inline board_bsp_info_t board_bsp_get_info(void)
@@ -171,6 +178,7 @@ static inline board_bsp_info_t board_bsp_get_info(void)
         .has_i2s_audio = (BOARD_HAS_I2S_AUDIO != 0),
         .has_ui = (BOARD_HAS_UI != 0),
         .has_ble = (BOARD_HAS_BLE != 0),
+        .has_rtc_autodetect = (BOARD_HAS_RTC_AUTODETECT != 0),
     };
     return info;
 }

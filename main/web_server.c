@@ -22,6 +22,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "board_config.h"
+#include "board_rtc.h"
 #if CONFIG_SPIRAM
 #include "esp_psram.h"
 #endif
@@ -879,6 +880,11 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "cpu_cores", chip_info.cores);
     cJSON_AddNumberToObject(root, "flash_size_bytes", get_flash_size_bytes());
     cJSON_AddStringToObject(root, "board_id", BOARD_ID_STR);
+    board_rtc_status_t rtc_st = {0};
+    board_rtc_get_status(&rtc_st);
+    cJSON_AddStringToObject(root, "rtc_chip", board_rtc_get_chip_name());
+    cJSON_AddNumberToObject(root, "rtc_i2c_addr", rtc_st.i2c_addr);
+    cJSON_AddBoolToObject(root, "rtc_time_valid", rtc_st.time_valid);
     cJSON_AddBoolToObject(root, "psram_enabled", psram_enabled);
     cJSON_AddNumberToObject(root, "psram_size_bytes", psram_size_bytes);
     // Heap metrics follow the ESPHome Debug component convention: free,

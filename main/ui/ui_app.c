@@ -5,6 +5,7 @@
 
 #include "app_settings.h"
 #include "board_config.h"
+#include "board_rtc.h"
 #include "tuner_controller.h"
 #include "tuner_spectrum.h"
 #include "ui_action.h"
@@ -295,6 +296,19 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.rds_ta = rds.ta;
     vm->radio.rds_ms = rds.ms;
     vm->radio.rds_af_count = rds.af_count;
+
+    // Drain any deferred SNTP -> RTC writeback and allow offline RDS CT sync.
+    board_rtc_poll_pending_sync();
+    if (rds.has_ct && rds.ct[0] != '\0') {
+        board_rtc_sync_from_rds_ct(rds.ct, rds.ct_offset_minutes);
+    }
+    uint8_t clk_h = 0;
+    uint8_t clk_m = 0;
+    vm->radio.time_valid = board_rtc_get_clock_hm(&clk_h, &clk_m);
+    vm->radio.time_hour = vm->radio.time_valid ? clk_h : 0U;
+    vm->radio.time_minute = vm->radio.time_valid ? clk_m : 0U;
+    strncpy(vm->radio.rtc_chip, board_rtc_get_chip_name(), sizeof(vm->radio.rtc_chip) - 1U);
+    vm->radio.rtc_chip[sizeof(vm->radio.rtc_chip) - 1U] = '\0';
 
     if (vm->view == UI_VIEW_SPECTRUM) {
         tuner_sweep_snapshot_t sw;

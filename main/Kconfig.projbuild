@@ -30,6 +30,15 @@ config TEF_UI_ENABLED
         physical buttons, and battery monitor. Keep disabled on headless boards
         for zero flash/RAM overhead.
 
+config TEF_RTC_AUTODETECT
+    bool "Enable shared-I2C external RTC auto-detection (PCF8563 / DS3231 / RX8010SJ)"
+    default n
+    help
+        Probe the shared TEF6686 I2C bus at boot for an external RTC chip
+        (PCF8563/BM8563 @ 0x51, DS3231 @ 0x68, or RX8010SJ @ 0x32), sync valid
+        time into the ESP32 system clock, and write back SNTP/RDS CT time.
+        Gracefully degrades to None when no RTC is populated.
+
 menu "Local TFT UI & Input Pins"
     depends on TEF_UI_ENABLED
 

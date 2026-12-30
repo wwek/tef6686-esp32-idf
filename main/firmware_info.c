@@ -1,6 +1,7 @@
 #include "firmware_info.h"
 
 #include "board_config.h"
+#include "board_rtc.h"
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "version.h"
@@ -119,7 +120,7 @@ void firmware_info_format_line(char *buf, size_t len, const char *prefix)
 
     (void)snprintf(buf,
                    len,
-                   "%s version=%s,commit=%s,branch=%s,date=%s,board=%s,chip=%s,rev=%d,cores=%d,flash=%" PRIu32 ",psram=%" PRIu32 ",xtal=%u,xtal_name=%s,xtal_hz=%" PRIu32 ",tef_patch=%d",
+                   "%s version=%s,commit=%s,branch=%s,date=%s,board=%s,chip=%s,rev=%d,cores=%d,flash=%" PRIu32 ",psram=%" PRIu32 ",xtal=%u,xtal_name=%s,xtal_hz=%" PRIu32 ",tef_patch=%d,rtc=%s",
                    prefix ? prefix : "INFO",
                    FIRMWARE_VERSION,
                    FIRMWARE_COMMIT,
@@ -134,5 +135,6 @@ void firmware_info_format_line(char *buf, size_t len, const char *prefix)
                    (unsigned)xtal,
                    tef6686_xtal_type_name(xtal),
                    tef6686_xtal_type_hz(xtal),
-                   tef6686_get_patch_version());
+                   tef6686_get_patch_version(),
+                   board_rtc_get_chip_name());
 }

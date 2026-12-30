@@ -3798,6 +3798,17 @@ esp_err_t tef6686_i2c_add_bus_device(uint16_t addr_7bit, uint32_t scl_hz, void *
     return err;
 }
 
+esp_err_t tef6686_i2c_remove_bus_device(void *dev)
+{
+    if (dev == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_bus_rm_device((i2c_master_dev_handle_t)dev);
+    tef_i2c_unlock();
+    return err;
+}
+
 esp_err_t tef6686_i2c_bus_transmit(void *dev, const uint8_t *tx, size_t tx_len, int timeout_ms)
 {
     if (dev == NULL || tx == NULL || tx_len == 0U) {

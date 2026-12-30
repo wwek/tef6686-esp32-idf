@@ -1,4 +1,5 @@
 #include "board_config.h"
+#include "board_rtc.h"
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "app_settings.h"
@@ -93,8 +94,9 @@ static void web_server_stop_async_task(void *arg)
 
 static void wifi_web_server_sync(wifi_mgr_mode_t mode, bool connected, void *ctx)
 {
-    (void)connected;
     (void)ctx;
+
+    board_rtc_on_wifi_connected(connected);
 
     if (mode == WIFI_MGR_MODE_OFF) {
         // Never stop httpd synchronously from an httpd/Wi-Fi callback context:
@@ -205,6 +207,9 @@ void app_main(void)
 #endif
     }
 
+    // Probe optional external RTC on the shared I2C bus and load valid UTC time.
+    (void)board_rtc_init();
+
 #if BOARD_HAS_USB_OTG
     // Initialize USB composite device (CDC + UAC)
     uint16_t config_desc_len = 0;
@@ -278,6 +283,9 @@ void app_main(void)
 
         wifi_ready = true;
         wifi_manager_register_event_cb(wifi_web_server_sync, NULL);
+        if (wifi_manager_is_connected()) {
+            board_rtc_on_wifi_connected(true);
+        }
         wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
         ESP_LOGI(TAG,
                  "Startup config: board=%s, AP SSID=%s, Wi-Fi mode=%s, I2C SDA=%d, SCL=%d",
@@ -365,12 +373,13 @@ void app_main(void)
     }
 #endif
 
-    ESP_LOGI(TAG, "System ready - board=%s mcu=%s usb=%d i2s=%d ui=%d ble=%d tcp=%d",
+    ESP_LOGI(TAG, "System ready - board=%s mcu=%s usb=%d i2s=%d ui=%d ble=%d tcp=%d rtc=%s",
              BOARD_ID_STR,
              BOARD_MCU_NAME,
              BOARD_HAS_USB_OTG,
              BOARD_HAS_I2S_AUDIO,
              BOARD_HAS_UI,
              BOARD_HAS_BLE && device_cfg.ble_enabled,
-             device_cfg.tcp_enabled);
+             device_cfg.tcp_enabled,
+             board_rtc_get_chip_name());
 }
