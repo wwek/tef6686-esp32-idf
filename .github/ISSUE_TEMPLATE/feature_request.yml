@@ -1,0 +1,40 @@
+name: Feature / Board Support Request / 功能或新板级适配建议
+description: Propose a new board target, screen driver, protocol enhancement, or DSP improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Note: `tef6686-esp32-idf` is strictly **receive-only (RX-Only)** ESP-IDF firmware for ESP32 / ESP32-S3 + NXP TEF668x boards. Closed non-ESP32 commercial radios (e.g. Qodosen DX-286 / SR-286) are out of scope.
+        注意：`tef6686-esp32-idf` 严格定位为面向 ESP32 / ESP32-S3 + NXP TEF668x 的**纯接收（RX-Only）**固件。非 ESP32 封闭架构商业整机不在支持范围内。
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Request Area / 涉及方向
+      options:
+        - New Board / Pinout Support (`boards/`)
+        - New Display Driver or Screen Profile (ST7789 / SSD1306 / etc.)
+        - Local Input (Rotary / Keypad / Touch)
+        - Tuner DSP / RDS / Audio Path
+        - Remote Control Protocol (XDR-GTK / V3 / Web UI)
+        - Build / CI / Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Hardware Details & Use Case / 硬件信息与场景需求
+      placeholder: For new boards, please provide MCU model, Flash/PSRAM size, display controller & resolution, full GPIO pinout, and any public schematic/reference links.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior / 期望行为
+      placeholder: Describe the desired feature, board config, or user interaction.
+    validations:
+      required: true

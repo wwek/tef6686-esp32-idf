@@ -1,0 +1,66 @@
+name: Bug Report / 问题反馈
+description: Report a firmware crash, I2C/SPI/UI issue, protocol bug, or build failure
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing `tef6686-esp32-idf` (Early Preview / Experimental)! Please select your exact board target and attach redacted serial logs so we can reproduce quickly.
+        感谢测试 `tef6686-esp32-idf`（早期实验验证阶段）！请选择你的板级型号并提供脱敏后的串口日志，方便快速定位。
+
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board Target / 板级型号
+      options:
+        - headless_esp32s3 (ESP32-S3 16MB N16R8 / 8MB N8R8)
+        - pe5pvb_esp32_ili9341 (Classic ESP32 + ILI9341 + Encoder/Buttons)
+        - dp666 (Deepelec DP-666, ESP32 + ILI9341 + PCA9555 Keypad)
+        - Other / Custom ESP32 or ESP32-S3 Board
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tuner_chip
+    attributes:
+      label: Tuner Silicon & Crystal / 调谐芯片与晶振
+      options:
+        - TEF6686 / TEF6687 (V102/p224)
+        - TEF6686 / TEF6687 (V205/p512)
+        - TEF6688 / TEF6689
+        - Unknown / Not detected over I2C
+    validations:
+      required: true
+
+  - type: input
+    id: firmware_version
+    attributes:
+      label: Firmware Version / Commit SHA / 固件版本
+      placeholder: "e.g. v0.2.0 or git commit SHA (plus ESP-IDF version)"
+    validations:
+      required: true
+
+  - type: input
+    id: client_info
+    attributes:
+      label: Host Client / Connection Mode (Optional) / 客户端与连接方式（可选）
+      placeholder: "e.g. Local TFT UI only, TEFDeck over XDR-TCP :7373, USB CDC + UAC, Web UI"
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      placeholder: |
+        1. Flash board target ...
+        2. Tune / press button / connect via ...
+        3. Observed behavior vs expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Serial Logs / Backtrace (REDACT WI-FI & PASSWORDS!) / 串口日志与堆栈（请先脱敏密码与内网信息）
+      description: Paste `idf.py monitor` output or panic backtrace. Remove Wi-Fi SSID/password, XDR TCP password, and private IPs before posting.
+      render: text

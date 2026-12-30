@@ -1,0 +1,86 @@
+name: PR Check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-hygiene:
+    name: PR title, template & secret hygiene
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate PR title (English Conventional Commits)
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          title = os.environ.get("PR_TITLE", "").strip()
+          pattern = r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?(!)?: [A-Za-z0-9].{3,100}$"
+          if not re.match(pattern, title):
+              print(f"::error::PR title must follow English Conventional Commits: got '{title}'")
+              sys.exit(1)
+          print(f"OK: PR title '{title}'")
+          PY
+
+      - name: Validate PR template required sections
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          body = os.environ.get("PR_BODY", "") or ""
+          required = [
+              (r"##\s+.*(Symptom|现象)", "Symptom & Root Cause"),
+              (r"##\s+.*(Change|改动)", "Change"),
+              (r"##\s+.*(Self-review|自审)", "Self-review"),
+              (r"##\s+.*(Validation|验证)", "Validation"),
+              (r"##\s+.*(AI assistance|AI 协助)", "AI Assistance"),
+              (r"##\s+.*(Sources|来源与许可)", "Sources & Licensing"),
+          ]
+          missing = [name for pat, name in required if not re.search(pat, body, re.IGNORECASE)]
+          if missing:
+              print("::error::Missing required PR template sections: " + ", ".join(missing))
+              sys.exit(1)
+          print("OK: All required PR sections present.")
+          PY
+
+      - name: Scan PR diff for accidental secrets, private keys, or local paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+          base = os.environ["BASE_SHA"]
+          head = os.environ["HEAD_SHA"]
+          diff = subprocess.check_output(
+              ["git", "diff", "-U0", f"{base}...{head}"], text=True, errors="replace"
+          )
+          added = "\n".join(
+              line[1:] for line in diff.splitlines()
+              if line.startswith("+") and not line.startswith("+++")
+          )
+          patterns = [
+              ("Private key block", r"-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY( BLOCK)?-----"),
+              ("GitHub PAT", r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
+              ("AWS access key", r"\bAKIA[0-9A-Z]{16}\b"),
+              ("Hardcoded macOS user path", r"/Users/[A-Za-z0-9._-]+/"),
+          ]
+          found = []
+          for label, pat in patterns:
+              if re.search(pat, added):
+                  found.append(label)
+          if found:
+              print("::error::Potential secret or private path detected in added diff lines: " + ", ".join(found))
+              sys.exit(1)
+          print("OK: No secrets or local absolute paths detected in diff.")
+          PY

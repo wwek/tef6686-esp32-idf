@@ -4,48 +4,229 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override for dry-run test builds (manual runs never publish a release)"
+        required: false
+        default: ""
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
-  build-and-release:
-    name: Build And Publish Release
-    runs-on: ubuntu-latest
+  meta:
+    name: Resolve version
+    runs-on: ubuntu-24.04
+    outputs:
+      ver: ${{ steps.v.outputs.ver }}
+      tag: ${{ steps.v.outputs.tag }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      should_publish: ${{ steps.v.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          INPUT_VER: ${{ inputs.version }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_FULL" == refs/tags/v* ]]; then
+            tag="$REF_NAME"
+            ver="${tag#v}"
+            should_publish="true"
+          else
+            base=$(grep -m1 'project(' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')
+            ver="${INPUT_VER:-$base}"
+            ver="${ver#v}"
+            tag="v${ver}"
+            should_publish="false"
+          fi
+
+          if [[ "$ver" == *$'\n'* || "$ver" == *$'\r'* ]]; then
+            echo "::error::Invalid multi-line version string"
+            exit 1
+          fi
+          if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid version string: $ver"
+            exit 1
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid tag string: $tag"
+            exit 1
+          fi
+
+          if [[ "$ver" == *-* ]]; then
+            prerelease="true"
+          else
+            prerelease="false"
+          fi
+          echo "ver=${ver}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
+          echo "should_publish=${should_publish}" >> "$GITHUB_OUTPUT"
+          echo "Resolved ver=${ver} tag=${tag} prerelease=${prerelease} publish=${should_publish}"
+
+  build:
+    name: Build (${{ matrix.variant }})
+    needs: meta
+    runs-on: ubuntu-24.04
+    container:
+      image: espressif/idf:v5.3.1
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board_id: headless_esp32s3
+            variant: headless_esp32s3
+            extra_flags: ""
+            expect_zero_ui: "true"
+          - board_id: headless_esp32s3
+            variant: headless_esp32s3_n8r8
+            extra_flags: "--flash8m"
+            expect_zero_ui: "true"
+          - board_id: pe5pvb_esp32_ili9341
+            variant: pe5pvb_esp32_ili9341
+            extra_flags: ""
+            expect_zero_ui: "false"
+          - board_id: dp666
+            variant: dp666
+            extra_flags: ""
+            expect_zero_ui: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build board firmware & package archive
+        env:
+          BOARD_ID: ${{ matrix.board_id }}
+          VARIANT: ${{ matrix.variant }}
+          EXTRA_FLAGS: ${{ matrix.extra_flags }}
+          EXPECT_ZERO_UI: ${{ matrix.expect_zero_ui }}
+          VER: ${{ needs.meta.outputs.ver }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # shellcheck disable=SC1091
+          source /opt/esp/idf/export.sh >/dev/null
+
+          if [[ -n "$EXTRA_FLAGS" ]]; then
+            ./scripts/build_board.sh "$BOARD_ID" "$EXTRA_FLAGS"
+          else
+            ./scripts/build_board.sh "$BOARD_ID"
+          fi
+
+          if [[ "$EXPECT_ZERO_UI" == "true" ]]; then
+            ui_objs=$(find "build/$VARIANT/esp-idf/main/CMakeFiles/__idf_main.dir/ui" -name '*.obj' 2>/dev/null | wc -l || true)
+            if [[ "$ui_objs" -ne 0 ]]; then
+              echo "::error::Expected 0 UI object files for headless variant $VARIANT, found $ui_objs"
+              exit 1
+            fi
+          fi
+
+          python3 - <<'PY'
+          import os, shutil, zipfile
+          from pathlib import Path
+
+          variant = os.environ["VARIANT"]
+          ver = os.environ["VER"]
+          src = Path("output") / variant
+          out = Path("release-out")
+          out.mkdir(parents=True, exist_ok=True)
+
+          flash_bins = sorted(src.glob("*_flash.bin"))
+          app_bins = sorted(src.glob("*_app.bin"))
+          if not flash_bins or not app_bins:
+              raise SystemExit(f"Missing expected .bin artifacts in {src}")
+
+          merged_dst = out / f"tef6686-esp32-idf-{ver}-{variant}-flash.bin"
+          shutil.copy2(flash_bins[0], merged_dst)
+
+          zip_dst = out / f"tef6686-esp32-idf-{ver}-{variant}.zip"
+          with zipfile.ZipFile(zip_dst, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for p in sorted(src.iterdir()):
+                  if p.is_file():
+                      zf.write(p, arcname=f"{variant}/{p.name}")
+              for extra in ("LICENSE", "NOTICE"):
+                  ep = Path(extra)
+                  if ep.exists():
+                      zf.write(ep, arcname=f"{variant}/{ep.name}")
+          print(f"Packaged: {zip_dst.name} and {merged_dst.name}")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.variant }}
+          path: release-out/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [meta, build]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Build with ESP-IDF
-        uses: espressif/esp-idf-ci-action@v1
+      - uses: actions/checkout@v4
         with:
-          esp_idf_version: v5.3.1
-          target: esp32s3
-          path: .
-          command: scripts/build_release_profiles.sh
+          fetch-depth: 0
 
-      - name: Prepare release assets
+      - name: Download all board artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
         run: |
-          mkdir -p release
-          find output -type f \( -name '*_app.bin' -o -name '*_flash.bin' \) -exec cp {} release/ \;
-          for manifest in output/*/MANIFEST.txt; do
-            variant="$(basename "$(dirname "$manifest")")"
-            cp "$manifest" "release/${variant}_MANIFEST.txt"
-          done
-          sha256sum release/* > release/SHA256SUMS.txt
-          zip -j "esp32s3-tef6686-${GITHUB_REF_NAME}-variants.zip" release/*
+          set -euo pipefail
+          rm -f release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum * > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          cat release-assets/SHA256SUMS.txt
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Build bilingual release notes from CHANGELOG
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 scripts/extract_release_notes.py --tag "$TAG" --out release-notes.md
+          cat release-notes.md
+
+      - name: Upload checksum & release notes artifacts (dry-run visibility)
+        uses: actions/upload-artifact@v4
         with:
-          generate_release_notes: true
-          files: |
-            esp32s3-tef6686-${{ github.ref_name }}-variants.zip
-            release/*_app.bin
-            release/*_flash.bin
-            release/*_MANIFEST.txt
-            release/SHA256SUMS.txt
+          name: release-checksums
+          path: |
+            release-assets/SHA256SUMS.txt
+            release-notes.md
+
+      - name: Create or update GitHub Release
+        if: needs.meta.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "$REPO" --clobber
+            edit_flags=(--notes-file release-notes.md)
+            if [[ "$PRERELEASE" == "true" ]]; then
+              edit_flags+=(--prerelease)
+            else
+              edit_flags+=(--prerelease=false)
+            fi
+            gh release edit "$TAG" --repo "$REPO" "${edit_flags[@]}"
+          else
+            flags=(--notes-file release-notes.md --title "tef6686-esp32-idf $TAG")
+            if [[ "$PRERELEASE" == "true" ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$TAG" release-assets/* --repo "$REPO" "${flags[@]}"
+          fi

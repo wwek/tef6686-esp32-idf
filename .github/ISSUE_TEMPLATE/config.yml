@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Report) / 安全漏洞私密报告
+    url: https://github.com/wwek/tef6686-esp32-idf/security/advisories/new
+    about: Report security issues privately via GitHub Security Advisories instead of public issues.
+  - name: Companion Client — TEFDeck / 配套桌面与移动客户端 TEFDeck
+    url: https://github.com/wwek/tef-deck/issues
+    about: Issues specific to the TEFDeck desktop (macOS/Windows/Linux) or Android client app.
