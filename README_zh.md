@@ -23,7 +23,7 @@
 | **完整 RDS / RBDS** | `PI`、`PS`、`RadioText (RT)` 滚动显示、`PTY` / `PTYN`、`TP` / `TA` / `M/S`（音乐/语音）、`CT` 时钟及 `AF` 备选频点计数 |
 | **远程控制协议** | USB CDC / `xdrd` 兼容 TCP（`:7373`）/ BLE SPP 承载 `XDR-GTK` 与 V3 `@` 扩展指令；内嵌响应式 Web 控制台与 REST API |
 | **音频通路** | `headless_esp32s3`：TEF668x 原生数字 I2S -> USB-C UAC（48 kHz 16-bit 立体声）+ WebSocket / RTP / RTSP；`pe5pvb_esp32_ili9341` 与 `dp666`：TEF668x 模拟 L/R 直出 + 硬件功放静音控制 |
-| **四层解耦本地精密仪器 UI** | 原生 `esp_lcd` ILI9341 320×240 显示抽象（`ui_display_ops_t` + 乒乓双缓冲 DMA 同步）、语义化输入事件（`ui_action_t`）、跨板级共享 `ui_presenter` + `ui_layout_320x240`、本地音量调节与静音、可配自动息屏休眠/首下仅唤醒（Off/30s/60s/5m）、DP-666 PCA9555 数字键盘直输频率、16 槽位 NVS 收藏台、本地实时频谱扫描、设置菜单 |
+| **四层解耦本地精密仪器 UI** | 原生 `esp_lcd` ILI9341 320×240 显示抽象（`ui_display_ops_t` + 乒乓双缓冲 DMA 同步）、语义化输入事件（`ui_action_t`）、跨板级共享 `ui_presenter` + `ui_layout_320x240`、顶栏 UTC 时钟与共享 I2C RTC 自动探测（`PCF8563` / `DS3231` / `RX8010SJ`）、本地音量调节与静音、可配自动息屏休眠/首下仅唤醒（Off/30s/60s/5m）、DP-666 PCA9555 数字键盘直输频率、16 槽位 NVS 收藏台、本地实时频谱扫描、设置菜单 |
 | **双控无缝共存** | 本地旋钮/按键/数字键盘与通过 USB / XDR-TCP（`TEFDeck`）/ Web UI 发来的远程指令共享同一线程安全 `tuner_controller` 状态源，任意一端改频/改带宽/调音量/静音均实时双向同步，零死锁 |
 
 ---
@@ -133,7 +133,7 @@ idf.py -DBOARD=dp666 -B build/dp666 -DSDKCONFIG=sdkconfig.dp666 build flash
 | DP-666 键盘中断（`EXT_IRQ`） | `GPIO 14`（仅 `dp666`） | PCA9555 中断线（内部上拉）+ 25 ms 安全兜底轮询 |
 | DP-666 触摸（`TOUCH_CS` / `IRQ`） | `GPIO 32` / `GPIO 33`（`dp666`） | 按上游资料记录引脚；XPT2046 触摸驱动暂未启用 |
 
-> **经典 ESP32 硬件注意事项**：`GPIO 2` 为下载 Strapping 引脚（背光电路请勿强上拉）；`GPIO 16/17` 适用于无 PSRAM 的 `ESP32-WROOM-32` 模组（若使用带 PSRAM 的 `WROVER` 请在 `menuconfig` 重映射 DC/RST）；经典 ESP32 上 `GPIO 13` 属于 `ADC2`，Wi-Fi 开启期间硬件不支持并发采样（关闭 Wi-Fi 时可正常采集，或通过 `CONFIG_TEF_UI_BAT_ADC_PIN` 改接 `ADC1` 引脚如 `GPIO 35`）；部分 DP-666 版本自带的 RX8010SJ RTC 暂未启用。
+> **经典 ESP32 硬件注意事项**：`GPIO 2` 为下载 Strapping 引脚（背光电路请勿强上拉）；`GPIO 16/17` 适用于无 PSRAM 的 `ESP32-WROOM-32` 模组（若使用带 PSRAM 的 `WROVER` 请在 `menuconfig` 重映射 DC/RST）；经典 ESP32 上 `GPIO 13` 属于 `ADC2`，Wi-Fi 开启期间硬件不支持并发采样（关闭 Wi-Fi 时可正常采集，或通过 `CONFIG_TEF_UI_BAT_ADC_PIN` 改接 `ADC1` 引脚如 `GPIO 35`）；共享 I2C 外置 RTC（`PCF8563`/`BM8563 @ 0x51`、`DS3231 @ 0x68` 及 DP-666 板载 `RX8010SJ @ 0x32`）默认随 `CONFIG_TEF_RTC_AUTODETECT=y` 开机自动探测，支持 SNTP 与离线 RDS CT 双向校时，未焊芯片时自动降级为 `None`（已通过主机单测与编译验证，待实板硬件测试）。
 
 #### 本地按键与数字键盘操作一览（`pe5pvb_esp32_ili9341` / `dp666`）
 
@@ -165,6 +165,10 @@ cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
    scripts/test_board_ui.c main/ui/ui_input_logic.c main/ui/ui_gfx.c \
    main/ui/ui_storage.c main/ui/ui_presenter.c main/ui/ui_layout_320x240.c \
    components/tuner_frontend/rds_decoder.c -o /tmp/test_board_ui && /tmp/test_board_ui
+
+# Host C 单元测试（RTC 编解码、PCF8563/DS3231/RX8010SJ 自动探测、RDS CT 解析）
+cc -Wall -Wextra -Werror -O2 -Imain \
+   scripts/test_board_rtc.c main/board_rtc_codec.c -o /tmp/test_board_rtc && /tmp/test_board_rtc
 ```
 
 ---

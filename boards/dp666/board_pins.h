@@ -34,8 +34,14 @@
 #define DP666_MUTE_PIN              19  // STANDBYLED (High = active, Low = muted)
 #define DP666_BAT_ADC_PIN           13  // 1:1 divider (ESP32 ADC2: unavailable while Wi-Fi TX active)
 
-// Secondary peripherals documented from upstream reference, not yet enabled in Phase 2:
+// Optional external RTC auto-detection on shared I2C bus (SDA=21, SCL=22):
+//   - Auto-probed at boot in order: PCF8563/BM8563 (0x51) -> DS3231 (0x68) -> RX8010SJ (0x32)
+//   - Gracefully degrades to None when unpopulated
+#define DP666_RTC_PCF8563_I2C_ADDR  0x51
+#define DP666_RTC_DS3231_I2C_ADDR   0x68
+#define DP666_RTC_RX8010_I2C_ADDR   0x32
+
+// Secondary peripherals documented from upstream reference, not yet enabled:
 //   - XPT2046 resistive touch controller on VSPI: TOUCH_CS=32, TOUCH_IRQ=33
-//   - Optional RX8010SJ I2C RTC (present on some DP-666 revisions)
 #define DP666_TOUCH_CS_PIN          32
 #define DP666_TOUCH_IRQ_PIN         33

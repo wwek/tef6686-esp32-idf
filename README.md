@@ -23,7 +23,7 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686** tuners (har
 | **RDS / RBDS Decoding** | `PI`, `PS`, scrolling `RadioText (RT)`, `PTY` / `PTYN`, `TP` / `TA` / `M/S`, `CT`, and `AF` alternative-frequency counter |
 | **Remote Control Protocols** | `XDR-GTK` over USB CDC / `xdrd`-compatible TCP (`:7373`) / BLE SPP, V3 `@`-prefixed extended protocol, embedded responsive Web UI & REST API |
 | **Audio Paths** | `headless_esp32s3`: TEF668x native digital I2S -> USB-C UAC 48 kHz 16-bit stereo + WebSocket / RTP / RTSP; `pe5pvb_esp32_ili9341` & `dp666`: Direct TEF668x analog L/R output with hardware amp mute control |
-| **4-Layer Local Instrument UI** | Native `esp_lcd` ILI9341 320×240 driver (`ui_display_ops_t`, ping-pong DMA sync), semantic input actions (`ui_action_t`), shared `ui_presenter` + `ui_layout_320x240`, local volume control + mute, configurable auto-sleep/wake (Off/30s/60s/5m), DP-666 PCA9555 direct numeric frequency entry, 16-slot NVS presets, live band spectrum sweep, and settings menu |
+| **4-Layer Local Instrument UI** | Native `esp_lcd` ILI9341 320×240 driver (`ui_display_ops_t`, ping-pong DMA sync), semantic input actions (`ui_action_t`), shared `ui_presenter` + `ui_layout_320x240`, top-bar UTC clock + shared-I2C RTC auto-detection (`PCF8563` / `DS3231` / `RX8010SJ`), local volume control + mute, configurable auto-sleep/wake (Off/30s/60s/5m), DP-666 PCA9555 direct numeric frequency entry, 16-slot NVS presets, live band spectrum sweep, and settings menu |
 | **Dual-Control Sync** | Local rotary/buttons/keypad and remote `TEFDeck` / `xdr-gtk` / Web UI share one thread-safe `tuner_controller` state source — changes on either side sync immediately without deadlocks |
 
 ---
@@ -133,7 +133,7 @@ Each board build produces standalone `app.bin` and merged single-file `flash.bin
 | DP-666 Keypad INT (`EXT_IRQ`) | `GPIO 14` (`dp666` only) | PCA9555 interrupt line (internal pull-up) + 25 ms safety poll |
 | DP-666 Touch (`TOUCH_CS` / `IRQ`) | `GPIO 32` / `GPIO 33` (`dp666`) | Documented from upstream reference; XPT2046 touch driver not yet enabled |
 
-> **Classic ESP32 hardware notes**: `GPIO 2` is a boot strapping pin (avoid heavy pull-up loads on backlight). `GPIO 16/17` match PSRAM-less `ESP32-WROOM-32` modules (on PSRAM-equipped `WROVER` modules, remap DC/RST via `menuconfig`). `GPIO 13` uses `ADC2`, which classic ESP32 hardware cannot sample while Wi-Fi is active; turn Wi-Fi off to read battery voltage or remap `CONFIG_TEF_UI_BAT_ADC_PIN` to an `ADC1` pin (e.g. `GPIO 35`). Optional RX8010SJ RTC present on some DP-666 revisions is not yet enabled.
+> **Classic ESP32 hardware notes**: `GPIO 2` is a boot strapping pin (avoid heavy pull-up loads on backlight). `GPIO 16/17` match PSRAM-less `ESP32-WROOM-32` modules (on PSRAM-equipped `WROVER` modules, remap DC/RST via `menuconfig`). `GPIO 13` uses `ADC2`, which classic ESP32 hardware cannot sample while Wi-Fi is active; turn Wi-Fi off to read battery voltage or remap `CONFIG_TEF_UI_BAT_ADC_PIN` to an `ADC1` pin (e.g. `GPIO 35`). Optional shared-I2C external RTC chips (`PCF8563`/`BM8563 @ 0x51`, `DS3231 @ 0x68`, and DP-666 `RX8010SJ @ 0x32`) are auto-probed at boot (`CONFIG_TEF_RTC_AUTODETECT=y`), synced with SNTP and offline RDS CT, and gracefully fall back to `None` when unpopulated (host-tested, pending physical hardware verification).
 
 #### Local Button & Keypad Controls (`pe5pvb_esp32_ili9341` / `dp666`)
 
@@ -165,6 +165,10 @@ cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
    scripts/test_board_ui.c main/ui/ui_input_logic.c main/ui/ui_gfx.c \
    main/ui/ui_storage.c main/ui/ui_presenter.c main/ui/ui_layout_320x240.c \
    components/tuner_frontend/rds_decoder.c -o /tmp/test_board_ui && /tmp/test_board_ui
+
+# Host C unit tests (RTC codec, PCF8563/DS3231/RX8010SJ auto-detect, RDS CT parser)
+cc -Wall -Wextra -Werror -O2 -Imain \
+   scripts/test_board_rtc.c main/board_rtc_codec.c -o /tmp/test_board_rtc && /tmp/test_board_rtc
 ```
 
 ---

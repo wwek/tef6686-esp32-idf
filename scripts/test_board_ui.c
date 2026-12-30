@@ -527,6 +527,70 @@ static int test_tick_wraparound_safety(void)
     return 0;
 }
 
+static int test_clock_and_rtc_menu(void)
+{
+    static uint16_t band_unset[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    static uint16_t band_synced[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    ui_gfx_t g;
+
+    ui_vm_t vm;
+    ui_presenter_init(&vm, NULL, NULL, 100U);
+    vm.view = UI_VIEW_MAIN;
+    vm.radio.time_valid = false;
+    strcpy(vm.radio.rtc_chip, "None");
+
+    // Top bar with unset clock renders "--:--" (never 1970)
+    ui_gfx_begin_band(&g, band_unset, UI_GFX_SCREEN_W, 0, UI_GFX_BAND_H);
+    ui_layout_render_band(&vm, &g, 200U);
+
+    // Top bar with synced UTC clock (14:28) must differ in the clock badge region (x: 200..238)
+    vm.radio.time_valid = true;
+    vm.radio.time_hour = 14U;
+    vm.radio.time_minute = 28U;
+    strcpy(vm.radio.rtc_chip, "RX8010SJ");
+    ui_gfx_begin_band(&g, band_synced, UI_GFX_SCREEN_W, 0, UI_GFX_BAND_H);
+    ui_layout_render_band(&vm, &g, 200U);
+
+    size_t clk_diff = 0;
+    for (int y = 4; y < 20; y++) {
+        for (int x = 200; x < 238; x++) {
+            if (band_unset[y * UI_GFX_SCREEN_W + x] != band_synced[y * UI_GFX_SCREEN_W + x]) {
+                clk_diff++;
+            }
+        }
+    }
+    CHECK(clk_diff > 20U);
+
+    // Menu confirm on UI_MENU_RTC_INFO surfaces detected chip name & time in toast
+    vm.view = UI_VIEW_MENU;
+    vm.menu_cursor = UI_MENU_RTC_INFO;
+    ui_presenter_handle_action(&vm, NULL, UI_ACT_CONFIRM, 0, 500U);
+    CHECK(strstr(vm.toast, "RX8010SJ") != NULL);
+    CHECK(strstr(vm.toast, "14:28") != NULL);
+
+    // Unsynced state toast reports chip without bogus 1970 year
+    vm.radio.time_valid = false;
+    strcpy(vm.radio.rtc_chip, "PCF8563");
+    ui_presenter_handle_action(&vm, NULL, UI_ACT_CONFIRM, 0, 600U);
+    CHECK(strstr(vm.toast, "PCF8563") != NULL);
+    CHECK(strstr(vm.toast, "unsynced") != NULL);
+    CHECK(strstr(vm.toast, "1970") == NULL);
+
+    // Menu view scrolls cleanly to UI_MENU_RTC_INFO and renders non-blank
+    size_t menu_lit = 0;
+    for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+        ui_gfx_begin_band(&g, band_synced, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+        ui_layout_render_band(&vm, &g, 650U);
+        for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
+            if (band_synced[i] != UI_COL_BG) menu_lit++;
+        }
+    }
+    CHECK(menu_lit > 5000U);
+
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -539,6 +603,7 @@ int main(void)
     if (test_presenter_sleep_volume_and_digits() != 0) return 1;
     if (test_tick_wraparound_safety() != 0) return 1;
     if (test_gfx_and_layout_320x240() != 0) return 1;
+    if (test_clock_and_rtc_menu() != 0) return 1;
     if (test_rds_ms_and_af_count() != 0) return 1;
 
     printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
