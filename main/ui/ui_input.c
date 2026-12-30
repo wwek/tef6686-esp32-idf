@@ -2,6 +2,8 @@
 
 #include "board_config.h"
 #include "driver/gpio.h"
+#include "hal/gpio_ll.h"
+#include "soc/gpio_struct.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
@@ -43,8 +45,9 @@ static bool gpio_supports_pullup(int pin)
 
 static inline uint8_t IRAM_ATTR read_rotary_ab_isr(void)
 {
-    uint8_t a = (uint8_t)(gpio_get_level((gpio_num_t)BOARD_UI_ROT_A_PIN) ? 1U : 0U);
-    uint8_t b = (uint8_t)(gpio_get_level((gpio_num_t)BOARD_UI_ROT_B_PIN) ? 1U : 0U);
+    // Use low-level register read so the ISR never accesses Flash code/cache.
+    uint8_t a = (uint8_t)(gpio_ll_get_level(&GPIO, (gpio_num_t)BOARD_UI_ROT_A_PIN) ? 1U : 0U);
+    uint8_t b = (uint8_t)(gpio_ll_get_level(&GPIO, (gpio_num_t)BOARD_UI_ROT_B_PIN) ? 1U : 0U);
     return (uint8_t)((a << 1) | b);
 }
 

@@ -9,6 +9,7 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 static const char *TAG = "ui_display";
@@ -53,8 +54,24 @@ static const uint8_t s_madctl_by_rot[4] = {
 #define UI_BL_LEDC_MAX_DUTY     ((1U << 10) - 1U)
 
 static esp_lcd_panel_io_handle_t s_io;
+static SemaphoreHandle_t s_tx_done_sem;
+static volatile bool s_tx_inflight;
 static bool s_bl_ready;
 static bool s_mute_ready;
+
+static bool IRAM_ATTR lcd_color_trans_done_cb(esp_lcd_panel_io_handle_t panel_io,
+                                              esp_lcd_panel_io_event_data_t *edata,
+                                              void *user_ctx)
+{
+    (void)panel_io;
+    (void)edata;
+    (void)user_ctx;
+    BaseType_t higher_prio_woken = pdFALSE;
+    if (s_tx_done_sem != NULL) {
+        xSemaphoreGiveFromISR(s_tx_done_sem, &higher_prio_woken);
+    }
+    return higher_prio_woken == pdTRUE;
+}
 
 typedef struct {
     uint8_t cmd;
@@ -158,6 +175,15 @@ esp_err_t ui_display_init(uint8_t rotation, uint8_t backlight_pct)
         return err;
     }
 
+    if (s_tx_done_sem == NULL) {
+        s_tx_done_sem = xSemaphoreCreateBinary();
+        if (s_tx_done_sem == NULL) {
+            ESP_LOGE(TAG, "failed to create LCD DMA sync semaphore");
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    s_tx_inflight = false;
+
     esp_lcd_panel_io_spi_config_t io_cfg = {
         .dc_gpio_num = BOARD_UI_TFT_DC_PIN,
         .cs_gpio_num = BOARD_UI_TFT_CS_PIN,
@@ -165,7 +191,8 @@ esp_err_t ui_display_init(uint8_t rotation, uint8_t backlight_pct)
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
         .spi_mode = 0,
-        .trans_queue_depth = 4,
+        .trans_queue_depth = 2,
+        .on_color_trans_done = lcd_color_trans_done_cb,
     };
     err = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)host, &io_cfg, &s_io);
     if (err != ESP_OK) {
@@ -219,6 +246,7 @@ esp_err_t ui_display_set_rotation(uint8_t rotation)
     if (s_io == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
+    ui_display_wait_done();
     uint8_t madctl = s_madctl_by_rot[rotation & 0x03U];
     return esp_lcd_panel_io_tx_param(s_io, ILI9341_CMD_MADCTL, &madctl, 1);
 }
@@ -247,11 +275,28 @@ void ui_display_set_amp_mute(bool muted)
     gpio_set_level((gpio_num_t)BOARD_UI_MUTE_PIN, muted ? 0 : 1);
 }
 
+void ui_display_wait_done(void)
+{
+    if (!s_tx_inflight || s_tx_done_sem == NULL) {
+        return;
+    }
+    if (xSemaphoreTake(s_tx_done_sem, pdMS_TO_TICKS(200)) != pdTRUE) {
+        ESP_LOGW(TAG, "timed out waiting for LCD color DMA completion");
+    }
+    s_tx_inflight = false;
+}
+
 esp_err_t ui_display_flush_band(int16_t y0, int16_t h, const uint16_t *pixels)
 {
-    if (s_io == NULL || pixels == NULL || h <= 0) {
+    if (s_io == NULL || pixels == NULL ||
+        y0 < 0 || h <= 0 || h > UI_GFX_BAND_H || (y0 + h) > UI_GFX_SCREEN_H) {
         return ESP_ERR_INVALID_ARG;
     }
+
+    // Wait for any previous async color DMA transfer before issuing CASET/RASET
+    // so the caller's alternate ping-pong buffer is guaranteed free on return.
+    ui_display_wait_done();
+
     uint16_t x0 = 0;
     uint16_t x1 = (uint16_t)(UI_GFX_SCREEN_W - 1);
     uint16_t ys = (uint16_t)y0;
@@ -274,6 +319,11 @@ esp_err_t ui_display_flush_band(int16_t y0, int16_t h, const uint16_t *pixels)
     if (err != ESP_OK) {
         return err;
     }
-    return esp_lcd_panel_io_tx_color(s_io, ILI9341_CMD_RAMWR, pixels,
-                                     (size_t)UI_GFX_SCREEN_W * (size_t)h * sizeof(uint16_t));
+    s_tx_inflight = true;
+    err = esp_lcd_panel_io_tx_color(s_io, ILI9341_CMD_RAMWR, pixels,
+                                    (size_t)UI_GFX_SCREEN_W * (size_t)h * sizeof(uint16_t));
+    if (err != ESP_OK) {
+        s_tx_inflight = false;
+    }
+    return err;
 }

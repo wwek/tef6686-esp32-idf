@@ -182,45 +182,49 @@ static int test_ui_storage_rules(void)
 
 static int test_gfx_band_renderer(void)
 {
-    static uint16_t band[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    static uint16_t band[2][UI_GFX_SCREEN_W * UI_GFX_BAND_H];
     ui_gfx_t g;
 
-    // Band 0 covers y = 0..39
-    ui_gfx_begin_band(&g, band, UI_GFX_SCREEN_W, 0, UI_GFX_BAND_H);
-    ui_gfx_clear(&g, UI_COL_BG);
-    ui_gfx_fill_rect(&g, 10, 10, 20, 15, UI_COL_ACCENT);
-    CHECK(band[10 * UI_GFX_SCREEN_W + 10] == UI_COL_ACCENT);
-    CHECK(band[9 * UI_GFX_SCREEN_W + 10] == UI_COL_BG);
-    CHECK(band[24 * UI_GFX_SCREEN_W + 29] == UI_COL_ACCENT);
-    CHECK(band[25 * UI_GFX_SCREEN_W + 29] == UI_COL_BG);
+    CHECK(UI_GFX_BAND_H == 20);
 
-    // Drawing in Band 1 (y = 40..79) clips properly and renders big freq digits
-    ui_gfx_begin_band(&g, band, UI_GFX_SCREEN_W, 40, UI_GFX_BAND_H);
+    // Ping-pong band 0 covers y = 0..19
+    ui_gfx_begin_band(&g, band[0], UI_GFX_SCREEN_W, 0, UI_GFX_BAND_H);
     ui_gfx_clear(&g, UI_COL_BG);
-    int16_t w = ui_gfx_draw_big_freq(&g, 16, 44, "101.10", 24, 44, 5, UI_COL_FREQ);
+    ui_gfx_fill_rect(&g, 10, 5, 20, 10, UI_COL_ACCENT);
+    CHECK(band[0][5 * UI_GFX_SCREEN_W + 10] == UI_COL_ACCENT);
+    CHECK(band[0][4 * UI_GFX_SCREEN_W + 10] == UI_COL_BG);
+    CHECK(band[0][14 * UI_GFX_SCREEN_W + 29] == UI_COL_ACCENT);
+    CHECK(band[0][15 * UI_GFX_SCREEN_W + 29] == UI_COL_BG);
+
+    // Alternate ping-pong band covering y = 40..59 clips properly and renders big freq digits
+    ui_gfx_begin_band(&g, band[1], UI_GFX_SCREEN_W, 40, UI_GFX_BAND_H);
+    ui_gfx_clear(&g, UI_COL_BG);
+    int16_t w = ui_gfx_draw_big_freq(&g, 16, 42, "101.10", 24, 44, 5, UI_COL_FREQ);
     CHECK(w > 120);
-    // Verify at least some foreground pixels were plotted inside band 1
+    // Verify foreground pixels were plotted inside band y=40..59
     size_t lit = 0;
     for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
-        if (band[i] == UI_COL_FREQ) {
+        if (band[1][i] == UI_COL_FREQ) {
             lit++;
         }
     }
-    CHECK(lit > 200);
+    CHECK(lit > 100);
 
-    // Segmented bar renders active vs inactive segments
-    ui_gfx_begin_band(&g, band, UI_GFX_SCREEN_W, 100, UI_GFX_BAND_H);
+    // Segmented bar renders active vs inactive segments inside band y=100..119
+    ui_gfx_begin_band(&g, band[0], UI_GFX_SCREEN_W, 100, UI_GFX_BAND_H);
     ui_gfx_clear(&g, UI_COL_BG);
-    ui_gfx_draw_segmented_bar(&g, 10, 110, 240, 10, 12, 6, UI_COL_GREEN, UI_COL_YELLOW, UI_COL_RED);
-    CHECK(band[12 * UI_GFX_SCREEN_W + 12] == UI_COL_GREEN);
-    CHECK(band[12 * UI_GFX_SCREEN_W + 235] == UI_COL_BAR_OFF);
+    ui_gfx_draw_segmented_bar(&g, 10, 106, 240, 10, 12, 6, UI_COL_GREEN, UI_COL_YELLOW, UI_COL_RED);
+    CHECK(band[0][8 * UI_GFX_SCREEN_W + 12] == UI_COL_GREEN);
+    CHECK(band[0][8 * UI_GFX_SCREEN_W + 235] == UI_COL_BAR_OFF);
 
-    // Text rendering draws non-background pixels
-    ui_gfx_draw_text(&g, 10, 125, "TEF6686", UI_COL_TEXT, 1);
+    // Text rendering draws non-background pixels inside band y=120..139
+    ui_gfx_begin_band(&g, band[1], UI_GFX_SCREEN_W, 120, UI_GFX_BAND_H);
+    ui_gfx_clear(&g, UI_COL_BG);
+    ui_gfx_draw_text(&g, 10, 124, "TEF6686", UI_COL_TEXT, 1);
     size_t txt_lit = 0;
-    for (int y = 25; y < 33; y++) {
+    for (int y = 4; y < 12; y++) {
         for (int x = 10; x < 60; x++) {
-            if (band[y * UI_GFX_SCREEN_W + x] == UI_COL_TEXT) {
+            if (band[1][y * UI_GFX_SCREEN_W + x] == UI_COL_TEXT) {
                 txt_lit++;
             }
         }

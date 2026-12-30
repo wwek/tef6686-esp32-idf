@@ -15,6 +15,7 @@
 #include "freertos/queue.h"
 #include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
+#include "sdkconfig.h"
 #include "lwip/sockets.h"
 #include "mbedtls/sha1.h"
 #include <string.h>
@@ -372,6 +373,7 @@ static void xdr_tcp_task(void *arg)
     }
 
     ESP_LOGI(TAG, "TCP XDR-GTK task stopped");
+    s_task = NULL;
     vTaskDelete(NULL);
 }
 
@@ -389,8 +391,16 @@ esp_err_t xdr_tcp_start(void)
     s_listen_port = dev.tcp_port ? dev.tcp_port : APP_TCP_PORT_DEFAULT;
 
     if (!s_rx_queue) {
+#if CONFIG_SPIRAM
         s_rx_queue = xQueueCreateWithCaps(XDR_TCP_RX_QUEUE_DEPTH, XDR_TCP_RX_LINE_MAX,
                                           MALLOC_CAP_SPIRAM);
+        if (!s_rx_queue) {
+            ESP_LOGW(TAG, "PSRAM rx queue allocation failed, falling back to internal DRAM");
+        }
+#endif
+        if (!s_rx_queue) {
+            s_rx_queue = xQueueCreate(XDR_TCP_RX_QUEUE_DEPTH, XDR_TCP_RX_LINE_MAX);
+        }
         if (!s_rx_queue) {
             ESP_LOGE(TAG, "failed to create rx queue");
             return ESP_ERR_NO_MEM;
@@ -451,7 +461,11 @@ void xdr_tcp_stop(void)
         close(s_conn_fd);
         s_conn_fd = -1;
     }
-    // Task self-deletes on next loop iteration.
+    // Wait briefly for xdr_tcp_task to exit and clear s_task so a rapid
+    // OFF -> ON toggle from the local menu can restart immediately.
+    for (int i = 0; i < 20 && s_task != NULL; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 }
 
 bool xdr_tcp_is_running(void)

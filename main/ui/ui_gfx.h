@@ -9,7 +9,7 @@
 
 #define UI_GFX_SCREEN_W     320
 #define UI_GFX_SCREEN_H     240
-#define UI_GFX_BAND_H       40
+#define UI_GFX_BAND_H       20
 
 // Pre-swapped big-endian RGB565 macro suitable for direct SPI DMA to ILI9341.
 #define UI_RGB565_RAW(r, g, b) \

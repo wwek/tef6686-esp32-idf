@@ -2529,6 +2529,9 @@ static esp_err_t h_post_net_audio(httpd_req_t *req)
     if (err != ESP_OK) {
         return err;
     }
+#if !BOARD_HAS_I2S_AUDIO
+    return send_json_error(req, "501 Not Implemented", "digital_audio_not_supported");
+#endif
 
     cJSON *body = NULL;
     err = read_json_body(req, &body);
@@ -2650,6 +2653,9 @@ static esp_err_t h_post_rtsp(httpd_req_t *req)
     if (err != ESP_OK) {
         return err;
     }
+#if !BOARD_HAS_I2S_AUDIO
+    return send_json_error(req, "501 Not Implemented", "digital_audio_not_supported");
+#endif
 
     cJSON *body = NULL;
     err = read_json_body(req, &body);

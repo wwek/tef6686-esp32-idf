@@ -128,6 +128,8 @@ Each board build produces standalone `app.bin` and merged single-file `flash.bin
 | Buttons: BAND / BW / MODE | `GPIO 4` / `GPIO 25` / `GPIO 26` | Active-low with internal pull-up |
 | Battery Voltage ADC | `GPIO 13` | 1:1 voltage divider (3.00–4.20 V Li-Ion curve) |
 
+> **Classic ESP32 hardware notes**: `GPIO 2` is a boot strapping pin (avoid heavy pull-up loads on backlight). `GPIO 16/17` match PSRAM-less `ESP32-WROOM-32` modules (on PSRAM-equipped `WROVER` modules, remap DC/RST via `menuconfig`). `GPIO 13` uses `ADC2`, which classic ESP32 hardware cannot sample while Wi-Fi is active; turn Wi-Fi off to read battery voltage or remap `CONFIG_TEF_UI_BAT_ADC_PIN` to an `ADC1` pin (e.g. `GPIO 35`).
+
 #### Local Button Controls (`pe5pvb_esp32_ili9341`)
 
 | Control | Short Press / Turn | Long Press (>= 650 ms) |

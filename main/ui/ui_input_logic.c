@@ -8,8 +8,8 @@
 #define UI_ROT_ACCEL_MED_MS     80U
 
 // Standard 16-state quadrature gray-code transition table:
-// index = (prev_ab << 2) | curr_ab.
-static const int8_t s_quad_table[16] = {
+// index = (prev_ab << 2) | curr_ab. Kept in DRAM for IRAM ISR safety.
+static const UI_DRAM_ATTR int8_t s_quad_table[16] = {
      0, -1, +1,  0,
     +1,  0,  0, -1,
     -1,  0,  0, +1,
@@ -25,7 +25,7 @@ void ui_rotary_sm_init(ui_rotary_sm_t *sm, uint8_t initial_ab)
     sm->prev_ab = (uint8_t)(initial_ab & 0x03U);
 }
 
-int8_t ui_rotary_sm_step(ui_rotary_sm_t *sm, uint8_t ab)
+int8_t UI_IRAM_ATTR ui_rotary_sm_step(ui_rotary_sm_t *sm, uint8_t ab)
 {
     if (sm == NULL) {
         return 0;

@@ -7,6 +7,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define UI_IRAM_ATTR IRAM_ATTR
+#define UI_DRAM_ATTR DRAM_ATTR
+#else
+#define UI_IRAM_ATTR
+#define UI_DRAM_ATTR
+#endif
+
 typedef struct {
     uint8_t prev_ab;
     int8_t quarter_accum;
@@ -40,7 +49,8 @@ typedef struct {
 
 void ui_rotary_sm_init(ui_rotary_sm_t *sm, uint8_t initial_ab);
 // Feed 2-bit (A<<1 | B) sample; returns detent delta (-1, 0, +1).
-int8_t ui_rotary_sm_step(ui_rotary_sm_t *sm, uint8_t ab);
+// Safe to invoke from IRAM GPIO ISRs on ESP32 (code in IRAM, table in DRAM).
+int8_t UI_IRAM_ATTR ui_rotary_sm_step(ui_rotary_sm_t *sm, uint8_t ab);
 // Convert detent delta and current timestamp into accelerated tuning steps.
 int16_t ui_rotary_sm_accelerate(ui_rotary_sm_t *sm, int8_t detent, uint32_t now_ms);
 

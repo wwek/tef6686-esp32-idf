@@ -128,6 +128,8 @@ idf.py -DBOARD=pe5pvb_esp32_ili9341 -B build/pe5pvb_esp32_ili9341 -DSDKCONFIG=sd
 | 功能按键：BAND / BW / MODE | `GPIO 4` / `GPIO 25` / `GPIO 26` | 低电平有效，自动开启内部上拉 |
 | 电池电压检测 ADC | `GPIO 13` | 1:1 二分压（3.00–4.20 V 锂电非线性电量曲线） |
 
+> **经典 ESP32 硬件注意事项**：`GPIO 2` 为下载 Strapping 引脚（背光电路请勿强上拉）；`GPIO 16/17` 适用于无 PSRAM 的 `ESP32-WROOM-32` 模组（若使用带 PSRAM 的 `WROVER` 请在 `menuconfig` 重映射 DC/RST）；经典 ESP32 上 `GPIO 13` 属于 `ADC2`，Wi-Fi 开启期间硬件不支持并发采样（关闭 Wi-Fi 时可正常采集，或通过 `CONFIG_TEF_UI_BAT_ADC_PIN` 改接 `ADC1` 引脚如 `GPIO 35`）。
+
 #### 本地按键操作一览（`pe5pvb_esp32_ili9341`）
 
 | 操作件 | 短按 / 旋转 | 长按（>= 650 ms） |

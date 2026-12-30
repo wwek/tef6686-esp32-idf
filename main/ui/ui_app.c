@@ -94,7 +94,7 @@ typedef struct {
 
 static TaskHandle_t s_ui_task;
 static volatile bool s_ui_running;
-static uint16_t *s_band_buf;
+static uint16_t *s_band_buf[2];
 
 static bool is_fm_like_band(tef_band_t band)
 {
@@ -460,6 +460,9 @@ static void handle_input(ui_ctx_t *ctx, const ui_input_poll_t *in, uint32_t now_
     }
 
     if (ctx->view == UI_VIEW_SPECTRUM) {
+        if (ctx->sweep.total_points > 0 && ctx->spec_cursor_idx >= ctx->sweep.total_points) {
+            ctx->spec_cursor_idx = (uint16_t)(ctx->sweep.total_points - 1U);
+        }
         if (in->rotary_raw != 0 && ctx->sweep.total_points > 0) {
             int next = (int)ctx->spec_cursor_idx + (int)in->rotary_raw * 2;
             if (next < 0) next = 0;
@@ -468,11 +471,16 @@ static void handle_input(ui_ctx_t *ctx, const ui_input_poll_t *in, uint32_t now_
             ctx->force_redraw = true;
         }
         if (in->key_events[UI_KEY_BAND] == UI_BTN_EVENT_SHORT) {
+            ctx->spec_cursor_idx = 0;
             (void)tuner_spectrum_sweep_start(ctx->tuner.active_band, 0, 0, 0);
             show_toast(ctx, "Scanning band...", now_ms);
         }
         if (in->key_events[UI_KEY_ROTARY] == UI_BTN_EVENT_SHORT && ctx->sweep.total_points > 0) {
-            uint32_t target_khz = ctx->sweep.start_khz + (uint32_t)ctx->spec_cursor_idx * ctx->sweep.step_khz;
+            uint16_t cur_idx = ctx->spec_cursor_idx;
+            if (cur_idx >= ctx->sweep.total_points) {
+                cur_idx = (uint16_t)(ctx->sweep.total_points - 1U);
+            }
+            uint32_t target_khz = ctx->sweep.start_khz + (uint32_t)cur_idx * ctx->sweep.step_khz;
             tuner_spectrum_sweep_abort_for_tune();
             if (is_fm_like_band(ctx->sweep.band)) {
                 (void)app_settings_tune_fm(target_khz);
@@ -818,13 +826,20 @@ static void render_spectrum_view(ui_gfx_t *g, const ui_ctx_t *ctx)
             }
         }
 
-        // Draw cursor line and selected frequency readout
-        int16_t cx = (int16_t)(px + 1 + ((uint32_t)ctx->spec_cursor_idx * (uint32_t)(pw - 2)) / total);
+        // Draw cursor line and selected frequency readout (clamped to sweep bounds)
+        uint16_t cur_idx = ctx->spec_cursor_idx;
+        if (cur_idx >= total) {
+            cur_idx = (uint16_t)(total - 1U);
+        }
+        int16_t cx = (int16_t)(px + 1 + ((uint32_t)cur_idx * (uint32_t)(pw - 2)) / total);
+        if (cx > (int16_t)(px + pw - 2)) {
+            cx = (int16_t)(px + pw - 2);
+        }
         ui_gfx_vline(g, cx, (int16_t)(py + 1), (int16_t)(ph - 2), UI_COL_AMBER);
 
-        uint32_t sel_khz = ctx->sweep.start_khz + (uint32_t)ctx->spec_cursor_idx * ctx->sweep.step_khz;
-        int16_t sel_lv = (ctx->spec_cursor_idx < TUNER_SWEEP_MAX_POINTS)
-                         ? ctx->sweep.levels_db10[ctx->spec_cursor_idx]
+        uint32_t sel_khz = ctx->sweep.start_khz + (uint32_t)cur_idx * ctx->sweep.step_khz;
+        int16_t sel_lv = (cur_idx < TUNER_SWEEP_MAX_POINTS)
+                         ? ctx->sweep.levels_db10[cur_idx]
                          : TUNER_SWEEP_LEVEL_NONE;
         char fbuf[16];
         char info[48];
@@ -926,12 +941,14 @@ static void render_menu_view(ui_gfx_t *g, const ui_ctx_t *ctx)
 static void render_frame(const ui_ctx_t *ctx, uint32_t now_ms)
 {
     ui_gfx_t g;
+    uint8_t buf_idx = 0U;
     for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
         int16_t h = (int16_t)(UI_GFX_SCREEN_H - y);
         if (h > UI_GFX_BAND_H) {
             h = UI_GFX_BAND_H;
         }
-        ui_gfx_begin_band(&g, s_band_buf, UI_GFX_SCREEN_W, y, h);
+        uint16_t *buf = s_band_buf[buf_idx];
+        ui_gfx_begin_band(&g, buf, UI_GFX_SCREEN_W, y, h);
 
         switch (ctx->view) {
         case UI_VIEW_PRESETS:
@@ -949,8 +966,13 @@ static void render_frame(const ui_ctx_t *ctx, uint32_t now_ms)
             break;
         }
 
-        (void)ui_display_flush_band(y, h, s_band_buf);
+        // Wait for the previous band's async SPI DMA to finish inside flush,
+        // then start DMA on `buf` while the next iteration renders into the
+        // alternate ping-pong buffer.
+        (void)ui_display_flush_band(y, h, buf);
+        buf_idx ^= 1U;
     }
+    ui_display_wait_done();
 }
 
 static void snapshot_shared_state(ui_ctx_t *ctx)
@@ -1034,9 +1056,19 @@ static void ui_task_fn(void *arg)
     vTaskDelete(NULL);
 }
 
+static void free_band_buffers(void)
+{
+    for (int i = 0; i < 2; i++) {
+        if (s_band_buf[i] != NULL) {
+            heap_caps_free(s_band_buf[i]);
+            s_band_buf[i] = NULL;
+        }
+    }
+}
+
 esp_err_t ui_app_start(void)
 {
-    if (s_ui_running) {
+    if (s_ui_running || s_ui_task != NULL) {
         return ESP_OK;
     }
 
@@ -1044,17 +1076,22 @@ esp_err_t ui_app_start(void)
     ui_display_cfg_t cfg;
     ui_storage_get_cfg(&cfg);
 
-    if (s_band_buf == NULL) {
-        size_t bytes = (size_t)UI_GFX_SCREEN_W * (size_t)UI_GFX_BAND_H * sizeof(uint16_t);
-        s_band_buf = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-        if (s_band_buf == NULL) {
-            ESP_LOGE(TAG, "failed to allocate %u-byte DMA band buffer", (unsigned)bytes);
-            return ESP_ERR_NO_MEM;
+    size_t bytes = (size_t)UI_GFX_SCREEN_W * (size_t)UI_GFX_BAND_H * sizeof(uint16_t);
+    for (int i = 0; i < 2; i++) {
+        if (s_band_buf[i] == NULL) {
+            s_band_buf[i] = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+            if (s_band_buf[i] == NULL) {
+                ESP_LOGE(TAG, "failed to allocate %u-byte DMA ping-pong buffer[%d]",
+                         (unsigned)bytes, i);
+                free_band_buffers();
+                return ESP_ERR_NO_MEM;
+            }
         }
     }
 
     esp_err_t err = ui_display_init(cfg.rotation, cfg.backlight_pct);
     if (err != ESP_OK) {
+        free_band_buffers();
         return err;
     }
 
@@ -1066,6 +1103,8 @@ esp_err_t ui_app_start(void)
     s_ui_running = true;
     if (xTaskCreate(ui_task_fn, "ui_app", UI_TASK_STACK_BYTES, NULL, UI_TASK_PRIO, &s_ui_task) != pdPASS) {
         s_ui_running = false;
+        s_ui_task = NULL;
+        free_band_buffers();
         ESP_LOGE(TAG, "failed to spawn ui_app task");
         return ESP_FAIL;
     }
