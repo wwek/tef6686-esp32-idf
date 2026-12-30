@@ -19,12 +19,12 @@ import zlib
 from pathlib import Path
 
 SCENES = [
-    ("01_theme_daylight_eibi_sw", "01 DAYLIGHT THEME + SW 49M EIBI ON-AIR"),
-    ("02_theme_amber_lowbat_volt", "02 AMBER THEME + 3.28V + LOW BAT ALERT"),
-    ("03_logbook_records_quota", "03 DX LOGBOOK CSV + 128KB/1000 QUOTA"),
-    ("04_modal_confirm_clear", "04 MODAL CONFIRM DIALOG (SAFE NO DEF)"),
-    ("05_device_net_ip_tz", "05 DEVICE NET / STATIC IP / MDNS / EIBI"),
-    ("06_theme_green_dx_menu", "06 GREEN-DX THEME + DISPLAY MENU"),
+    ("01_games_menu", "01 GAMES LAUNCHER MENU (6 BUILT-IN)"),
+    ("02_game_snake", "02 SNAKE GAME (320X240 BAND RENDER)"),
+    ("03_game_tefris", "03 TEFRIS (7-PIECE + NEXT PREVIEW)"),
+    ("04_game_rds_quiz", "04 RDS QUIZ (FM/AM/RDS/DX TRIVIA)"),
+    ("05_theme_editor", "05 THEME EDITOR (3 CUSTOM SLOTS)"),
+    ("06_device_audio_cues", "06 DEVICE MENU (AUDIO CUES / MORSE)"),
 ]
 
 # Compact 5x7 uppercase bitmap font for overview labels (ASCII subset)
@@ -223,7 +223,7 @@ def build_overview(frames: list[tuple[str, int, int, bytes]], out_path: Path) ->
     cv.draw_text(
         pad,
         18,
-        "TEF6686-ESP32-IDF  BATCH 4 PREVIEW (THEMES / EIBI / LOGBOOK / MODAL / NET / TZ)",
+        "TEF6686-ESP32-IDF  BATCH 5 PREVIEW (AUDIO CUES / THEME EDITOR / 6 GAMES)",
         accent,
         scale=3,
     )
@@ -284,6 +284,9 @@ def main() -> int:
             f"-I{repo_root / 'components' / 'tuner_frontend'}",
             str(repo_root / "scripts" / "ui_preview_host.c"),
             str(repo_root / "main" / "ui" / "ui_gfx.c"),
+            str(repo_root / "main" / "ui" / "ui_audiocues.c"),
+            str(repo_root / "main" / "ui" / "ui_games.c"),
+            str(repo_root / "main" / "ui" / "ui_touch.c"),
             str(repo_root / "main" / "ui" / "ui_storage.c"),
             str(repo_root / "main" / "ui" / "ui_presenter.c"),
             str(repo_root / "main" / "ui" / "ui_layout_320x240.c"),

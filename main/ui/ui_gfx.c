@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-static const ui_theme_palette_t s_themes[UI_THEME_COUNT] = {
+static const ui_theme_palette_t s_themes[UI_THEME_BUILTIN_COUNT] = {
     [UI_THEME_DARK_INSTRUMENT] = {
         .bg       = UI_RGB565(10, 14, 20),
         .card     = UI_RGB565(18, 25, 35),
@@ -114,18 +114,173 @@ static const char *const s_theme_names[UI_THEME_COUNT] = {
     "Amber",
     "Green-DX",
     "High-Contrast",
+    "Custom 1",
+    "Custom 2",
+    "Custom 3",
 };
 
 static uint8_t s_active_theme = UI_THEME_DARK_INSTRUMENT;
 static bool s_has_custom_palette;
 static ui_theme_palette_t s_custom_palette;
+static bool s_custom_slots_inited;
+static ui_custom_theme_t s_custom_slots[UI_THEME_CUSTOM_SLOTS];
+static ui_theme_palette_t s_custom_slot_palettes[UI_THEME_CUSTOM_SLOTS];
+
+uint16_t ui_gfx_rgb565_from_rgb8(uint8_t r, uint8_t g, uint8_t b)
+{
+    return UI_RGB565_RAW(r, g, b);
+}
+
+void ui_gfx_rgb565_to_rgb8(uint16_t raw565, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    uint8_t r5 = (uint8_t)((raw565 >> 11) & 0x1FU);
+    uint8_t g6 = (uint8_t)((raw565 >> 5) & 0x3FU);
+    uint8_t b5 = (uint8_t)(raw565 & 0x1FU);
+    if (r != NULL) {
+        *r = (uint8_t)((r5 << 3) | (r5 >> 2));
+    }
+    if (g != NULL) {
+        *g = (uint8_t)((g6 << 2) | (g6 >> 4));
+    }
+    if (b != NULL) {
+        *b = (uint8_t)((b5 << 3) | (b5 >> 2));
+    }
+}
+
+uint16_t ui_gfx_swap565(uint16_t c)
+{
+    return (uint16_t)((c >> 8) | (c << 8));
+}
+
+static uint16_t blend_raw565(uint16_t a, uint16_t b, uint8_t b_pct)
+{
+    uint8_t ar, ag, ab, br, bg, bb;
+    ui_gfx_rgb565_to_rgb8(a, &ar, &ag, &ab);
+    ui_gfx_rgb565_to_rgb8(b, &br, &bg, &bb);
+    uint16_t ap = (uint16_t)(100U - b_pct);
+    uint8_t rr = (uint8_t)(((uint16_t)ar * ap + (uint16_t)br * b_pct) / 100U);
+    uint8_t rg = (uint8_t)(((uint16_t)ag * ap + (uint16_t)bg * b_pct) / 100U);
+    uint8_t rb = (uint8_t)(((uint16_t)ab * ap + (uint16_t)bb * b_pct) / 100U);
+    return ui_gfx_rgb565_from_rgb8(rr, rg, rb);
+}
+
+void ui_gfx_default_custom_theme(uint8_t slot, ui_custom_theme_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    switch (slot % UI_THEME_CUSTOM_SLOTS) {
+    case 0U: // Midnight Cyan
+        out->bg     = UI_RGB565_RAW(10, 14, 24);
+        out->card   = UI_RGB565_RAW(20, 28, 44);
+        out->accent = UI_RGB565_RAW(0, 212, 255);
+        out->text   = UI_RGB565_RAW(240, 248, 255);
+        out->border = UI_RGB565_RAW(48, 72, 104);
+        break;
+    case 1U: // Sunset Coral
+        out->bg     = UI_RGB565_RAW(22, 12, 18);
+        out->card   = UI_RGB565_RAW(36, 20, 30);
+        out->accent = UI_RGB565_RAW(255, 112, 136);
+        out->text   = UI_RGB565_RAW(255, 240, 244);
+        out->border = UI_RGB565_RAW(96, 52, 72);
+        break;
+    case 2U: // Studio Slate
+    default:
+        out->bg     = UI_RGB565_RAW(16, 20, 20);
+        out->card   = UI_RGB565_RAW(28, 34, 34);
+        out->accent = UI_RGB565_RAW(168, 232, 64);
+        out->text   = UI_RGB565_RAW(242, 248, 240);
+        out->border = UI_RGB565_RAW(64, 82, 76);
+        break;
+    }
+}
+
+void ui_gfx_derive_palette_from_5(const ui_custom_theme_t *core, ui_theme_palette_t *out)
+{
+    if (core == NULL || out == NULL) {
+        return;
+    }
+    uint8_t br, bg, bb;
+    ui_gfx_rgb565_to_rgb8(core->bg, &br, &bg, &bb);
+    uint16_t luma = (uint16_t)((uint16_t)br * 30U + (uint16_t)bg * 59U + (uint16_t)bb * 11U) / 100U;
+    bool is_light = luma >= 128U;
+
+    uint16_t card_alt_raw = blend_raw565(core->card, core->accent, 14U);
+    uint16_t muted_raw    = blend_raw565(core->text, core->bg, 42U);
+    uint16_t freq_raw     = is_light ? blend_raw565(core->text, 0x0000U, 25U)
+                                     : blend_raw565(core->text, 0xFFFFU, 30U);
+    uint16_t bar_off_raw  = blend_raw565(core->card, core->border, 38U);
+
+    out->bg       = ui_gfx_swap565(core->bg);
+    out->card     = ui_gfx_swap565(core->card);
+    out->card_alt = ui_gfx_swap565(card_alt_raw);
+    out->border   = ui_gfx_swap565(core->border);
+    out->text     = ui_gfx_swap565(core->text);
+    out->muted    = ui_gfx_swap565(muted_raw);
+    out->accent   = ui_gfx_swap565(core->accent);
+    out->freq     = ui_gfx_swap565(freq_raw);
+    out->bar_off  = ui_gfx_swap565(bar_off_raw);
+    if (is_light) {
+        out->amber  = UI_RGB565(180, 83, 9);
+        out->green  = UI_RGB565(21, 128, 61);
+        out->yellow = UI_RGB565(161, 98, 7);
+        out->orange = UI_RGB565(194, 65, 12);
+        out->red    = UI_RGB565(185, 28, 28);
+        out->indigo = UI_RGB565(67, 56, 202);
+    } else {
+        out->amber  = UI_RGB565(245, 158, 11);
+        out->green  = UI_RGB565(34, 197, 94);
+        out->yellow = UI_RGB565(234, 179, 8);
+        out->orange = UI_RGB565(249, 115, 22);
+        out->red    = UI_RGB565(239, 68, 68);
+        out->indigo = UI_RGB565(129, 140, 248);
+    }
+}
+
+static void ensure_custom_slots_init(void)
+{
+    if (s_custom_slots_inited) {
+        return;
+    }
+    s_custom_slots_inited = true;
+    for (uint8_t i = 0U; i < UI_THEME_CUSTOM_SLOTS; i++) {
+        ui_gfx_default_custom_theme(i, &s_custom_slots[i]);
+        ui_gfx_derive_palette_from_5(&s_custom_slots[i], &s_custom_slot_palettes[i]);
+    }
+}
+
+void ui_gfx_set_custom_slot(uint8_t slot, const ui_custom_theme_t *core)
+{
+    if (slot >= UI_THEME_CUSTOM_SLOTS || core == NULL) {
+        return;
+    }
+    ensure_custom_slots_init();
+    s_custom_slots[slot] = *core;
+    ui_gfx_derive_palette_from_5(&s_custom_slots[slot], &s_custom_slot_palettes[slot]);
+}
+
+void ui_gfx_get_custom_slot(uint8_t slot, ui_custom_theme_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    ensure_custom_slots_init();
+    if (slot >= UI_THEME_CUSTOM_SLOTS) {
+        slot = 0U;
+    }
+    *out = s_custom_slots[slot];
+}
 
 const ui_theme_palette_t *ui_gfx_palette(void)
 {
     if (s_has_custom_palette) {
         return &s_custom_palette;
     }
-    return &s_themes[s_active_theme < UI_THEME_COUNT ? s_active_theme : 0U];
+    if (s_active_theme >= UI_THEME_BUILTIN_COUNT && s_active_theme < UI_THEME_COUNT) {
+        ensure_custom_slots_init();
+        return &s_custom_slot_palettes[s_active_theme - UI_THEME_BUILTIN_COUNT];
+    }
+    return &s_themes[s_active_theme < UI_THEME_BUILTIN_COUNT ? s_active_theme : 0U];
 }
 
 void ui_gfx_set_theme(uint8_t theme_idx)

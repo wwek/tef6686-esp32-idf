@@ -17,9 +17,10 @@
 #define UI_RGB565(r, g, b) \
     ((uint16_t)((UI_RGB565_RAW((r), (g), (b)) >> 8) | (UI_RGB565_RAW((r), (g), (b)) << 8)))
 
-// Runtime themeable RGB565 palette (6 built-in themes + custom override hook
-// for future on-device theme editor).
-#define UI_THEME_COUNT 6U
+// Runtime themeable RGB565 palette (6 built-in themes + 3 editable custom slots).
+#define UI_THEME_BUILTIN_COUNT 6U
+#define UI_THEME_CUSTOM_SLOTS  3U
+#define UI_THEME_COUNT         (UI_THEME_BUILTIN_COUNT + UI_THEME_CUSTOM_SLOTS)
 
 typedef enum {
     UI_THEME_DARK_INSTRUMENT = 0,
@@ -28,7 +29,19 @@ typedef enum {
     UI_THEME_AMBER           = 3,
     UI_THEME_GREEN_DX        = 4,
     UI_THEME_HIGH_CONTRAST   = 5,
+    UI_THEME_CUSTOM_1        = 6,
+    UI_THEME_CUSTOM_2        = 7,
+    UI_THEME_CUSTOM_3        = 8,
 } ui_theme_id_t;
+
+// Editable 5-color core stored per custom slot (standard unswapped RGB565).
+typedef struct {
+    uint16_t bg;
+    uint16_t card;
+    uint16_t accent;
+    uint16_t text;
+    uint16_t border;
+} ui_custom_theme_t;
 
 typedef struct {
     uint16_t bg;
@@ -52,8 +65,17 @@ const ui_theme_palette_t *ui_gfx_palette(void);
 void ui_gfx_set_theme(uint8_t theme_idx);
 uint8_t ui_gfx_get_theme(void);
 const char *ui_gfx_theme_name(uint8_t theme_idx);
-// Pass non-NULL to install a runtime custom palette, or NULL to return to built-in theme.
+// Pass non-NULL to install a runtime custom palette, or NULL to return to active theme.
 void ui_gfx_set_custom_palette(const ui_theme_palette_t *custom);
+
+// RGB565 color helpers for on-device theme editing (unswapped RGB565 <-> 8-bit RGB).
+uint16_t ui_gfx_rgb565_from_rgb8(uint8_t r, uint8_t g, uint8_t b);
+void ui_gfx_rgb565_to_rgb8(uint16_t raw565, uint8_t *r, uint8_t *g, uint8_t *b);
+uint16_t ui_gfx_swap565(uint16_t c);
+void ui_gfx_default_custom_theme(uint8_t slot, ui_custom_theme_t *out);
+void ui_gfx_derive_palette_from_5(const ui_custom_theme_t *core, ui_theme_palette_t *out);
+void ui_gfx_set_custom_slot(uint8_t slot, const ui_custom_theme_t *core);
+void ui_gfx_get_custom_slot(uint8_t slot, ui_custom_theme_t *out);
 
 #define UI_COL_BG           (ui_gfx_palette()->bg)
 #define UI_COL_CARD         (ui_gfx_palette()->card)

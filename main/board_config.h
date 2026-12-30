@@ -20,6 +20,10 @@
 #define BOARD_ID_STR            "pe5pvb_esp32_ili9341"
 #define BOARD_DISPLAY_NAME      "PE5PVB ESP32 ILI9341"
 #define BOARD_MCU_NAME          "ESP32"
+#elif defined(CONFIG_TEF_BOARD_ATTAKY)
+#define BOARD_ID_STR            "attaky"
+#define BOARD_DISPLAY_NAME      "Attaky ESP32-S3"
+#define BOARD_MCU_NAME          "ESP32-S3"
 #else
 #define BOARD_ID_STR            "headless_esp32s3"
 #define BOARD_DISPLAY_NAME      "Headless ESP32-S3"
@@ -36,16 +40,24 @@
 
 #if defined(CONFIG_SOC_USB_OTG_SUPPORTED) && CONFIG_SOC_USB_OTG_SUPPORTED \
     && !defined(CONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341) \
-    && !defined(CONFIG_TEF_BOARD_DP666)
+    && !defined(CONFIG_TEF_BOARD_DP666) \
+    && !defined(CONFIG_TEF_BOARD_ATTAKY)
 #define BOARD_HAS_USB_OTG       1
 #else
 #define BOARD_HAS_USB_OTG       0
 #endif
 
-#if defined(CONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341) || defined(CONFIG_TEF_BOARD_DP666)
+#if defined(CONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341) || defined(CONFIG_TEF_BOARD_DP666) \
+    || defined(CONFIG_TEF_BOARD_ATTAKY)
 #define BOARD_HAS_I2S_AUDIO     0
 #else
 #define BOARD_HAS_I2S_AUDIO     1
+#endif
+
+#if defined(CONFIG_TEF_HAS_TOUCH) && CONFIG_TEF_HAS_TOUCH
+#define BOARD_HAS_TOUCH         1
+#else
+#define BOARD_HAS_TOUCH         0
 #endif
 
 #if defined(CONFIG_BT_ENABLED) && CONFIG_BT_ENABLED

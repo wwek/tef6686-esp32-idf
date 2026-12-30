@@ -20,7 +20,21 @@ config TEF_BOARD_DP666
     bool "dp666 (Deepelec DP-666 ESP32 + ILI9341 + PCA9555 Keypad)"
     depends on IDF_TARGET_ESP32
 
+config TEF_BOARD_ATTAKY
+    bool "attaky (Attaky ESP32-S3 + ST7789 + AW9523 + FT6636 Touch, Experimental)"
+    depends on IDF_TARGET_ESP32S3
+
 endchoice
+
+config TEF_UI_PANEL_ST7789
+    bool "Use ST7789 320x240 display driver instead of ILI9341"
+    depends on TEF_UI_ENABLED
+    default n
+
+config TEF_HAS_TOUCH
+    bool "Enable optional capacitive touch HAL abstraction (ui_touch_ops_t)"
+    depends on TEF_UI_ENABLED
+    default n
 
 config TEF_UI_ENABLED
     bool "Enable local TFT display and physical input UI"

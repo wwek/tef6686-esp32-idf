@@ -7,6 +7,8 @@
 #pragma once
 
 #include "ui_action.h"
+#include "ui_audiocues.h"
+#include "ui_games.h"
 #include "ui_storage.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -99,6 +101,9 @@ typedef enum {
     UI_VIEW_ABOUT,
     UI_VIEW_LOGBOOK,
     UI_VIEW_NETWORK,
+    UI_VIEW_THEME_EDITOR,
+    UI_VIEW_GAMES_MENU,
+    UI_VIEW_GAME_PLAY,
 } ui_view_t;
 
 typedef enum {
@@ -155,7 +160,9 @@ typedef enum {
     UI_MENU_SLEEP_TIMEOUT,
     UI_MENU_ROTATION,
     UI_MENU_THEME,
+    UI_MENU_OPEN_THEME_EDITOR,
     UI_MENU_BATTERY_DISPLAY,
+    UI_MENU_AUDIO_CUES,
     UI_MENU_KEY_LOCK,
     UI_MENU_WIFI,
     UI_MENU_XDR_TCP,
@@ -166,6 +173,7 @@ typedef enum {
     UI_MENU_OPEN_LOGBOOK,
     UI_MENU_EIBI_DOWNLOAD,
     UI_MENU_LOGBOOK_UDP,
+    UI_MENU_OPEN_GAMES,
     UI_MENU_FACTORY_RESET,
     UI_MENU_BACK_ROOT,
     UI_MENU_EXIT,
@@ -478,6 +486,14 @@ typedef struct {
 } ui_dxscan_vm_t;
 
 typedef struct {
+    uint8_t slot;          // 0..UI_THEME_CUSTOM_SLOTS-1
+    uint8_t field;         // 0=BG, 1=Card, 2=Accent, 3=Text, 4=Border, 5=Save, 6=Reset
+    uint8_t channel;       // 0=R, 1=G, 2=B (when editing a color field)
+    bool editing_channel;  // false: select row, true: adjust selected R/G/B channel
+    ui_custom_themes_t bank;
+} ui_theme_editor_vm_t;
+
+typedef struct {
     ui_view_t view;
     ui_display_cfg_t cfg;
     ui_preset_bank_t presets;
@@ -523,6 +539,12 @@ typedef struct {
     uint8_t logbook_cursor;
     ui_network_vm_t net;
     ui_confirm_modal_t confirm;
+    // Batch 5 audio cues, 3-slot custom theme editor & 6 built-in games
+    ui_audiocues_t cues;
+    ui_theme_editor_vm_t theme_ed;
+    ui_games_vm_t games;
+    uint8_t games_cursor;
+    bool game_saved_muted;
     // S-Meter 1.5s peak-hold state (32-bit tick wrap-safe)
     bool peak_valid;
     int16_t peak_level_db10;
@@ -594,6 +616,9 @@ typedef struct {
     bool (*set_logbook_udp)(void *ctx, bool enabled);
     bool (*start_eibi_download)(void *ctx);
     bool (*factory_reset)(void *ctx);
+    // Batch 5 audio cues (wavegen) & 3-slot custom theme persistence (optional)
+    void (*set_tone)(void *ctx, bool on, int16_t amplitude, uint16_t freq_hz);
+    bool (*save_custom_themes)(void *ctx, const ui_custom_themes_t *themes);
 } ui_radio_backend_t;
 
 // Helper utilities (pure C, shared with layouts and host unit tests)

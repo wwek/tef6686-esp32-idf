@@ -452,6 +452,27 @@ static bool be_factory_reset(void *ctx)
     return err == ESP_OK;
 }
 
+static void be_set_tone(void *ctx, bool on, int16_t amplitude, uint16_t freq_hz)
+{
+    (void)ctx;
+    (void)tef6686_set_wavegen(on, amplitude, freq_hz);
+    if (!on) {
+        // Restore hardware mute state after wavegen tone finishes.
+        app_tuner_settings_t tcfg;
+        app_settings_get_tuner(&tcfg);
+        if (s_disp != NULL && s_disp->set_amp_mute != NULL) {
+            s_disp->set_amp_mute(tcfg.muted);
+        }
+        s_last_amp_muted = tcfg.muted;
+    }
+}
+
+static bool be_save_custom_themes(void *ctx, const ui_custom_themes_t *themes)
+{
+    (void)ctx;
+    return ui_storage_save_custom_themes(themes) == ESP_OK;
+}
+
 static const ui_radio_backend_t s_backend = {
     .ctx = NULL,
     .tune_freq = be_tune_freq,
@@ -506,6 +527,8 @@ static const ui_radio_backend_t s_backend = {
     .set_logbook_udp = be_set_logbook_udp,
     .start_eibi_download = be_start_eibi_download,
     .factory_reset = be_factory_reset,
+    .set_tone = be_set_tone,
+    .save_custom_themes = be_save_custom_themes,
 };
 
 // ---- Snapshot sync & ping-pong rendering -----------------------------------
@@ -910,10 +933,16 @@ static void ui_task_fn(void *arg)
 
     ui_display_cfg_t cfg;
     ui_preset_bank_t presets;
+    ui_custom_themes_t cthemes;
     ui_storage_get_cfg(&cfg);
     ui_storage_get_presets(&presets);
+    ui_storage_get_custom_themes(&cthemes);
+    for (uint8_t i = 0U; i < UI_THEME_CUSTOM_SLOTS; i++) {
+        ui_gfx_set_custom_slot(i, &cthemes.slots[i]);
+    }
     uint32_t boot_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
     ui_presenter_init(vm, &cfg, &presets, boot_ms);
+    vm->theme_ed.bank = cthemes;
 
     if (s_input != NULL && s_input->sample_battery != NULL) {
         s_input->sample_battery(&vm->battery);

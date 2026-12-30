@@ -125,6 +125,7 @@ static const ui_menu_item_t s_menu_display_items[] = {
     UI_MENU_KEY_LOCK,
     UI_MENU_THEME,
     UI_MENU_BATTERY_DISPLAY,
+    UI_MENU_OPEN_THEME_EDITOR,
     UI_MENU_BACK_ROOT,
 };
 
@@ -139,6 +140,8 @@ static const ui_menu_item_t s_menu_device_items[] = {
     UI_MENU_EIBI_DOWNLOAD,
     UI_MENU_LOGBOOK_UDP,
     UI_MENU_FACTORY_RESET,
+    UI_MENU_AUDIO_CUES,
+    UI_MENU_OPEN_GAMES,
     UI_MENU_BACK_ROOT,
 };
 
@@ -1742,6 +1745,9 @@ void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
     vm->air_step_idx = 0U; // 8.33 kHz default for VHF Airband
     vm->radio.squelch_db = UI_SQUELCH_OFF;
     vm->radio.decoder_pitch_hz = 700U;
+    ui_audiocues_init(&vm->cues, vm->cfg.audio_cues_mode);
+    ui_storage_default_custom_themes(&vm->theme_ed.bank);
+    ui_games_init(&vm->games);
     vm->last_activity_ms = now_ms;
     vm->force_redraw = true;
 }
@@ -1766,6 +1772,9 @@ ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm)
     case UI_VIEW_ABOUT:     return UI_INPUT_CTX_ABOUT;
     case UI_VIEW_LOGBOOK:   return UI_INPUT_CTX_LOGBOOK;
     case UI_VIEW_NETWORK:   return UI_INPUT_CTX_NETWORK;
+    case UI_VIEW_THEME_EDITOR:
+    case UI_VIEW_GAMES_MENU:
+    case UI_VIEW_GAME_PLAY: return UI_INPUT_CTX_MENU;
     case UI_VIEW_MAIN:
     default:                return UI_INPUT_CTX_MAIN;
     }
@@ -2054,18 +2063,52 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
         vm->force_redraw = true;
         return;
     case UI_MENU_THEME: {
-        vm->cfg.theme_idx = (uint8_t)((vm->cfg.theme_idx + 1U) % 6U);
+        vm->cfg.theme_idx = (uint8_t)((vm->cfg.theme_idx + 1U) % UI_THEME_COUNT);
+        ui_gfx_set_theme(vm->cfg.theme_idx);
         if (be != NULL && be->save_cfg != NULL) {
             (void)be->save_cfg(be->ctx, &vm->cfg);
         }
-        static const char *const k_tnames[6] = {
-            "Dark Instrument", "Essence", "Daylight", "Amber", "Green-DX", "High-Contrast"
-        };
         char msg[36];
-        snprintf(msg, sizeof(msg), "Theme: %s", k_tnames[vm->cfg.theme_idx]);
+        snprintf(msg, sizeof(msg), "Theme: %s", ui_gfx_theme_name(vm->cfg.theme_idx));
+        show_toast(vm, msg, now_ms);
+        ui_audiocues_value(&vm->cues, true);
+        break;
+    }
+    case UI_MENU_OPEN_THEME_EDITOR:
+        vm->theme_ed.field = 0U;
+        vm->theme_ed.channel = 0U;
+        vm->theme_ed.editing_channel = false;
+        if (vm->cfg.theme_idx >= UI_THEME_BUILTIN_COUNT && vm->cfg.theme_idx < UI_THEME_COUNT) {
+            vm->theme_ed.slot = (uint8_t)(vm->cfg.theme_idx - UI_THEME_BUILTIN_COUNT);
+        }
+        vm->cfg.theme_idx = (uint8_t)(UI_THEME_BUILTIN_COUNT + vm->theme_ed.slot);
+        ui_gfx_set_custom_slot(vm->theme_ed.slot, &vm->theme_ed.bank.slots[vm->theme_ed.slot]);
+        ui_gfx_set_theme(vm->cfg.theme_idx);
+        vm->view = UI_VIEW_THEME_EDITOR;
+        vm->force_redraw = true;
+        ui_audiocues_open(&vm->cues);
+        return;
+    case UI_MENU_AUDIO_CUES: {
+        uint8_t next = (uint8_t)((vm->cfg.audio_cues_mode + 1U) % UI_AUDIOCUES_MODE_COUNT);
+        vm->cfg.audio_cues_mode = next;
+        ui_audiocues_set_mode(&vm->cues, next,
+                              be ? be->set_tone : NULL, be ? be->ctx : NULL);
+        if (be != NULL && be->save_cfg != NULL) {
+            (void)be->save_cfg(be->ctx, &vm->cfg);
+        }
+        if (next == UI_AUDIOCUES_MORSE) {
+            ui_audiocues_speak_freq_morse(&vm->cues, vm->radio.band, vm->radio.freq_khz);
+        }
+        char msg[36];
+        snprintf(msg, sizeof(msg), "Audio Cues: %s", ui_audiocues_mode_name(next));
         show_toast(vm, msg, now_ms);
         break;
     }
+    case UI_MENU_OPEN_GAMES:
+        vm->view = UI_VIEW_GAMES_MENU;
+        vm->force_redraw = true;
+        ui_audiocues_open(&vm->cues);
+        return;
     case UI_MENU_BATTERY_DISPLAY: {
         vm->cfg.battery_mode = (uint8_t)((vm->cfg.battery_mode + 1U) % UI_BAT_DISPLAY_COUNT);
         if (be != NULL && be->save_cfg != NULL) {
@@ -3307,6 +3350,176 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         return;
     }
 
+    if (vm->view == UI_VIEW_THEME_EDITOR) {
+        static const uint8_t s_row_count = 8U; // 0=Slot, 1..5=Colors, 6=Save, 7=Reset
+        ui_custom_theme_t *ct = &vm->theme_ed.bank.slots[vm->theme_ed.slot];
+        switch (act) {
+        case UI_ACT_NAV_DELTA:
+            if (vm->theme_ed.editing_channel && vm->theme_ed.field >= 1U && vm->theme_ed.field <= 5U) {
+                uint16_t *cols[5] = { &ct->bg, &ct->card, &ct->accent, &ct->text, &ct->border };
+                uint16_t *target = cols[vm->theme_ed.field - 1U];
+                uint8_t r = 0, g = 0, b = 0;
+                ui_gfx_rgb565_to_rgb8(*target, &r, &g, &b);
+                int delta = (int)value * 16;
+                if (vm->theme_ed.channel == 0U) {
+                    int nr = (int)r + delta;
+                    r = (uint8_t)(nr < 0 ? 0 : (nr > 255 ? 255 : nr));
+                } else if (vm->theme_ed.channel == 1U) {
+                    int ng = (int)g + delta;
+                    g = (uint8_t)(ng < 0 ? 0 : (ng > 255 ? 255 : ng));
+                } else {
+                    int nb = (int)b + delta;
+                    b = (uint8_t)(nb < 0 ? 0 : (nb > 255 ? 255 : nb));
+                }
+                *target = ui_gfx_rgb565_from_rgb8(r, g, b);
+                ui_gfx_set_custom_slot(vm->theme_ed.slot, ct);
+                ui_gfx_set_theme((uint8_t)(UI_THEME_BUILTIN_COUNT + vm->theme_ed.slot));
+                ui_audiocues_value(&vm->cues, value >= 0);
+            } else {
+                int next = (int)vm->theme_ed.field + (int)value;
+                while (next < 0) next += (int)s_row_count;
+                vm->theme_ed.field = (uint8_t)(next % (int)s_row_count);
+                ui_audiocues_position(&vm->cues, vm->theme_ed.field, s_row_count);
+            }
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_CONFIRM:
+            if (vm->theme_ed.field == 0U) {
+                vm->theme_ed.slot = (uint8_t)((vm->theme_ed.slot + 1U) % UI_THEME_CUSTOM_SLOTS);
+                vm->cfg.theme_idx = (uint8_t)(UI_THEME_BUILTIN_COUNT + vm->theme_ed.slot);
+                ui_gfx_set_custom_slot(vm->theme_ed.slot, &vm->theme_ed.bank.slots[vm->theme_ed.slot]);
+                ui_gfx_set_theme(vm->cfg.theme_idx);
+                ui_audiocues_position(&vm->cues, vm->theme_ed.slot, UI_THEME_CUSTOM_SLOTS);
+            } else if (vm->theme_ed.field >= 1U && vm->theme_ed.field <= 5U) {
+                if (!vm->theme_ed.editing_channel) {
+                    vm->theme_ed.editing_channel = true;
+                    vm->theme_ed.channel = 0U;
+                    ui_audiocues_open(&vm->cues);
+                } else if (vm->theme_ed.channel < 2U) {
+                    vm->theme_ed.channel++;
+                    ui_audiocues_position(&vm->cues, vm->theme_ed.channel, 3U);
+                } else {
+                    vm->theme_ed.editing_channel = false;
+                    vm->theme_ed.channel = 0U;
+                    ui_audiocues_confirm(&vm->cues);
+                }
+            } else if (vm->theme_ed.field == 6U) {
+                // Save custom theme slot + make it active
+                vm->cfg.theme_idx = (uint8_t)(UI_THEME_BUILTIN_COUNT + vm->theme_ed.slot);
+                if (be != NULL && be->save_custom_themes != NULL) {
+                    (void)be->save_custom_themes(be->ctx, &vm->theme_ed.bank);
+                }
+                if (be != NULL && be->save_cfg != NULL) {
+                    (void)be->save_cfg(be->ctx, &vm->cfg);
+                }
+                ui_gfx_set_custom_slot(vm->theme_ed.slot, ct);
+                ui_gfx_set_theme(vm->cfg.theme_idx);
+                show_toast(vm, "Custom theme saved", now_ms);
+                ui_audiocues_confirm(&vm->cues);
+            } else if (vm->theme_ed.field == 7U) {
+                ui_gfx_default_custom_theme(vm->theme_ed.slot, ct);
+                ui_gfx_set_custom_slot(vm->theme_ed.slot, ct);
+                show_toast(vm, "Slot reset to default", now_ms);
+                ui_audiocues_on_off(&vm->cues, false);
+            }
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_BACK:
+            if (vm->theme_ed.editing_channel) {
+                vm->theme_ed.editing_channel = false;
+                ui_audiocues_back(&vm->cues);
+            } else {
+                vm->view = UI_VIEW_MENU;
+                ui_audiocues_back(&vm->cues);
+            }
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_MENU_TOGGLE:
+        case UI_ACT_VIEW_NEXT:
+            vm->theme_ed.editing_channel = false;
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            ui_audiocues_back(&vm->cues);
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    if (vm->view == UI_VIEW_GAMES_MENU) {
+        switch (act) {
+        case UI_ACT_NAV_DELTA: {
+            int next = (int)vm->games_cursor + (int)value;
+            while (next < 0) next += (int)UI_GAME_COUNT;
+            vm->games_cursor = (uint8_t)(next % (int)UI_GAME_COUNT);
+            ui_audiocues_position(&vm->cues, vm->games_cursor, UI_GAME_COUNT);
+            vm->force_redraw = true;
+            break;
+        }
+        case UI_ACT_CONFIRM:
+            vm->game_saved_muted = vm->radio.muted;
+            if (be != NULL && be->set_mute != NULL && !vm->radio.muted) {
+                (void)be->set_mute(be->ctx, true);
+                vm->radio.muted = true;
+            }
+            ui_games_start(&vm->games, vm->games_cursor, now_ms);
+            vm->view = UI_VIEW_GAME_PLAY;
+            vm->force_redraw = true;
+            ui_audiocues_open(&vm->cues);
+            break;
+        case UI_ACT_BACK:
+            vm->view = UI_VIEW_MENU;
+            vm->force_redraw = true;
+            ui_audiocues_back(&vm->cues);
+            break;
+        case UI_ACT_MENU_TOGGLE:
+        case UI_ACT_VIEW_NEXT:
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            ui_audiocues_back(&vm->cues);
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    if (vm->view == UI_VIEW_GAME_PLAY) {
+        ui_game_btn_t gbtn = UI_GAME_BTN_NONE;
+        if (act == UI_ACT_NAV_DELTA || act == UI_ACT_TUNE_DELTA) {
+            gbtn = (value < 0) ? UI_GAME_BTN_LEFT : UI_GAME_BTN_RIGHT;
+        } else if (act == UI_ACT_BAND_NEXT || act == UI_ACT_DIGIT_2) {
+            gbtn = UI_GAME_BTN_UP;
+        } else if (act == UI_ACT_BW_NEXT || act == UI_ACT_DIGIT_8) {
+            gbtn = UI_GAME_BTN_DOWN;
+        } else if (act == UI_ACT_DIGIT_4) {
+            gbtn = UI_GAME_BTN_LEFT;
+        } else if (act == UI_ACT_DIGIT_6) {
+            gbtn = UI_GAME_BTN_RIGHT;
+        } else if (act == UI_ACT_CONFIRM || act == UI_ACT_DIGIT_5) {
+            gbtn = UI_GAME_BTN_FIRE;
+        } else if (act == UI_ACT_MENU_TOGGLE) {
+            gbtn = UI_GAME_BTN_PAUSE;
+        } else if (act == UI_ACT_BACK || act == UI_ACT_VIEW_NEXT) {
+            gbtn = UI_GAME_BTN_EXIT;
+        }
+        if (gbtn != UI_GAME_BTN_NONE) {
+            bool stay = ui_games_input(&vm->games, gbtn, now_ms);
+            if (!stay) {
+                // Restore radio mute state on clean game exit.
+                if (be != NULL && be->set_mute != NULL) {
+                    (void)be->set_mute(be->ctx, vm->game_saved_muted);
+                }
+                vm->radio.muted = vm->game_saved_muted;
+                vm->view = UI_VIEW_GAMES_MENU;
+                ui_audiocues_back(&vm->cues);
+            }
+            vm->force_redraw = true;
+        }
+        return;
+    }
+
     if (vm->view == UI_VIEW_MENU) {
         uint8_t count = ui_menu_group_item_count(vm->menu_group);
         if (count == 0U) {
@@ -3319,6 +3532,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             while (next < 0) next += (int)count;
             vm->menu_cursor = (uint8_t)(next % (int)count);
             vm->menu_group_cursor[vm->menu_group] = vm->menu_cursor;
+            ui_audiocues_position(&vm->cues, vm->menu_cursor, count);
             vm->force_redraw = true;
             break;
         }
@@ -3353,6 +3567,12 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
 
     ui_presenter_update_peak(vm, now_ms);
     dxscan_tick(vm, be, now_ms);
+    ui_audiocues_tick(&vm->cues, now_ms,
+                      be ? be->set_tone : NULL, be ? be->ctx : NULL);
+    if (vm->view == UI_VIEW_GAME_PLAY) {
+        ui_games_tick(&vm->games, now_ms);
+        vm->force_redraw = true;
+    }
 
     if (vm->bw_preview.active && ui_time_reached(now_ms, vm->bw_preview.expires_ms)) {
         bw_preview_revert(vm, be, now_ms);

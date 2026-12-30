@@ -2089,6 +2089,15 @@ static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, 
     case UI_MENU_THEME:
         snprintf(buf, len, "Color Theme        : %s", ui_gfx_theme_name(vm->cfg.theme_idx));
         break;
+    case UI_MENU_OPEN_THEME_EDITOR:
+        snprintf(buf, len, "Theme Editor       : Custom 1/2/3   >");
+        break;
+    case UI_MENU_AUDIO_CUES:
+        snprintf(buf, len, "Audio Cues         : %s", ui_audiocues_mode_name(vm->cfg.audio_cues_mode));
+        break;
+    case UI_MENU_OPEN_GAMES:
+        snprintf(buf, len, "Games              : 6 Built-in     >");
+        break;
     case UI_MENU_BATTERY_DISPLAY:
         snprintf(buf, len, "Battery Readout    : %s", ui_battery_mode_name(vm->cfg.battery_mode));
         break;
@@ -2487,6 +2496,96 @@ static void render_confirm_modal(ui_gfx_t *g, const ui_vm_t *vm)
                       yes_sel ? UI_COL_FREQ : UI_COL_RED);
 }
 
+static void render_theme_editor_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
+{
+    ui_gfx_clear(g, UI_COL_BG);
+    ui_gfx_fill_rect(g, 0, 0, UI_GFX_SCREEN_W, 24, UI_COL_CARD);
+    ui_gfx_hline(g, 0, 24, UI_GFX_SCREEN_W, UI_COL_BORDER);
+    ui_gfx_draw_text(g, 8, 8, "DISPLAY > THEME EDITOR", UI_COL_ACCENT, 1);
+
+    char slot_badge[20];
+    snprintf(slot_badge, sizeof(slot_badge), "CUSTOM %u", (unsigned)(vm->theme_ed.slot + 1U));
+    ui_gfx_draw_badge(g, 244, 4, 68, 16, slot_badge, UI_COL_CARD_ALT, UI_COL_FREQ, UI_COL_ACCENT);
+
+    const ui_custom_theme_t *ct = &vm->theme_ed.bank.slots[vm->theme_ed.slot];
+    const uint16_t raw_cols[5] = { ct->bg, ct->card, ct->accent, ct->text, ct->border };
+    static const char *const s_labels[5] = { "Background", "Card Panel", "Accent", "Main Text", "Border" };
+    static const char *const s_ch_names[3] = { "R", "G", "B" };
+
+    // Row 0: Slot switcher
+    bool sel0 = (vm->theme_ed.field == 0U);
+    ui_gfx_fill_rect(g, 6, 29, 308, 20, sel0 ? UI_COL_CARD_ALT : UI_COL_CARD);
+    ui_gfx_draw_rect(g, 6, 29, 308, 20, sel0 ? UI_COL_ACCENT : UI_COL_BORDER);
+    ui_gfx_draw_text(g, 14, 35, "Slot:", sel0 ? UI_COL_FREQ : UI_COL_MUTED, 1);
+    for (uint8_t s = 0U; s < UI_THEME_CUSTOM_SLOTS; s++) {
+        bool act = (s == vm->theme_ed.slot);
+        char lbl[16];
+        snprintf(lbl, sizeof(lbl), "C%u", (unsigned)(s + 1U));
+        ui_gfx_draw_badge(g, (int16_t)(60 + s * 46), 31, 40, 16, lbl,
+                          act ? UI_COL_ACCENT : UI_COL_BG,
+                          act ? UI_COL_BG : UI_COL_TEXT,
+                          act ? UI_COL_FREQ : UI_COL_BORDER);
+    }
+
+    // Rows 1..5: 5 editable RGB565 colors with live swatches & R/G/B values
+    for (uint8_t i = 0U; i < 5U; i++) {
+        int16_t ry = (int16_t)(52 + i * 23);
+        bool sel = (vm->theme_ed.field == (uint8_t)(i + 1U));
+        ui_gfx_fill_rect(g, 6, ry, 308, 20, sel ? UI_COL_CARD_ALT : UI_COL_CARD);
+        ui_gfx_draw_rect(g, 6, ry, 308, 20, sel ? UI_COL_ACCENT : UI_COL_BORDER);
+        ui_gfx_fill_rect(g, 10, ry + 3, 18, 14, ui_gfx_swap565(raw_cols[i]));
+        ui_gfx_draw_rect(g, 10, ry + 3, 18, 14, UI_COL_BORDER);
+        ui_gfx_draw_text(g, 34, ry + 6, s_labels[i], sel ? UI_COL_FREQ : UI_COL_TEXT, 1);
+
+        uint8_t r = 0, gr = 0, b = 0;
+        ui_gfx_rgb565_to_rgb8(raw_cols[i], &r, &gr, &b);
+        const uint8_t vals[3] = { r, gr, b };
+        for (uint8_t ch = 0U; ch < 3U; ch++) {
+            bool ch_active = (sel && vm->theme_ed.editing_channel && vm->theme_ed.channel == ch);
+            char cbuf[16];
+            snprintf(cbuf, sizeof(cbuf), "%s:%3u", s_ch_names[ch], (unsigned)vals[ch]);
+            int16_t cx = (int16_t)(124 + ch * 60);
+            if (ch_active) {
+                ui_gfx_fill_rect(g, cx - 2, ry + 3, 52, 14, UI_COL_ACCENT);
+                ui_gfx_draw_text(g, cx + 2, ry + 6, cbuf, UI_COL_BG, 1);
+            } else {
+                ui_gfx_draw_text(g, cx + 2, ry + 6, cbuf, sel ? UI_COL_AMBER : UI_COL_MUTED, 1);
+            }
+        }
+    }
+
+    // Live mini preview bar (y: 170..192)
+    ui_gfx_fill_rect(g, 6, 170, 308, 20, UI_COL_CARD);
+    ui_gfx_draw_rect(g, 6, 170, 308, 20, UI_COL_BORDER);
+    ui_gfx_draw_text(g, 14, 176, "PREVIEW: 98.5 MHz", UI_COL_FREQ, 1);
+    ui_gfx_draw_badge(g, 134, 173, 54, 14, "STEREO", UI_COL_ACCENT, UI_COL_BG, UI_COL_ACCENT);
+    ui_gfx_draw_segmented_bar(g, 198, 176, 106, 8, 12, 9, UI_COL_GREEN, UI_COL_AMBER, UI_COL_RED);
+
+    // Rows 6 & 7: Save & Reset action buttons (y: 194..218)
+    bool sel_save = (vm->theme_ed.field == 6U);
+    bool sel_reset = (vm->theme_ed.field == 7U);
+    ui_gfx_draw_badge(g, 16, 195, 136, 22, "SAVE TO NVS",
+                      sel_save ? UI_COL_GREEN : UI_COL_CARD,
+                      sel_save ? UI_COL_BG : UI_COL_GREEN,
+                      sel_save ? UI_COL_FREQ : UI_COL_BORDER);
+    ui_gfx_draw_badge(g, 168, 195, 136, 22, "RESET DEFAULT",
+                      sel_reset ? UI_COL_RED : UI_COL_CARD,
+                      sel_reset ? UI_COL_TEXT : UI_COL_AMBER,
+                      sel_reset ? UI_COL_FREQ : UI_COL_BORDER);
+
+    if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_ACCENT);
+        ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
+    } else {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
+        ui_gfx_draw_text_clipped(g, 6, 228, 308,
+                                 vm->theme_ed.editing_channel
+                                 ? "ROT:Adjust R/G/B  ENC:Next Ch  MOD:Done"
+                                 : "ROT:Select  ENC:Edit/Act  MOD:Back",
+                                 UI_COL_MUTED, 1);
+    }
+}
+
 void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
 {
     if (vm == NULL || g == NULL) {
@@ -2523,6 +2622,15 @@ void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
         break;
     case UI_VIEW_NETWORK:
         render_network_view(g, vm, now_ms);
+        break;
+    case UI_VIEW_THEME_EDITOR:
+        render_theme_editor_view(g, vm, now_ms);
+        break;
+    case UI_VIEW_GAMES_MENU:
+        ui_games_render_menu_band(&vm->games, vm->games_cursor, g);
+        break;
+    case UI_VIEW_GAME_PLAY:
+        ui_games_render_band(&vm->games, g);
         break;
     case UI_VIEW_MENU:
         render_menu_view(g, vm, now_ms);

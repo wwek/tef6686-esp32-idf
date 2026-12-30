@@ -11,10 +11,12 @@
 #define UI_NVS_NAMESPACE    "board_ui"
 #define UI_NVS_KEY_CFG      "cfg"
 #define UI_NVS_KEY_PRESETS  "presets"
+#define UI_NVS_KEY_CTHEME   "ctheme"
 
 static const char *TAG = "ui_storage";
 static ui_display_cfg_t s_cfg;
 static ui_preset_bank_t s_presets;
+static ui_custom_themes_t s_cthemes;
 static bool s_initialized;
 #endif
 
@@ -71,7 +73,7 @@ void ui_storage_default_cfg(ui_display_cfg_t *cfg)
     cfg->sleep_timeout_idx = 0U; // Off by default
     cfg->theme_idx = 0U; // Dark Instrument
     cfg->battery_mode = UI_BAT_DISPLAY_PCT;
-    cfg->reserved = 0U;
+    cfg->audio_cues_mode = 0U; // Off
     cfg->tz_offset_min = 0; // UTC+00:00
 }
 
@@ -99,7 +101,7 @@ void ui_storage_sanitize_cfg(ui_display_cfg_t *cfg)
     if (cfg->sleep_timeout_idx >= UI_SLEEP_TIMEOUT_COUNT) {
         cfg->sleep_timeout_idx = 0U;
     }
-    if (cfg->theme_idx >= 6U) {
+    if (cfg->theme_idx >= UI_THEME_COUNT) {
         cfg->theme_idx = 0U;
     }
     if (cfg->battery_mode >= UI_BAT_DISPLAY_COUNT) {
@@ -109,7 +111,9 @@ void ui_storage_sanitize_cfg(ui_display_cfg_t *cfg)
         (cfg->tz_offset_min % UI_TZ_OFFSET_STEP_MIN) != 0) {
         cfg->tz_offset_min = 0;
     }
-    cfg->reserved = 0U;
+    if (cfg->audio_cues_mode > 2U) {
+        cfg->audio_cues_mode = 0U;
+    }
 }
 
 bool ui_storage_decode_cfg_blob(const void *blob, size_t len, ui_display_cfg_t *out)
@@ -245,6 +249,33 @@ bool ui_storage_decode_presets_blob(const void *blob, size_t len, ui_preset_bank
     return false;
 }
 
+void ui_storage_default_custom_themes(ui_custom_themes_t *themes)
+{
+    if (themes == NULL) {
+        return;
+    }
+    memset(themes, 0, sizeof(*themes));
+    themes->version = UI_STORAGE_CTHEME_VERSION;
+    for (uint8_t i = 0U; i < UI_THEME_CUSTOM_SLOTS; i++) {
+        ui_gfx_default_custom_theme(i, &themes->slots[i]);
+    }
+}
+
+bool ui_storage_decode_custom_themes_blob(const void *blob, size_t len, ui_custom_themes_t *out)
+{
+    if (blob == NULL || out == NULL || len != sizeof(ui_custom_themes_t)) {
+        return false;
+    }
+    ui_custom_themes_t tmp;
+    memcpy(&tmp, blob, sizeof(tmp));
+    if (tmp.version != UI_STORAGE_CTHEME_VERSION) {
+        return false;
+    }
+    tmp.reserved = 0U;
+    *out = tmp;
+    return true;
+}
+
 #ifdef ESP_PLATFORM
 
 static esp_err_t save_blob_if_changed(const char *key, const void *data, size_t len, const void *cached)
@@ -276,6 +307,7 @@ esp_err_t ui_storage_init(void)
 {
     ui_storage_default_cfg(&s_cfg);
     ui_storage_default_presets(&s_presets);
+    ui_storage_default_custom_themes(&s_cthemes);
     s_initialized = true;
 
     nvs_handle_t handle;
@@ -329,6 +361,22 @@ esp_err_t ui_storage_init(void)
                 }
             }
         }
+    }
+
+    size_t ctheme_len = 0U;
+    err = nvs_get_blob(handle, UI_NVS_KEY_CTHEME, NULL, &ctheme_len);
+    if (err == ESP_OK && ctheme_len == sizeof(ui_custom_themes_t)) {
+        ui_custom_themes_t raw_ct;
+        size_t read_len = ctheme_len;
+        if (nvs_get_blob(handle, UI_NVS_KEY_CTHEME, &raw_ct, &read_len) == ESP_OK) {
+            ui_custom_themes_t decoded_ct;
+            if (ui_storage_decode_custom_themes_blob(&raw_ct, read_len, &decoded_ct)) {
+                s_cthemes = decoded_ct;
+            }
+        }
+    }
+    for (uint8_t i = 0U; i < UI_THEME_CUSTOM_SLOTS; i++) {
+        ui_gfx_set_custom_slot(i, &s_cthemes.slots[i]);
     }
 
     nvs_close(handle);
@@ -422,6 +470,36 @@ esp_err_t ui_storage_clear_preset(uint8_t index)
     esp_err_t err = save_blob_if_changed(UI_NVS_KEY_PRESETS, &next, sizeof(next), &s_presets);
     if (err == ESP_OK) {
         s_presets = next;
+    }
+    return err;
+}
+
+void ui_storage_get_custom_themes(ui_custom_themes_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    if (!s_initialized) {
+        ui_storage_default_custom_themes(out);
+        return;
+    }
+    *out = s_cthemes;
+}
+
+esp_err_t ui_storage_save_custom_themes(const ui_custom_themes_t *themes)
+{
+    if (themes == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    ui_custom_themes_t next = *themes;
+    next.version = UI_STORAGE_CTHEME_VERSION;
+    next.reserved = 0U;
+    esp_err_t err = save_blob_if_changed(UI_NVS_KEY_CTHEME, &next, sizeof(next), &s_cthemes);
+    if (err == ESP_OK) {
+        s_cthemes = next;
+        for (uint8_t i = 0U; i < UI_THEME_CUSTOM_SLOTS; i++) {
+            ui_gfx_set_custom_slot(i, &s_cthemes.slots[i]);
+        }
     }
     return err;
 }

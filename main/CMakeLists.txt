@@ -67,7 +67,7 @@ set(MAIN_REQUIRES
     espressif__mdns
 )
 
-if(IDF_TARGET STREQUAL "esp32s2" OR IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET STREQUAL "esp32p4")
+if((IDF_TARGET STREQUAL "esp32s2" OR IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET STREQUAL "esp32p4") AND NOT CONFIG_TEF_BOARD_ATTAKY)
     list(APPEND MAIN_SRCS
         "usb_cdc.c"
         "usb_descriptors.c"
@@ -78,9 +78,13 @@ if(IDF_TARGET STREQUAL "esp32s2" OR IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET 
         esp_psram
         bt
     )
+elseif(CONFIG_TEF_BOARD_ATTAKY)
+    list(APPEND MAIN_REQUIRES
+        esp_psram
+    )
 endif()
 
-if(IDF_TARGET STREQUAL "esp32")
+if(IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3")
     list(APPEND MAIN_REQUIRES
         esp_lcd
         esp_adc
@@ -91,17 +95,27 @@ if(CONFIG_TEF_UI_ENABLED)
     list(APPEND MAIN_SRCS
         "ui/ui_storage.c"
         "ui/ui_gfx.c"
-        "ui/ui_display_ili9341.c"
+        "ui/ui_audiocues.c"
+        "ui/ui_games.c"
+        "ui/ui_touch.c"
         "ui/ui_input_logic.c"
         "ui/ui_input.c"
         "ui/ui_presenter.c"
         "ui/ui_layout_320x240.c"
         "ui/ui_app.c"
     )
+    if(CONFIG_TEF_UI_PANEL_ST7789)
+        list(APPEND MAIN_SRCS "ui/ui_display_st7789.c")
+    else()
+        list(APPEND MAIN_SRCS "ui/ui_display_ili9341.c")
+    endif()
     list(APPEND MAIN_INCLUDE_DIRS "ui")
     if(CONFIG_TEF_BOARD_DP666)
         list(APPEND MAIN_SRCS "../boards/dp666/board_input_dp666.c")
         list(APPEND MAIN_INCLUDE_DIRS "../boards/dp666")
+    elseif(CONFIG_TEF_BOARD_ATTAKY)
+        list(APPEND MAIN_SRCS "../boards/attaky/board_input_attaky.c")
+        list(APPEND MAIN_INCLUDE_DIRS "../boards/attaky")
     endif()
     list(APPEND MAIN_REQUIRES
         esp_lcd

@@ -18,10 +18,13 @@ typedef int esp_err_t;
 #endif
 #endif
 
+#include "ui_gfx.h"
+
 #define UI_STORAGE_VERSION_V1          1U
 #define UI_STORAGE_VERSION             2U
 #define UI_STORAGE_PRESETS_VERSION_V1  1U
 #define UI_STORAGE_PRESETS_VERSION     2U
+#define UI_STORAGE_CTHEME_VERSION      1U
 #define UI_PRESET_SLOTS                16U
 #define UI_PRESET_LABEL_MAX            12U
 #define UI_PRESET_PI_MAX               5U
@@ -39,6 +42,13 @@ typedef int esp_err_t;
 #define UI_TZ_OFFSET_MIN_LIMIT         (-720)  // UTC-12:00
 #define UI_TZ_OFFSET_MAX_LIMIT         (840)   // UTC+14:00
 #define UI_TZ_OFFSET_STEP_MIN          30
+
+// Persistent bank of 3 user-editable custom theme slots (NVS key "ctheme").
+typedef struct {
+    uint16_t version;
+    uint16_t reserved;
+    ui_custom_theme_t slots[UI_THEME_CUSTOM_SLOTS];
+} ui_custom_themes_t;
 
 // Legacy v1 config layout preserved for lossless NVS migration.
 typedef struct {
@@ -58,9 +68,9 @@ typedef struct {
     uint8_t fm_step_idx;       // 0=10k, 1=50k, 2=100k, 3=200k, 4=1k
     uint8_t am_step_idx;       // 0=1k, 1=5k, 2=9k, 3=10k
     uint8_t sleep_timeout_idx; // 0=Off, 1=30s, 2=60s, 3=300s (5m)
-    uint8_t theme_idx;         // 0..UI_THEME_COUNT-1
+    uint8_t theme_idx;         // 0..UI_THEME_COUNT-1 (6..8 = Custom 1..3)
     uint8_t battery_mode;      // 0=%, 1=x.xxV, 2=Off
-    uint8_t reserved;
+    uint8_t audio_cues_mode;   // 0=Off, 1=Cues, 2=Cues+Morse (reuses former reserved byte)
     int16_t tz_offset_min;     // UTC offset in minutes (-720..+840, step 30)
 } ui_display_cfg_t;
 
@@ -104,6 +114,9 @@ void ui_storage_sanitize_pi(const char *src, char out[UI_PRESET_PI_MAX]);
 // Decode either a v2 preset blob or migrate a legacy v1 preset blob losslessly.
 bool ui_storage_decode_presets_blob(const void *blob, size_t len, ui_preset_bank_t *out);
 
+void ui_storage_default_custom_themes(ui_custom_themes_t *themes);
+bool ui_storage_decode_custom_themes_blob(const void *blob, size_t len, ui_custom_themes_t *out);
+
 uint32_t ui_storage_fm_step_khz(uint8_t idx);
 uint32_t ui_storage_am_step_khz(uint8_t idx);
 uint32_t ui_storage_sleep_timeout_sec(uint8_t idx);
@@ -118,4 +131,6 @@ esp_err_t ui_storage_save_preset(uint8_t index, uint8_t band, uint32_t freq_khz,
 esp_err_t ui_storage_save_preset_pi(uint8_t index, uint8_t band, uint32_t freq_khz,
                                     const char *label, const char *pi);
 esp_err_t ui_storage_clear_preset(uint8_t index);
+void ui_storage_get_custom_themes(ui_custom_themes_t *out);
+esp_err_t ui_storage_save_custom_themes(const ui_custom_themes_t *themes);
 #endif

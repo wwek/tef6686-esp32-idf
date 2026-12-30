@@ -257,56 +257,109 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    // 4) Generic Destructive-Action Confirmation Modal (Safe Default NO Highlighted)
+    // ---- Batch 5 Preview: 6 Screens (Games, Theme Editor, Audio Cues) -----
+
+    // 1) Games Launcher Menu (6 Built-in)
     init_common_vm(vm, &presets);
-    vm->view = UI_VIEW_LOGBOOK;
-    populate_demo_logbook(&vm->logbook);
-    vm->logbook_cursor = 0U;
-    vm->confirm.active = true;
-    vm->confirm.kind = UI_CONFIRM_CLEAR_LOGBOOK;
-    vm->confirm.confirm_yes = false;
-    strncpy(vm->confirm.title, "CLEAR LOGBOOK?", sizeof(vm->confirm.title) - 1U);
-    strncpy(vm->confirm.detail, "Delete all 142 saved CSV DX records?",
-            sizeof(vm->confirm.detail) - 1U);
-    if (dump_scene(out_dir, "04_modal_confirm_clear", vm, 4000U, fb) != 0) {
+    vm->view = UI_VIEW_GAMES_MENU;
+    vm->games_cursor = 1U; // Highlight TEFris
+    vm->games.best_score[UI_GAME_SNAKE] = 140U;
+    vm->games.best_score[UI_GAME_TEFRIS] = 1200U;
+    vm->games.best_score[UI_GAME_TEFMAN] = 430U;
+    vm->games.best_score[UI_GAME_INVADERS] = 680U;
+    vm->games.best_score[UI_GAME_BROTHERS] = 350U;
+    vm->games.best_score[UI_GAME_RDS_QUIZ] = 1000U;
+    if (dump_scene(out_dir, "01_games_menu", vm, 1000U, fb) != 0) {
         free(vm);
         free(fb);
         return 1;
     }
 
-    // 5) Device > Network & Storage Page (Static IPv4 / IPv6 / tef.local / LittleFS / EiBi / TZ)
+    // 2) Snake live gameplay
     init_common_vm(vm, &presets);
-    vm->view = UI_VIEW_NETWORK;
-    vm->cfg.tz_offset_min = 480; // UTC+08:00
-    strncpy(vm->net.ssid, "DX-Shack-WiFi", sizeof(vm->net.ssid) - 1U);
-    strncpy(vm->net.ip, "192.168.1.50", sizeof(vm->net.ip) - 1U);
-    strncpy(vm->net.ipv6, "2001:db8::1234", sizeof(vm->net.ipv6) - 1U);
-    strncpy(vm->net.mdns_host, "tef.local", sizeof(vm->net.mdns_host) - 1U);
-    vm->net.mdns_active = true;
-    vm->net.static_ip_enabled = true;
-    vm->net.wifi_connected = true;
-    vm->net.storage_mounted = true;
-    vm->net.storage_used_kb = 186U;
-    vm->net.storage_total_kb = 448U;
-    vm->net.eibi_available = true;
-    vm->net.eibi_syncing = false;
-    vm->net.eibi_records = 8420U;
-    strncpy(vm->net.eibi_season, "A26", sizeof(vm->net.eibi_season) - 1U);
-    vm->net.logbook_udp = true;
-    if (dump_scene(out_dir, "05_device_net_ip_tz", vm, 5000U, fb) != 0) {
+    vm->view = UI_VIEW_GAME_PLAY;
+    ui_games_start(&vm->games, UI_GAME_SNAKE, 1000U);
+    vm->games.score = 60U;
+    vm->games.level = 2U;
+    vm->games.st.snake.len = 7U;
+    int8_t sx[7] = { 9, 8, 7, 6, 5, 5, 5 };
+    int8_t sy[7] = { 4, 4, 4, 4, 4, 5, 6 };
+    for (int i = 0; i < 7; i++) {
+        vm->games.st.snake.body_x[i] = sx[i];
+        vm->games.st.snake.body_y[i] = sy[i];
+    }
+    vm->games.st.snake.food_x = 12;
+    vm->games.st.snake.food_y = 4;
+    if (dump_scene(out_dir, "02_game_snake", vm, 2000U, fb) != 0) {
         free(vm);
         free(fb);
         return 1;
     }
 
-    // 6) Green-DX Theme + Display Settings Menu (Theme / Battery Mode / Backlight / Sleep)
+    // 3) TEFris live gameplay with stack + active piece + NEXT preview
     init_common_vm(vm, &presets);
-    vm->cfg.theme_idx = UI_THEME_GREEN_DX;
-    vm->cfg.battery_mode = UI_BAT_DISPLAY_VOLT;
+    vm->view = UI_VIEW_GAME_PLAY;
+    ui_games_start(&vm->games, UI_GAME_TEFRIS, 1000U);
+    vm->games.score = 700U;
+    vm->games.level = 2U;
+    vm->games.best_score[UI_GAME_TEFRIS] = 1200U;
+    vm->games.st.tefris.lines = 6U;
+    for (int x = 0; x < UI_TEFRIS_W; x++) {
+        if (x != 4) vm->games.st.tefris.board[17][x] = (uint8_t)(1 + (x % 7));
+        if (x != 4 && x != 5) vm->games.st.tefris.board[16][x] = (uint8_t)(1 + ((x + 2) % 7));
+        if (x < 3 || x > 6) vm->games.st.tefris.board[15][x] = (uint8_t)(1 + ((x + 4) % 7));
+    }
+    vm->games.st.tefris.cur_type = 2U; // T piece
+    vm->games.st.tefris.cur_rot = 0U;
+    vm->games.st.tefris.cur_x = 4;
+    vm->games.st.tefris.cur_y = 6;
+    vm->games.st.tefris.next_type = 6U; // L piece
+    if (dump_scene(out_dir, "03_game_tefris", vm, 3000U, fb) != 0) {
+        free(vm);
+        free(fb);
+        return 1;
+    }
+
+    // 4) RDS Quiz interactive question
+    init_common_vm(vm, &presets);
+    vm->view = UI_VIEW_GAME_PLAY;
+    ui_games_start(&vm->games, UI_GAME_RDS_QUIZ, 1000U);
+    vm->games.score = 300U;
+    vm->games.st.quiz.q_idx = 2U; // "RDS subcarrier freq?"
+    vm->games.st.quiz.cursor = 2U; // "57 kHz"
+    vm->games.st.quiz.correct_count = 2U;
+    vm->games.st.quiz.answered = true;
+    vm->games.st.quiz.last_correct = true;
+    if (dump_scene(out_dir, "04_game_rds_quiz", vm, 4000U, fb) != 0) {
+        free(vm);
+        free(fb);
+        return 1;
+    }
+
+    // 5) On-Device 3-Slot Custom Theme Editor (live previewing Custom 2 Sunset Coral)
+    init_common_vm(vm, &presets);
+    vm->theme_ed.slot = 1U;
+    vm->theme_ed.field = 3U; // Accent color row
+    vm->theme_ed.channel = 0U;
+    vm->theme_ed.editing_channel = true;
+    vm->cfg.theme_idx = (uint8_t)(UI_THEME_BUILTIN_COUNT + vm->theme_ed.slot);
+    ui_gfx_set_custom_slot(vm->theme_ed.slot, &vm->theme_ed.bank.slots[vm->theme_ed.slot]);
+    ui_gfx_set_theme(vm->cfg.theme_idx);
+    vm->view = UI_VIEW_THEME_EDITOR;
+    if (dump_scene(out_dir, "05_theme_editor", vm, 5000U, fb) != 0) {
+        free(vm);
+        free(fb);
+        return 1;
+    }
+
+    // 6) Device Settings Menu showing Audio Cues: Cues+Morse & Games entry
+    init_common_vm(vm, &presets);
+    vm->cfg.theme_idx = UI_THEME_DARK_INSTRUMENT;
+    vm->cfg.audio_cues_mode = UI_AUDIOCUES_MORSE;
     vm->view = UI_VIEW_MENU;
-    vm->menu_group = UI_MENU_GRP_DISPLAY;
-    vm->menu_cursor = 4U; // Color Theme: Green-DX
-    if (dump_scene(out_dir, "06_theme_green_dx_menu", vm, 6000U, fb) != 0) {
+    vm->menu_group = UI_MENU_GRP_DEVICE;
+    vm->menu_cursor = 10U; // Audio Cues row
+    if (dump_scene(out_dir, "06_device_audio_cues", vm, 6000U, fb) != 0) {
         free(vm);
         free(fb);
         return 1;
