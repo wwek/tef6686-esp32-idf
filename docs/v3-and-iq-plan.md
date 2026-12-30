@@ -67,7 +67,7 @@
 │   └── Kconfig.projbuild, CMakeLists.txt, idf_component.yml (esp_tinyusb >=1.4,<2)
 ├── scripts/                       # build_firmware.sh / build_release_profiles.sh / 打包 / 双音频分析
 ├── host/                          # tef_control.py / RTP 音频测试工具
-├── docs/                          # 设计、XDR 兼容矩阵、音频流设计、接线/模块手册/PDF
+├── docs/                          # 设计、XDR 兼容矩阵、音频流设计、接线与模组参考图
 ├── .github/workflows/             # CI & Release workflows
 └── other/firmware-arduino-nano/   # 参考 Arduino Nano 固件
 ```
@@ -562,7 +562,7 @@ python3 $IDF_PATH/tools/idf.py -B /tmp/tef-baseline-build \
 - `main/app_settings.c/.h`、`main/web_server.c/.h`、`main/html/index.html`、`main/html/settings.html`、`main/html/system.html`、`main/html/common.js`、`main/html/common.css`、`main/firmware_info.c/.h`、`main/wifi_manager.c/.h`、`main/auth_manager.c/.h`
 
 **文档/主机工具**
-- `README.md`、`README_zh.md`、`docs/xdr-protocol-compatibility.md`、`docs/audio-streaming-design.md`、`docs/wifi-web-control-design.md`、`docs/项目设计.md`、`docs/User_Manual_TEF6686.pdf`（用于手册核对）、`docs/stm32-tef6686-接线参考.md`
+- `README.md`、`README_zh.md`、`docs/xdr-protocol-compatibility.md`、`docs/audio-streaming-design.md`、`docs/wifi-web-control-design.md`、`docs/项目设计.md`、NXP TEF6686 官方用户手册（本地参考，未随仓分发）、`docs/stm32-tef6686-接线参考.md`
 - `docs/module-interface.md`
 - `host/tef_control.py`、`host/rtp-test.py`、`host/rtp-listen.sh`、`host/tef.sdp`
 

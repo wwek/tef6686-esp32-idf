@@ -189,7 +189,7 @@ cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
 - `scripts/` — Multi-board build scripts (`build_board.sh`, `build_firmware.sh`), release note extractor, and automated verification suites
 - `host/` — Python CLI (`tef_control.py`) and RTP audio test utilities (`rtp-test.py`, `rtp-listen.sh`, `tef.sdp`)
 - `other/` — Legacy Arduino Nano reference sketches (`other/firmware-arduino-nano/`)
-- `docs/` — 4-layer architecture docs, schematics, protocol references, and module pinouts
+- `docs/` — 4-layer architecture docs, DIY analog ADC guide, protocol references, and module pinout images
 
 ---
 

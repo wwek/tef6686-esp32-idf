@@ -1,15 +1,38 @@
 THIRD-PARTY SOFTWARE NOTICES AND ATTRIBUTIONS
 
 This project (tef6686-esp32-idf) is licensed under the GNU General Public
-License v3.0 (see LICENSE).
+License v3.0 (see LICENSE), except as explicitly noted below for vendor
+silicon initialization patch tables.
 
-It builds upon and acknowledges the following open-source projects and authors:
+---
+
+VENDOR SILICON INITIALIZATION PATCH NOTICE (NXP SEMICONDUCTORS)
+
+The NXP TEF6686 tuner initialization patch byte tables under
+`components/tef6686/` (including `tef6686_patch_v102.h` / `p224`,
+`tef6686_patch_v205.h` / `p512`, and associated vendor initialization data)
+are proprietary silicon initialization data whose copyright belongs to
+NXP Semiconductors.
+
+- These vendor patch byte tables are NOT covered by this project's
+  GNU GPL-3.0 license for original source code.
+- They are provided solely for initializing legitimately owned NXP TEF6686
+  receiver hardware in accordance with standard community firmware practice.
+- This project is an independent open-source effort and is not affiliated
+  with, sponsored by, or endorsed by NXP Semiconductors.
+
+---
+
+OPEN-SOURCE ACKNOWLEDGMENTS
+
+This project builds upon and acknowledges the following open-source projects
+and authors:
 
 1. PE5PVB / TEF6686_ESP32
    - Repository: https://github.com/PE5PVB/TEF6686_ESP32
    - License: GNU General Public License v3.0
    - Contribution / Reference:
-     * NXP TEF668x tuner register sequences, V102/V205 DSP patch tables,
+     * NXP TEF6686 tuner register sequences, V102/V205 DSP patch integration,
        FMSI / MPX / custom filter extensions
      * Reference ESP32 + ILI9341 320x240 TFT + rotary encoder + button +
        battery hardware pinout and portable tuner UX conventions
