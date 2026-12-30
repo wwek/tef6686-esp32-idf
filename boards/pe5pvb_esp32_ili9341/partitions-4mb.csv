@@ -1,9 +1,11 @@
 # Name,     Type, SubType, Offset,   Size,      Flags
 # 4MB flash layout for classic ESP32 (PE5PVB/TEF6686_ESP32 compatible boards).
-# Single 3.375 MiB factory slot matches PE5PVB's single-app layout with plenty of
-# headroom for Wi-Fi, HTTP UI, XDR-TCP, TEF668x patches, and the ILI9341 local UI.
+# Plan A: preserve nvs/otadata/phy_init/factory/coredump in-place (zero NVS loss)
+# and allocate the remaining top 448 KB (0x390000..0x400000) to LittleFS storage
+# for EiBi schedule + Flash-safe DX Logbook.
 nvs,        data, nvs,     0x9000,   0x6000,
 otadata,    data, ota,     0xf000,   0x2000,
 phy_init,   data, phy,     0x11000,  0x1000,
 factory,    app,  factory, 0x20000,  0x360000,
 coredump,   data, coredump,0x380000, 0x10000,
+storage,    data, spiffs,  0x390000, 0x70000,

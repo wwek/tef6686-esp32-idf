@@ -32,6 +32,7 @@
 #define TUNER_EXT_SETTINGS_NVS_KEY_LPSMD "lps_md"
 #define TUNER_EXT_SETTINGS_NVS_KEY_RTRAW "rt_raw"
 #define TUNER_EXT_SETTINGS_NVS_KEY_EONTA "eon_ta"
+#define TUNER_EXT_SETTINGS_NVS_KEY_LOGUDP "log_udp"
 
 // Coalesce high-frequency tuning/slider updates into one flash commit.
 #define APP_SETTINGS_PERSIST_DEBOUNCE_US (2500 * 1000)
@@ -118,6 +119,10 @@ static bool s_eon_ta_enabled;
 static bool s_eon_ta_dirty;
 static bool s_eon_ta_persisted;
 static bool s_eon_ta_persisted_valid;
+static bool s_logbook_udp_enabled;
+static bool s_logbook_udp_dirty;
+static bool s_logbook_udp_persisted;
+static bool s_logbook_udp_persisted_valid;
 static const char *s_tuner_reason;
 static const char *s_ext_reason;
 static tuner_settings_blob_t s_tuner_persisted;
@@ -833,6 +838,18 @@ static esp_err_t flush_pending_locked(const char *reason)
             first_err = err;
         }
     }
+    if (s_logbook_udp_dirty) {
+        s_logbook_udp_dirty = false;
+        esp_err_t err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_LOGUDP,
+            s_logbook_udp_enabled,
+            &s_logbook_udp_persisted,
+            &s_logbook_udp_persisted_valid,
+            reason != NULL ? reason : "set_logbook_udp");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
     return first_err;
 }
 
@@ -1185,6 +1202,8 @@ esp_err_t app_settings_init(void)
     bool raw_rt_cache_valid = false;
     bool loaded_eon_ta = false;
     bool eon_ta_cache_valid = false;
+    bool loaded_logbook_udp = false;
+    bool logbook_udp_cache_valid = false;
     s_tuner_ext_loaded = false;
     err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
@@ -1263,6 +1282,12 @@ esp_err_t app_settings_init(void)
             stored_flag <= 1U) {
             loaded_eon_ta = stored_flag != 0;
             eon_ta_cache_valid = true;
+        }
+        stored_flag = 0U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_LOGUDP, &stored_flag) == ESP_OK &&
+            stored_flag <= 1U) {
+            loaded_logbook_udp = stored_flag != 0;
+            logbook_udp_cache_valid = true;
         }
         err = nvs_get_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &ext_blob, &ext_len);
         if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
@@ -1366,6 +1391,9 @@ esp_err_t app_settings_init(void)
     s_eon_ta_enabled = loaded_eon_ta;
     s_eon_ta_persisted = loaded_eon_ta;
     s_eon_ta_persisted_valid = eon_ta_cache_valid;
+    s_logbook_udp_enabled = loaded_logbook_udp;
+    s_logbook_udp_persisted = loaded_logbook_udp;
+    s_logbook_udp_persisted_valid = logbook_udp_cache_valid;
     s_tuner_dirty = false;
     s_ext_dirty = false;
     s_fmsi_dirty = false;
@@ -1379,6 +1407,7 @@ esp_err_t app_settings_init(void)
     s_long_ps_mode_dirty = false;
     s_raw_rt_dirty = false;
     s_eon_ta_dirty = false;
+    s_logbook_udp_dirty = false;
     s_busy_owner = APP_SETTINGS_BUSY_OWNER_NONE;
     s_initialized = true;
     xSemaphoreGive(s_settings_mutex);
@@ -1564,7 +1593,8 @@ esp_err_t app_settings_get_nvs_health(app_nvs_health_t *out)
     out->dirty = s_tuner_dirty || s_ext_dirty || s_fmsi_dirty ||
                  s_cw_narrow_dirty || s_fixed_squelch_dirty ||
                  s_am_nr_dirty || s_am_nb_dirty || s_am_cc_dirty || s_rds_mode_dirty ||
-                 s_pi_squelch_dirty || s_long_ps_mode_dirty || s_raw_rt_dirty || s_eon_ta_dirty;
+                 s_pi_squelch_dirty || s_long_ps_mode_dirty || s_raw_rt_dirty || s_eon_ta_dirty ||
+                 s_logbook_udp_dirty;
 
     nvs_stats_t stats = {0};
     esp_err_t err = nvs_get_stats(NULL, &stats);
@@ -1710,6 +1740,7 @@ esp_err_t app_settings_reset_all(void)
     s_long_ps_mode_dirty = false;
     s_raw_rt_dirty = false;
     s_eon_ta_dirty = false;
+    s_logbook_udp_dirty = false;
     s_tuner_persisted_valid = false;
     s_device_persisted_valid = false;
     s_ext_persisted_valid = false;
@@ -1724,6 +1755,7 @@ esp_err_t app_settings_reset_all(void)
     s_long_ps_mode_persisted_valid = false;
     s_raw_rt_persisted_valid = false;
     s_eon_ta_persisted_valid = false;
+    s_logbook_udp_persisted_valid = false;
     s_settings = defaults;
     s_tuner_ext = ext_defaults;
     s_fmsi_enabled = true;
@@ -1737,6 +1769,7 @@ esp_err_t app_settings_reset_all(void)
     s_long_ps_mode = 2U;
     s_raw_rt_enabled = false;
     s_eon_ta_enabled = false;
+    s_logbook_udp_enabled = false;
     s_tuner_ext_loaded = false;
 
     // Hold the settings mutex across all key erases so a concurrent setter
@@ -1783,6 +1816,9 @@ esp_err_t app_settings_reset_all(void)
     }
     if (err == ESP_OK) {
         err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_EONTA);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_LOGUDP);
     }
     xSemaphoreGive(s_settings_mutex);
     return err;
@@ -3075,6 +3111,43 @@ esp_err_t app_settings_set_eon_ta_enabled(bool enabled)
             &s_eon_ta_persisted,
             &s_eon_ta_persisted_valid,
             "set_eon_ta");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+bool app_settings_get_logbook_udp(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    bool en = s_logbook_udp_enabled;
+    xSemaphoreGive(s_settings_mutex);
+    return en;
+}
+
+esp_err_t app_settings_set_logbook_udp(bool enabled)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_logbook_udp_enabled = enabled;
+    s_logbook_udp_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_logbook_udp_dirty = false;
+        err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_LOGUDP,
+            s_logbook_udp_enabled,
+            &s_logbook_udp_persisted,
+            &s_logbook_udp_persisted_valid,
+            "set_logbook_udp");
     }
     xSemaphoreGive(s_settings_mutex);
     return err;

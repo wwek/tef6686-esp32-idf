@@ -33,8 +33,21 @@ typedef struct {
     uint32_t disconnect_count;
 } wifi_mgr_link_info_t;
 
+typedef struct {
+    bool enabled;
+    char ip[16];
+    char netmask[16];
+    char gateway[16];
+    char dns[16];
+} wifi_static_ip_cfg_t;
+
 esp_err_t wifi_manager_init(void);
 const char *wifi_manager_get_ip(void);
+const char *wifi_manager_get_ipv6(void);
+const char *wifi_manager_get_mdns_host(void);
+bool wifi_manager_is_mdns_active(void);
+void wifi_manager_get_static_ip(wifi_static_ip_cfg_t *out);
+esp_err_t wifi_manager_set_static_ip(const wifi_static_ip_cfg_t *cfg);
 wifi_mgr_mode_t wifi_manager_get_mode(void);
 bool wifi_manager_is_enabled(void);
 bool wifi_manager_is_power_save_enabled(void);

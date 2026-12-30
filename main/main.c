@@ -6,6 +6,10 @@
 #include "auth_manager.h"
 #include "audio.h"
 #include "audio_profile.h"
+#include "dx_logbook.h"
+#include "eibi_sync.h"
+#include "logbook_service.h"
+#include "storage_fs.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
 #include "web_server.h"
@@ -129,6 +133,18 @@ void app_main(void)
         ESP_LOGE(TAG, "NVS partition is not readable and will not be erased automatically: %s", esp_err_to_name(nvs_err));
     } else if (nvs_err != ESP_OK) {
         ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(nvs_err));
+    }
+
+    // Mount optional LittleFS 'storage' partition (448 KB on 4 MB display boards;
+    // returns ESP_ERR_NOT_FOUND harmlessly on boards without a storage partition).
+    esp_err_t fs_err = storage_fs_init();
+    if (fs_err == ESP_OK) {
+        if (!dx_logbook_global_init(LOGBOOK_STORAGE_CSV_PATH)) {
+            ESP_LOGW(TAG, "DX logbook init failed");
+        }
+        eibi_sync_init();
+    } else if (fs_err != ESP_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "LittleFS storage init failed: %s", esp_err_to_name(fs_err));
     }
 
     esp_err_t profile_err = audio_profile_init();

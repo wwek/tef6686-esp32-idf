@@ -4,8 +4,12 @@
 #include "audio_enhancer.h"
 #include "audio_profile.h"
 #include "audio.h"
+#include "dx_logbook.h"
+#include "eibi_sync.h"
+#include "logbook_service.h"
 #include "net_audio.h"
 #include "rtsp_audio.h"
+#include "storage_fs.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
 #include "tuner_spectrum.h"
@@ -757,16 +761,36 @@ static void add_wifi_state(cJSON *root)
     }
 
     char ap_ssid[32] = {0};
+    char sta_ssid[33] = {0};
     const char *ip = wifi_manager_get_ip();
+    const char *ipv6 = wifi_manager_get_ipv6();
     wifi_mgr_mode_t mode = wifi_manager_get_mode();
+    wifi_static_ip_cfg_t st_ip = {0};
 
     wifi_manager_get_ap_ssid(ap_ssid, sizeof(ap_ssid));
+    wifi_manager_get_sta_ssid(sta_ssid, sizeof(sta_ssid));
+    wifi_manager_get_static_ip(&st_ip);
+
     cJSON_AddStringToObject(root, "mode", wifi_mode_name(mode));
     cJSON_AddBoolToObject(root, "connected", wifi_manager_is_connected());
     cJSON_AddBoolToObject(root, "power_save", wifi_manager_is_power_save_enabled());
     cJSON_AddBoolToObject(root, "has_saved", wifi_manager_has_sta_config());
     cJSON_AddStringToObject(root, "ap_ssid", ap_ssid);
+    cJSON_AddStringToObject(root, "sta_ssid", sta_ssid);
     cJSON_AddStringToObject(root, "ip", ip ? ip : "");
+    cJSON_AddStringToObject(root, "ipv6", ipv6 ? ipv6 : "");
+    cJSON_AddStringToObject(root, "mdns_host", wifi_manager_get_mdns_host());
+    cJSON_AddBoolToObject(root, "mdns_active", wifi_manager_is_mdns_active());
+
+    cJSON *sip = cJSON_CreateObject();
+    if (sip != NULL) {
+        cJSON_AddBoolToObject(sip, "enabled", st_ip.enabled);
+        cJSON_AddStringToObject(sip, "ip", st_ip.ip);
+        cJSON_AddStringToObject(sip, "netmask", st_ip.netmask);
+        cJSON_AddStringToObject(sip, "gateway", st_ip.gateway);
+        cJSON_AddStringToObject(sip, "dns", st_ip.dns);
+        cJSON_AddItemToObject(root, "static_ip", sip);
+    }
 }
 
 static void add_tuner_state(cJSON *root, const tuner_state_t *state)
@@ -3719,6 +3743,360 @@ static esp_err_t h_get_http_audio(httpd_req_t *req)
 }
 #endif // BOARD_HAS_I2S_AUDIO
 
+// --- DX Logbook, EiBi Schedule & Static IPv4 Endpoints ---
+
+static const char k_logbook_page_html[] =
+    "<!doctype html><html><head><meta charset=utf-8>"
+    "<meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>DX Logbook</title>"
+    "<style>body{font-family:system-ui,sans-serif;background:#0e1217;color:#e6edf3;margin:16px}"
+    "a,button{color:#e6edf3;background:#1f6feb;border:0;border-radius:6px;padding:7px 12px;"
+    "text-decoration:none;cursor:pointer;margin-right:8px;font-size:13px}"
+    "button.danger{background:#da3633}button.sec{background:#30363d}"
+    ".bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}"
+    "table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}"
+    "th,td{border-bottom:1px solid #30363d;padding:6px 8px;text-align:left}"
+    "th{color:#8b949e}code{color:#79c0ff}.meta{color:#8b949e;font-size:12px}</style></head><body>"
+    "<h2>DX Logbook</h2><div class=meta id=meta>Loading...</div>"
+    "<div class=bar>"
+    "<a href='/'>Tuner</a>"
+    "<button onclick='logNow()'>Log Current</button>"
+    "<a href='/api/logbook.csv' download='logbook.csv'>Download CSV</a>"
+    "<button class=sec id=udpBtn onclick='toggleUdp()'>UDP: ?</button>"
+    "<button class=danger onclick='clearLog()'>Clear Logbook</button>"
+    "</div>"
+    "<table><thead><tr><th>UTC</th><th>Band</th><th>kHz</th><th>dBf</th>"
+    "<th>PI</th><th>PS</th><th>Info / RT / EiBi</th></tr></thead>"
+    "<tbody id=rows></tbody></table>"
+    "<script>"
+    "let udpOn=false;"
+    "function tok(){return localStorage.getItem('tef_auth_token')||'';}"
+    "function hdrs(){const h={'Content-Type':'application/json'};if(tok())h['Authorization']='Bearer '+tok();return h;}"
+    "function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}"
+    "async function load(){"
+    "const r=await fetch('/api/logbook');const d=await r.json();"
+    "udpOn=!!d.udp_enabled;"
+    "document.getElementById('udpBtn').textContent='UDP Broadcast: '+(udpOn?'ON':'OFF');"
+    "document.getElementById('meta').textContent='Storage: '+(d.mounted?'LittleFS':'Unavailable')+"
+    "' | Records: '+d.record_count+'/'+d.max_records+' | Size: '+d.file_bytes+'/'+d.max_bytes+' B';"
+    "const tb=document.getElementById('rows');tb.innerHTML='';"
+    "(d.entries||[]).forEach(e=>{"
+    "const tr=document.createElement('tr');"
+    "tr.innerHTML='<td>'+esc(e.utc)+'</td><td>'+esc(e.band)+'</td><td>'+e.freq_khz+'</td>'"
+    "+'<td>'+e.dbf+'</td><td><code>'+esc(e.pi)+'</code></td><td>'+esc(e.ps)+'</td><td>'+esc(e.info)+'</td>';"
+    "tb.appendChild(tr);});}"
+    "async function logNow(){await fetch('/api/logbook/add',{method:'POST',headers:hdrs(),body:'{}'});load();}"
+    "async function toggleUdp(){await fetch('/api/logbook/udp',{method:'POST',headers:hdrs(),body:JSON.stringify({enabled:!udpOn})});load();}"
+    "async function clearLog(){if(!confirm('Clear all DX Logbook entries?'))return;"
+    "await fetch('/api/logbook/clear',{method:'POST',headers:hdrs(),body:JSON.stringify({confirm:true})});load();}"
+    "load();</script></body></html>";
+
+static esp_err_t h_logbook_page(httpd_req_t *req)
+{
+    set_common_response_headers(req);
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    return httpd_resp_send(req, k_logbook_page_html, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t h_get_logbook(httpd_req_t *req)
+{
+    dx_log_stats_t stats = {0};
+    dx_logbook_global_get_stats(&stats);
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_json_response(req, NULL);
+    }
+    bool quota_full = (stats.entries >= stats.max_entries || stats.bytes >= stats.max_bytes);
+    cJSON_AddBoolToObject(root, "mounted", storage_fs_is_mounted());
+    cJSON_AddNumberToObject(root, "record_count", stats.entries);
+    cJSON_AddNumberToObject(root, "file_bytes", stats.bytes);
+    cJSON_AddNumberToObject(root, "max_records", stats.max_entries);
+    cJSON_AddNumberToObject(root, "max_bytes", stats.max_bytes);
+    cJSON_AddBoolToObject(root, "quota_full", quota_full);
+    cJSON_AddBoolToObject(root, "udp_enabled", app_settings_get_logbook_udp());
+
+    cJSON *arr = cJSON_CreateArray();
+    dx_log_entry_t *entries = (dx_log_entry_t *)calloc(32U, sizeof(dx_log_entry_t));
+    if (entries != NULL && arr != NULL && storage_fs_is_mounted()) {
+        size_t n = dx_logbook_global_read_recent(entries, 32U);
+        for (size_t i = 0; i < n; i++) {
+            cJSON *item = cJSON_CreateObject();
+            if (item == NULL) continue;
+            cJSON_AddStringToObject(item, "utc", entries[i].utc);
+            cJSON_AddStringToObject(item, "band", entries[i].band);
+            cJSON_AddNumberToObject(item, "freq_khz", entries[i].freq_khz);
+            cJSON_AddNumberToObject(item, "dbf", entries[i].level_db10 / 10.0);
+            cJSON_AddStringToObject(item, "pi", entries[i].pi);
+            cJSON_AddStringToObject(item, "ps", entries[i].ps);
+            cJSON_AddStringToObject(item, "long_ps", entries[i].long_ps);
+            cJSON_AddStringToObject(item, "info", entries[i].info);
+            cJSON_AddItemToArray(arr, item);
+        }
+    }
+    free(entries);
+    if (arr != NULL) {
+        cJSON_AddItemToObject(root, "entries", arr);
+    }
+
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_get_logbook_csv(httpd_req_t *req)
+{
+    set_common_response_headers(req);
+    httpd_resp_set_type(req, "text/csv; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"logbook.csv\"");
+
+    if (!storage_fs_is_mounted()) {
+        return httpd_resp_send(req, "UTC,Band,Freq_kHz,dBf,PI,PS,LongPS,Info\n",
+                               HTTPD_RESP_USE_STRLEN);
+    }
+    FILE *fp = fopen(LOGBOOK_STORAGE_CSV_PATH, "rb");
+    if (fp == NULL) {
+        return httpd_resp_send(req, "UTC,Band,Freq_kHz,dBf,PI,PS,LongPS,Info\n",
+                               HTTPD_RESP_USE_STRLEN);
+    }
+    char chunk[512];
+    esp_err_t err = ESP_OK;
+    while (true) {
+        size_t n = fread(chunk, 1, sizeof(chunk), fp);
+        if (n == 0U) {
+            break;
+        }
+        err = httpd_resp_send_chunk(req, chunk, (ssize_t)n);
+        if (err != ESP_OK) {
+            break;
+        }
+    }
+    fclose(fp);
+    if (err == ESP_OK) {
+        err = httpd_resp_send_chunk(req, NULL, 0);
+    }
+    return err;
+}
+
+static esp_err_t h_post_logbook_add(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+    dx_log_result_t res = DX_LOG_ERR_IO;
+    err = logbook_service_log_current(NULL, &res);
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        return send_json_error(req, "503 Service Unavailable", "storage_unavailable");
+    }
+    if (err == ESP_ERR_NO_MEM) {
+        return send_json_error(req, "507 Insufficient Storage", "logbook_quota_full");
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", "logbook_write_failed");
+    }
+
+    dx_log_stats_t stats = {0};
+    dx_logbook_global_get_stats(&stats);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "duplicate", res == DX_LOG_DUPLICATE);
+    cJSON_AddNumberToObject(root, "record_count", stats.entries);
+    cJSON_AddNumberToObject(root, "file_bytes", stats.bytes);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_logbook_clear(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+    bool confirmed = false;
+    (void)json_get_bool(body, "confirm", &confirmed);
+    cJSON_Delete(body);
+    if (!confirmed) {
+        return send_json_error(req, "400 Bad Request", "confirm_required");
+    }
+    err = logbook_service_clear();
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        return send_json_error(req, "503 Service Unavailable", "storage_unavailable");
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", "logbook_clear_failed");
+    }
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_logbook_udp(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+    bool enabled = false;
+    if (!json_get_bool(body, "enabled", &enabled)) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "missing_enabled");
+    }
+    cJSON_Delete(body);
+
+    err = app_settings_set_logbook_udp(enabled);
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "udp_enabled", app_settings_get_logbook_udp());
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_get_eibi_status(httpd_req_t *req)
+{
+    eibi_sync_info_t info = {0};
+    eibi_sync_get_info(&info);
+
+    const char *state_str = "idle";
+    if (info.state == EIBI_SYNC_DOWNLOADING) state_str = "downloading";
+    else if (info.state == EIBI_SYNC_OK) state_str = "ok";
+    else if (info.state == EIBI_SYNC_ERROR) state_str = "error";
+
+    size_t total_b = 0, used_b = 0;
+    bool mounted = (storage_fs_get_info(&total_b, &used_b) == ESP_OK);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "mounted", mounted);
+    cJSON_AddNumberToObject(root, "storage_total_bytes", (double)total_b);
+    cJSON_AddNumberToObject(root, "storage_used_bytes", (double)used_b);
+    cJSON_AddBoolToObject(root, "available", info.available);
+    cJSON_AddStringToObject(root, "state", state_str);
+    cJSON_AddNumberToObject(root, "progress_pct", info.progress_pct);
+    cJSON_AddNumberToObject(root, "record_count", info.record_count);
+    cJSON_AddNumberToObject(root, "file_bytes", info.file_bytes);
+    cJSON_AddStringToObject(root, "season", info.season);
+    cJSON_AddStringToObject(root, "error", info.last_error);
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_eibi_download(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+    const char *url_opt = NULL;
+    char url_buf[160] = {0};
+    cJSON *body = NULL;
+    if (req->content_len > 0 && read_json_body(req, &body) == ESP_OK && body != NULL) {
+        const char *u = json_get_string(body, "url");
+        if (u != NULL && u[0] != '\0') {
+            strncpy(url_buf, u, sizeof(url_buf) - 1U);
+            url_opt = url_buf;
+        }
+        cJSON_Delete(body);
+    }
+
+    err = eibi_sync_start(url_opt);
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        return send_json_error(req, "503 Service Unavailable", "storage_unavailable");
+    }
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_json_error(req, "409 Conflict", "wifi_required_or_busy");
+    }
+    if (err == ESP_ERR_INVALID_ARG) {
+        return send_json_error(req, "400 Bad Request", "invalid_http_url");
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddStringToObject(root, "state", "downloading");
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_get_wifi_static_ip(httpd_req_t *req)
+{
+    wifi_static_ip_cfg_t cfg = {0};
+    wifi_manager_get_static_ip(&cfg);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "enabled", cfg.enabled);
+    cJSON_AddStringToObject(root, "ip", cfg.ip);
+    cJSON_AddStringToObject(root, "netmask", cfg.netmask);
+    cJSON_AddStringToObject(root, "gateway", cfg.gateway);
+    cJSON_AddStringToObject(root, "dns", cfg.dns);
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_wifi_static_ip(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+
+    wifi_static_ip_cfg_t cfg = {0};
+    wifi_manager_get_static_ip(&cfg);
+    bool en = cfg.enabled;
+    if (json_get_bool(body, "enabled", &en)) {
+        cfg.enabled = en;
+    }
+    const char *s = json_get_string(body, "ip");
+    if (s != NULL) { strncpy(cfg.ip, s, sizeof(cfg.ip) - 1U); cfg.ip[sizeof(cfg.ip) - 1U] = '\0'; }
+    s = json_get_string(body, "netmask");
+    if (s != NULL) { strncpy(cfg.netmask, s, sizeof(cfg.netmask) - 1U); cfg.netmask[sizeof(cfg.netmask) - 1U] = '\0'; }
+    s = json_get_string(body, "gateway");
+    if (s != NULL) { strncpy(cfg.gateway, s, sizeof(cfg.gateway) - 1U); cfg.gateway[sizeof(cfg.gateway) - 1U] = '\0'; }
+    s = json_get_string(body, "dns");
+    if (s != NULL) { strncpy(cfg.dns, s, sizeof(cfg.dns) - 1U); cfg.dns[sizeof(cfg.dns) - 1U] = '\0'; }
+    cJSON_Delete(body);
+
+    err = wifi_manager_set_static_ip(&cfg);
+    if (err == ESP_ERR_INVALID_ARG) {
+        return send_json_error(req, "400 Bad Request", "invalid_static_ip");
+    }
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    add_wifi_state(root);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 // --- Registration ---
 
 typedef struct {
@@ -3734,9 +4112,19 @@ static const uri_entry_t s_uris[] = {
     { "/common.js*",    HTTP_GET,  h_common_js    , false },
     { "/settings",      HTTP_GET,  h_settings_page , false },
     { "/system",        HTTP_GET,  h_system_page   , false },
+    { "/logbook",       HTTP_GET,  h_logbook_page  , false },
     { "/audio",         HTTP_GET,  h_get_http_audio, false },
     { "/api/wifi",      HTTP_GET,  h_get_wifi      , false },
     { "/api/wifi",      HTTP_POST, h_post_wifi     , false },
+    { "/api/wifi/static-ip", HTTP_GET, h_get_wifi_static_ip, false },
+    { "/api/wifi/static-ip", HTTP_POST, h_post_wifi_static_ip, false },
+    { "/api/logbook",       HTTP_GET,  h_get_logbook       , false },
+    { "/api/logbook.csv",   HTTP_GET,  h_get_logbook_csv   , false },
+    { "/api/logbook/add",   HTTP_POST, h_post_logbook_add  , false },
+    { "/api/logbook/clear", HTTP_POST, h_post_logbook_clear, false },
+    { "/api/logbook/udp",   HTTP_POST, h_post_logbook_udp  , false },
+    { "/api/eibi/status",   HTTP_GET,  h_get_eibi_status   , false },
+    { "/api/eibi/download", HTTP_POST, h_post_eibi_download, false },
     { "/api/system",    HTTP_GET,  h_get_system    , false },
     { "/api/state",     HTTP_GET,  h_get_state     , false },
     { "/api/tuner-ext", HTTP_GET,  h_get_tuner_ext , false },

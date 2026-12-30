@@ -4,6 +4,7 @@
 #include "esp_wifi_default.h"
 #include "esp_netif.h"
 #include "esp_event.h"
+#include "mdns.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -11,6 +12,7 @@
 #include "freertos/task.h"
 #include <inttypes.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 static const char *TAG = "wifi_mgr";
@@ -21,6 +23,9 @@ static const char *TAG = "wifi_mgr";
 #define NVS_KEY_MODE       "mode"
 #define NVS_KEY_ENABLED    "enabled"
 #define NVS_KEY_POWER_SAVE "power_save"
+#define NVS_KEY_STATIC_IP  "st_ip"
+#define WIFI_MDNS_HOSTNAME "tef"
+#define WIFI_MDNS_FQDN     "tef.local"
 
 #define STA_CONNECTED_BIT  BIT0
 #define STA_FAIL_BIT       BIT1
@@ -46,6 +51,12 @@ static esp_netif_t *s_sta_netif;
 static wifi_mgr_mode_t s_mode = WIFI_MGR_MODE_AP;
 static bool s_connected;
 static char s_ip_str[16];
+static char s_ipv6_str[48];
+static bool s_ipv6_is_global;
+static bool s_mdns_active;
+static wifi_static_ip_cfg_t s_static_ip;
+static wifi_static_ip_cfg_t s_persisted_static_ip;
+static bool s_has_persisted_static_ip;
 static bool s_sta_reconnect_forever;
 static char s_ap_ssid[32];
 static int s_sta_retry_count;
@@ -150,8 +161,201 @@ static void set_mode(wifi_mgr_mode_t mode, bool connected)
     s_connected = connected;
     if (!connected) {
         s_ip_str[0] = '\0';
+        s_ipv6_str[0] = '\0';
+        s_ipv6_is_global = false;
     }
     notify_event(mode, connected);
+}
+
+static void mdns_stop_service(void)
+{
+    if (!s_mdns_active) {
+        return;
+    }
+    mdns_free();
+    s_mdns_active = false;
+    ESP_LOGI(TAG, "mDNS stopped");
+}
+
+static void mdns_start_service(void)
+{
+    if (s_mdns_active) {
+        return;
+    }
+    esp_err_t err = mdns_init();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS init failed: %s", esp_err_to_name(err));
+        return;
+    }
+    err = mdns_hostname_set(WIFI_MDNS_HOSTNAME);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS hostname set failed: %s", esp_err_to_name(err));
+        mdns_free();
+        return;
+    }
+    (void)mdns_instance_name_set("TEF6686 ESP32 Tuner");
+    (void)mdns_service_add("TEF Web UI", "_http", "_tcp", 80, NULL, 0);
+    (void)mdns_service_add("TEF XDR-TCP", "_xdr", "_tcp", 7373, NULL, 0);
+    s_mdns_active = true;
+    ESP_LOGI(TAG, "mDNS started: http://%s/", WIFI_MDNS_FQDN);
+}
+
+static void normalize_static_ip_cfg(wifi_static_ip_cfg_t *cfg)
+{
+    if (cfg == NULL) {
+        return;
+    }
+    cfg->ip[sizeof(cfg->ip) - 1U] = '\0';
+    cfg->netmask[sizeof(cfg->netmask) - 1U] = '\0';
+    cfg->gateway[sizeof(cfg->gateway) - 1U] = '\0';
+    cfg->dns[sizeof(cfg->dns) - 1U] = '\0';
+    if (!cfg->enabled) {
+        // Keep strings clean while disabled so memcmp stays deterministic.
+        size_t len = strnlen(cfg->ip, sizeof(cfg->ip) - 1U);
+        memset(cfg->ip + len, 0, sizeof(cfg->ip) - len);
+        len = strnlen(cfg->netmask, sizeof(cfg->netmask) - 1U);
+        memset(cfg->netmask + len, 0, sizeof(cfg->netmask) - len);
+        len = strnlen(cfg->gateway, sizeof(cfg->gateway) - 1U);
+        memset(cfg->gateway + len, 0, sizeof(cfg->gateway) - len);
+        len = strnlen(cfg->dns, sizeof(cfg->dns) - 1U);
+        memset(cfg->dns + len, 0, sizeof(cfg->dns) - len);
+    }
+}
+
+static bool validate_static_ip_cfg(const wifi_static_ip_cfg_t *cfg,
+                                   esp_netif_ip_info_t *out_info,
+                                   esp_ip4_addr_t *out_dns,
+                                   bool *out_has_dns)
+{
+    if (cfg == NULL || !cfg->enabled) {
+        return false;
+    }
+    esp_netif_ip_info_t info = {0};
+    if (esp_netif_str_to_ip4(cfg->ip, &info.ip) != ESP_OK ||
+        esp_netif_str_to_ip4(cfg->netmask, &info.netmask) != ESP_OK ||
+        esp_netif_str_to_ip4(cfg->gateway, &info.gw) != ESP_OK) {
+        return false;
+    }
+    if (info.ip.addr == 0U || info.netmask.addr == 0U) {
+        return false;
+    }
+    bool has_dns = false;
+    esp_ip4_addr_t dns_addr = {0};
+    if (cfg->dns[0] != '\0') {
+        if (esp_netif_str_to_ip4(cfg->dns, &dns_addr) != ESP_OK || dns_addr.addr == 0U) {
+            return false;
+        }
+        has_dns = true;
+    }
+    if (out_info != NULL) {
+        *out_info = info;
+    }
+    if (out_dns != NULL) {
+        *out_dns = dns_addr;
+    }
+    if (out_has_dns != NULL) {
+        *out_has_dns = has_dns;
+    }
+    return true;
+}
+
+static esp_err_t load_saved_static_ip(void)
+{
+    memset(&s_static_ip, 0, sizeof(s_static_ip));
+    s_has_persisted_static_ip = false;
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    wifi_static_ip_cfg_t loaded = {0};
+    size_t len = sizeof(loaded);
+    err = nvs_get_blob(handle, NVS_KEY_STATIC_IP, &loaded, &len);
+    nvs_close(handle);
+    if (err != ESP_OK || len != sizeof(loaded)) {
+        return err == ESP_OK ? ESP_ERR_INVALID_SIZE : err;
+    }
+    normalize_static_ip_cfg(&loaded);
+    if (loaded.enabled && !validate_static_ip_cfg(&loaded, NULL, NULL, NULL)) {
+        ESP_LOGW(TAG, "ignoring invalid persisted static IPv4 config; using DHCP");
+        loaded.enabled = false;
+    }
+    s_static_ip = loaded;
+    s_persisted_static_ip = loaded;
+    s_has_persisted_static_ip = true;
+    return ESP_OK;
+}
+
+static esp_err_t write_saved_static_ip(const wifi_static_ip_cfg_t *cfg)
+{
+    wifi_static_ip_cfg_t norm = *cfg;
+    normalize_static_ip_cfg(&norm);
+    if (s_has_persisted_static_ip &&
+        memcmp(&norm, &s_persisted_static_ip, sizeof(norm)) == 0) {
+        s_static_ip = norm;
+        return ESP_OK;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS open for static IP failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = nvs_set_blob(handle, NVS_KEY_STATIC_IP, &norm, sizeof(norm));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS write static IP failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    s_static_ip = norm;
+    s_persisted_static_ip = norm;
+    s_has_persisted_static_ip = true;
+    return ESP_OK;
+}
+
+static esp_err_t apply_sta_ip_config(void)
+{
+    if (s_sta_netif == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_netif_ip_info_t ip_info = {0};
+    esp_ip4_addr_t dns_addr = {0};
+    bool has_dns = false;
+
+    if (s_static_ip.enabled &&
+        validate_static_ip_cfg(&s_static_ip, &ip_info, &dns_addr, &has_dns)) {
+        esp_err_t err = esp_netif_dhcpc_stop(s_sta_netif);
+        if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) {
+            ESP_LOGW(TAG, "DHCP client stop failed: %s", esp_err_to_name(err));
+        }
+        err = esp_netif_set_ip_info(s_sta_netif, &ip_info);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "apply static IPv4 failed: %s", esp_err_to_name(err));
+            return err;
+        }
+        if (has_dns) {
+            esp_netif_dns_info_t dns = {0};
+            dns.ip.type = ESP_IPADDR_TYPE_V4;
+            dns.ip.u_addr.ip4 = dns_addr;
+            (void)esp_netif_set_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &dns);
+        }
+        ESP_LOGI(TAG, "STA static IPv4 configured: ip=%s mask=%s gw=%s dns=%s",
+                 s_static_ip.ip, s_static_ip.netmask, s_static_ip.gateway,
+                 has_dns ? s_static_ip.dns : "<none>");
+        return ESP_OK;
+    }
+
+    esp_err_t err = esp_netif_dhcpc_start(s_sta_netif);
+    if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
+        ESP_LOGW(TAG, "DHCP client start returned: %s", esp_err_to_name(err));
+    }
+    return ESP_OK;
 }
 
 static void clear_active_sta_state(void)
@@ -256,9 +460,10 @@ static void wifi_manager_cleanup_partial_init(void)
         s_wifi_event_instance = NULL;
     }
     if (s_ip_event_instance) {
-        esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, s_ip_event_instance);
+        esp_event_handler_instance_unregister(IP_EVENT, ESP_EVENT_ANY_ID, s_ip_event_instance);
         s_ip_event_instance = NULL;
     }
+    mdns_stop_service();
     if (s_transition_task) {
         vTaskDelete(s_transition_task);
         s_transition_task = NULL;
@@ -649,8 +854,9 @@ static esp_err_t configure_sta_interface(const char *ssid, const char *password)
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "set STA config failed: %s", esp_err_to_name(err));
+        return err;
     }
-    return err;
+    return apply_sta_ip_config();
 }
 
 static void prepare_sta_connection_wait(void)
@@ -727,6 +933,7 @@ static esp_err_t start_ap(void)
     }
 
     set_mode(WIFI_MGR_MODE_AP, false);
+    mdns_start_service();
     ESP_LOGI(TAG, "AP started: %s", s_ap_ssid);
     return ESP_OK;
 }
@@ -761,6 +968,7 @@ static esp_err_t start_sta_with_credentials(const char *ssid, const char *passwo
         return err;
     }
 
+    mdns_start_service();
     ESP_LOGI(TAG, "STA started, connecting to %s", ssid);
     return ESP_OK;
 }
@@ -800,6 +1008,7 @@ static esp_err_t start_apsta_with_credentials(const char *ssid, const char *pass
         return err;
     }
 
+    mdns_start_service();
     ESP_LOGI(TAG, "APSTA started, connecting STA to %s", ssid);
     return ESP_OK;
 }
@@ -951,6 +1160,13 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                 ESP_LOGE(TAG, "STA initial connect failed: %s", esp_err_to_name(err));
                 xEventGroupSetBits(s_wifi_event_group, STA_FAIL_BIT);
             }
+        } else if (event_id == WIFI_EVENT_STA_CONNECTED) {
+            if (s_sta_netif != NULL) {
+                esp_err_t ip6_err = esp_netif_create_ip6_linklocal(s_sta_netif);
+                if (ip6_err != ESP_OK) {
+                    ESP_LOGD(TAG, "create IPv6 linklocal returned: %s", esp_err_to_name(ip6_err));
+                }
+            }
         } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
             s_disconnect_count++;
             if (s_sta_reconnect_forever || s_sta_retry_count < STA_MAX_RETRY) {
@@ -971,13 +1187,30 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
             }
             s_connected = false;
             s_ip_str[0] = '\0';
+            s_ipv6_str[0] = '\0';
+            s_ipv6_is_global = false;
         }
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         snprintf(s_ip_str, sizeof(s_ip_str), IPSTR, IP2STR(&event->ip_info.ip));
         ESP_LOGI(TAG, "STA got IP: %s", s_ip_str);
+        mdns_start_service();
         set_mode(s_mode, true);
         xEventGroupSetBits(s_wifi_event_group, STA_CONNECTED_BIT);
+    } else if (event_base == IP_EVENT && event_id == IP_EVENT_GOT_IP6) {
+        ip_event_got_ip6_t *event = (ip_event_got_ip6_t *)event_data;
+        if (event->esp_netif == s_sta_netif) {
+            esp_ip6_addr_type_t addr_type = esp_netif_ip6_get_addr_type(&event->ip6_info.ip);
+            bool is_global = (addr_type == ESP_IP6_ADDR_IS_GLOBAL ||
+                              addr_type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL);
+            if (is_global || !s_ipv6_is_global || s_ipv6_str[0] == '\0') {
+                snprintf(s_ipv6_str, sizeof(s_ipv6_str), IPV6STR,
+                         IPV62STR(event->ip6_info.ip));
+                s_ipv6_is_global = is_global;
+                ESP_LOGI(TAG, "STA got IPv6 (%s): %s",
+                         is_global ? "global" : "link-local", s_ipv6_str);
+            }
+        }
     }
 }
 
@@ -1082,7 +1315,7 @@ esp_err_t wifi_manager_init(void)
         return err;
     }
 
-    err = esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+    err = esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID,
                                                &wifi_event_handler, NULL, &s_ip_event_instance);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "register IP event handler failed: %s", esp_err_to_name(err));
@@ -1095,6 +1328,7 @@ esp_err_t wifi_manager_init(void)
     (void)load_saved_mode();
     (void)load_saved_enabled();
     (void)load_saved_power_save();
+    (void)load_saved_static_ip();
 
     if (!s_wifi_enabled) {
         clear_restore_sta_state();
@@ -1133,6 +1367,55 @@ const char *wifi_manager_get_ip(void)
     return s_ip_str[0] ? s_ip_str : NULL;
 }
 
+const char *wifi_manager_get_ipv6(void)
+{
+    if (!s_connected) {
+        return NULL;
+    }
+    return s_ipv6_str[0] ? s_ipv6_str : NULL;
+}
+
+const char *wifi_manager_get_mdns_host(void)
+{
+    return WIFI_MDNS_FQDN;
+}
+
+bool wifi_manager_is_mdns_active(void)
+{
+    return s_mdns_active;
+}
+
+void wifi_manager_get_static_ip(wifi_static_ip_cfg_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    *out = s_static_ip;
+}
+
+esp_err_t wifi_manager_set_static_ip(const wifi_static_ip_cfg_t *cfg)
+{
+    if (cfg == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    wifi_static_ip_cfg_t candidate = *cfg;
+    normalize_static_ip_cfg(&candidate);
+    if (candidate.enabled && !validate_static_ip_cfg(&candidate, NULL, NULL, NULL)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t err = write_saved_static_ip(&candidate);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    if (s_sta_netif != NULL &&
+        (s_mode == WIFI_MGR_MODE_STA || s_mode == WIFI_MGR_MODE_APSTA)) {
+        err = apply_sta_ip_config();
+    }
+    return err;
+}
+
 wifi_mgr_mode_t wifi_manager_get_mode(void)
 {
     return s_mode;
@@ -1162,6 +1445,7 @@ esp_err_t wifi_manager_set_enabled(bool enabled, bool persist)
     cancel_transition_task();
 
     if (!enabled) {
+        mdns_stop_service();
         esp_err_t err = stop_wifi_if_running();
         if (err != ESP_OK) {
             return err;

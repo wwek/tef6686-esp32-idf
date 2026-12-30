@@ -29,7 +29,10 @@ set(MAIN_SRCS
     "app_settings.c"
     "auth_manager.c"
     "board_rtc.c"
+    "eibi_sync.c"
     "firmware_info.c"
+    "logbook_service.c"
+    "storage_fs.c"
     "wifi_manager.c"
     "web_server.c"
     "web_audio_stream.c"
@@ -50,6 +53,7 @@ set(MAIN_REQUIRES
     driver
     esp_wifi
     esp_netif
+    esp_http_client
     esp_http_server
     esp_timer
     app_update
@@ -59,6 +63,8 @@ set(MAIN_REQUIRES
     mbedtls
     json
     lwip
+    joltwallet__littlefs
+    espressif__mdns
 )
 
 if(IDF_TARGET STREQUAL "esp32s2" OR IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET STREQUAL "esp32p4")
