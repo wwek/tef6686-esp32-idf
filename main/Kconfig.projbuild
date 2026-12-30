@@ -16,6 +16,10 @@ config TEF_BOARD_PE5PVB_ESP32_ILI9341
     bool "pe5pvb_esp32_ili9341 (ESP32 + ILI9341 320x240 TFT + Encoder + Buttons)"
     depends on IDF_TARGET_ESP32
 
+config TEF_BOARD_DP666
+    bool "dp666 (Deepelec DP-666 ESP32 + ILI9341 + PCA9555 Keypad)"
+    depends on IDF_TARGET_ESP32
+
 endchoice
 
 config TEF_UI_ENABLED
@@ -63,6 +67,19 @@ config TEF_UI_TFT_SPI_MHZ
     default 20
     range 4 40
 
+config TEF_UI_TFT_INVERT
+    bool "Invert TFT display colors (ILI9341 INVON; required on DP-666)"
+    default n
+
+config TEF_UI_DEFAULT_ROTATION
+    int "Default screen rotation (0=0deg, 1=180deg, 2=flip-x, 3=flip-y)"
+    default 0
+    range 0 3
+
+config TEF_UI_ROTARY_INVERT
+    bool "Invert rotary encoder direction (required on DP-666)"
+    default n
+
 config TEF_UI_MUTE_PIN
     int "Audio amp mute/standby LED GPIO (-1 if unused)"
     default 19
@@ -94,6 +111,10 @@ config TEF_UI_BTN_MODE_PIN
 config TEF_UI_BAT_ADC_PIN
     int "Battery voltage divider ADC GPIO (-1 if unused)"
     default 13
+
+config TEF_UI_EXT_IRQ_PIN
+    int "External I2C keypad INT GPIO (-1 if unused; 14 on DP-666)"
+    default -1
 
 endmenu
 

@@ -1,0 +1,5 @@
+# Board definition: dp666 (Deepelec DP-666 portable ESP32 + ILI9341 + PCA9555 keypad)
+set(IDF_TARGET esp32)
+set(TEF_BOARD_ID "dp666")
+set(TEF_BOARD_HAS_USB_OTG OFF)
+set(TEF_BOARD_HAS_UI ON)

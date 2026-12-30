@@ -381,4 +381,11 @@ esp_err_t tef6686_get_status(tef_status_t *status);
 esp_err_t tef6686_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_t *sw_ver);
 esp_err_t tef6686_get_debug_snapshot(tef_debug_snapshot_t *snapshot);
 
+// --- Shared I2C bus helpers (for peripherals sharing the TEF6686 I2C bus) ---
+
+esp_err_t tef6686_i2c_add_bus_device(uint16_t addr_7bit, uint32_t scl_hz, void **out_dev);
+esp_err_t tef6686_i2c_bus_transmit(void *dev, const uint8_t *tx, size_t tx_len, int timeout_ms);
+esp_err_t tef6686_i2c_bus_transmit_receive(void *dev, const uint8_t *tx, size_t tx_len,
+                                           uint8_t *rx, size_t rx_len, int timeout_ms);
+
 const char *tef_band_name(tef_band_t band);

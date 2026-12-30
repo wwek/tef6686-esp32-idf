@@ -10,6 +10,7 @@ Usage:
 Supported boards:
   headless_esp32s3        ESP32-S3 headless tuner (USB CDC + UAC + Wi-Fi + BLE + XDR-TCP, 16MB default)
   pe5pvb_esp32_ili9341    ESP32 PE5PVB-compatible portable/desktop tuner (ILI9341 320x240 + encoder + buttons)
+  dp666                   ESP32 Deepelec DP-666 portable tuner (ILI9341 320x240 + PCA9555 numeric keypad)
 
 Options:
   --flash8m   Overlay 8MB flash partition table (headless_esp32s3 N8R8 variant)
@@ -20,6 +21,7 @@ Examples:
   scripts/build_board.sh headless_esp32s3
   scripts/build_board.sh headless_esp32s3 --flash8m
   scripts/build_board.sh pe5pvb_esp32_ili9341
+  scripts/build_board.sh dp666
 EOF
 }
 

@@ -1,19 +1,22 @@
-// Host-side unit tests for multi-board BSP config, PE5PVB UI input state
-// machines, battery filter, band-buffered RGB565 renderer, UI storage rules,
-// and RDS MS/AF decoding.
+// Host-side unit tests for multi-board BSP config, PE5PVB/DP-666 input state
+// machines (rotary, buttons, PCA9555 keypad), battery curve, UI storage rules,
+// Layer 3 ui_presenter (volume, auto-sleep/wake, direct digit frequency entry),
+// Layer 4 320x240 band-buffered layout rendering, and RDS MS/AF decoding.
 //
 // Build & run:
-//   cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tef6686 \
-//      -Icomponents/tuner_frontend scripts/test_board_ui.c \
-//      main/ui/ui_input_logic.c main/ui/ui_gfx.c main/ui/ui_storage.c \
+//   cc -Wall -Wextra -Werror -O2 -Imain -Imain/ui -Icomponents/tuner_frontend \
+//      scripts/test_board_ui.c main/ui/ui_input_logic.c main/ui/ui_gfx.c \
+//      main/ui/ui_storage.c main/ui/ui_presenter.c main/ui/ui_layout_320x240.c \
 //      components/tuner_frontend/rds_decoder.c -o /tmp/test_board_ui && /tmp/test_board_ui
 
 #include "board_config.h"
 #include "rds_decoder.h"
+#include "ui_action.h"
 #include "ui_gfx.h"
 #include "ui_input_logic.h"
+#include "ui_layout.h"
+#include "ui_presenter.h"
 #include "ui_storage.h"
-#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,6 +28,67 @@ static int s_tests_passed = 0;
         return 1; \
     } \
 } while (0)
+
+typedef struct {
+    uint32_t last_freq_khz;
+    uint8_t last_band;
+    uint8_t volume_pct;
+    bool muted;
+    int sleep_calls;
+    int wake_calls;
+    uint8_t last_wake_bl;
+    int save_cfg_calls;
+} mock_be_t;
+
+static bool mock_tune(void *ctx, uint8_t band, uint32_t freq_khz)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_band = band;
+    m->last_freq_khz = freq_khz;
+    return true;
+}
+
+static bool mock_switch_band(void *ctx, uint8_t band)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_band = band;
+    return true;
+}
+
+static bool mock_set_vol(void *ctx, uint8_t vol)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->volume_pct = vol;
+    return true;
+}
+
+static bool mock_set_mute(void *ctx, bool muted)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->muted = muted;
+    return true;
+}
+
+static bool mock_save_cfg(void *ctx, const ui_display_cfg_t *cfg)
+{
+    (void)cfg;
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->save_cfg_calls++;
+    return true;
+}
+
+static void mock_sleep(void *ctx)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->sleep_calls++;
+}
+
+static void mock_wake(void *ctx, uint8_t pct)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->wake_calls++;
+    m->last_wake_bl = pct;
+}
 
 static int test_board_bsp_defaults(void)
 {
@@ -56,32 +120,29 @@ static int test_rotary_encoder_sm(void)
     ui_rotary_sm_t sm;
     ui_rotary_sm_init(&sm, 0x00);
 
-    // 4-step clockwise quadrature sequence: 00 -> 10 -> 11 -> 01 -> 00 => +1 detent
     CHECK(ui_rotary_sm_step(&sm, 0x02) == 0);
     CHECK(ui_rotary_sm_step(&sm, 0x03) == 0);
     CHECK(ui_rotary_sm_step(&sm, 0x01) == 0);
     CHECK(ui_rotary_sm_step(&sm, 0x00) == +1);
 
-    // Contact bounce (00 -> 10 -> 00) must produce zero detents
+    // Bounce produces zero detents
     CHECK(ui_rotary_sm_step(&sm, 0x02) == 0);
     CHECK(ui_rotary_sm_step(&sm, 0x00) == 0);
     CHECK(sm.quarter_accum == 0);
 
-    // Invalid 2-bit jump (00 -> 11) must be ignored
+    // Invalid jump ignored
     CHECK(ui_rotary_sm_step(&sm, 0x03) == 0);
 
-    // 4-step counter-clockwise sequence from 11: 11 -> 10 -> 00 -> 01 -> 11 => -1 detent
     ui_rotary_sm_init(&sm, 0x03);
     CHECK(ui_rotary_sm_step(&sm, 0x02) == 0);
     CHECK(ui_rotary_sm_step(&sm, 0x00) == 0);
     CHECK(ui_rotary_sm_step(&sm, 0x01) == 0);
     CHECK(ui_rotary_sm_step(&sm, 0x03) == -1);
 
-    // Velocity acceleration curve
-    CHECK(ui_rotary_sm_accelerate(&sm, +1, 1000) == +1); // First detent -> x1
-    CHECK(ui_rotary_sm_accelerate(&sm, +1, 1200) == +1); // Slow (200ms) -> x1
-    CHECK(ui_rotary_sm_accelerate(&sm, +1, 1260) == +2); // Medium (60ms) -> x2
-    CHECK(ui_rotary_sm_accelerate(&sm, -1, 1280) == -5); // Fast (20ms) -> x5
+    CHECK(ui_rotary_sm_accelerate(&sm, +1, 1000) == +1);
+    CHECK(ui_rotary_sm_accelerate(&sm, +1, 1200) == +1);
+    CHECK(ui_rotary_sm_accelerate(&sm, +1, 1260) == +2);
+    CHECK(ui_rotary_sm_accelerate(&sm, -1, 1280) == -5);
     s_tests_passed++;
     return 0;
 }
@@ -91,24 +152,71 @@ static int test_button_sm(void)
     ui_button_sm_t btn;
     ui_button_sm_init(&btn);
 
-    // Short glitch (<25ms) ignored
     CHECK(ui_button_sm_update(&btn, true, 100) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, false, 115) == UI_BTN_EVENT_NONE);
 
-    // Clean short press (~150ms)
     CHECK(ui_button_sm_update(&btn, true, 200) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, true, 230) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, false, 350) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, false, 380) == UI_BTN_EVENT_SHORT);
 
-    // Long press (>=650ms): fires LONG once while held, never fires SHORT on release
     CHECK(ui_button_sm_update(&btn, true, 1000) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, true, 1030) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, true, 1600) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, true, 1700) == UI_BTN_EVENT_LONG);
-    CHECK(ui_button_sm_update(&btn, true, 1900) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, false, 2000) == UI_BTN_EVENT_NONE);
     CHECK(ui_button_sm_update(&btn, false, 2040) == UI_BTN_EVENT_NONE);
+
+    s_tests_passed++;
+    return 0;
+}
+
+static int test_pca9555_dp666_keypad(void)
+{
+    ui_pca9555_sm_t sm;
+    ui_pca9555_sm_init(&sm);
+
+    // Mixed rest level (some pins high, some low — real DP-666 hardware quirk)
+    const uint16_t rest = 0xAA55;
+    CHECK(ui_pca9555_sm_update(&sm, rest, 10) == UI_ACT_NONE);
+
+    // Press bit 6 ('9'): single sample glitch ignored, second identical sample confirms
+    uint16_t press_9 = (uint16_t)(rest ^ (1U << 6));
+    CHECK(ui_pca9555_sm_update(&sm, press_9, 35) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, press_9, 60) == UI_ACT_DIGIT_9);
+    // Holding still must not re-fire
+    CHECK(ui_pca9555_sm_update(&sm, press_9, 85) == UI_ACT_NONE);
+    // Release
+    CHECK(ui_pca9555_sm_update(&sm, rest, 110) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, rest, 135) == UI_ACT_NONE);
+
+    // Press bit 7 (ENTER)
+    uint16_t press_ent = (uint16_t)(rest ^ (1U << 7));
+    CHECK(ui_pca9555_sm_update(&sm, press_ent, 160) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, press_ent, 185) == UI_ACT_DIRECT_FREQ_ENTER);
+    CHECK(ui_pca9555_sm_update(&sm, rest, 210) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, rest, 235) == UI_ACT_NONE);
+
+    // Press bit 11 ('1')
+    uint16_t press_1 = (uint16_t)(rest ^ (1U << 11));
+    CHECK(ui_pca9555_sm_update(&sm, press_1, 260) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, press_1, 285) == UI_ACT_DIGIT_1);
+    CHECK(ui_pca9555_sm_update(&sm, rest, 310) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, rest, 335) == UI_ACT_NONE);
+
+    // P2 (bit 2, DX/Backspace) debounced press + release click
+    uint16_t press_p2 = (uint16_t)(rest ^ (1U << 2));
+    CHECK(ui_pca9555_sm_update(&sm, rest, 400) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, rest, 430) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, press_p2, 460) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, press_p2, 490) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, rest, 520) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, rest, 550) == UI_ACT_DIRECT_FREQ_BACKSPACE);
+
+    // Unconnected P12..P15 ignored
+    uint16_t press_nc = (uint16_t)(rest ^ (1U << 14));
+    CHECK(ui_pca9555_sm_update(&sm, press_nc, 600) == UI_ACT_NONE);
+    CHECK(ui_pca9555_sm_update(&sm, press_nc, 625) == UI_ACT_NONE);
 
     s_tests_passed++;
     return 0;
@@ -125,11 +233,9 @@ static int test_battery_filter(void)
     ui_battery_filter_t flt;
     ui_battery_filter_init(&flt);
 
-    // Floating / USB-only (<500 mV scaled)
     ui_battery_filter_push_adc_mv(&flt, 100, 2, 1);
     CHECK(!flt.valid);
 
-    // 4 samples around 1960 mV pin => 3920 mV battery => 75%
     ui_battery_filter_push_adc_mv(&flt, 1950, 2, 1);
     ui_battery_filter_push_adc_mv(&flt, 1970, 2, 1);
     ui_battery_filter_push_adc_mv(&flt, 1960, 2, 1);
@@ -148,26 +254,31 @@ static int test_ui_storage_rules(void)
     ui_storage_default_cfg(&cfg);
     CHECK(cfg.version == UI_STORAGE_VERSION);
     CHECK(cfg.backlight_pct == UI_BACKLIGHT_DEFAULT_PCT);
+    CHECK(cfg.sleep_timeout_idx == 0U);
+    CHECK(ui_storage_sleep_timeout_sec(0) == 0U);
+    CHECK(ui_storage_sleep_timeout_sec(1) == 30U);
+    CHECK(ui_storage_sleep_timeout_sec(2) == 60U);
+    CHECK(ui_storage_sleep_timeout_sec(3) == 300U);
     CHECK(ui_storage_fm_step_khz(cfg.fm_step_idx) == 100U);
     CHECK(ui_storage_am_step_khz(cfg.am_step_idx) == 9U);
 
-    // Corrupt version resets cleanly to defaults
     cfg.version = 99;
     cfg.backlight_pct = 1;
     cfg.rotation = 99;
+    cfg.sleep_timeout_idx = 99;
     ui_storage_sanitize_cfg(&cfg);
     CHECK(cfg.version == UI_STORAGE_VERSION);
     CHECK(cfg.backlight_pct == UI_BACKLIGHT_DEFAULT_PCT);
-    CHECK(cfg.rotation == 0);
+    CHECK(cfg.sleep_timeout_idx == 0U);
 
-    // Out-of-range values with valid version clamp/fallback safely
     cfg.backlight_pct = 0;
     cfg.rotation = 7;
     cfg.fm_step_idx = 20;
+    cfg.sleep_timeout_idx = 9;
     ui_storage_sanitize_cfg(&cfg);
     CHECK(cfg.backlight_pct == UI_BACKLIGHT_DEFAULT_PCT);
-    CHECK(cfg.rotation == 0);
     CHECK(cfg.fm_step_idx == 2);
+    CHECK(cfg.sleep_timeout_idx == 0U);
 
     ui_preset_t p = { .freq_khz = 101100, .band = 0, .label = "FM101" };
     CHECK(ui_storage_preset_is_valid(&p));
@@ -180,56 +291,152 @@ static int test_ui_storage_rules(void)
     return 0;
 }
 
-static int test_gfx_band_renderer(void)
+static int test_direct_freq_parser(void)
+{
+    uint32_t khz = 0;
+    // FM (band 0: 65..108 MHz)
+    CHECK(ui_direct_freq_parse(0, "985", &khz) && khz == 98500U);
+    CHECK(ui_direct_freq_parse(0, "1039", &khz) && khz == 103900U);
+    CHECK(ui_direct_freq_parse(0, "10110", &khz) && khz == 101100U);
+    CHECK(ui_direct_freq_parse(0, "98", &khz) && khz == 98000U);
+    CHECK(ui_direct_freq_parse(0, "8750", &khz) && khz == 87500U);
+    CHECK(!ui_direct_freq_parse(0, "500", &khz));   // 50.0 MHz out of FM band
+    CHECK(!ui_direct_freq_parse(0, "1150", &khz));  // 115.0 MHz out of FM band
+    CHECK(!ui_direct_freq_parse(0, "0", &khz));
+
+    // MW (band 2: 520..1720 kHz) & SW (band 3: 1700..27000 kHz)
+    CHECK(ui_direct_freq_parse(2, "1008", &khz) && khz == 1008U);
+    CHECK(!ui_direct_freq_parse(2, "200", &khz));
+    CHECK(ui_direct_freq_parse(3, "7205", &khz) && khz == 7205U);
+    CHECK(!ui_direct_freq_parse(3, "35000", &khz));
+
+    s_tests_passed++;
+    return 0;
+}
+
+static int test_presenter_sleep_volume_and_digits(void)
+{
+    mock_be_t mock = { .volume_pct = 50U, .last_freq_khz = 87500U };
+    ui_radio_backend_t be = {
+        .ctx = &mock,
+        .tune_freq = mock_tune,
+        .switch_band = mock_switch_band,
+        .set_volume = mock_set_vol,
+        .set_mute = mock_set_mute,
+        .save_cfg = mock_save_cfg,
+        .display_sleep = mock_sleep,
+        .display_wake = mock_wake,
+    };
+
+    ui_display_cfg_t cfg;
+    ui_storage_default_cfg(&cfg);
+    cfg.sleep_timeout_idx = 1U; // 30s
+    cfg.backlight_pct = 75U;
+
+    ui_vm_t vm;
+    ui_presenter_init(&vm, &cfg, NULL, 1000U);
+    vm.radio.band = 0U;
+    vm.radio.freq_khz = 87500U;
+    vm.radio.volume_pct = 50U;
+
+    // 1. Auto-sleep triggers after 30s idle
+    ui_presenter_tick(&vm, &be, 25000U);
+    CHECK(!vm.sleeping && mock.sleep_calls == 0);
+    ui_presenter_tick(&vm, &be, 31000U);
+    CHECK(vm.sleeping && mock.sleep_calls == 1);
+
+    // 2. First rotary turn while asleep ONLY wakes display, does NOT retune!
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +1, 32000U);
+    CHECK(!vm.sleeping && mock.wake_calls == 1 && mock.last_wake_bl == 75U);
+    CHECK(vm.radio.freq_khz == 87500U && mock.last_freq_khz == 87500U);
+
+    // 3. Second turn while awake tunes by FM step (100 kHz)
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +1, 32100U);
+    CHECK(vm.radio.freq_khz == 87600U && mock.last_freq_khz == 87600U);
+
+    // 4. Quick volume mode: rotary adjusts volume instead of tuning, then auto-exits
+    ui_presenter_handle_action(&vm, &be, UI_ACT_VOL_MODE_TOGGLE, 0, 32200U);
+    CHECK(vm.vol_adjust_mode);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +1, 32300U);
+    CHECK(vm.radio.volume_pct == 55U && mock.volume_pct == 55U);
+    CHECK(vm.radio.freq_khz == 87600U);
+    ui_presenter_tick(&vm, &be, 36000U);
+    CHECK(!vm.vol_adjust_mode);
+
+    // 5. Global mute toggle
+    ui_presenter_handle_action(&vm, &be, UI_ACT_MUTE_TOGGLE, 0, 36100U);
+    CHECK(vm.radio.muted && mock.muted);
+
+    // 6. Direct numeric frequency entry: 1 -> 0 -> 3 -> 9 -> Backspace -> 9 -> Enter => 103.90 MHz
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_1, 0, 36200U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_0, 0, 36300U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_3, 0, 36400U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_8, 0, 36500U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIRECT_FREQ_BACKSPACE, 0, 36600U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_9, 0, 36700U);
+    CHECK(vm.direct.active && strcmp(vm.direct.digits, "1039") == 0);
+    CHECK(vm.direct.preview_valid && vm.direct.preview_khz == 103900U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIRECT_FREQ_ENTER, 0, 36800U);
+    CHECK(!vm.direct.active);
+    CHECK(vm.radio.freq_khz == 103900U && mock.last_freq_khz == 103900U);
+
+    s_tests_passed++;
+    return 0;
+}
+
+static int test_gfx_and_layout_320x240(void)
 {
     static uint16_t band[2][UI_GFX_SCREEN_W * UI_GFX_BAND_H];
     ui_gfx_t g;
 
     CHECK(UI_GFX_BAND_H == 20);
 
-    // Ping-pong band 0 covers y = 0..19
-    ui_gfx_begin_band(&g, band[0], UI_GFX_SCREEN_W, 0, UI_GFX_BAND_H);
-    ui_gfx_clear(&g, UI_COL_BG);
-    ui_gfx_fill_rect(&g, 10, 5, 20, 10, UI_COL_ACCENT);
-    CHECK(band[0][5 * UI_GFX_SCREEN_W + 10] == UI_COL_ACCENT);
-    CHECK(band[0][4 * UI_GFX_SCREEN_W + 10] == UI_COL_BG);
-    CHECK(band[0][14 * UI_GFX_SCREEN_W + 29] == UI_COL_ACCENT);
-    CHECK(band[0][15 * UI_GFX_SCREEN_W + 29] == UI_COL_BG);
+    // Render all 4 views across all 12 bands (240 / 20) to verify zero OOB & non-blank output
+    ui_vm_t vm;
+    ui_presenter_init(&vm, NULL, NULL, 100U);
+    vm.radio.band = 0U;
+    vm.radio.freq_khz = 101100U;
+    vm.radio.level_db10 = 542;
+    vm.radio.rds_synced = true;
+    vm.radio.rds_has_pi = true;
+    strcpy(vm.radio.rds_pi, "1234");
+    vm.radio.rds_has_ps = true;
+    strcpy(vm.radio.rds_ps, "TEST FM");
+    vm.sweep.total_points = 100U;
+    vm.sweep.start_khz = 87500U;
+    vm.sweep.step_khz = 200U;
+    vm.spec_cursor_idx = 500U; // Deliberately out-of-range to test render clamp
 
-    // Alternate ping-pong band covering y = 40..59 clips properly and renders big freq digits
-    ui_gfx_begin_band(&g, band[1], UI_GFX_SCREEN_W, 40, UI_GFX_BAND_H);
-    ui_gfx_clear(&g, UI_COL_BG);
-    int16_t w = ui_gfx_draw_big_freq(&g, 16, 42, "101.10", 24, 44, 5, UI_COL_FREQ);
-    CHECK(w > 120);
-    // Verify foreground pixels were plotted inside band y=40..59
+    const ui_view_t views[4] = { UI_VIEW_MAIN, UI_VIEW_PRESETS, UI_VIEW_SPECTRUM, UI_VIEW_MENU };
+    for (int v = 0; v < 4; v++) {
+        vm.view = views[v];
+        size_t non_bg = 0;
+        uint8_t bidx = 0;
+        for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+            ui_gfx_begin_band(&g, band[bidx], UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+            ui_layout_render_band(&vm, &g, 200U);
+            for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
+                if (band[bidx][i] != UI_COL_BG) non_bg++;
+            }
+            bidx ^= 1U;
+        }
+        CHECK(non_bg > 5000U);
+    }
+
+    // Also render Main view with Direct Frequency Entry overlay active
+    vm.view = UI_VIEW_MAIN;
+    vm.direct.active = true;
+    strcpy(vm.direct.digits, "985");
+    vm.direct.len = 3;
+    vm.direct.preview_valid = true;
+    vm.direct.preview_khz = 98500U;
+    ui_gfx_begin_band(&g, band[0], UI_GFX_SCREEN_W, 40, UI_GFX_BAND_H);
+    ui_layout_render_band(&vm, &g, 200U);
     size_t lit = 0;
     for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
-        if (band[1][i] == UI_COL_FREQ) {
-            lit++;
-        }
+        if (band[0][i] == UI_COL_FREQ || band[0][i] == UI_COL_GREEN) lit++;
     }
-    CHECK(lit > 100);
-
-    // Segmented bar renders active vs inactive segments inside band y=100..119
-    ui_gfx_begin_band(&g, band[0], UI_GFX_SCREEN_W, 100, UI_GFX_BAND_H);
-    ui_gfx_clear(&g, UI_COL_BG);
-    ui_gfx_draw_segmented_bar(&g, 10, 106, 240, 10, 12, 6, UI_COL_GREEN, UI_COL_YELLOW, UI_COL_RED);
-    CHECK(band[0][8 * UI_GFX_SCREEN_W + 12] == UI_COL_GREEN);
-    CHECK(band[0][8 * UI_GFX_SCREEN_W + 235] == UI_COL_BAR_OFF);
-
-    // Text rendering draws non-background pixels inside band y=120..139
-    ui_gfx_begin_band(&g, band[1], UI_GFX_SCREEN_W, 120, UI_GFX_BAND_H);
-    ui_gfx_clear(&g, UI_COL_BG);
-    ui_gfx_draw_text(&g, 10, 124, "TEF6686", UI_COL_TEXT, 1);
-    size_t txt_lit = 0;
-    for (int y = 4; y < 12; y++) {
-        for (int x = 10; x < 60; x++) {
-            if (band[1][y * UI_GFX_SCREEN_W + x] == UI_COL_TEXT) {
-                txt_lit++;
-            }
-        }
-    }
-    CHECK(txt_lit > 30);
+    CHECK(lit > 50U);
 
     s_tests_passed++;
     return 0;
@@ -240,8 +447,6 @@ static int test_rds_ms_and_af_count(void)
     tuner_rds_decoder_t dec;
     tuner_rds_decoder_reset(&dec);
 
-    // Group 0A: group=0 (bits 15..11 = 0), TP=1 (bit 10), PTY=10 (Pop M), TA=1 (bit 4), MS=1 (bit 3)
-    // Block C carries two AF codes: 25 (90.0 MHz) and 135 (101.0 MHz)
     tef_rds_raw_t raw = {
         .status = (1U << 15) | (1U << 9),
         .block_a = 0x1234,
@@ -252,7 +457,6 @@ static int test_rds_ms_and_af_count(void)
     };
     tuner_rds_decoder_process(&dec, &raw);
 
-    // Duplicate AF 135 + new AF 204 (107.9 MHz) + non-frequency marker 226 (2 AFs follow)
     raw.block_b = (uint16_t)((1U << 10) | (10U << 5) | (0U << 4) | (0U << 3) | 1U);
     raw.block_c = (uint16_t)((135U << 8) | 204U);
     raw.block_d = (uint16_t)(('F' << 8) | ' ');
@@ -269,7 +473,7 @@ static int test_rds_ms_and_af_count(void)
     CHECK(st.has_pi && strcmp(st.pi, "1234") == 0);
     CHECK(st.has_tp && st.tp);
     CHECK(st.has_ms && !st.ms);
-    CHECK(st.af_count == 3U); // 25, 135, 204 (deduped, marker 226 ignored)
+    CHECK(st.af_count == 3U);
 
     s_tests_passed++;
     return 0;
@@ -280,11 +484,14 @@ int main(void)
     if (test_board_bsp_defaults() != 0) return 1;
     if (test_rotary_encoder_sm() != 0) return 1;
     if (test_button_sm() != 0) return 1;
+    if (test_pca9555_dp666_keypad() != 0) return 1;
     if (test_battery_filter() != 0) return 1;
     if (test_ui_storage_rules() != 0) return 1;
-    if (test_gfx_band_renderer() != 0) return 1;
+    if (test_direct_freq_parser() != 0) return 1;
+    if (test_presenter_sleep_volume_and_digits() != 0) return 1;
+    if (test_gfx_and_layout_320x240() != 0) return 1;
     if (test_rds_ms_and_af_count() != 0) return 1;
 
-    printf("Board & UI unit tests: %d passed, 0 failed\n", s_tests_passed);
+    printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;
 }

@@ -3777,3 +3777,49 @@ esp_err_t tef6686_get_debug_snapshot(tef_debug_snapshot_t *snapshot)
 
     return tef_read_cmd(MOD_FM, RADIO_GET_QUAL_STATUS, snapshot->fm_quality, 7);
 }
+
+esp_err_t tef6686_i2c_add_bus_device(uint16_t addr_7bit, uint32_t scl_hz, void **out_dev)
+{
+    if (out_dev == NULL || s_bus == NULL) {
+        return s_bus == NULL ? ESP_ERR_INVALID_STATE : ESP_ERR_INVALID_ARG;
+    }
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = addr_7bit,
+        .scl_speed_hz = scl_hz > 0U ? scl_hz : 400000U,
+    };
+    i2c_master_dev_handle_t handle = NULL;
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_bus_add_device(s_bus, &dev_cfg, &handle);
+    tef_i2c_unlock();
+    if (err == ESP_OK) {
+        *out_dev = (void *)handle;
+    }
+    return err;
+}
+
+esp_err_t tef6686_i2c_bus_transmit(void *dev, const uint8_t *tx, size_t tx_len, int timeout_ms)
+{
+    if (dev == NULL || tx == NULL || tx_len == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit((i2c_master_dev_handle_t)dev, tx, tx_len,
+                                        pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : 50));
+    tef_i2c_unlock();
+    return err;
+}
+
+esp_err_t tef6686_i2c_bus_transmit_receive(void *dev, const uint8_t *tx, size_t tx_len,
+                                           uint8_t *rx, size_t rx_len, int timeout_ms)
+{
+    if (dev == NULL || tx == NULL || tx_len == 0U || rx == NULL || rx_len == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    tef_i2c_lock();
+    esp_err_t err = i2c_master_transmit_receive((i2c_master_dev_handle_t)dev, tx, tx_len,
+                                                rx, rx_len,
+                                                pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : 50));
+    tef_i2c_unlock();
+    return err;
+}
