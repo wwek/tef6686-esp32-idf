@@ -33,48 +33,12 @@ REQUIRED_XDR_COMMANDS = [
     "S", "C", "Z", "V", "X", "x",
 ]
 
-REQUIRED_PRE_HANDSHAKE_COMMANDS = [
-    "VI", "AI", "AS", "AD", "TI", "TS", "SI", "SR", "PI", "PR",
-    "WI", "WE", "WM", "WF", "WC",
-    # Existing Phase 1 management extensions that must not regress either.
-    "BI", "BE", "NI", "NE", "NP", "NT",
-    "OI", "OE", "OH", "OP", "OT",
-    "RI", "RE", "RP",
+REQUIRED_SYS_DOMAINS = [
+    "audio", "xtal", "settings", "auth", "wifi",
+    "ble", "tcp", "net_audio", "rtsp",
 ]
 
-PRE_HANDSHAKE_PATTERNS = {
-    "VI": r'strcmp\(line,\s*"VI"\)',
-    "AI": r'strcmp\(line,\s*"AI"\)',
-    "AS": r'strncmp\(line,\s*"AS",\s*2\)',
-    "AD": r'strcmp\(line,\s*"AD"\)',
-    "TI": r'strcmp\(line,\s*"TI"\)',
-    "TS": r'strncmp\(line,\s*"TS",\s*2\)',
-    "SI": r'strcmp\(line,\s*"SI"\)',
-    "SR": r'strcmp\(line,\s*"SR"\)',
-    "PI": r'strcmp\(line,\s*"PI"\)',
-    "PR": r'strcmp\(line,\s*"PR"\)',
-    "WI": r'strcmp\(line,\s*"WI"\)',
-    "WE": r'strncmp\(line,\s*"WE",\s*2\)',
-    "WM": r'strncmp\(line,\s*"WM",\s*2\)',
-    "WF": r'strncmp\(line,\s*"WF",\s*2\)',
-    "WC": r'strcmp\(line,\s*"WC"\)',
-    "BI": r'strcmp\(line,\s*"BI"\)',
-    "BE": r'strncmp\(line,\s*"BE",\s*2\)',
-    "NI": r'strcmp\(line,\s*"NI"\)',
-    "NE": r'strncmp\(line,\s*"NE",\s*2\)',
-    "NP": r'strncmp\(line,\s*"NP",\s*2\)',
-    "NT": r'strncmp\(line,\s*"NT",\s*2\)',
-    "OI": r'strcmp\(line,\s*"OI"\)',
-    "OE": r'strncmp\(line,\s*"OE",\s*2\)',
-    "OH": r'strncmp\(line,\s*"OH",\s*2\)',
-    "OP": r'strncmp\(line,\s*"OP",\s*2\)',
-    "OT": r'strncmp\(line,\s*"OT",\s*2\)',
-    "RI": r'strcmp\(line,\s*"RI"\)',
-    "RE": r'strncmp\(line,\s*"RE",\s*2\)',
-    "RP": r'strncmp\(line,\s*"RP",\s*2\)',
-}
-
-PRE_HANDSHAKE_HANDLERS = [
+RETIRED_BARE_USB_HANDLERS = [
     "auth_mgmt_handle_line",
     "version_mgmt_handle_line",
     "tef_config_mgmt_handle_line",
@@ -148,138 +112,171 @@ def extract_c_string_literals(src, start_index):
     return "".join(out)
 
 
-def extract_cap_template(core_text):
-    """Extract the @CAP format string literal from main/xdr_core.c."""
-    marker = 'ext_printf(e,'
-    search_from = 0
-    while True:
-        idx = core_text.find(marker, search_from)
-        if idx < 0:
-            return None
-        quote = core_text.find('"', idx + len(marker))
-        if quote >= 0:
-            candidate = extract_c_string_literals(core_text, quote)
-            if candidate.startswith("@CAP,"):
-                return candidate
-        search_from = idx + len(marker)
-
-
-def validate_cap_template(core_text):
-    """Validate the @CAP response template as comma-separated key=value fields."""
-    fmt = extract_cap_template(core_text)
-    if fmt is None:
-        return False, "@CAP template not found"
-    fmt = fmt.rstrip("\r\n")
-    tokens = fmt.split(",")
-    if not tokens or tokens[0] != "@CAP":
-        return False, f"first token {tokens[0] if tokens else ''!r} != @CAP"
-    seen = set()
-    for token in tokens[1:]:
-        if "=" not in token:
-            return False, f"malformed @CAP token without '=': {token!r}"
-        key, value = token.split("=", 1)
-        if not key or not value:
-            return False, f"empty @CAP key/value: {token!r}"
-        if not re.fullmatch(r"[A-Za-z0-9_]+", key):
-            return False, f"invalid @CAP key: {key!r}"
-        if key in seen:
-            return False, f"duplicate @CAP key: {key!r}"
-        seen.add(key)
-    if "iq_bw_options=12|17" not in tokens:
-        return False, "iq_bw_options must be 12|17"
-    if "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48" not in tokens:
-        return False, "disc_bw_options must use '|' separators"
-    if "i2s=%d" not in tokens:
-        return False, "i2s=%d must be present in @CAP"
-    return True, ""
-
-
-def check_cap_i2s_compile_modes(checker, core_text):
-    """Host-compile main/board_config.h with the extracted @CAP template for i2s=1 and i2s=0 boards."""
+def check_proto_v1_host_suite(checker):
+    """Compile and run main/xdr_proto_util.c + main/board_config.h on the host
+    to verify multi-line @CAP proto=1, strict int parser, RBAC, constant-time
+    SHA-1 hex compare, and RTP IPv4 destination guard across all 3 boards."""
     cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
-    if not checker.check(cc is not None, "host C compiler available for @CAP i2s compile-mode check"):
+    if not checker.check(cc is not None, "host C compiler available for xdr_proto_util checks"):
         return
 
-    fmt = extract_cap_template(core_text)
-    if not checker.check(fmt is not None, "extract @CAP format template for compile-mode check"):
-        return
-
-    # Escape template for embedding as a single C string literal.
-    c_fmt = fmt.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-    ext_buf_match = re.search(
-        r"static\s+void\s+ext_printf\b.*?char\s+buf\[(\d+)\]",
-        core_text,
-        re.S,
-    )
-    ext_buf_size = int(ext_buf_match.group(1)) if ext_buf_match else 512
-
-    harness = f"""#include "board_config.h"
+    harness = r'''#include "board_config.h"
+#include "xdr_proto_util.h"
 #include <stdio.h>
-int main(void) {{
-    char buf[1024];
-    int n = snprintf(buf, sizeof(buf), "{c_fmt}",
-                     "0.1.0-alpha.1",
-                     205U,
-                     "TEF6686",
-                     1, 1, 1, 1,
-                     1, 1, 1, 1, 1,
-                     14U, 5U,
-                     1, 1, 1, 1, 1,
-                     "off|lowif12|stereo_offset|zero_if",
-                     "6000|8000|12000",
-                     BOARD_HAS_I2S_AUDIO ? 1 : 0);
-    if (n <= 0 || n >= (int)sizeof(buf)) return 2;
-    fputs(buf, stdout);
+#include <string.h>
+
+#define MUST(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); return 1; } } while (0)
+
+int main(void) {
+    // 1) Multi-line @CAP proto=1 formatting for this board build
+    xdr_cap_snapshot_t cap;
+    memset(&cap, 0, sizeof(cap));
+    cap.fw_version = "0.1.0-alpha.1";
+    cap.board_id = BOARD_ID_STR;
+    cap.chip_model = "TEF6686";
+    cap.patch_version = 205U;
+    cap.rtc_chip = (BOARD_HAS_I2S_AUDIO ? "None" : "RX8010SJ");
+    cap.has_oirt = true;
+    cap.has_air = true;
+    cap.has_ssb = true;
+    cap.has_sam = true;
+    cap.has_nfm = true;
+    cap.has_polar = true;
+    cap.has_fmsi = true;
+    cap.fmsi_unlocked = false;
+    cap.has_mpx_spectrum = true;
+    cap.has_band_sweep = true;
+    cap.has_decoder = true;
+    cap.am_filter_count = 14U;
+    cap.fm_filter_custom_count = 5U;
+    cap.has_i2s = (BOARD_HAS_I2S_AUDIO != 0);
+    cap.sample_rate_hz = 48000U;
+    cap.iq_lowif12 = true;
+    cap.iq_stereo_offset = true;
+    cap.iq_zero_if = true;
+    cap.iq_draft_q = true;
+    cap.http_port = 80U;
+    cap.audio_http = cap.has_i2s ? "/audio" : "";
+    cap.audio_ws = cap.has_i2s ? "/ws/audio" : "";
+    cap.rtsp_port = cap.has_i2s ? 8554U : 0U;
+    cap.rtp_push = cap.has_i2s;
+    cap.rtp_port = 5004U;
+    cap.rtp_fmt = "l16_48k_2ch";
+
+    char lines[XDR_CAP_LINE_COUNT][XDR_CAP_LINE_MAX];
+    MUST(xdr_cap_format_lines(&cap, lines));
+    for (size_t i = 0; i < XDR_CAP_LINE_COUNT; i++) {
+        size_t len = strlen(lines[i]);
+        MUST(len > 0U && len < XDR_CAP_LINE_MAX);
+        MUST(lines[i][len - 1U] == '\n');
+        MUST(strstr(lines[i], "mode_parallel_disc_iq") == NULL);
+        fputs(lines[i], stdout);
+    }
+
+    // 2) Strict integer parser rejects non-digits like M?, WI, AI, BI, VI, Afoo
+    int32_t v = -999;
+    MUST(xdr_parse_strict_i32("0", false, 0, 3, &v) && v == 0);
+    MUST(xdr_parse_strict_i32("108000", false, 1, 108000, &v) && v == 108000);
+    MUST(xdr_parse_strict_i32("-1", true, -100, 100, &v) && v == -1);
+    MUST(!xdr_parse_strict_i32("", false, 0, 3, &v));
+    MUST(!xdr_parse_strict_i32("?", false, 0, 1, &v));
+    MUST(!xdr_parse_strict_i32("I", false, 0, 100, &v));
+    MUST(!xdr_parse_strict_i32("foo", false, 0, 100, &v));
+    MUST(!xdr_parse_strict_i32("12abc", false, 0, 100, &v));
+    MUST(!xdr_parse_strict_i32(" 1", false, 0, 100, &v));
+    MUST(!xdr_parse_strict_i32("1 ", false, 0, 100, &v));
+    MUST(!xdr_parse_strict_i32("-1", false, 0, 100, &v));
+    MUST(!xdr_parse_strict_i32("-", true, -100, 100, &v));
+    MUST(!xdr_parse_strict_i32("999999999999", false, 0, 1000000, &v));
+
+    // 3) Centralized RBAC permission table
+    MUST((XDR_PERM_USB_ALL & xdr_ext_required_perm("@SYS", true)) == XDR_PERM_LOCAL_ADMIN);
+    MUST((XDR_PERM_USB_ALL & xdr_ext_required_perm("@DBG", false)) == XDR_PERM_LOCAL_ADMIN);
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@SYS", true)) == 0U);
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@DBG", false)) == 0U);
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@CAP", false)) == XDR_PERM_READ);
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@INFO", false)) == XDR_PERM_READ);
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@SIG", true)) == XDR_PERM_TUNER_WRITE);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@CAP", false)) == XDR_PERM_READ);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@INFO", false)) == XDR_PERM_READ);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@FMSI", false)) == XDR_PERM_READ);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@FMSI", true)) == 0U);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@TUNE", true)) == 0U);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@SYS", true)) == 0U);
+    MUST(xdr_ext_required_perm("@NO_SUCH", false) == 0U);
+    MUST((XDR_PERM_GUEST & xdr_std_required_perm('x')) == XDR_PERM_READ);
+    MUST((XDR_PERM_GUEST & xdr_std_required_perm('X')) == XDR_PERM_READ);
+    MUST((XDR_PERM_GUEST & xdr_std_required_perm('T')) == 0U);
+    MUST((XDR_PERM_GUEST & xdr_std_required_perm('M')) == 0U);
+    MUST((XDR_PERM_GUEST & xdr_std_required_perm('W')) == 0U);
+
+    // 4) Constant-time SHA-1 hex comparison
+    const char *h1 = "0123456789abcdef0123456789abcdef01234567";
+    const char *h2 = "0123456789ABCDEF0123456789ABCDEF01234567";
+    const char *h3 = "0123456789abcdef0123456789abcdef01234568";
+    MUST(xdr_ct_hex_equal_40(h1, h2));
+    MUST(!xdr_ct_hex_equal_40(h1, h3));
+    MUST(!xdr_ct_hex_equal_40(h1, "0123"));
+    MUST(!xdr_ct_hex_equal_40(h1, "0123456789abcdef0123456789abcdef012345670"));
+
+    // 5) RTP destination IPv4 guard
+    MUST(!xdr_ipv4_dest_is_allowed(0x00000000U)); // 0.0.0.0
+    MUST(!xdr_ipv4_dest_is_allowed(0xFFFFFFFFU)); // 255.255.255.255
+    MUST(!xdr_ipv4_dest_is_allowed(0xC0A801FFU)); // 192.168.1.255
+    MUST(!xdr_ipv4_dest_is_allowed(0xE0000001U)); // 224.0.0.1 multicast
+    MUST(!xdr_ipv4_dest_is_allowed(0xF0000001U)); // 240.0.0.1 reserved
+    MUST(xdr_ipv4_dest_is_allowed(0xC0A80132U));  // 192.168.1.50
+    MUST(xdr_ipv4_dest_is_allowed(0x0A00000AU));  // 10.0.0.10
+
+    // 6) DISC profile bandwidth mapping
+    MUST(xdr_disc_profile_bw_hz("nfm12") == 12000U);
+    MUST(xdr_disc_profile_bw_hz("fm48") == 48000U);
+    MUST(xdr_disc_profile_bw_hz("off") == 0U);
     return 0;
-}}
-"""
+}
+'''
     targets = [
-        ("headless_esp32s3", ["-DCONFIG_TEF_BOARD_HEADLESS_ESP32S3=1"], "1"),
-        ("dp666", ["-DCONFIG_TEF_BOARD_DP666=1"], "0"),
-        ("pe5pvb_esp32_ili9341", ["-DCONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341=1"], "0"),
+        ("headless_esp32s3", ["-DCONFIG_TEF_BOARD_HEADLESS_ESP32S3=1"], "1", "/audio", "/ws/audio", "8554", "1"),
+        ("dp666", ["-DCONFIG_TEF_BOARD_DP666=1"], "0", "", "", "0", "0"),
+        ("pe5pvb_esp32_ili9341", ["-DCONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341=1"], "0", "", "", "0", "0"),
     ]
     with tempfile.TemporaryDirectory() as tmpdir:
-        src_path = Path(tmpdir) / "cap_i2s_check.c"
+        src_path = Path(tmpdir) / "proto_v1_check.c"
         src_path.write_text(harness, encoding="utf-8")
-        for board_name, defines, want_i2s in targets:
-            bin_path = Path(tmpdir) / f"cap_check_{board_name}"
+        for board_name, defines, want_i2s, want_http, want_ws, want_rtsp, want_rtp in targets:
+            bin_path = Path(tmpdir) / f"proto_v1_{board_name}"
             compile_cmd = [
-                cc, "-Wall", "-Wextra", "-Werror",
+                cc, "-Wall", "-Wextra", "-Werror", "-O2",
+                "-fsanitize=address,undefined",
                 f"-I{REPO_ROOT / 'main'}",
                 *defines,
-                str(src_path), "-o", str(bin_path),
+                str(src_path),
+                str(REPO_ROOT / "main" / "xdr_proto_util.c"),
+                "-o", str(bin_path),
             ]
             res = subprocess.run(compile_cmd, capture_output=True, text=True)
             if not checker.check(
                 res.returncode == 0,
-                f"@CAP compile check ({board_name}) builds cleanly",
+                f"xdr_proto_util host build ({board_name}) clean under ASan/UBSan",
                 res.stderr.strip(),
             ):
                 continue
             run_res = subprocess.run([str(bin_path)], capture_output=True, text=True)
-            out = run_res.stdout
-            line = out.rstrip("\r\n")
-            tokens = line.split(",")
-            kv = {}
-            dup = False
-            for tok in tokens[1:]:
-                if "=" in tok:
-                    k, v = tok.split("=", 1)
-                    if k in kv:
-                        dup = True
-                    kv[k] = v
+            out_lines = [ln for ln in run_res.stdout.splitlines() if ln]
             ok = (
                 run_res.returncode == 0
-                and out.endswith("\n")
-                and len(out) < ext_buf_size
-                and tokens[0] == "@CAP"
-                and not dup
-                and kv.get("i2s") == want_i2s
+                and len(out_lines) == 5
+                and all(len(ln) + 1 < 220 for ln in out_lines)
+                and out_lines[0].startswith(f"@CAP,proto=1,fw=0.1.0-alpha.1,board={board_name},")
+                and out_lines[1].startswith("@CAP,rx,bands=")
+                and f",i2s={want_i2s}," in out_lines[2]
+                and f"audio_http={want_http},audio_ws={want_ws},rtsp_port={want_rtsp},rtp_push={want_rtp}," in out_lines[3]
+                and out_lines[4] == "@CAP,END"
             )
             checker.check(
                 ok,
-                f"@CAP runtime output ({board_name}): i2s={want_i2s} and fits ext_printf[{ext_buf_size}] (len={len(out)})",
-                f"rc={run_res.returncode} got_i2s={kv.get('i2s')!r} len={len(out)} line={line!r}",
+                f"@CAP proto=1 + RBAC + strict-int + guard ({board_name}): i2s={want_i2s}, audio_http={want_http!r}",
+                f"rc={run_res.returncode} stderr={run_res.stderr.strip()!r} lines={out_lines!r}",
             )
 
 
@@ -328,7 +325,7 @@ def static_checks(checker):
     checker.check(r"case '\0':" in handle_block,
                   "xdr_core: single-pass scanner command S")
 
-    # x / V? / VQ / X semantics
+    # x / V / X semantics & strict integer parsing
     x_case = re.search(r"case 'x': \{(.*?)\n    \}", handle_block, re.S)
     checker.check(x_case is not None and "OK" in x_case.group(1)
                   and "send_xdr_tune_state_client" in x_case.group(1)
@@ -336,10 +333,14 @@ def static_checks(checker):
                   "xdr_core: 'x' re-dumps OK + T + B")
     v_case = re.search(r"case 'V': \{(.*?)\n    \}", handle_block, re.S)
     v_text = v_case.group(1) if v_case else ""
-    checker.check("arg[0] == '?'" in v_text and '"VER"' in v_text,
-                  "xdr_core: V? version query")
-    checker.check("arg[0] == 'Q'" in v_text and "DBG op=%04X" in v_text,
-                  "xdr_core: VQ debug snapshot query")
+    checker.check("arg[0] == '?'" not in v_text and "arg[0] == 'Q'" not in v_text
+                  and "xdr_parse_strict_i32" in v_text,
+                  "xdr_core: legacy V?/VQ retired; V uses strict integer alignment parser")
+    checker.check("atoi(" not in handle_block and "strtol(" not in handle_block
+                  and "strtoul(" not in handle_block,
+                  "xdr_core: all numeric standard XDR commands use strict integer parsing (zero atoi/strtol)")
+    checker.check("xdr_std_required_perm" in handle_block,
+                  "xdr_core: centralized RBAC enforced on standard XDR commands")
     checker.check("c->active = false" in handle_block,
                   "xdr_core: X disconnects session")
 
@@ -349,26 +350,26 @@ def static_checks(checker):
                   "xdr_core: T<freq>,<step> frame format")
     checker.check("band == TEF_BAND_LW" in core and "? 1U : 10U" in core,
                   "xdr_core: T step 1 kHz AM / 10 kHz FM")
-    checker.check('"M%d\\nT%" PRIu32 ",%" PRIu32 "\\n"' in handle_block,
+    checker.check('"M%" PRId32 "\\nT%" PRIu32 ",%" PRIu32 "\\n"' in handle_block,
                   "xdr_core: M<mode> + T<freq>,<step> response")
-    checker.check('"B%d\\n"' in core and "audio_mode = TUNER_XDR_AUDIO_MODE_MPX" in handle_block,
+    checker.check('"B%" PRId32 "\\n"' in handle_block and "audio_mode = TUNER_XDR_AUDIO_MODE_MPX" in handle_block,
                   "xdr_core: B<0|1|2> output mode response")
-    checker.check('"A%d\\n"' in handle_block and "agc < 0 || agc > 3" in handle_block,
+    checker.check('"A%" PRId32 "\\n"' in handle_block and "xdr_parse_strict_i32(arg, false, 0, 3, &agc)" in handle_block,
                   "xdr_core: A<0..3> AGC response")
-    checker.check('"D%d\\n"' in handle_block and "deemp = 50" in handle_block
+    checker.check('"D%" PRId32 "\\n"' in handle_block and "deemp = 50" in handle_block
                   and "deemp = 75" in handle_block,
                   "xdr_core: D<val> deemphasis response")
-    checker.check('"W%d\\n"' in handle_block and "bandwidth_khz == 3" in core
+    checker.check('"W%" PRId32 "\\n"' in handle_block and "bandwidth_khz == 3" in core
                   and "bandwidth_khz == 4" in core and "bandwidth_khz == 6" in core
                   and "bandwidth_khz == 8" in core,
                   "xdr_core: W<val> bandwidth response (AM 3/4/6/8)")
-    checker.check('"Y%d\\n"' in handle_block and '"Y0\\n"' in handle_block,
+    checker.check('"Y%" PRId32 "\\n"' in handle_block and '"Y0\\n"' in handle_block,
                   "xdr_core: Y volume / Y0 mute response")
-    checker.check('"Q-1\\n"' in handle_block and '"Q%d\\n"' in handle_block,
+    checker.check('"Q-1\\n"' in handle_block and '"Q%" PRId32 "\\n"' in handle_block,
                   "xdr_core: Q squelch response")
-    checker.check('"F%d\\n"' in handle_block,
+    checker.check('"F%" PRId32 "\\n"' in handle_block,
                   "xdr_core: F<idx> FM filter response")
-    checker.check('"G%02d\\n"' in handle_block and "value == 10" in handle_block
+    checker.check('"G%02" PRId32 "\\n"' in handle_block and "value == 10" in handle_block
                   and "value == 11" in handle_block,
                   "xdr_core: G<00|01|10|11> EQ/iMS response")
     checker.check('"H%d\\n"' in handle_block,
@@ -379,13 +380,13 @@ def static_checks(checker):
                   "xdr_core: J DX-scan response")
     checker.check('"K%u\\n"' in handle_block,
                   "xdr_core: K scan-hold response")
-    checker.check('"Z%d\\n"' in handle_block,
+    checker.check('"Z%" PRId32 "\\n"' in handle_block,
                   "xdr_core: Z antenna response")
     checker.check('"C1\\n"' in handle_block and '"C2\\n"' in handle_block,
                   "xdr_core: C1/C2 seek response")
     checker.check('"E_BUSY\\n"' in handle_block and '"E_SCAN\\n"' in core,
                   "xdr_core: E_BUSY/E_SCAN error frames")
-    checker.check('"B%d\\n"' in core and "mode > 1 ? 2 : mode" in handle_block,
+    checker.check('"B%" PRId32 "\\n"' in handle_block and "mode > 1 ? 2 : mode" in handle_block,
                   "xdr_core: B mode clamped to 0/1/2")
 
     # Scanners and seek finish frames.
@@ -396,13 +397,14 @@ def static_checks(checker):
     checker.check('"C0\\n"' in core,
                   "xdr_core: C0 seek-complete push")
 
-    # 15 Hz status push frame formats.
+    # 15 Hz status push frame formats (single trailing newline).
     push_block = slice_function(core, "static void push_status(")
     checker.check("stereo_ch = state.status.stereo ? 's' : 'm'" in core
                   and "stereo_ch = 'M'" in core,
                   "xdr_core: S stereo flags s/m/M")
-    checker.check(r'"S%c%s,%u,%u,%u\n\n"' in push_block,
-                  "xdr_core: S<stereo><level>,<wam>,<usn>,<bw>\\n\\n format")
+    checker.check(r'"S%c%s,%u,%u,%u\n"' in push_block
+                  and r'"S%c%s,%u,%u,%u\n\n"' not in push_block,
+                  "xdr_core: S<stereo><level>,<wam>,<usn>,<bw>\\n single-LF format")
     checker.check(r'"%s%d.%d"' in core,
                   "xdr_core: level one-decimal dBf formatting")
     checker.check(r'"P%04X\n"' in push_block,
@@ -417,60 +419,78 @@ def static_checks(checker):
     checker.check('case \'S\':' in handle_block and 's_scan_state.repeat = (arg[0] == \'m\')' in handle_block,
                   "xdr_core: S single-pass / Sm repeat scan")
 
-    # ---- xdr_usb.c: pre-handshake management commands ----
-    pre_block = slice_function(usb, "static bool usb_transport_pre_handshake(")
-    checker.check(pre_block != "", "xdr_usb: pre-handshake dispatcher present")
-    for handler in PRE_HANDSHAKE_HANDLERS:
-        checker.check(handler in pre_block,
-                      f"xdr_usb: pre-handshake calls {handler}")
-    for cmd in REQUIRED_PRE_HANDSHAKE_COMMANDS:
-        pattern = PRE_HANDSHAKE_PATTERNS[cmd]
-        checker.check(re.search(pattern, usb) is not None,
-                      f"xdr_usb: management command {cmd}")
-    checker.check(".pre_handshake_line = usb_transport_pre_handshake" in usb,
-                  "xdr_usb: transport binds pre_handshake_line")
+    # ---- Transport RBAC + retired bare two-letter USB management commands ----
+    for retired in RETIRED_BARE_USB_HANDLERS:
+        checker.check(retired not in usb,
+                      f"xdr_usb: retired bare two-letter handler {retired} removed")
+    checker.check("XDR_PERM_USB_ALL" in usb,
+                  "xdr_usb: client initialized with XDR_PERM_USB_ALL")
     checker.check("xdr_core_drive(&s_client, &last_push_ms)" in usb,
                   "xdr_usb: reactor drives XDR core")
     checker.check("usb_cdc_client_tx" in usb,
                   "xdr_usb: USB CDC tx bound to transport")
 
-    # ---- parallel DISC/IQ raw mode protocol surface ----
-    checker.check('strcasecmp(cmd, "@DISC") == 0' in core,
-                  "xdr_core: @DISC dispatch registered")
+    tcp = (REPO_ROOT / "main" / "xdr_tcp.c").read_text(encoding="utf-8")
+    ble = (REPO_ROOT / "main" / "xdr_ble.c").read_text(encoding="utf-8")
+    checker.check("XDR_PERM_REMOTE_OWNER" in tcp and "xdr_ct_hex_equal_40" in tcp,
+                  "xdr_tcp: XDR_PERM_REMOTE_OWNER RBAC + constant-time SHA-1 check")
+    checker.check("XDR_PERM_REMOTE_OWNER" in ble,
+                  "xdr_ble: XDR_PERM_REMOTE_OWNER RBAC")
+
+    xdr_sys = (REPO_ROOT / "main" / "xdr_sys.c").read_text(encoding="utf-8")
+    for dom in REQUIRED_SYS_DOMAINS:
+        checker.check(f'strcasecmp(domain, "{dom}") == 0' in xdr_sys,
+                      f"xdr_sys: @SYS domain '{dom}' registered")
+    checker.check("!BOARD_HAS_I2S_AUDIO" in xdr_sys and '"no_i2s"' in xdr_sys,
+                  "xdr_sys: audio/net_audio/rtsp gated by BOARD_HAS_I2S_AUDIO")
+
+    net_audio_src = (REPO_ROOT / "components" / "tuner_frontend" / "net_audio.c").read_text(
+        encoding="utf-8"
+    )
+    checker.check("net_audio_dest_ipv4_allowed" in net_audio_src,
+                  "net_audio: blocks 0.0.0.0 / broadcast / multicast destinations")
+
+    # ---- Extended XDR Protocol v1: @CAP proto=1, @SIG, @INFO, @DBG, @SYS ----
+    checker.check('strcasecmp(cmd, "@DISC") == 0' in core
+                  and 'strcasecmp(cmd, "@SIG") == 0' in core
+                  and 'strcasecmp(cmd, "@INFO") == 0' in core
+                  and 'strcasecmp(cmd, "@DBG") == 0' in core
+                  and 'xdr_sys_handle_line' in core,
+                  "xdr_core: @SIG / @DISC / @INFO / @DBG / @SYS dispatch registered")
+    checker.check("xdr_ext_required_perm" in core and 'ext_send_error(e, "denied")' in core,
+                  "xdr_core: centralized RBAC enforced on @ extensions")
+    checker.check('fmt=real_disc' in core and '"real_if"' in core and '"complex_iq"' in core,
+                  "xdr_core: orthogonal baseband metadata fmt=real_if|complex_iq|real_disc")
     checker.check('strcasecmp(arg, "disc") == 0' in core
                   and 'strcasecmp(arg, "iq") == 0' in core,
                   "xdr_core: @MODE disc/iq parallel modes")
-    checker.check('"@MODE,disc\\n"' in core and '"@MODE,iq\\n"' in core,
-                  "xdr_core: @MODE disc/iq echoes")
     checker.check('iq_am_band_only' in core,
                   "xdr_core: @MODE,iq AM band guard error")
     checker.check('strcasecmp(sub, "lowif12") == 0' in core
                   and "parse_iq_bw_token" in core
                   and "tuner_controller_set_iq_mode_bw" in core,
                   "xdr_core: @IQ 12/17 kHz bandwidth parsing")
-    cap_ok, cap_detail = validate_cap_template(core)
     cap_fn = slice_function(core, "static void ext_handle_cap(")
-    checker.check("disc_supported=1" in core
-                  and "mode_parallel_disc_iq=1" in core
-                  and "iq_bw_options=12|17" in core
-                  and "disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48" in core
-                  and "i2s=%d" in cap_fn
-                  and "BOARD_HAS_I2S_AUDIO" in cap_fn
-                  and cap_ok,
-                  "xdr_core: @CAP disc/iq/i2s capability fields + key=value syntax",
-                  cap_detail)
-    check_cap_i2s_compile_modes(checker, core)
+    checker.check("xdr_cap_collect_snapshot" in cap_fn
+                  and "xdr_cap_format_lines" in cap_fn,
+                  "xdr_core: @CAP uses shared snapshot + multi-line proto=1 formatter")
+    check_proto_v1_host_suite(checker)
     fw_info = (REPO_ROOT / "main" / "firmware_info.c").read_text(encoding="utf-8")
     checker.check(",i2s=%d" in fw_info and "BOARD_HAS_I2S_AUDIO" in fw_info,
-                  "firmware_info: VI/VER exposes i2s=0|1 aligned with BOARD_HAS_I2S_AUDIO")
+                  "firmware_info: @INFO exposes i2s=0|1 aligned with BOARD_HAS_I2S_AUDIO")
     checker.check('tuner_controller_set_disc_profile' in core
                   and 'tuner_controller_enter_iq_preferred' in core,
                   "xdr_core: raw mode controller wiring")
     checker.check('raw_control_cmd' in core and 'xdr_raw_mode_active' in core,
                   "xdr_core: raw mode command guard")
     web = (REPO_ROOT / "main" / "web_server.c").read_text(encoding="utf-8")
-    checker.check('"has_i2s_audio"' in web and 'cJSON_AddBoolToObject(caps_obj, "i2s"' in web,
-                  "web_server: /api/system has_i2s_audio and /api/state capabilities.i2s exposed")
+    checker.check("xdr_cap_collect_snapshot" in web
+                  and '"has_i2s_audio"' in web
+                  and 'cJSON_AddBoolToObject(caps_obj, "i2s"' in web,
+                  "web_server: /api/state capabilities shares xdr_cap_collect_snapshot & /api/system exposes has_i2s_audio")
+    checker.check('"/audio"' in web and "h_get_http_audio" in web
+                  and '"501 Not Implemented"' in web and "httpd_req_async_handler_begin" in web,
+                  "web_server: GET /audio async chunked WAV stream gated by BOARD_HAS_I2S_AUDIO")
     checker.check('"raw_mode"' in web and '"disc_profile"' in web
                   and '"iq_bw_khz"' in web,
                   "web_server: /api/state raw_mode/disc_profile/iq_bw_khz appended")
@@ -716,8 +736,18 @@ def protocol_stream_checks(checker):
         "G12",
         "Q",
         "unknown-legacy-line",
-        "@CAP,version=0.1.4,decoder=1,iq_supported=0,i2s=1",
-        "@CAP,version=0.1.4,decoder=1,iq_supported=0,i2s=0",
+        "@CAP,proto=1,fw=0.1.0-alpha.1,board=headless_esp32s3,chip=TEF6686,patch=205,rtc=none",
+        "@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,feat=fmsi_locked|mpx|sweep|polar|dec,am_flt=14,fm_flt=5",
+        "@CAP,sig,i2s=1,fs=48000,paths=af|disc|if12,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_draft=stereo_offset|zero_if,iq_off=6000|8000|12000,iq_bw=12|17",
+        "@CAP,net,http_port=80,audio_http=/audio,audio_ws=/ws/audio,rtsp_port=8554,rtp_push=1,rtp_port=5004,rtp_fmt=l16_48k_2ch",
+        "@CAP,END",
+        "@INFO,version=0.1.0-alpha.1,board=dp666,rtc=RX8010SJ,i2s=0",
+        "@DBG,op=0002,id=0008/0205/0205,q=0000,0000,0000,0000,0000,0000,0000",
+        "@SYS,wifi,mode=APSTA,connected=1",
+        "@SIG,if12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0",
+        "@SIG,iq,sub=zero_if,fmt=complex_iq,fs=48000,center=0,bw=12000,draft=1",
+        "@SIG,disc,profile=fm28,fmt=real_disc,fs=48000,center=0,bw=28000,draft=0",
+        "@ERR,denied,local_admin_only",
         "@DEC,CW,CQ DE TEF",
         "@DEC,RTTY,HELLO WORLD",
         "@DEC,PSK31,CQ 73",
@@ -765,7 +795,10 @@ def protocol_stream_checks(checker):
     for i, (line, _) in enumerate(expected):
         mixed.append(line)
         if i % 2 == 0:
-            mixed.append(f"@CAP,version=0.1.4,decoder=1,iq_supported=0,i2s={i % 2}")
+            mixed.append("@CAP,proto=1,fw=0.1.0-alpha.1,board=headless_esp32s3,chip=TEF6686,patch=205,rtc=none")
+            mixed.append(f"@CAP,sig,i2s={i % 2},fs=48000,paths=af|disc|if12,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_draft=none,iq_off=12000,iq_bw=12|17")
+            mixed.append("@CAP,END")
+            mixed.append("@SIG,if12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0")
             mixed.append(f"@DEC,CW,CQ DE TEF {i}")
             if i % 4 == 0:
                 mixed.append("@IQ,off")

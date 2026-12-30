@@ -107,36 +107,76 @@
 | `J<0|1>` | 本项目扩展 | DX 扫描标志 |
 | `K<0-30>` | 本项目扩展 | 扫描保持时间 |
 | `Sf<idx>` | 本项目扩展 | 扫描滤波器代码，内部映射为扫描带宽 |
-| `V?` | 本项目扩展 | 查询固件版本、commit、branch、build date、xtal、chip patch |
-| `VQ` | 本项目扩展 | 查询 TEF 调试快照 |
+| `V<0..100>` | 原始对齐 | RF 电平对齐偏移（按 6 dB 步进四舍五入至 0..36）；严格数字解析，旧 `V?`/`VQ` 已迁至 `@INFO` 与 `@DBG` |
 
-## `@` 扩展协议（Phase 2C）
+## `@` 扩展协议（Extended XDR Protocol v1）
 
-所有 Phase 2C 新能力都收在 `@` 前缀命名空间内，握手前后均可使用。旧 XDR/FMDX 客户端
-不会发送 `@` 行，因此不会触发任何新响应或推送；固件也**只向显式开启解码流的会话**推送
-`@DEC`，未发送过 `@` 命令的旧客户端不会收到任何 `@` 帧。
+所有自有扩展能力（含诊断与本地 USB 管理）均统一收口在 `@` 前缀命名空间内，握手前后均可使用，统一采用逗号分隔 `key=value` 语法与 `@ERR,<code>[,<detail>]` 错误格式。旧 XDR/FMDX 客户端不会发送 `@` 行，因此不会触发任何新响应或推送；固件也**只向显式开启解码流的会话**推送 `@DEC`。
+
+### 集中式 RBAC 权限分级
+
+`xdr_client_t.perms` 在 `xdr_core` 入口对所有标准 XDR 命令与 `@` 扩展实施集中权限校验：
+
+| 传输 / 角色 | 权限位 | 允许命令 | 禁止行为 |
+| :--- | :--- | :--- | :--- |
+| **USB CDC（本地物理口）** | `READ \| TUNER_WRITE \| LOCAL_ADMIN` | 全部标准 XDR、全部 `@` 扩展、本地管理 `@SYS`、`@DBG`、`@INFO` | — |
+| **XDR-TCP Owner / BLE SPP** | `READ \| TUNER_WRITE` | 全部标准 XDR、`@CAP`、`@INFO`、`@SIG`/`@DISC`/`@IQ`、`@MODE`/`@BAND`/`@TUNE`/`@FMSI` 等调谐扩展 | `@SYS`、`@DBG` 一律返回 `@ERR,denied` |
+| **Guest（预留只读角色）** | `READ` | `x`、`X`、`@CAP`、`@INFO`、无参 `@FMSI` 及状态推送 | 一切调谐写与 `@SYS`/`@DBG` 均拦截 |
+
+### 多行分段 `@CAP`（`proto=1` + `@CAP,END`）
+
+`@CAP` 由共享能力结构 `xdr_cap_snapshot_t`（与 HTTP `/api/state` `capabilities` 100% 同源）渲染为 5 行分段帧，每行严格 `< 220` 字节，客户端收到 `@CAP,proto=1,...` 时清空旧缓存并增量合并后续分段，收到 `@CAP,END` 标志协商完成：
+
+```text
+# headless_esp32s3 (BOARD_HAS_I2S_AUDIO=1)
+@CAP,proto=1,fw=0.1.0-alpha.1,board=headless_esp32s3,chip=TEF6686,patch=205,rtc=none
+@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,feat=fmsi_locked|mpx|sweep|polar|dec,am_flt=14,fm_flt=5
+@CAP,sig,i2s=1,fs=48000,paths=af|disc|if12,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_draft=stereo_offset|zero_if,iq_off=6000|8000|12000,iq_bw=12|17
+@CAP,net,http_port=80,audio_http=/audio,audio_ws=/ws/audio,rtsp_port=0,rtp_push=1,rtp_port=5004,rtp_fmt=l16_48k_2ch
+@CAP,END
+
+# dp666 / pe5pvb_esp32_ili9341 (BOARD_HAS_I2S_AUDIO=0)
+@CAP,proto=1,fw=0.1.0-alpha.1,board=dp666,chip=TEF6686,patch=205,rtc=RX8010SJ
+@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,feat=fmsi_locked|mpx|sweep|polar|dec,am_flt=14,fm_flt=5
+@CAP,sig,i2s=0,fs=48000,paths=af|disc|if12,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_draft=stereo_offset|zero_if,iq_off=6000|8000|12000,iq_bw=12|17
+@CAP,net,http_port=80,audio_http=,audio_ws=,rtsp_port=0,rtp_push=0,rtp_port=5004,rtp_fmt=l16_48k_2ch
+@CAP,END
+```
+
+### `@` 扩展命令全表
 
 | 命令 | 说明 | 成功回显 | 失败 |
 | --- | --- | --- | --- |
-| `@CAP` | 查询能力：`chip_version`、`air`、`ssb`、`sam`、`nfm`、`polar`、`am_filters=14`、`fm_own_filters=5`、`decoder=1`、`iq_supported`、`iq_lowif12`、`iq_stereo_offset`、`iq_zero_if`、`iq_draft_q`、`iq_modes`、`iq_offset_choices`、`disc_supported=1`、`mode_parallel_disc_iq=1`、`iq_bw_options=12|17`、`disc_bw_options=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48`、`i2s=0\|1`（对齐 `BOARD_HAS_I2S_AUDIO`：`1` 表示支持数字 I2S 音频/UAC/网络音频的板级如 `headless_esp32s3`，`0` 表示无 I2S 的模拟输出板级如 `dp666`/`pe5pvb_esp32_ili9341`） | `@CAP,key=value,...` | — |
-| `@MODE,<wfm\|am\|usb\|lsb\|cw\|rtty\|psk\|sam\|nfm\|disc\|iq>[,<param>]` | 切换解调模式并按需重调当前频率；并列模式 `disc` 可带可选 `disc_profile`，`iq` 可带可选 `12`/`17` kHz 带宽；在 `IQ`/`DISC` 激活时切回普通模式会先静音、退出并恢复后处理/滤波/音量、关闭 raw passthrough，再切目标模式 | `@MODE,<mode>`（`disc`/`iq` 回显 `@MODE,disc`/`@MODE,iq`） | `@ERR,mode` / `@ERR,range` / `@ERR,state` / `@ERR,busy` / `@ERR,iq_am_band_only` |
-| `@DISC,<off\|nfm12\|nfm17\|fm28\|fm32\|fm36\|fm42\|fm48>` | 并列 DISC 模式精细切换：`off` 退出；`nfm12`/`nfm17` 走 VHF/AM NFM 前端 + 12/17 kHz AM 滤波；`fm28..fm48` 走 FM 前端 + 28/32/36/42/48 kHz 自定义 FM 滤波 | `@DISC,<profile>` | `@ERR,arg` / `@ERR,busy` / `@ERR,range` / `@ERR,state` |
+| `@CAP` | 查询 `proto=1` 分段能力表（`proto`/`rx`/`sig`/`net`/`END`），含 `i2s=0\|1` 与伴随音频端点自描述 | 5 行 `@CAP,...` + `@CAP,END` | — |
+| `@INFO` | 查询固件版本、commit、branch、board、chip、xtal、patch、rtc、`i2s=0\|1`（替代旧 `VI`/`V?`） | `@INFO,version=...,i2s=0\|1` | `@ERR,denied` |
+| `@DBG` | 查询 TEF6686 寄存器调试快照（仅 USB `LOCAL_ADMIN`，替代旧 `VQ`） | `@DBG,op=...,id=...,q=...` | `@ERR,denied` / `@ERR,failed,<err>` |
+| `@SYS,<domain>,<op>[,...]` | 本地 USB 管理命令（仅 USB `LOCAL_ADMIN`，握手前后均可用，替代已废弃的 25 条裸双字母命令）：支持 `audio`（`get`/`diag`/`set`）、`xtal`（`get`/`set`）、`settings`（`get`/`reset`）、`auth`（`get`/`reset`）、`wifi`（`get`/`power`/`mode`/`sta`/`clear`）、`ble`（`get`/`set`）、`tcp`（`get`/`enable`/`pass`/`port`）、`net_audio`（`get`/`enable`/`host`/`port`/`tone`）、`rtsp`（`get`/`enable`/`port`）；`audio`/`net_audio`/`rtsp` 受 `BOARD_HAS_I2S_AUDIO` 门控 | `@SYS,<domain>,key=value,...` | `@ERR,denied,local_admin_only` / `@ERR,unsupported,no_i2s` / `@ERR,arg` / `@ERR,range` |
+| `@SIG,<off\|disc\|if12\|iq>[,...]` | 正交基带输出控制：明确区分 `real_disc`、`real_if`（12 kHz 实信号 Low-IF，绝不伪装成复数 IQ）与 `complex_iq`（V205 `draft=1`） | `@SIG,off` 或 `@SIG,<kind>,...,fmt=<real_disc\|real_if\|complex_iq>,fs=48000,center=<hz>,bw=<hz>,draft=<0\|1>` | `@ERR,arg` / `@ERR,range` / `@ERR,busy` / `@ERR,unsupported_chip` |
+| `@MODE,<wfm\|am\|usb\|lsb\|cw\|rtty\|psk\|sam\|nfm\|disc\|iq>[,<param>]` | 切换解调模式并按需重调当前频率；`disc`/`iq` 回显携带完整自描述 `fmt`/`fs`/`center`/`bw`/`draft` 元数据 | `@MODE,<mode>` 或 `@MODE,<disc\|iq>,...,fmt=...,fs=48000,center=...,bw=...,draft=...` | `@ERR,mode` / `@ERR,range` / `@ERR,state` / `@ERR,busy` / `@ERR,iq_am_band_only` |
+| `@DISC,<off\|nfm12\|nfm17\|fm28\|fm32\|fm36\|fm42\|fm48>` | 鉴频器基带直出精细切换，回显携带 `fmt=real_disc,fs=48000,center=0,bw=<hz>,draft=0` | `@DISC,<profile>,fmt=...,fs=48000,center=0,bw=<hz>,draft=0` | `@ERR,arg` / `@ERR,busy` / `@ERR,range` / `@ERR,state` |
 | `@BAND,<FM\|LW\|MW\|SW\|OIRT\|AIR>` | 切换波段（LW/MW/SW 回到 AM 解调，FM/OIRT 回到 WFM） | `@BAND,<band>,<hz>` | `@ERR,band` / `@ERR,state` |
 | `@TUNE,<hz>` | Hz 精度调谐；范围 AM `5k..32.766M`、FM `46M..327.1M`、AIR `108M..327.1M`（按当前解调/波段校验） | `@TUNE,<hz>` | `@ERR,range` / `@ERR,state` |
-| `@FILTER,<am:1..14\|fm:28,32,36,42,48>` | 选择 14 档自定义 AM 滤波器或 5 档自定义 FM 滤波器（也接受 `@FILTER,am,7` 形式） | `@FILTER,am:<n>` / `@FILTER,fm:<khz>` | `@ERR,range` / `@ERR,arg` |
+| `@FILTER,<am:1..14\|fm:28,32,36,42,48>` | 选择 14 档自定义 AM 滤波器或 5 档自定义 FM 滤波器（同时接受逗号形式 `@FILTER,am,7`） | `@FILTER,am:<n>` / `@FILTER,fm:<khz>` | `@ERR,range` / `@ERR,arg` |
 | `@BW,<hz>` | 扩展带宽：AM 侧匹配 14 档滤波宽度；FM 侧接受 `28000/32000/36000/42000/48000` 或 stock `56000..311000` Hz | `@BW,<hz>` | `@ERR,range` |
 | `@STEP,<hz>` | 细步进偏好：FM/OIRT `1000`、AIR `8330`/`8333`、SSB/CW/RTTY/PSK `10`/`100` | `@STEP,<hz>` | `@ERR,range` |
 | `@MUTE_TUNE,<0\|1>` | 无静音调谐开关：`1` 开启（驱动 `mute_while_tuning=false`），`0` 恢复旧静音调谐行为（默认 `0`） | `@MUTE_TUNE,<0\|1>` | `@ERR,arg` |
 | `@SSB_AGC,<slow\|fast>` | SSB AGC 速度 | `@SSB_AGC,<slow\|fast>` | `@ERR,arg` |
 | `@SAM_SIDE,<both\|usb\|lsb>` | SAM 边带模式 | `@SAM_SIDE,<both\|usb\|lsb>` | `@ERR,arg` |
 | `@POLAR,<0\|1\|mono>` | OIRT 极化立体声：`0` 关、`1` 立体声、`mono` 单声道（仅 WFM FM/OIRT；V102 受 ≤74 MHz 限制） | `@POLAR,<0\|1\|mono>` | `@ERR,arg` / `@ERR,mode` / `@ERR,unsupported` |
+| `@FMSI[,<0\|1\|off\|on>]` | 查询（无参，仅需 `READ`）或开关 FMSI（PE5PVB v3.0.0 双通道扩展） | `@FMSI,<0\|1>` | `@ERR,arg` / `@ERR,unsupported` / `@ERR,state` |
 | `@DECODER,<off\|cw\|rtty\|psk>[,<rtty_mode 0..2>,<reverse 0\|1>,<pitch_hz>]` | 启用/配置无头解码器；仅当显式启用且当前解调匹配时启动独立采样任务，切台/切模式/关闭/断连时停止并 reset | `@DECODER,<mode>[,<rtty_mode>,<reverse>,<pitch_hz>]` | `@ERR,arg` / `@ERR,state` |
-| `@IQ,off` | 退出实验 IQ 模式：重载 `TEF_PATCH_NORMAL`，恢复进入前保存的波段/频率/解调/滤波器/音量/静音/后处理，最后关闭 ESP32 raw passthrough | `@IQ,off,offset=0,experimental=0,draft=0` | `@ERR,state` / `@ERR,failed` |
-| `@IQ,lowif12[,12\|17]` | 12 kHz 低中频实信号（L=R=IF）；V205/V102 均支持，默认 12 kHz 自定义 AM 滤波器；可选第三参数 `12`/`17` kHz 带宽档位；要求当前为普通 AM 解调且在 LW/MW/SW | `@IQ,lowif12,offset=12000,experimental=0,draft=0` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,range` / `@ERR,state` |
-| `@IQ,offset,<hz>[,12\|17]` | V205 DRAFT 立体声偏置 I/Q（L=I, R=Q）；`<hz>` 仅接受 `6000/8000/12000`；可选 `12`/`17` kHz 带宽容差 | `@IQ,offset,offset=<hz>,experimental=1,draft=1` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,range` / `@ERR,state` |
-| `@IQ,iq0[,12\|17]` | V205 DRAFT 零中频 I/Q（L=I, R=Q）；可选 `12`/`17` kHz 带宽；`tef-analog-adc` 模拟 profile 拒绝 | `@IQ,iq0,offset=0,experimental=1,draft=1` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,unsupported_profile` / `@ERR,range` / `@ERR,state` |
+| `@IQ,off` | 退出 IQ 模式并恢复普通解调与后处理 | `@IQ,off,fmt=off,fs=48000,center=0,bw=0,offset=0,experimental=0,draft=0` | `@ERR,state` / `@ERR,failed` |
+| `@IQ,lowif12[,12\|17]` | 12 kHz 实信号低中频（L=R=IF，**`fmt=real_if`**）；V205/V102 均支持，默认 12 kHz | `@IQ,lowif12,fmt=real_if,fs=48000,center=12000,bw=<12000\|17000>,offset=12000,experimental=0,draft=0` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,range` / `@ERR,state` |
+| `@IQ,offset,<hz>[,12\|17]` | V205 DRAFT 立体声偏置复数 I/Q（L=I, R=Q，**`fmt=complex_iq`**）；`<hz>` 仅接受 `6000/8000/12000` | `@IQ,offset,fmt=complex_iq,fs=48000,center=<hz>,bw=<12000\|17000>,offset=<hz>,experimental=1,draft=1` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,range` / `@ERR,state` |
+| `@IQ,iq0[,12\|17]` | V205 DRAFT 零中频复数 I/Q（L=I, R=Q，**`fmt=complex_iq`**）；`tef-analog-adc` 模拟 profile 拒绝 | `@IQ,iq0,fmt=complex_iq,fs=48000,center=0,bw=<12000\|17000>,offset=0,experimental=1,draft=1` | `@ERR,busy` / `@ERR,unsupported_chip` / `@ERR,unsupported_profile` / `@ERR,range` / `@ERR,state` |
 
-错误统一为 `@ERR,<code>`，当前 `code` 包括 `range`、`arg`、`mode`、`band`、`state`、`busy`、`unsupported`、`unsupported_chip`、`unsupported_profile`、`iq_am_band_only`、`nomem`、`timeout`、`failed`、`unknown`。
+错误统一为 `@ERR,<code>[,<detail>]`，当前 `code` 包括 `denied`、`range`、`arg`、`mode`、`band`、`state`、`busy`、`unsupported`、`unsupported_chip`、`unsupported_profile`、`iq_am_band_only`、`rate_limited`、`nomem`、`timeout`、`failed`、`unknown`。
+
+### 伴随网络音频（`GET /audio`）与安全围栏
+
+- **`GET /audio`**：在支持数字 I2S 音频的板级（`BOARD_HAS_I2S_AUDIO=1`，如 `headless_esp32s3`）上复用 `audio_fanout` 与异步 `httpd_req_async_handler_begin` 提供只读 HTTP/1.1 chunked WAV 流（48 kHz、16-bit signed LE、2 声道，最多 2 路并发，断开自动回收 socket/consumer/buffer），与 `@CAP,net,audio_http=/audio` 对齐；无 I2S 板级（`dp666` / `pe5pvb_esp32_ili9341`）返回 HTTP `501 Not Implemented`。
+- **严格数值校验**：所有标准 XDR 数值命令（`A/B/C/D/F/G/H/I/J/K/M/Q/S*/T/V/W/Y/Z`）均采用严格整串整数解析，直接拒绝 `M?`/`T?`/`WI`/`AI`/`BI`/`VI`/`Afoo` 等非数字参数，绝不因 `atoi == 0` 篡改电台设置或写入 NVS。
+- **传输安全卫生**：`xdr_tcp` 使用常量时间 40-hex SHA-1 比较；`net_audio_start()` 拒绝 `0.0.0.0`、全广播、`/24` 广播与多播地址；`push_status()` 使用标准单换行 `S<stereo><level>,<wam>,<usn>,<bw>\n`。
 
 ### 并列模式：`WFM | NFM | AM | SAM | USB | LSB | CW | RTTY | PSK31 | DISC | IQ`
 
@@ -176,9 +216,9 @@
 - 旧 `S/P/R/U/C0` 帧格式、节拍和触发条件保持不变。
 - 未发送 `@` 的客户端不会收到 `@CAP`/`@DEC` 或任何其他 `@` 前缀帧。
 - 旧 XDR 命令 switch 未新增/修改任何 case；`@` 行在进入旧命令 switch 前单独分发。
-- 握手前 `@` 命令由 `xdr_usb` 的 pre-handshake 路径处理，旧管理命令（`VI/AI/.../RP`）行为不变。
+- 握手前 `@` 命令统一由 `xdr_core_drive()` 按客户端 `perms` 路由，原裸双字母 USB 管理命令（`VI/AI/.../RP`）已全部收口为 `@INFO`、`@DBG` 与 `@SYS,<domain>,<op>[,...]`，杜绝会话内命令撞车。
 - 旧 NVS `tuner_cfg/settings` v1 blob 结构未改动；V3 偏好保存在独立的 `tuner_ext/ext` v1 blob 中，缺键或版本不符回落安全默认且不擦除旧配置。
-- 旧 HTTP `/api/state` 字段名/类型/单位/语义不变，仅追加 `demod`、`ext_band`、`am_filter`、`fm_custom_bw_khz`、`mute_while_tuning`、`decoder`、`decoder_text`、`iq_mode`、`iq_offset_hz`、`iq_audio_profile`、`raw_mode`、`disc_profile`、`iq_bw_khz`、`capabilities`；`capabilities` 中 `iq_supported` 如实反映当前芯片（V102/V205 均支持 `lowif12`，V205 另含 `iq_stereo_offset`/`iq_zero_if`/`iq_draft_q`），`i2s`（布尔）对齐 `BOARD_HAS_I2S_AUDIO`；`/api/system` 同步追加 `has_i2s_audio`，`VI`/`VER` 末尾追加 `i2s=0|1`；新增 `/api/tuner-ext` GET/POST（缺省字段保持现值）。
+- 旧 HTTP `/api/state` 字段名/类型/单位/语义不变，仅追加 `demod`、`ext_band`、`am_filter`、`fm_custom_bw_khz`、`mute_while_tuning`、`decoder`、`decoder_text`、`iq_mode`、`iq_offset_hz`、`iq_audio_profile`、`raw_mode`、`disc_profile`、`iq_bw_khz`、`capabilities`；`capabilities` 与 `@CAP` 共用 `xdr_cap_collect_snapshot()` 同源渲染（包含 `proto`、`board`、`rtc`、`i2s`、`audio_http`、`audio_ws`、`rtsp_port`、`rtp_push` 等）；`/api/system` 追加 `has_i2s_audio`；新增只读伴随音频流 `GET /audio`（受 `BOARD_HAS_I2S_AUDIO` 门控）与 `/api/tuner-ext` GET/POST。
 
 ## 状态推送帧
 
