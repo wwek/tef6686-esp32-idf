@@ -1733,6 +1733,9 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             bw_preview_revert(vm, be, now_ms);
             return;
         default:
+            // Revert BW preview before entering another transient mode (VOL/SQL/Direct)
+            // so two rotary-owning overlays never coexist.
+            bw_preview_revert(vm, be, now_ms);
             break;
         }
     }

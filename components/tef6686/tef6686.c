@@ -1338,10 +1338,19 @@ esp_err_t tef6686_get_op_status(uint8_t *bootstatus)
 
 // --- Public API: Tuning ---
 
+static esp_err_t tef_set_fm_khz_internal(uint8_t khz, bool force);
+
 esp_err_t tef6686_tune_fm(uint32_t freq_khz)
 {
     if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t fine_khz = (uint8_t)(freq_khz % 10U);
+    if ((s_fm_khz_valid && s_fm_khz_value != fine_khz) || fine_khz != 0U) {
+        esp_err_t fine_err = tef_set_fm_khz_internal(fine_khz, false);
+        if (fine_err != ESP_OK) {
+            return fine_err;
+        }
     }
     if (!s_mute_on_tune) {
         esp_err_t mute_err = tef_apply_tune_mute(true);

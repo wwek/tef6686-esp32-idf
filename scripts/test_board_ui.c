@@ -1263,6 +1263,44 @@ static int test_batch1_mpx_bw_preview_squelch_and_grouped_menu(void)
     ui_presenter_handle_action(&vm, &be, UI_ACT_MPX_TOGGLE, 0, 11600U);
     CHECK(vm.view == UI_VIEW_MAIN);
 
+    // 5) P1-1 regression: FM 1 kHz fine offset returning to 10 kHz integer & out-of-legacy
+    //    46..64 / 109..327.1 MHz frequencies always route through tune_freq_hz with exact Hz.
+    vm.radio.band = UI_BAND_FM;
+    vm.radio.demod = UI_DEMOD_WFM;
+    vm.cfg.fm_step_idx = 4U; // 1 kHz
+    vm.radio.step_hz = 1000U;
+    vm.radio.freq_hz = 100003000U;
+    vm.radio.freq_khz = 100003U;
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, -3, 12000U);
+    CHECK(vm.radio.freq_hz == 100000000U && mock.last_freq_hz == 100000000U && mock.last_demod == UI_DEMOD_WFM);
+    // Direct entry into extended FM band (50.0 MHz and 145.5 MHz) routes via tune_freq_hz
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_5, 0, 12050U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_0, 0, 12100U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_0, 0, 12150U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIRECT_FREQ_ENTER, 0, 12200U);
+    CHECK(vm.radio.freq_hz == 50000000U && mock.last_freq_hz == 50000000U);
+
+    // 6) P2-1 regression: entering VOL / SQL / Direct while BW preview is active cleanly
+    //    reverts BW preview first so two rotary-owning transient modes never coexist.
+    vm.radio.fm_bw_khz = 114U;
+    ui_presenter_handle_action(&vm, &be, UI_ACT_BW_NEXT, 0, 12300U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, -1, 12350U);
+    CHECK(vm.bw_preview.active && vm.radio.fm_bw_khz == 97U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_VOL_MODE_TOGGLE, 0, 12400U);
+    CHECK(!vm.bw_preview.active && vm.radio.fm_bw_khz == 114U && vm.vol_adjust_mode);
+
+    ui_presenter_handle_action(&vm, &be, UI_ACT_BW_NEXT, 0, 12500U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +1, 12550U);
+    CHECK(vm.bw_preview.active && vm.radio.fm_bw_khz == 133U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_SQUELCH_MODE_TOGGLE, 0, 12600U);
+    CHECK(!vm.bw_preview.active && vm.radio.fm_bw_khz == 114U && vm.squelch_adjust_mode);
+
+    ui_presenter_handle_action(&vm, &be, UI_ACT_BW_NEXT, 0, 12700U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +1, 12750U);
+    CHECK(vm.bw_preview.active && vm.radio.fm_bw_khz == 133U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_9, 0, 12800U);
+    CHECK(!vm.bw_preview.active && vm.radio.fm_bw_khz == 114U && vm.direct.active);
+
     s_tests_passed++;
     return 0;
 }

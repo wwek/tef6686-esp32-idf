@@ -27,12 +27,13 @@
 
 static const char *TAG = "ui_app";
 
-#define UI_TASK_STACK_BYTES     6144
-#define UI_TASK_PRIO            3
-#define UI_INPUT_POLL_MS        20
-#define UI_RENDER_INTERVAL_MS   100
-#define UI_BAT_SAMPLE_MS        2000
-#define UI_SLEEP_MUTE_SYNC_MS   500
+#define UI_TASK_STACK_BYTES       6144
+#define UI_TASK_PRIO              3
+#define UI_INPUT_POLL_MS          20
+#define UI_RENDER_INTERVAL_MS     100
+#define UI_MPX_CAPTURE_INTERVAL_MS 180
+#define UI_BAT_SAMPLE_MS          2000
+#define UI_SLEEP_MUTE_SYNC_MS     500
 
 static TaskHandle_t s_ui_task;
 static volatile bool s_ui_running;
@@ -46,31 +47,22 @@ static bool s_last_amp_muted;
 static bool be_tune_freq(void *ctx, uint8_t band, uint32_t freq_khz)
 {
     (void)ctx;
-    if (band == UI_BAND_OIRT || band == UI_BAND_AIR) {
-        tuner_ext_state_t ext;
-        tuner_controller_get_ext_state(&ext);
-        tef_demod_t demod = ext.settings.demod;
-        if (!ui_demod_is_allowed(band, (uint8_t)demod)) {
-            demod = (tef_demod_t)ui_demod_default_for_band(band);
-        }
-        return app_settings_tune_ext(freq_khz * 1000U, demod) == ESP_OK;
+    tuner_ext_state_t ext;
+    tuner_controller_get_ext_state(&ext);
+    tef_demod_t demod = ext.settings.demod;
+    if (!ui_demod_is_allowed(band, (uint8_t)demod)) {
+        demod = (tef_demod_t)ui_demod_default_for_band(band);
     }
-    if (ui_band_is_fm_like(band)) {
-        return app_settings_tune_fm(freq_khz) == ESP_OK;
-    }
-    return app_settings_tune_am(freq_khz) == ESP_OK;
+    return app_settings_tune_ext(freq_khz * 1000U, demod) == ESP_OK;
 }
 
 static bool be_tune_freq_hz(void *ctx, uint8_t band, uint8_t demod, uint32_t freq_hz)
 {
     (void)ctx;
-    if (band == UI_BAND_FM && demod == UI_DEMOD_WFM && (freq_hz % 10000U) == 0U) {
-        return app_settings_tune_fm(freq_hz / 1000U) == ESP_OK;
-    }
-    if ((band == UI_BAND_LW || band == UI_BAND_MW || band == UI_BAND_SW) &&
-        demod == UI_DEMOD_AM && (freq_hz % 1000U) == 0U) {
-        return app_settings_tune_am(freq_hz / 1000U) == ESP_OK;
-    }
+    (void)band;
+    // Always route through the unified extended tuning path so patch selection,
+    // full-range FM (46..327.1 MHz) / AM (5..32766 kHz), and DSP 1 kHz fine
+    // offset register (X[1D03]/X[1D8E]) reset remain consistent.
     return app_settings_tune_ext(freq_hz, (tef_demod_t)demod) == ESP_OK;
 }
 
@@ -469,33 +461,6 @@ static void snapshot_shared_state(ui_vm_t *vm)
         vm->sweep.total_points = sw.total_points;
         vm->sweep.scanned_points = sw.scanned_points;
         memcpy(vm->sweep.levels_db10, sw.levels_db10, sizeof(vm->sweep.levels_db10));
-    } else if (vm->view == UI_VIEW_MPX) {
-        tuner_mpx_spectrum_t mpx;
-        bool do_reset = vm->mpx_reset_pending;
-        vm->mpx_reset_pending = false;
-        if (tuner_spectrum_capture_mpx(do_reset, &mpx) == ESP_OK && mpx.valid) {
-            vm->mpx.valid = true;
-            vm->mpx.polar = mpx.polar;
-            vm->mpx.freq_hz = mpx.freq_hz;
-            vm->mpx.peak_dev_khz10 = mpx.peak_dev_khz10;
-            vm->mpx.pilot_khz10 = (mpx.pilot_khz > 0.0f && mpx.pilot_khz < 100.0f)
-                                  ? (uint16_t)(mpx.pilot_khz * 10.0f + 0.5f) : 0U;
-            vm->mpx.rds_khz10 = (mpx.rds_khz > 0.0f && mpx.rds_khz < 100.0f)
-                                ? (uint16_t)(mpx.rds_khz * 10.0f + 0.5f) : 0U;
-            if (!isnan(mpx.mpx_power_dbr) && mpx.mpx_power_dbr > -99.0f && mpx.mpx_power_dbr < 99.0f) {
-                vm->mpx.mpx_power_valid = true;
-                vm->mpx.mpx_power_dbr10 = (int16_t)(mpx.mpx_power_dbr * 10.0f +
-                                                    (mpx.mpx_power_dbr >= 0.0f ? 0.5f : -0.5f));
-            } else {
-                vm->mpx.mpx_power_valid = false;
-                vm->mpx.mpx_power_dbr10 = 0;
-            }
-            vm->mpx.range_db = mpx.range_db;
-            memcpy(vm->mpx.bins, mpx.bins, sizeof(vm->mpx.bins));
-        } else {
-            vm->mpx.valid = false;
-            vm->mpx.freq_hz = vm->radio.freq_hz;
-        }
     }
 
     // Keep hardware amp mute pin synchronized even when muted via Web/XDR-TCP.
@@ -504,6 +469,39 @@ static void snapshot_shared_state(ui_vm_t *vm)
             s_disp->set_amp_mute(tcfg.muted);
         }
         s_last_amp_muted = tcfg.muted;
+    }
+}
+
+// Synchronous I2C + 512-pt FFT MPX capture runs strictly in the post-input
+// render path on a throttled cadence so button presses (especially exiting
+// UI_VIEW_MPX) never stall on I2C and a single tick never double-captures.
+static void poll_mpx_spectrum(ui_vm_t *vm)
+{
+    tuner_mpx_spectrum_t mpx;
+    bool do_reset = vm->mpx_reset_pending;
+    vm->mpx_reset_pending = false;
+    if (tuner_spectrum_capture_mpx(do_reset, &mpx) == ESP_OK && mpx.valid) {
+        vm->mpx.valid = true;
+        vm->mpx.polar = mpx.polar;
+        vm->mpx.freq_hz = mpx.freq_hz;
+        vm->mpx.peak_dev_khz10 = mpx.peak_dev_khz10;
+        vm->mpx.pilot_khz10 = (mpx.pilot_khz > 0.0f && mpx.pilot_khz < 100.0f)
+                              ? (uint16_t)(mpx.pilot_khz * 10.0f + 0.5f) : 0U;
+        vm->mpx.rds_khz10 = (mpx.rds_khz > 0.0f && mpx.rds_khz < 100.0f)
+                            ? (uint16_t)(mpx.rds_khz * 10.0f + 0.5f) : 0U;
+        if (!isnan(mpx.mpx_power_dbr) && mpx.mpx_power_dbr > -99.0f && mpx.mpx_power_dbr < 99.0f) {
+            vm->mpx.mpx_power_valid = true;
+            vm->mpx.mpx_power_dbr10 = (int16_t)(mpx.mpx_power_dbr * 10.0f +
+                                                (mpx.mpx_power_dbr >= 0.0f ? 0.5f : -0.5f));
+        } else {
+            vm->mpx.mpx_power_valid = false;
+            vm->mpx.mpx_power_dbr10 = 0;
+        }
+        vm->mpx.range_db = mpx.range_db;
+        memcpy(vm->mpx.bins, mpx.bins, sizeof(vm->mpx.bins));
+    } else {
+        vm->mpx.valid = false;
+        vm->mpx.freq_hz = vm->radio.freq_hz;
     }
 }
 
@@ -554,6 +552,8 @@ static void ui_task_fn(void *arg)
     }
 
     uint32_t last_render_ms = 0;
+    uint32_t last_mpx_ms = 0;
+    bool mpx_was_active = false;
     uint32_t last_bat_ms = boot_ms;
     uint32_t last_mute_sync_ms = boot_ms;
 
@@ -585,6 +585,7 @@ static void ui_task_fn(void *arg)
         }
 
         if (vm->sleeping) {
+            mpx_was_active = false;
             // Keep physical amp mute pin synced to remote XDR-TCP/Web mute while asleep.
             if ((now_ms - last_mute_sync_ms) >= UI_SLEEP_MUTE_SYNC_MS) {
                 app_tuner_settings_t tcfg;
@@ -599,6 +600,16 @@ static void ui_task_fn(void *arg)
             }
         } else if (vm->force_redraw || (now_ms - last_render_ms) >= UI_RENDER_INTERVAL_MS) {
             snapshot_shared_state(vm);
+            if (vm->view == UI_VIEW_MPX) {
+                if (!mpx_was_active || vm->mpx_reset_pending ||
+                    (now_ms - last_mpx_ms) >= UI_MPX_CAPTURE_INTERVAL_MS) {
+                    poll_mpx_spectrum(vm);
+                    last_mpx_ms = now_ms;
+                    mpx_was_active = true;
+                }
+            } else {
+                mpx_was_active = false;
+            }
             ui_presenter_update_peak(vm, now_ms);
             render_frame(vm, now_ms);
             vm->force_redraw = false;
