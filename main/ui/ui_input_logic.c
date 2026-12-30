@@ -7,6 +7,12 @@
 #define UI_ROT_ACCEL_FAST_MS    35U
 #define UI_ROT_ACCEL_MED_MS     80U
 
+#define UI_PCA_USABLE_MASK      0x0FFBU // P0..P11 excluding noisy P2 (handled separately)
+#define UI_PCA_P2_MASK          0x0004U // DX / Backspace key
+#define UI_PCA_STUCK_MS         2000U
+#define UI_PCA_RELEARN_MS       10000U
+#define UI_PCA_P2_DEBOUNCE_MS   20U
+
 // Standard 16-state quadrature gray-code transition table:
 // index = (prev_ab << 2) | curr_ab. Kept in DRAM for IRAM ISR safety.
 static const UI_DRAM_ATTR int8_t s_quad_table[16] = {
@@ -14,6 +20,27 @@ static const UI_DRAM_ATTR int8_t s_quad_table[16] = {
     +1,  0,  0, -1,
     -1,  0,  0, +1,
      0, +1, -1,  0,
+};
+
+// Authoritative Deepelec DP-666 PCA9555 bit -> logical action table
+// (aligned with PE5PVB/TEF6686_ESP32 numval[16]: {2,3,127,5,6,0,9,13,8,7,4,1,...}).
+static const ui_action_t s_dp666_key_actions[16] = {
+    UI_ACT_DIGIT_2,                // bit 0
+    UI_ACT_DIGIT_3,                // bit 1
+    UI_ACT_DIRECT_FREQ_BACKSPACE,  // bit 2 (DX / Backspace)
+    UI_ACT_DIGIT_5,                // bit 3
+    UI_ACT_DIGIT_6,                // bit 4
+    UI_ACT_DIGIT_0,                // bit 5
+    UI_ACT_DIGIT_9,                // bit 6
+    UI_ACT_DIRECT_FREQ_ENTER,      // bit 7 (Confirm / Enter)
+    UI_ACT_DIGIT_8,                // bit 8
+    UI_ACT_DIGIT_7,                // bit 9
+    UI_ACT_DIGIT_4,                // bit 10
+    UI_ACT_DIGIT_1,                // bit 11
+    UI_ACT_NONE,                   // bit 12 (NC)
+    UI_ACT_NONE,                   // bit 13 (NC)
+    UI_ACT_NONE,                   // bit 14 (NC)
+    UI_ACT_NONE,                   // bit 15 (NC)
 };
 
 void ui_rotary_sm_init(ui_rotary_sm_t *sm, uint8_t initial_ab)
@@ -122,7 +149,6 @@ void ui_battery_filter_init(ui_battery_filter_t *flt)
 
 uint8_t ui_battery_mv_to_percent(uint16_t mv)
 {
-    // Piecewise Li-Ion discharge table (3.00V .. 4.20V).
     static const struct {
         uint16_t mv;
         uint8_t pct;
@@ -166,7 +192,6 @@ void ui_battery_filter_push_adc_mv(ui_battery_filter_t *flt, uint16_t adc_mv,
     if (scaled > 65535U) {
         scaled = 65535U;
     }
-    // Below 500 mV means battery divider is floating / not fitted (USB powered).
     if (scaled < 500U) {
         flt->valid = false;
         flt->filtered_mv = (uint16_t)scaled;
@@ -187,4 +212,90 @@ void ui_battery_filter_push_adc_mv(ui_battery_filter_t *flt, uint16_t adc_mv,
     flt->filtered_mv = (uint16_t)(sum / flt->count);
     flt->percent = ui_battery_mv_to_percent(flt->filtered_mv);
     flt->valid = true;
+}
+
+void ui_pca9555_sm_init(ui_pca9555_sm_t *sm)
+{
+    if (sm == NULL) {
+        return;
+    }
+    memset(sm, 0, sizeof(*sm));
+    sm->p2_last_down = true;
+    sm->p2_stable_down = true;
+}
+
+ui_action_t ui_pca9555_sm_update(ui_pca9555_sm_t *sm, uint16_t raw_port, uint32_t now_ms)
+{
+    if (sm == NULL) {
+        return UI_ACT_NONE;
+    }
+    if (now_ms == 0U) {
+        now_ms = 1U;
+    }
+
+    if (!sm->initialized) {
+        sm->initialized = true;
+        sm->rest_level = raw_port;
+        return UI_ACT_NONE;
+    }
+
+    uint16_t away = (uint16_t)(raw_port ^ sm->rest_level);
+    for (uint8_t b = 0; b < 16U; b++) {
+        uint16_t bit = (uint16_t)(1U << b);
+        if ((away & bit) != 0U) {
+            if (sm->away_since_ms[b] == 0U) {
+                sm->away_since_ms[b] = now_ms;
+            } else if ((now_ms - sm->away_since_ms[b]) > UI_PCA_RELEARN_MS) {
+                sm->rest_level ^= bit;
+                away &= (uint16_t)(~bit);
+                sm->away_since_ms[b] = 0U;
+                sm->stuck_mask &= (uint16_t)(~bit);
+            } else if ((now_ms - sm->away_since_ms[b]) > UI_PCA_STUCK_MS) {
+                sm->stuck_mask |= bit;
+            }
+        } else {
+            sm->away_since_ms[b] = 0U;
+            sm->stuck_mask &= (uint16_t)(~bit);
+        }
+    }
+    away &= (uint16_t)(~sm->stuck_mask);
+
+    uint16_t active = (uint16_t)(away & UI_PCA_USABLE_MASK);
+
+    // P2 (DX/Backspace) separate debounced press-release click
+    bool p2_down = ((away & UI_PCA_P2_MASK) != 0U) && (active == 0U);
+    if (p2_down != sm->p2_last_down) {
+        sm->p2_last_down = p2_down;
+        sm->p2_changed_ms = now_ms;
+    }
+    bool p2_click = false;
+    if ((now_ms - sm->p2_changed_ms) >= UI_PCA_P2_DEBOUNCE_MS && p2_down != sm->p2_stable_down) {
+        sm->p2_stable_down = p2_down;
+        if (p2_down) {
+            sm->p2_armed = true;
+        } else if (sm->p2_armed) {
+            sm->p2_armed = false;
+            p2_click = true;
+        }
+    }
+
+    // Require two consecutive identical samples for glitch rejection on digit keys.
+    if (active != sm->last_active) {
+        sm->last_active = active;
+        return p2_click ? UI_ACT_DIRECT_FREQ_BACKSPACE : UI_ACT_NONE;
+    }
+
+    uint16_t new_keys = (uint16_t)(active & (uint16_t)(~sm->confirmed));
+    sm->confirmed = active;
+
+    // Accept exactly one newly pressed key.
+    if (new_keys != 0U && (new_keys & (uint16_t)(new_keys - 1U)) == 0U) {
+        uint8_t key = 0;
+        while ((new_keys & (uint16_t)(1U << key)) == 0U) {
+            key++;
+        }
+        return s_dp666_key_actions[key];
+    }
+
+    return p2_click ? UI_ACT_DIRECT_FREQ_BACKSPACE : UI_ACT_NONE;
 }

@@ -1,4 +1,7 @@
-#include "ui_display_ili9341.h"
+// Native ESP-IDF ILI9341 320x240 SPI display driver implementing ui_display_ops_t.
+// Uses esp_lcd panel IO with IRAM on_color_trans_done semaphore sync for
+// zero-tearing ping-pong DMA transfers, LEDC PWM backlight, and sleep/wake.
+#include "ui_display.h"
 
 #include "board_config.h"
 #include "ui_gfx.h"
@@ -11,12 +14,17 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include <inttypes.h>
 
-static const char *TAG = "ui_display";
+static const char *TAG = "ui_ili9341";
 
 #define ILI9341_CMD_SWRESET     0x01
+#define ILI9341_CMD_SLPIN       0x10
 #define ILI9341_CMD_SLPOUT      0x11
+#define ILI9341_CMD_INVOFF      0x20
+#define ILI9341_CMD_INVON       0x21
 #define ILI9341_CMD_GAMMASET    0x26
+#define ILI9341_CMD_DISPOFF     0x28
 #define ILI9341_CMD_DISPON      0x29
 #define ILI9341_CMD_CASET       0x2A
 #define ILI9341_CMD_RASET       0x2B
@@ -42,7 +50,7 @@ static const char *TAG = "ui_display";
 // MADCTL bits: MY=0x80, MX=0x40, MV=0x20, BGR=0x08
 static const uint8_t s_madctl_by_rot[4] = {
     0x28, // 0: Landscape 0 deg (320x240, BGR)
-    0xE8, // 1: Landscape 180 deg (inverted)
+    0xE8, // 1: Landscape 180 deg (inverted, DP-666 default)
     0x68, // 2: Landscape X-mirrored
     0xA8, // 3: Landscape Y-mirrored
 };
@@ -58,20 +66,7 @@ static SemaphoreHandle_t s_tx_done_sem;
 static volatile bool s_tx_inflight;
 static bool s_bl_ready;
 static bool s_mute_ready;
-
-static bool IRAM_ATTR lcd_color_trans_done_cb(esp_lcd_panel_io_handle_t panel_io,
-                                              esp_lcd_panel_io_event_data_t *edata,
-                                              void *user_ctx)
-{
-    (void)panel_io;
-    (void)edata;
-    (void)user_ctx;
-    BaseType_t higher_prio_woken = pdFALSE;
-    if (s_tx_done_sem != NULL) {
-        xSemaphoreGiveFromISR(s_tx_done_sem, &higher_prio_woken);
-    }
-    return higher_prio_woken == pdTRUE;
-}
+static bool s_sleeping;
 
 typedef struct {
     uint8_t cmd;
@@ -104,6 +99,36 @@ static const ili_init_cmd_t s_ili9341_init_seq[] = {
     { ILI9341_CMD_DISPON,    {0}, 0, 20 },
 };
 
+static bool IRAM_ATTR lcd_color_trans_done_cb(esp_lcd_panel_io_handle_t panel_io,
+                                              esp_lcd_panel_io_event_data_t *edata,
+                                              void *user_ctx)
+{
+    (void)panel_io;
+    (void)edata;
+    (void)user_ctx;
+    BaseType_t higher_prio_woken = pdFALSE;
+    if (s_tx_done_sem != NULL) {
+        xSemaphoreGiveFromISR(s_tx_done_sem, &higher_prio_woken);
+    }
+    return higher_prio_woken == pdTRUE;
+}
+
+static esp_err_t ili_set_backlight(uint8_t pct)
+{
+    if (!s_bl_ready) {
+        return ESP_OK;
+    }
+    if (pct > 100U) {
+        pct = 100U;
+    }
+    uint32_t duty = ((uint32_t)pct * UI_BL_LEDC_MAX_DUTY) / 100U;
+    esp_err_t err = ledc_set_duty(UI_BL_LEDC_MODE, UI_BL_LEDC_CHANNEL, duty);
+    if (err == ESP_OK) {
+        err = ledc_update_duty(UI_BL_LEDC_MODE, UI_BL_LEDC_CHANNEL);
+    }
+    return err;
+}
+
 static void init_backlight_pwm(uint8_t pct)
 {
     if (BOARD_UI_TFT_BL_PIN < 0) {
@@ -134,7 +159,7 @@ static void init_backlight_pwm(uint8_t pct)
         return;
     }
     s_bl_ready = true;
-    (void)ui_display_set_backlight(pct);
+    (void)ili_set_backlight(pct);
 }
 
 static void init_mute_pin(void)
@@ -151,12 +176,33 @@ static void init_mute_pin(void)
     };
     if (gpio_config(&io_cfg) == ESP_OK) {
         s_mute_ready = true;
-        // High = active / unmuted on PE5PVB reference hardware.
+        // High = active / unmuted on PE5PVB & DP-666 reference hardware.
         gpio_set_level((gpio_num_t)BOARD_UI_MUTE_PIN, 1);
     }
 }
 
-esp_err_t ui_display_init(uint8_t rotation, uint8_t backlight_pct)
+static void ili_wait_done(void)
+{
+    if (!s_tx_inflight || s_tx_done_sem == NULL) {
+        return;
+    }
+    if (xSemaphoreTake(s_tx_done_sem, pdMS_TO_TICKS(200)) != pdTRUE) {
+        ESP_LOGW(TAG, "timed out waiting for LCD color DMA completion");
+    }
+    s_tx_inflight = false;
+}
+
+static esp_err_t ili_set_rotation(uint8_t rotation)
+{
+    if (s_io == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    ili_wait_done();
+    uint8_t madctl = s_madctl_by_rot[rotation & 0x03U];
+    return esp_lcd_panel_io_tx_param(s_io, ILI9341_CMD_MADCTL, &madctl, 1);
+}
+
+static esp_err_t ili_init(uint8_t rotation, uint8_t backlight_pct)
 {
     init_mute_pin();
 
@@ -183,6 +229,7 @@ esp_err_t ui_display_init(uint8_t rotation, uint8_t backlight_pct)
         }
     }
     s_tx_inflight = false;
+    s_sleeping = false;
 
     esp_lcd_panel_io_spi_config_t io_cfg = {
         .dc_gpio_num = BOARD_UI_TFT_DC_PIN,
@@ -230,81 +277,47 @@ esp_err_t ui_display_init(uint8_t rotation, uint8_t backlight_pct)
         }
     }
 
-    err = ui_display_set_rotation(rotation);
+    // DP-666 ILI9341 glass uses inverted color polarity relative to PE5PVB.
+    err = esp_lcd_panel_io_tx_param(s_io,
+                                    BOARD_UI_TFT_INVERT ? ILI9341_CMD_INVON : ILI9341_CMD_INVOFF,
+                                    NULL, 0);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = ili_set_rotation(rotation);
     if (err != ESP_OK) {
         return err;
     }
 
     init_backlight_pwm(backlight_pct);
-    ESP_LOGI(TAG, "ILI9341 ready (320x240, SPI host=%d, clk=%" PRIu32 " Hz, BL=%u%%, rot=%u)",
-             (int)host, BOARD_UI_TFT_SPI_HZ, (unsigned)backlight_pct, (unsigned)rotation);
+    ESP_LOGI(TAG, "ILI9341 ready (320x240, host=%d, clk=%" PRIu32 " Hz, BL=%u%%, rot=%u, inv=%d)",
+             (int)host, BOARD_UI_TFT_SPI_HZ, (unsigned)backlight_pct,
+             (unsigned)rotation, BOARD_UI_TFT_INVERT);
     return ESP_OK;
 }
 
-esp_err_t ui_display_set_rotation(uint8_t rotation)
-{
-    if (s_io == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    ui_display_wait_done();
-    uint8_t madctl = s_madctl_by_rot[rotation & 0x03U];
-    return esp_lcd_panel_io_tx_param(s_io, ILI9341_CMD_MADCTL, &madctl, 1);
-}
-
-esp_err_t ui_display_set_backlight(uint8_t pct)
-{
-    if (!s_bl_ready) {
-        return ESP_OK;
-    }
-    if (pct > 100U) {
-        pct = 100U;
-    }
-    uint32_t duty = ((uint32_t)pct * UI_BL_LEDC_MAX_DUTY) / 100U;
-    esp_err_t err = ledc_set_duty(UI_BL_LEDC_MODE, UI_BL_LEDC_CHANNEL, duty);
-    if (err == ESP_OK) {
-        err = ledc_update_duty(UI_BL_LEDC_MODE, UI_BL_LEDC_CHANNEL);
-    }
-    return err;
-}
-
-void ui_display_set_amp_mute(bool muted)
-{
-    if (!s_mute_ready) {
-        return;
-    }
-    gpio_set_level((gpio_num_t)BOARD_UI_MUTE_PIN, muted ? 0 : 1);
-}
-
-void ui_display_wait_done(void)
-{
-    if (!s_tx_inflight || s_tx_done_sem == NULL) {
-        return;
-    }
-    if (xSemaphoreTake(s_tx_done_sem, pdMS_TO_TICKS(200)) != pdTRUE) {
-        ESP_LOGW(TAG, "timed out waiting for LCD color DMA completion");
-    }
-    s_tx_inflight = false;
-}
-
-esp_err_t ui_display_flush_band(int16_t y0, int16_t h, const uint16_t *pixels)
+static esp_err_t ili_flush_rect(int16_t x0, int16_t y0, int16_t w, int16_t h, const uint16_t *pixels)
 {
     if (s_io == NULL || pixels == NULL ||
-        y0 < 0 || h <= 0 || h > UI_GFX_BAND_H || (y0 + h) > UI_GFX_SCREEN_H) {
+        x0 < 0 || y0 < 0 || w <= 0 || h <= 0 ||
+        (x0 + w) > UI_GFX_SCREEN_W || (y0 + h) > UI_GFX_SCREEN_H) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (s_sleeping) {
+        return ESP_OK;
+    }
 
-    // Wait for any previous async color DMA transfer before issuing CASET/RASET
-    // so the caller's alternate ping-pong buffer is guaranteed free on return.
-    ui_display_wait_done();
+    ili_wait_done();
 
-    uint16_t x0 = 0;
-    uint16_t x1 = (uint16_t)(UI_GFX_SCREEN_W - 1);
+    uint16_t xs = (uint16_t)x0;
+    uint16_t xe = (uint16_t)(x0 + w - 1);
     uint16_t ys = (uint16_t)y0;
     uint16_t ye = (uint16_t)(y0 + h - 1);
 
     uint8_t caset[4] = {
-        (uint8_t)(x0 >> 8), (uint8_t)(x0 & 0xFFU),
-        (uint8_t)(x1 >> 8), (uint8_t)(x1 & 0xFFU),
+        (uint8_t)(xs >> 8), (uint8_t)(xs & 0xFFU),
+        (uint8_t)(xe >> 8), (uint8_t)(xe & 0xFFU),
     };
     uint8_t raset[4] = {
         (uint8_t)(ys >> 8), (uint8_t)(ys & 0xFFU),
@@ -321,9 +334,75 @@ esp_err_t ui_display_flush_band(int16_t y0, int16_t h, const uint16_t *pixels)
     }
     s_tx_inflight = true;
     err = esp_lcd_panel_io_tx_color(s_io, ILI9341_CMD_RAMWR, pixels,
-                                    (size_t)UI_GFX_SCREEN_W * (size_t)h * sizeof(uint16_t));
+                                    (size_t)w * (size_t)h * sizeof(uint16_t));
     if (err != ESP_OK) {
         s_tx_inflight = false;
     }
     return err;
+}
+
+static esp_err_t ili_sleep(void)
+{
+    if (s_io == NULL || s_sleeping) {
+        return ESP_OK;
+    }
+    ili_wait_done();
+    (void)ili_set_backlight(0U);
+    (void)esp_lcd_panel_io_tx_param(s_io, ILI9341_CMD_DISPOFF, NULL, 0);
+    esp_err_t err = esp_lcd_panel_io_tx_param(s_io, ILI9341_CMD_SLPIN, NULL, 0);
+    s_sleeping = true;
+    return err;
+}
+
+static esp_err_t ili_wake(uint8_t backlight_pct)
+{
+    if (s_io == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_sleeping) {
+        (void)esp_lcd_panel_io_tx_param(s_io, ILI9341_CMD_SLPOUT, NULL, 0);
+        vTaskDelay(pdMS_TO_TICKS(120));
+        (void)esp_lcd_panel_io_tx_param(s_io, ILI9341_CMD_DISPON, NULL, 0);
+        s_sleeping = false;
+    }
+    return ili_set_backlight(backlight_pct);
+}
+
+static void ili_set_amp_mute(bool muted)
+{
+    if (!s_mute_ready) {
+        return;
+    }
+    gpio_set_level((gpio_num_t)BOARD_UI_MUTE_PIN, muted ? 0 : 1);
+}
+
+static void ili_deinit(void)
+{
+    ili_wait_done();
+    (void)ili_set_backlight(0U);
+    if (s_io != NULL) {
+        (void)esp_lcd_panel_io_del(s_io);
+        s_io = NULL;
+    }
+    s_sleeping = false;
+}
+
+static const ui_display_ops_t s_ili9341_ops = {
+    .name = "ili9341_spi",
+    .width = UI_GFX_SCREEN_W,
+    .height = UI_GFX_SCREEN_H,
+    .init = ili_init,
+    .set_rotation = ili_set_rotation,
+    .set_backlight = ili_set_backlight,
+    .flush_rect = ili_flush_rect,
+    .wait_done = ili_wait_done,
+    .sleep = ili_sleep,
+    .wake = ili_wake,
+    .set_amp_mute = ili_set_amp_mute,
+    .deinit = ili_deinit,
+};
+
+const ui_display_ops_t *board_ui_get_display_ops(void)
+{
+    return &s_ili9341_ops;
 }

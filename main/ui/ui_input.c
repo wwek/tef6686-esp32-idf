@@ -45,7 +45,7 @@ static bool gpio_supports_pullup(int pin)
 
 static inline uint8_t IRAM_ATTR read_rotary_ab_isr(void)
 {
-    // Use low-level register read so the ISR never accesses Flash code/cache.
+    // Low-level register read keeps the ISR 100% IRAM-safe (no Flash Cache access).
     uint8_t a = (uint8_t)(gpio_ll_get_level(&GPIO, (gpio_num_t)BOARD_UI_ROT_A_PIN) ? 1U : 0U);
     uint8_t b = (uint8_t)(gpio_ll_get_level(&GPIO, (gpio_num_t)BOARD_UI_ROT_B_PIN) ? 1U : 0U);
     return (uint8_t)((a << 1) | b);
@@ -124,7 +124,7 @@ static void init_battery_adc(void)
              BOARD_UI_BAT_ADC_PIN, (int)unit, (int)s_bat_channel);
 }
 
-esp_err_t ui_input_init(void)
+esp_err_t ui_input_hw_init(void)
 {
     for (int i = 0; i < UI_KEY_COUNT; i++) {
         ui_button_sm_init(&s_btn_sm[i]);
@@ -177,7 +177,7 @@ esp_err_t ui_input_init(void)
     return ESP_OK;
 }
 
-void ui_input_poll(ui_input_poll_t *out)
+void ui_input_hw_poll_raw(ui_input_raw_poll_t *out)
 {
     if (out == NULL) {
         return;
@@ -193,6 +193,9 @@ void ui_input_poll(ui_input_poll_t *out)
     portEXIT_CRITICAL(&s_rot_lock);
 
     if (raw_detents != 0) {
+#if BOARD_UI_ROTARY_INVERT
+        raw_detents = -raw_detents;
+#endif
         int8_t clamped = (raw_detents > 16) ? 16 : (raw_detents < -16 ? -16 : (int8_t)raw_detents);
         out->rotary_raw = clamped;
         int16_t accel_total = 0;
@@ -214,15 +217,76 @@ void ui_input_poll(ui_input_poll_t *out)
     }
 }
 
-void ui_input_sample_battery(ui_battery_status_t *out)
+void ui_input_hw_map_common_actions(ui_input_context_t ctx,
+                                    const ui_input_raw_poll_t *raw,
+                                    ui_action_batch_t *out)
+{
+    if (raw == NULL || out == NULL) {
+        return;
+    }
+
+    if (ctx == UI_INPUT_CTX_MAIN) {
+        if (raw->rotary_steps != 0) {
+            ui_action_batch_push(out, UI_ACT_TUNE_DELTA, raw->rotary_steps);
+        }
+        if (raw->key_events[UI_KEY_ROTARY] == UI_BTN_EVENT_SHORT) {
+            ui_action_batch_push(out, UI_ACT_STEP_NEXT, 0);
+        } else if (raw->key_events[UI_KEY_ROTARY] == UI_BTN_EVENT_LONG) {
+            ui_action_batch_push(out, UI_ACT_MUTE_TOGGLE, 0);
+        }
+        if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_SHORT) {
+            ui_action_batch_push(out, UI_ACT_BAND_NEXT, 0);
+        } else if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_LONG) {
+            ui_action_batch_push(out, UI_ACT_SEEK_UP, 0);
+        }
+        if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_SHORT) {
+            ui_action_batch_push(out, UI_ACT_BW_NEXT, 0);
+        } else if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_LONG) {
+            ui_action_batch_push(out, UI_ACT_VOL_MODE_TOGGLE, 0);
+        }
+        if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_SHORT) {
+            ui_action_batch_push(out, UI_ACT_VIEW_NEXT, 0);
+        } else if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_LONG) {
+            ui_action_batch_push(out, UI_ACT_MENU_TOGGLE, 0);
+        }
+        return;
+    }
+
+    // Presets, Spectrum, and Menu share uniform navigation semantics.
+    if (raw->rotary_raw != 0) {
+        ui_action_batch_push(out, UI_ACT_NAV_DELTA, raw->rotary_raw);
+    }
+    if (raw->key_events[UI_KEY_ROTARY] == UI_BTN_EVENT_SHORT) {
+        ui_action_batch_push(out, UI_ACT_CONFIRM, 0);
+    } else if (raw->key_events[UI_KEY_ROTARY] == UI_BTN_EVENT_LONG) {
+        ui_action_batch_push(out,
+                             ctx == UI_INPUT_CTX_PRESETS ? UI_ACT_SAVE_PRESET : UI_ACT_BACK,
+                             0);
+    }
+    if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_SHORT) {
+        ui_action_batch_push(out,
+                             ctx == UI_INPUT_CTX_SPECTRUM ? UI_ACT_RESCAN : UI_ACT_BACK,
+                             0);
+    }
+    if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_LONG && ctx == UI_INPUT_CTX_PRESETS) {
+        ui_action_batch_push(out, UI_ACT_CLEAR_PRESET, 0);
+    }
+    if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_SHORT) {
+        ui_action_batch_push(out,
+                             ctx == UI_INPUT_CTX_PRESETS ? UI_ACT_VIEW_NEXT : UI_ACT_BACK,
+                             0);
+    } else if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_LONG) {
+        ui_action_batch_push(out, UI_ACT_BACK, 0);
+    }
+}
+
+void ui_input_hw_sample_battery(ui_battery_status_t *out)
 {
     if (out == NULL) {
         return;
     }
     if (s_adc_ready && s_adc_handle != NULL) {
         int raw = 0;
-        // On classic ESP32, GPIO13 is on ADC2 which may return ESP_ERR_TIMEOUT
-        // while Wi-Fi is actively transmitting; keep the last filtered reading.
         if (adc_oneshot_read(s_adc_handle, s_bat_channel, &raw) == ESP_OK) {
             int mv = 0;
             if (s_adc_cali != NULL && adc_cali_raw_to_voltage(s_adc_cali, raw, &mv) == ESP_OK) {
@@ -230,7 +294,6 @@ void ui_input_sample_battery(ui_battery_status_t *out)
                     mv = 0;
                 }
             } else {
-                // Fallback linear scaling for 12-bit 0..3300 mV when eFuse cali is absent.
                 mv = (raw * 3300) / 4095;
             }
             ui_battery_filter_push_adc_mv(&s_bat_filter, (uint16_t)mv,
@@ -241,3 +304,28 @@ void ui_input_sample_battery(ui_battery_status_t *out)
     out->percent = s_bat_filter.percent;
     out->valid = s_bat_filter.valid;
 }
+
+#if !defined(CONFIG_TEF_BOARD_DP666)
+static void pe5pvb_poll_actions(ui_input_context_t ctx, ui_action_batch_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    ui_input_raw_poll_t raw;
+    ui_input_hw_poll_raw(&raw);
+    ui_input_hw_map_common_actions(ctx, &raw, out);
+}
+
+static const ui_input_ops_t s_pe5pvb_input_ops = {
+    .name = "pe5pvb_gpio",
+    .init = ui_input_hw_init,
+    .poll_actions = pe5pvb_poll_actions,
+    .sample_battery = ui_input_hw_sample_battery,
+};
+
+const ui_input_ops_t *board_ui_get_input_ops(void)
+{
+    return &s_pe5pvb_input_ops;
+}
+#endif

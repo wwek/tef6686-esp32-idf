@@ -1,5 +1,6 @@
 #include "ui_storage.h"
 
+#include "board_config.h"
 #include <string.h>
 
 #ifdef ESP_PLATFORM
@@ -19,6 +20,10 @@ static bool s_initialized;
 
 static const uint32_t s_fm_steps_khz[] = { 10U, 50U, 100U, 200U };
 static const uint32_t s_am_steps_khz[] = { 1U, 5U, 9U, 10U };
+static const uint32_t s_sleep_timeouts_sec[UI_SLEEP_TIMEOUT_COUNT] = { 0U, 30U, 60U, 300U };
+static const char *const s_sleep_timeout_labels[UI_SLEEP_TIMEOUT_COUNT] = {
+    "Off", "30s", "60s", "5m"
+};
 
 uint32_t ui_storage_fm_step_khz(uint8_t idx)
 {
@@ -36,6 +41,22 @@ uint32_t ui_storage_am_step_khz(uint8_t idx)
     return s_am_steps_khz[idx];
 }
 
+uint32_t ui_storage_sleep_timeout_sec(uint8_t idx)
+{
+    if (idx >= UI_SLEEP_TIMEOUT_COUNT) {
+        return 0U;
+    }
+    return s_sleep_timeouts_sec[idx];
+}
+
+const char *ui_storage_sleep_timeout_label(uint8_t idx)
+{
+    if (idx >= UI_SLEEP_TIMEOUT_COUNT) {
+        idx = 0U;
+    }
+    return s_sleep_timeout_labels[idx];
+}
+
 void ui_storage_default_cfg(ui_display_cfg_t *cfg)
 {
     if (cfg == NULL) {
@@ -44,9 +65,10 @@ void ui_storage_default_cfg(ui_display_cfg_t *cfg)
     memset(cfg, 0, sizeof(*cfg));
     cfg->version = UI_STORAGE_VERSION;
     cfg->backlight_pct = UI_BACKLIGHT_DEFAULT_PCT;
-    cfg->rotation = 0U;
+    cfg->rotation = (uint8_t)(BOARD_UI_DEFAULT_ROTATION & 0x03U);
     cfg->fm_step_idx = 2U; // 100 kHz
     cfg->am_step_idx = 2U; // 9 kHz
+    cfg->sleep_timeout_idx = 0U; // Off by default
 }
 
 void ui_storage_sanitize_cfg(ui_display_cfg_t *cfg)
@@ -62,13 +84,16 @@ void ui_storage_sanitize_cfg(ui_display_cfg_t *cfg)
         cfg->backlight_pct = UI_BACKLIGHT_DEFAULT_PCT;
     }
     if (cfg->rotation >= UI_ROTATION_COUNT) {
-        cfg->rotation = 0U;
+        cfg->rotation = (uint8_t)(BOARD_UI_DEFAULT_ROTATION & 0x03U);
     }
     if (cfg->fm_step_idx >= (uint8_t)(sizeof(s_fm_steps_khz) / sizeof(s_fm_steps_khz[0]))) {
         cfg->fm_step_idx = 2U;
     }
     if (cfg->am_step_idx >= (uint8_t)(sizeof(s_am_steps_khz) / sizeof(s_am_steps_khz[0]))) {
         cfg->am_step_idx = 2U;
+    }
+    if (cfg->sleep_timeout_idx >= UI_SLEEP_TIMEOUT_COUNT) {
+        cfg->sleep_timeout_idx = 0U;
     }
     cfg->reserved = 0U;
 }

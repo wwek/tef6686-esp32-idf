@@ -1,7 +1,9 @@
-// ESP-IDF GPIO rotary encoder (ISR), button debouncer, and ADC battery monitor.
+// Shared ESP-IDF GPIO rotary encoder (IRAM ISR), 4-button debouncer, and ADC
+// battery monitor primitives reused by PE5PVB and DP-666 input adapters.
 #pragma once
 
 #include "esp_err.h"
+#include "ui_action.h"
 #include "ui_input_logic.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -16,16 +18,13 @@ typedef enum {
 
 typedef struct {
     int16_t rotary_steps; // Accelerated tuning steps since last poll
-    int8_t rotary_raw;    // Unaccelerated detents (for menu navigation)
+    int8_t rotary_raw;    // Unaccelerated detents (for menu/list navigation)
     ui_btn_event_t key_events[UI_KEY_COUNT];
-} ui_input_poll_t;
+} ui_input_raw_poll_t;
 
-typedef struct {
-    uint16_t voltage_mv;
-    uint8_t percent;
-    bool valid;
-} ui_battery_status_t;
-
-esp_err_t ui_input_init(void);
-void ui_input_poll(ui_input_poll_t *out);
-void ui_input_sample_battery(ui_battery_status_t *out);
+esp_err_t ui_input_hw_init(void);
+void ui_input_hw_poll_raw(ui_input_raw_poll_t *out);
+void ui_input_hw_map_common_actions(ui_input_context_t ctx,
+                                    const ui_input_raw_poll_t *raw,
+                                    ui_action_batch_t *out);
+void ui_input_hw_sample_battery(ui_battery_status_t *out);

@@ -2,8 +2,10 @@
 //  - Quadrature rotary encoder gray-code debouncer + velocity acceleration
 //  - Debounced button short-press / long-press detector
 //  - Li-Ion battery voltage filter and piecewise percentage curve
+//  - Deepelec DP-666 PCA9555 12-key I2C keypad debouncer & adaptive rest-level tracker
 #pragma once
 
+#include "ui_action.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -47,6 +49,20 @@ typedef struct {
     bool valid;
 } ui_battery_filter_t;
 
+typedef struct {
+    bool initialized;
+    uint16_t rest_level;
+    uint16_t stuck_mask;
+    uint16_t last_active;
+    uint16_t confirmed;
+    uint32_t away_since_ms[16];
+    // Separate debouncer for P2 (DX/Backspace) matching upstream DP-666 hardware quirk.
+    bool p2_last_down;
+    bool p2_stable_down;
+    bool p2_armed;
+    uint32_t p2_changed_ms;
+} ui_pca9555_sm_t;
+
 void ui_rotary_sm_init(ui_rotary_sm_t *sm, uint8_t initial_ab);
 // Feed 2-bit (A<<1 | B) sample; returns detent delta (-1, 0, +1).
 // Safe to invoke from IRAM GPIO ISRs on ESP32 (code in IRAM, table in DRAM).
@@ -62,3 +78,7 @@ uint8_t ui_battery_mv_to_percent(uint16_t mv);
 // Feed ADC pin millivolts (pre-divider) with divider ratio num/den.
 void ui_battery_filter_push_adc_mv(ui_battery_filter_t *flt, uint16_t adc_mv,
                                    uint16_t div_num, uint16_t div_den);
+
+void ui_pca9555_sm_init(ui_pca9555_sm_t *sm);
+// Feed 16-bit raw port reading from PCA9555 @ 0x20 and return semantic action.
+ui_action_t ui_pca9555_sm_update(ui_pca9555_sm_t *sm, uint16_t raw_port, uint32_t now_ms);

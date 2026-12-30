@@ -81,9 +81,15 @@ if(CONFIG_TEF_UI_ENABLED)
         "ui/ui_display_ili9341.c"
         "ui/ui_input_logic.c"
         "ui/ui_input.c"
+        "ui/ui_presenter.c"
+        "ui/ui_layout_320x240.c"
         "ui/ui_app.c"
     )
     list(APPEND MAIN_INCLUDE_DIRS "ui")
+    if(CONFIG_TEF_BOARD_DP666)
+        list(APPEND MAIN_SRCS "../boards/dp666/board_input_dp666.c")
+        list(APPEND MAIN_INCLUDE_DIRS "../boards/dp666")
+    endif()
     list(APPEND MAIN_REQUIRES
         esp_lcd
         esp_adc
