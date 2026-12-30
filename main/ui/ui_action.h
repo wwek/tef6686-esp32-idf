@@ -39,6 +39,7 @@ typedef enum {
     UI_ACT_BACK,
     UI_ACT_SAVE_PRESET,
     UI_ACT_CLEAR_PRESET,
+    UI_ACT_PRESET_SEEK_PI,      // enable PI squelch for selected preset PI & tune/listen
     UI_ACT_RESCAN,
     UI_ACT_SPEC_SCALE_TOGGLE,   // toggle spectrum Y-axis auto-scale vs fixed 0-80 dBf
     UI_ACT_SPEC_DXSCAN_TOGGLE,  // start / advance / stop spectrum DX Scan
@@ -85,6 +86,10 @@ typedef enum {
     UI_INPUT_CTX_MPX,
     UI_INPUT_CTX_MENU,
     UI_INPUT_CTX_SW_GRID,
+    UI_INPUT_CTX_RDS_STATS,
+    UI_INPUT_CTX_AF_LIST,
+    UI_INPUT_CTX_EON_LIST,
+    UI_INPUT_CTX_ABOUT,
 } ui_input_context_t;
 
 typedef struct {

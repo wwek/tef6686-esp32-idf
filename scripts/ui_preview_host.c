@@ -1,4 +1,4 @@
-// Host-side zero-hardware pixel preview renderer for the 320x240 UI profile (Batch 2).
+// Host-side zero-hardware pixel preview renderer for the 320x240 UI profile (Batch 3).
 // Compiles and executes the real ui_gfx.c, ui_storage.c, ui_presenter.c, and
 // ui_layout_320x240.c sources to dump raw 320x240 RGB888 PPM frames.
 #include "ui_gfx.h"
@@ -6,7 +6,6 @@
 #include "ui_presenter.h"
 #include "ui_storage.h"
 
-#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,15 +62,16 @@ static void populate_demo_presets(ui_preset_bank_t *bank)
         uint8_t band;
         uint32_t freq_khz;
         const char *label;
+        const char *pi;
     } items[] = {
-        { 0, UI_BAND_FM,  88700U,  "HIT FM" },
-        { 1, UI_BAND_FM,  98500U,  "CLASSIC" },
-        { 2, UI_BAND_FM,  103900U, "CNR-1 FM" },
-        { 3, UI_BAND_SW,  9550U,   "CNR-1 SW" },
-        { 4, UI_BAND_SW,  6000U,   "49m BC" },
-        { 5, UI_BAND_SW,  7023U,   "40m CW" },
-        { 6, UI_BAND_AIR, 118400U, "TWR 118.4" },
-        { 7, UI_BAND_MW,  1008U,   "CRI AM" },
+        { 0, UI_BAND_FM,   103900U, "CNR-1 FM",  "C001" },
+        { 1, UI_BAND_FM,    98500U, "WDR 2",     "D3A1" },
+        { 2, UI_BAND_FM,    88700U, "HIT FM",    "C088" },
+        { 3, UI_BAND_OIRT,  68480U, "RADIO 1",   "7012" },
+        { 4, UI_BAND_FM,    94600U, "TRAFFIC",   "D302" },
+        { 5, UI_BAND_SW,     9550U, "CNR-1 SW",  ""     },
+        { 6, UI_BAND_AIR,  118400U, "TWR 118.4", ""     },
+        { 7, UI_BAND_MW,     1008U, "CRI AM",    ""     },
     };
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
         ui_preset_t *slot = &bank->slots[items[i].idx];
@@ -79,6 +79,7 @@ static void populate_demo_presets(ui_preset_bank_t *bank)
         slot->freq_khz = items[i].freq_khz;
         strncpy(slot->label, items[i].label, UI_PRESET_LABEL_MAX - 1U);
         slot->label[UI_PRESET_LABEL_MAX - 1U] = '\0';
+        ui_storage_sanitize_pi(items[i].pi, slot->pi);
     }
 }
 
@@ -86,15 +87,15 @@ static void init_common_vm(ui_vm_t *vm, const ui_preset_bank_t *presets)
 {
     ui_display_cfg_t cfg;
     ui_storage_default_cfg(&cfg);
-    cfg.fm_step_idx = 2;  // 100 kHz
-    cfg.am_step_idx = 1;  // 5 kHz
+    cfg.fm_step_idx = 2; // 100 kHz
+    cfg.am_step_idx = 1; // 5 kHz
     cfg.backlight_pct = 80;
     cfg.sleep_timeout_idx = 2; // 60s
     ui_presenter_init(vm, &cfg, presets, 1000U);
 
     vm->battery.valid = true;
-    vm->battery.percent = 88;
-    vm->battery.voltage_mv = 4080;
+    vm->battery.percent = 86;
+    vm->battery.voltage_mv = 4060;
 
     vm->radio.volume_pct = 65;
     vm->radio.deemphasis_us = 50;
@@ -108,63 +109,9 @@ static void init_common_vm(ui_vm_t *vm, const ui_preset_bank_t *presets)
     vm->radio.tcp_running = true;
     vm->radio.tcp_connected = true;
     vm->radio.time_valid = true;
-    vm->radio.time_hour = 21;
-    vm->radio.time_minute = 45;
-    strncpy(vm->radio.rtc_chip, "PCF8563", sizeof(vm->radio.rtc_chip) - 1U);
-}
-
-static void populate_demo_fm_sweep_dxscan(ui_vm_t *vm)
-{
-    vm->view = UI_VIEW_SPECTRUM;
-    vm->spec_autoscale = true;
-    vm->sweep.running = false;
-    vm->sweep.band = UI_BAND_FM;
-    vm->sweep.start_khz = 87500U;
-    vm->sweep.step_khz = 100U;
-    vm->sweep.total_points = 206U;
-    vm->sweep.scanned_points = 206U;
-
-    for (uint16_t i = 0; i < 206U; i++) {
-        // Realistic noise floor around 17..23 dBf (ideal showcase for adaptive Y-axis!)
-        int base = 175 + (int)((i * 29U + (i % 5U) * 13U) % 52U);
-        vm->sweep.levels_db10[i] = (int16_t)base;
-    }
-
-    // Inject realistic FM stations across 87.5..108.0 MHz
-    const struct {
-        uint16_t idx;
-        int16_t peak;
-        uint8_t mark;
-    } stations[] = {
-        {  12U, 485, UI_DXMARK_PI_CONFIRMED }, // 88.70 MHz
-        {  34U, 360, UI_DXMARK_SIGNAL       }, // 90.90 MHz
-        {  68U, 442, UI_DXMARK_PI_CONFIRMED }, // 94.30 MHz
-        { 110U, 520, UI_DXMARK_PI_CONFIRMED }, // 98.50 MHz
-        { 138U, 338, UI_DXMARK_SIGNAL       }, // 101.30 MHz
-        { 164U, 562, UI_DXMARK_PI_CONFIRMED }, // 103.90 MHz (active DX HOLD!)
-        { 191U, 415, UI_DXMARK_NONE         }, // 106.60 MHz (ahead of scan)
-    };
-    for (size_t s = 0; s < sizeof(stations) / sizeof(stations[0]); s++) {
-        uint16_t idx = stations[s].idx;
-        int16_t pk = stations[s].peak;
-        vm->sweep.levels_db10[idx] = pk;
-        if (idx > 0U && vm->sweep.levels_db10[idx - 1U] < pk - 95) {
-            vm->sweep.levels_db10[idx - 1U] = (int16_t)(pk - 95);
-        }
-        if (idx + 1U < 206U && vm->sweep.levels_db10[idx + 1U] < pk - 95) {
-            vm->sweep.levels_db10[idx + 1U] = (int16_t)(pk - 95);
-        }
-        vm->dxscan.marks[idx] = stations[s].mark;
-    }
-
-    vm->spec_cursor_idx = 164U;
-    vm->dxscan.state = UI_DXSCAN_HOLD;
-    vm->dxscan.cursor_idx = 164U;
-    vm->dxscan.tuned_khz = 103900U;
-    vm->dxscan.dwell_level_db10 = 562;
-    vm->dxscan.pi_confirmed = true;
-    strncpy(vm->dxscan.pi, "C001", sizeof(vm->dxscan.pi) - 1U);
-    strncpy(vm->dxscan.ps, "CNR-1 FM", sizeof(vm->dxscan.ps) - 1U);
+    vm->radio.time_hour = 22;
+    vm->radio.time_minute = 30;
+    strncpy(vm->radio.rtc_chip, "DS3231", sizeof(vm->radio.rtc_chip) - 1U);
 }
 
 static int dump_scene(const char *out_dir, const char *name, const ui_vm_t *vm,
@@ -192,117 +139,212 @@ int main(int argc, char **argv)
 
     ui_preset_bank_t presets;
     populate_demo_presets(&presets);
-    ui_vm_t vm;
-
-    // 1) AM/SW Main Screen with Dynamic NR badge (-14 dB active cut) + NB 100% + CC 75%
-    init_common_vm(&vm, &presets);
-    vm.view = UI_VIEW_MAIN;
-    vm.radio.band = UI_BAND_SW;
-    vm.radio.demod = UI_DEMOD_AM;
-    vm.radio.freq_khz = 6000U;
-    vm.radio.freq_hz = 6000000U;
-    vm.radio.am_filter = 8U; // 3.5 kHz
-    vm.radio.am_nr = true;
-    vm.radio.am_nr_cut_db10 = 140; // -14 dB dynamic attenuation
-    vm.radio.am_nb = 100U;
-    vm.radio.am_cochannel = 75U;
-    vm.radio.level_db10 = 425;
-    vm.radio.snr_db = 22;
-    vm.radio.wam_pct = 14;
-    vm.radio.usn_pct = 12;
-    vm.radio.mod_pct = 62;
-    ui_presenter_update_peak(&vm, 1000U);
-    vm.radio.level_db10 = 368;
-    ui_presenter_update_peak(&vm, 1500U);
-    if (dump_scene(out_dir, "01_am_sw_nr_badge", &vm, 1500U, fb) != 0) {
+    ui_vm_t *vm = calloc(1, sizeof(ui_vm_t));
+    if (vm == NULL) {
         free(fb);
         return 1;
     }
 
-    // 2) FM Weak-Signal DX with RdsRaw (RAW DX + COH-PI coherent summation badge)
-    init_common_vm(&vm, &presets);
-    vm.view = UI_VIEW_MAIN;
-    vm.radio.band = UI_BAND_FM;
-    vm.radio.demod = UI_DEMOD_WFM;
-    vm.radio.freq_khz = 98500U;
-    vm.radio.freq_hz = 98500000U;
-    vm.radio.fm_bw_khz = 64U;
-    vm.radio.rds_mode = UI_RDS_MODE_RAW_DX;
-    vm.radio.rds_pi_sure = true;
-    vm.radio.rds_synced = true;
-    vm.radio.rds_has_pi = true;
-    vm.radio.rds_has_ps = true;
-    vm.radio.rds_has_rt = true;
-    vm.radio.rds_has_pty = true;
-    vm.radio.rds_has_ms = true;
-    vm.radio.rds_has_ecc = true;
-    vm.radio.rds_ecc = 0xE0U;
-    strncpy(vm.radio.rds_pi, "D3A1", sizeof(vm.radio.rds_pi) - 1U);
-    strncpy(vm.radio.rds_ps, "WDR 2", sizeof(vm.radio.rds_ps) - 1U);
-    strncpy(vm.radio.rds_rt, "RdsRaw Coherent Bit-Sum DX Decode @ 21.8 dBf",
-            sizeof(vm.radio.rds_rt) - 1U);
-    vm.radio.rds_pty = 10;
-    vm.radio.rds_tp = true;
-    vm.radio.rds_ms = true;
-    vm.radio.rds_af_count = 9;
-    vm.radio.level_db10 = 264;
-    vm.radio.snr_db = 14;
-    vm.radio.wam_pct = 28;
-    vm.radio.usn_pct = 31;
-    vm.radio.deviation_khz10 = 425;
-    ui_presenter_update_peak(&vm, 2000U);
-    vm.radio.level_db10 = 218;
-    ui_presenter_update_peak(&vm, 2400U);
-    if (dump_scene(out_dir, "02_fm_rds_raw_dx", &vm, 2400U, fb) != 0) {
+    // 1) RDS Stats + Block Error Histogram + Raw Group 2A Hex/ASCII Popup
+    init_common_vm(vm, &presets);
+    vm->view = UI_VIEW_RDS_STATS;
+    vm->rds_stats.total_groups = 1482U;
+    vm->rds_stats.group_counts[0] = 612U;   // 0A
+    vm->rds_stats.group_counts[2] = 48U;    // 1A
+    vm->rds_stats.group_counts[4] = 394U;   // 2A
+    vm->rds_stats.group_counts[6] = 22U;    // 3A
+    vm->rds_stats.group_counts[8] = 6U;     // 4A
+    vm->rds_stats.group_counts[20] = 18U;   // 10A
+    vm->rds_stats.group_counts[28] = 196U;  // 14A
+    vm->rds_stats.group_counts[29] = 14U;   // 14B
+    vm->rds_stats.group_counts[30] = 172U;  // 15A Long PS
+    vm->rds_stats.block_total[0] = 1482U;
+    vm->rds_stats.block_err_bins[0][0] = 1420U;
+    vm->rds_stats.block_err_bins[0][1] = 42U;
+    vm->rds_stats.block_err_bins[0][2] = 14U;
+    vm->rds_stats.block_err_bins[0][3] = 6U;
+    vm->rds_stats.block_total[1] = 1482U;
+    vm->rds_stats.block_err_bins[1][0] = 1340U;
+    vm->rds_stats.block_err_bins[1][1] = 96U;
+    vm->rds_stats.block_err_bins[1][2] = 32U;
+    vm->rds_stats.block_err_bins[1][3] = 14U;
+    vm->rds_stats.block_total[2] = 1482U;
+    vm->rds_stats.block_err_bins[2][0] = 1260U;
+    vm->rds_stats.block_err_bins[2][1] = 124U;
+    vm->rds_stats.block_err_bins[2][2] = 66U;
+    vm->rds_stats.block_err_bins[2][3] = 32U;
+    vm->rds_stats.block_total[3] = 1482U;
+    vm->rds_stats.block_err_bins[3][0] = 1190U;
+    vm->rds_stats.block_err_bins[3][1] = 152U;
+    vm->rds_stats.block_err_bins[3][2] = 88U;
+    vm->rds_stats.block_err_bins[3][3] = 52U;
+    vm->rds_stats_cursor = 4U; // 2A selected
+    vm->rds_stats.last_frame[4].valid = true;
+    vm->rds_stats.last_frame[4].block_a = 0xD3A1U;
+    vm->rds_stats.last_frame[4].block_b = 0x2084U;
+    vm->rds_stats.last_frame[4].block_c = 0x5744U; // "WD"
+    vm->rds_stats.last_frame[4].block_d = 0x5232U; // "R2"
+    vm->rds_stats.last_frame[4].dec_error = 0x0400U; // Block C small corr (1)
+    vm->rds_raw_popup = true;
+    if (dump_scene(out_dir, "01_rds_stats_raw_popup", vm, 1500U, fb) != 0) {
+        free(vm);
         free(fb);
         return 1;
     }
 
-    // 3) Band Spectrum with Adaptive Y-Axis (15..60 dBf) + DX Scan PI Confirmed Hold
-    init_common_vm(&vm, &presets);
-    populate_demo_fm_sweep_dxscan(&vm);
-    if (dump_scene(out_dir, "03_spec_autoscale_dxscan", &vm, 3000U, fb) != 0) {
+    // 2) RDS AF Method B Frequency List (with frozen home, regional [R], and audition highlight)
+    init_common_vm(vm, &presets);
+    vm->view = UI_VIEW_AF_LIST;
+    vm->af_view.frozen = true;
+    vm->af_view.origin_band = UI_BAND_FM;
+    vm->af_view.origin_freq_khz = 98500U;
+    strncpy(vm->af_view.origin_pi, "D3A1", sizeof(vm->af_view.origin_pi) - 1U);
+    strncpy(vm->af_view.origin_ps, "WDR 2", sizeof(vm->af_view.origin_ps) - 1U);
+    vm->af_view.method_b = true;
+    const uint32_t af_demo[] = {
+        87800U, 88600U, 91800U, 93200U, 94100U, 95700U, 99200U,
+        100400U, 100800U, 101000U, 102100U, 103300U, 104700U, 106700U,
+    };
+    const bool af_reg[] = {
+        false, true, false, false, true, false, false,
+        false, true, false, false, true, false, false,
+    };
+    vm->af_view.count = (uint8_t)(sizeof(af_demo) / sizeof(af_demo[0]));
+    for (uint8_t i = 0U; i < vm->af_view.count; i++) {
+        vm->af_view.freqs_khz[i] = af_demo[i];
+        vm->af_view.is_regional[i] = af_reg[i];
+    }
+    vm->af_view.cursor = 4U;         // 94.10 MHz [R] selected
+    vm->af_view.audition_khz = 99200U; // Auditioning 99.20 MHz
+    if (dump_scene(out_dir, "02_rds_af_list", vm, 2000U, fb) != 0) {
+        free(vm);
         free(fb);
         return 1;
     }
 
-    // 4) SW 24-Meter-Band Quick Jump Grid (Broadcast Cyan + Amateur Amber, 49m selected)
-    init_common_vm(&vm, &presets);
-    vm.view = UI_VIEW_SW_GRID;
-    vm.radio.band = UI_BAND_SW;
-    vm.radio.freq_khz = 9550U; // Active green dot on 31m
-    vm.sw_grid_cursor = 7U;    // Highlight 49m (5900-6200 kHz)
-    if (dump_scene(out_dir, "04_sw_meter_band_grid", &vm, 4000U, fb) != 0) {
+    // 3) RDS EON Linked Networks + Active TA Auto-Switch 10s Countdown Banner
+    init_common_vm(vm, &presets);
+    vm->view = UI_VIEW_EON_LIST;
+    vm->radio.eon_ta_enabled = true;
+    vm->radio.eon_ta_switched = true;
+    vm->radio.eon_ta_origin_khz = 98500U;
+    vm->radio.eon_ta_target_khz = 94600U;
+    vm->radio.eon_ta_target_pi = 0xD302U;
+    vm->radio.eon_ta_rem_sec = 7U;
+    vm->radio.rds_eon_count = 5U;
+    const struct {
+        uint16_t pi;
+        const char *pi_hex;
+        const char *ps;
+        uint32_t freq;
+        uint8_t pty;
+        bool tp;
+        bool ta;
+    } eon_demo[5] = {
+        { 0xD302U, "D302", "WDR 4",    94600U,  1, true,  true  },
+        { 0xD391U, "D391", "1LIVE",   106700U, 10, true,  false },
+        { 0xD393U, "D393", "WDR 3",    95100U, 14, true,  false },
+        { 0xD395U, "D395", "WDR 5",    88800U,  3, true,  false },
+        { 0xD396U, "D396", "COSMO",   103300U,  7, false, false },
+    };
+    for (uint8_t i = 0U; i < 5U; i++) {
+        vm->radio.rds_eon[i].pi = eon_demo[i].pi;
+        strncpy(vm->radio.rds_eon[i].pi_hex, eon_demo[i].pi_hex, 5U);
+        strncpy(vm->radio.rds_eon[i].ps, eon_demo[i].ps, 16U);
+        vm->radio.rds_eon[i].mapped_freq_khz = eon_demo[i].freq;
+        vm->radio.rds_eon[i].pty = eon_demo[i].pty;
+        vm->radio.rds_eon[i].has_pty = true;
+        vm->radio.rds_eon[i].tp = eon_demo[i].tp;
+        vm->radio.rds_eon[i].ta = eon_demo[i].ta;
+    }
+    vm->eon_cursor = 0U;
+    if (dump_scene(out_dir, "03_rds_eon_ta_hold", vm, 3000U, fb) != 0) {
+        free(vm);
         free(fb);
         return 1;
     }
 
-    // 5) AM / SW Submenu showing NR, NB, Co-Channel, and SW Meter Band Grid launcher
-    init_common_vm(&vm, &presets);
-    vm.view = UI_VIEW_MENU;
-    vm.menu_group = UI_MENU_GRP_AM_SW;
-    vm.menu_cursor = 0U;
-    vm.radio.am_nr = true;
-    vm.radio.am_nb = 100U;
-    vm.radio.am_cochannel = 75U;
-    vm.radio.cw_narrow = true;
-    vm.radio.ssb_agc_fast = true;
-    if (dump_scene(out_dir, "05_menu_am_sw_nr", &vm, 5000U, fb) != 0) {
+    // 4) OIRT Polar Stereo Locked Main Screen + Group 15A Long PS (32B) + Raw RT + FMSI
+    init_common_vm(vm, &presets);
+    vm->view = UI_VIEW_MAIN;
+    vm->radio.band = UI_BAND_OIRT;
+    vm->radio.demod = UI_DEMOD_WFM;
+    vm->radio.freq_khz = 68480U;
+    vm->radio.freq_hz = 68480000U;
+    vm->radio.polar_mode = UI_POLAR_STEREO;
+    vm->radio.polar_active = true;
+    vm->radio.polar_locked = true;
+    vm->radio.fmsi_supported = true;
+    vm->radio.fmsi_unlocked = true;
+    vm->radio.fmsi_enabled = true;
+    vm->radio.long_ps_mode = UI_LONG_PS_PREFER;
+    vm->radio.raw_rt_enabled = true;
+    vm->radio.rds_synced = true;
+    vm->radio.rds_has_pi = true;
+    vm->radio.rds_has_ps = true;
+    vm->radio.rds_has_long_ps = true;
+    vm->radio.rds_has_rt = true;
+    vm->radio.rds_has_pty = true;
+    vm->radio.rds_has_ms = true;
+    vm->radio.rds_has_ecc = true;
+    vm->radio.rds_ecc = 0xE0U;
+    strncpy(vm->radio.rds_pi, "7012", sizeof(vm->radio.rds_pi) - 1U);
+    strncpy(vm->radio.rds_ps, "RADIO 1", sizeof(vm->radio.rds_ps) - 1U);
+    strncpy(vm->radio.rds_long_ps, "OIRT Polar Stereo 31.25kHz",
+            sizeof(vm->radio.rds_long_ps) - 1U);
+    strncpy(vm->radio.rds_rt, "OIRT Polar Stereo 68.48 MHz", sizeof(vm->radio.rds_rt) - 1U);
+    strncpy(vm->radio.rds_rt_raw, "OIRT Polar Stereo<0B>68.48 MHz<0D>",
+            sizeof(vm->radio.rds_rt_raw) - 1U);
+    vm->radio.rds_pty = 14; // Classics
+    vm->radio.rds_tp = true;
+    vm->radio.rds_ms = true;
+    vm->radio.rds_af_count = 6;
+    vm->radio.level_db10 = 548;
+    vm->radio.snr_db = 31;
+    vm->radio.wam_pct = 9;
+    vm->radio.usn_pct = 7;
+    vm->radio.deviation_khz10 = 504;
+    ui_presenter_update_peak(vm, 4000U);
+    if (dump_scene(out_dir, "04_fm_longps_oirt_polar", vm, 4000U, fb) != 0) {
+        free(vm);
         free(fb);
         return 1;
     }
 
-    // 6) FM / RDS Submenu showing RDS Mode: RAW DX
-    init_common_vm(&vm, &presets);
-    vm.view = UI_VIEW_MENU;
-    vm.menu_group = UI_MENU_GRP_FM_RDS;
-    vm.menu_cursor = 0U;
-    vm.radio.rds_mode = UI_RDS_MODE_RAW_DX;
-    if (dump_scene(out_dir, "06_menu_fm_rds_mode", &vm, 6000U, fb) != 0) {
+    // 5) PI Squelch Memory Presets View (showing [PI] badges & active PI-SQL gate)
+    init_common_vm(vm, &presets);
+    vm->view = UI_VIEW_PRESETS;
+    vm->preset_cursor = 1U;
+    vm->radio.pi_squelch_enabled = true;
+    strncpy(vm->radio.pi_squelch_target, "D3A1", sizeof(vm->radio.pi_squelch_target) - 1U);
+    if (dump_scene(out_dir, "05_presets_pi_squelch", vm, 5000U, fb) != 0) {
+        free(vm);
         free(fb);
         return 1;
     }
 
+    // 6) Device > About Chip & Firmware Info Page (TEA685x / V205 / FMSI Unlocked / RTC)
+    init_common_vm(vm, &presets);
+    vm->view = UI_VIEW_ABOUT;
+    strncpy(vm->about.chip_name, "TEA685x", sizeof(vm->about.chip_name) - 1U);
+    vm->about.chip_model_id = 0x0001U;
+    vm->about.active_dev_id = 0x0009U;
+    vm->about.patch_version = 205U;
+    vm->about.supports_fmsi = true;
+    vm->about.fmsi_unlocked = true;
+    vm->about.fmsi_enabled = true;
+    strncpy(vm->about.rtc_chip, "DS3231", sizeof(vm->about.rtc_chip) - 1U);
+    strncpy(vm->about.board_id, "dp666", sizeof(vm->about.board_id) - 1U);
+    strncpy(vm->about.fw_version, "v0.1.0-preview", sizeof(vm->about.fw_version) - 1U);
+    strncpy(vm->about.fw_commit, "batch3", sizeof(vm->about.fw_commit) - 1U);
+    strncpy(vm->about.xtal_name, "9.216 MHz", sizeof(vm->about.xtal_name) - 1U);
+    if (dump_scene(out_dir, "06_device_about_chip", vm, 6000U, fb) != 0) {
+        free(vm);
+        free(fb);
+        return 1;
+    }
+
+    free(vm);
     free(fb);
     return 0;
 }

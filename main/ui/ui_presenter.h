@@ -36,6 +36,19 @@
 #define UI_DXMARK_NONE             0U
 #define UI_DXMARK_SIGNAL           1U
 #define UI_DXMARK_PI_CONFIRMED     2U
+#define UI_RDS_AF_MAX              50U
+#define UI_RDS_EON_MAX             12U
+#define UI_RDS_GROUP_SLOTS         32U
+
+// Long PS display policy: 0=PS only, 1=Long PS preferred, 2=PS+Long PS scroll
+#define UI_LONG_PS_OFF             0U
+#define UI_LONG_PS_PREFER          1U
+#define UI_LONG_PS_SCROLL          2U
+
+// Polar stereo mode matches app_settings_set_ext_polar_mode()
+#define UI_POLAR_OFF               0U
+#define UI_POLAR_STEREO            1U
+#define UI_POLAR_MONO              2U
 
 // RDS decode mode matches tuner_rds_mode_t in components/tuner_frontend/rds_decoder.h
 #define UI_RDS_MODE_STANDARD       0U
@@ -79,6 +92,10 @@ typedef enum {
     UI_VIEW_MPX,
     UI_VIEW_MENU,
     UI_VIEW_SW_GRID,
+    UI_VIEW_RDS_STATS,
+    UI_VIEW_AF_LIST,
+    UI_VIEW_EON_LIST,
+    UI_VIEW_ABOUT,
 } ui_view_t;
 
 typedef enum {
@@ -109,7 +126,16 @@ typedef enum {
     UI_MENU_SEEK_DOWN,
     UI_MENU_OPEN_SPECTRUM,
     UI_MENU_OPEN_MPX,
+    UI_MENU_OPEN_RDS_STATS,
+    UI_MENU_OPEN_AF_LIST,
+    UI_MENU_OPEN_EON_LIST,
     UI_MENU_RDS_MODE,
+    UI_MENU_LONG_PS_MODE,
+    UI_MENU_RAW_RT,
+    UI_MENU_EON_TA_AUTO,
+    UI_MENU_PI_SQUELCH,
+    UI_MENU_POLAR_STEREO,
+    UI_MENU_FMSI,
     UI_MENU_DEEMPHASIS,
     UI_MENU_AGC,
     UI_MENU_IMS,
@@ -129,6 +155,7 @@ typedef enum {
     UI_MENU_WIFI,
     UI_MENU_XDR_TCP,
     UI_MENU_RTC_INFO,
+    UI_MENU_OPEN_ABOUT,
     UI_MENU_BACK_ROOT,
     UI_MENU_EXIT,
     UI_MENU_COUNT,
@@ -139,6 +166,63 @@ typedef enum {
     UI_BW_KIND_AM,       // 14-step AM/SSB: 1.8..17 kHz
     UI_BW_KIND_NFM,      // 5-step NFM: 28..48 kHz
 } ui_bw_preview_kind_t;
+
+typedef struct {
+    uint16_t pi;
+    char pi_hex[5];
+    char ps[17];
+    uint32_t mapped_freq_khz; // 0 = unknown
+    uint8_t pty;
+    bool has_pty;
+    bool tp;
+    bool ta;
+} ui_rds_eon_item_t;
+
+typedef struct {
+    uint16_t block_a;
+    uint16_t block_b;
+    uint16_t block_c;
+    uint16_t block_d;
+    uint16_t dec_error;
+    bool valid;
+} ui_rds_group_frame_t;
+
+typedef struct {
+    uint32_t total_groups;
+    uint32_t group_counts[UI_RDS_GROUP_SLOTS];
+    uint32_t block_total[4];
+    uint32_t block_err_bins[4][4];
+    ui_rds_group_frame_t last_frame[UI_RDS_GROUP_SLOTS];
+} ui_rds_stats_vm_t;
+
+typedef struct {
+    bool frozen;
+    uint8_t origin_band;
+    uint32_t origin_freq_khz;
+    char origin_ps[17];
+    char origin_pi[5];
+    bool method_b;
+    uint8_t count;
+    uint32_t freqs_khz[UI_RDS_AF_MAX];
+    bool is_regional[UI_RDS_AF_MAX];
+    uint8_t cursor;
+    uint32_t audition_khz; // 0 = still on origin frequency
+} ui_af_view_vm_t;
+
+typedef struct {
+    char chip_name[16];     // e.g. "TEF6686", "TEA685x", "TEF6688"
+    uint16_t chip_model_id; // original silicon ID
+    uint16_t active_dev_id; // post-patch/unlock device ID
+    uint16_t patch_version; // 102 or 205
+    bool supports_fmsi;
+    bool fmsi_unlocked;
+    bool fmsi_enabled;
+    char rtc_chip[12];      // "DS3231" / "PCF8563" / "None"
+    char board_id[24];      // "dp666" / "pe5pvb_esp32_ili9341"
+    char fw_version[24];
+    char fw_commit[16];
+    char xtal_name[16];
+} ui_about_info_t;
 
 // Compact, ESP-IDF-free radio snapshot consumed by Layer 3 presenter & Layer 4 layouts.
 typedef struct {
@@ -181,6 +265,22 @@ typedef struct {
     uint16_t am_cochannel;    // 0=OFF or 50..150 (%) hardware AM co-channel detector
     int16_t am_nr_cut_db10;   // Current dynamic AM/SSB NR attenuation (0.1 dB)
     uint8_t rds_mode;         // UI_RDS_MODE_STANDARD / FAST / RAW_DX
+    uint8_t polar_mode;       // UI_POLAR_OFF / STEREO / MONO
+    bool polar_active;
+    bool polar_locked;
+    bool fmsi_supported;
+    bool fmsi_unlocked;
+    bool fmsi_enabled;
+    bool pi_squelch_enabled;
+    char pi_squelch_target[5];
+    uint8_t long_ps_mode;     // UI_LONG_PS_OFF / PREFER / SCROLL
+    bool raw_rt_enabled;
+    bool eon_ta_enabled;
+    bool eon_ta_switched;
+    uint32_t eon_ta_origin_khz;
+    uint32_t eon_ta_target_khz;
+    uint16_t eon_ta_target_pi;
+    uint8_t eon_ta_rem_sec;
     // Live CW / RTTY / PSK31 decoder snapshot
     bool decoder_running;
     uint8_t decoder_mode;     // UI_DECODER_*
@@ -200,6 +300,7 @@ typedef struct {
     bool rds_synced;
     bool rds_has_pi;
     bool rds_has_ps;
+    bool rds_has_long_ps;
     bool rds_has_rt;
     bool rds_has_pty;
     bool rds_has_ms;
@@ -207,13 +308,20 @@ typedef struct {
     bool rds_pi_sure;         // true when PI came from coherent RdsRaw summation
     char rds_pi[5];
     char rds_ps[33];
+    char rds_long_ps[33];
     char rds_rt[193];
+    char rds_rt_raw[129];
     uint8_t rds_pty;
     uint8_t rds_ecc;
     bool rds_tp;
     bool rds_ta;
     bool rds_ms;
     uint8_t rds_af_count;
+    bool rds_af_method_b;
+    uint32_t rds_af_list_khz[UI_RDS_AF_MAX];
+    bool rds_af_is_regional[UI_RDS_AF_MAX];
+    uint8_t rds_eon_count;
+    ui_rds_eon_item_t rds_eon[UI_RDS_EON_MAX];
     // Clock & detected RTC chip snapshot
     bool time_valid;
     uint8_t time_hour;
@@ -327,7 +435,15 @@ typedef struct {
     uint8_t preset_cursor;
     uint16_t spec_cursor_idx;
     uint16_t rt_scroll_offset;
+    uint16_t ps_scroll_offset;
     uint32_t rt_scroll_tick;
+    // Batch 3 RDS deep views & device info
+    ui_rds_stats_vm_t rds_stats;
+    uint8_t rds_stats_cursor; // 0..31 group slot index
+    bool rds_raw_popup;
+    ui_af_view_vm_t af_view;
+    uint8_t eon_cursor;
+    ui_about_info_t about;
     // S-Meter 1.5s peak-hold state (32-bit tick wrap-safe)
     bool peak_valid;
     int16_t peak_level_db10;
@@ -358,6 +474,13 @@ typedef struct {
     bool (*set_am_nb)(void *ctx, uint16_t start);
     bool (*set_am_cochannel)(void *ctx, uint16_t start);
     bool (*set_rds_mode)(void *ctx, uint8_t mode);
+    bool (*set_polar_mode)(void *ctx, uint8_t mode);
+    bool (*set_fmsi)(void *ctx, bool enabled);
+    bool (*set_pi_squelch)(void *ctx, bool enabled, const char *target_pi);
+    bool (*set_long_ps_mode)(void *ctx, uint8_t mode);
+    bool (*set_raw_rt)(void *ctx, bool enabled);
+    bool (*set_eon_ta_enabled)(void *ctx, bool enabled);
+    bool (*eon_ta_return_now)(void *ctx);
     bool (*set_squelch)(void *ctx, int16_t threshold_db);
     bool (*set_auto_squelch)(void *ctx, bool enabled);
     bool (*set_fixed_squelch)(void *ctx, bool fixed);
@@ -377,6 +500,8 @@ typedef struct {
     void (*sweep_stop)(void *ctx, bool for_tune);
     bool (*save_cfg)(void *ctx, const ui_display_cfg_t *cfg);
     bool (*save_preset)(void *ctx, uint8_t index, uint8_t band, uint32_t freq_khz, const char *label);
+    bool (*save_preset_pi)(void *ctx, uint8_t index, uint8_t band, uint32_t freq_khz,
+                           const char *label, const char *pi);
     bool (*clear_preset)(void *ctx, uint8_t index);
     bool (*set_wifi_enabled)(void *ctx, bool enabled);
     bool (*set_tcp_enabled)(void *ctx, bool enabled);
@@ -406,6 +531,11 @@ void ui_band_limits_hz(uint8_t band, uint32_t *min_hz, uint32_t *max_hz);
 const char *ui_demod_short_name(uint8_t demod);
 const char *ui_sam_side_name(uint8_t sam_side);
 const char *ui_rds_mode_short_name(uint8_t mode);
+const char *ui_long_ps_mode_name(uint8_t mode);
+const char *ui_polar_mode_name(uint8_t mode);
+const char *ui_rds_group_label(uint8_t group_idx);
+void ui_format_ps_display(const ui_vm_t *vm, char *buf, size_t len);
+void ui_format_rds_raw_ascii(const ui_rds_group_frame_t *frame, char out[9]);
 const ui_sw_band_def_t *ui_sw_band_get(uint8_t idx);
 int8_t ui_sw_band_index_for_freq(uint32_t freq_khz);
 void ui_spectrum_compute_scale(const ui_sweep_vm_t *sweep, bool autoscale,

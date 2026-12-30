@@ -19,12 +19,12 @@ import zlib
 from pathlib import Path
 
 SCENES = [
-    ("01_am_sw_nr_badge", "01 SW 49M + AM DYNAMIC NR / NB / CC"),
-    ("02_fm_rds_raw_dx", "02 FM WEAK DX + RDSRAW COH-PI DECODE"),
-    ("03_spec_autoscale_dxscan", "03 ADAPTIVE Y-AXIS SPECTRUM + DX SCAN"),
-    ("04_sw_meter_band_grid", "04 SW 24-METER-BAND QUICK JUMP GRID"),
-    ("05_menu_am_sw_nr", "05 AM/SW SUBMENU (NR / NB / CC / GRID)"),
-    ("06_menu_fm_rds_mode", "06 FM/RDS SUBMENU (RDS MODE: RAW DX)"),
+    ("01_rds_stats_raw_popup", "01 RDS STATS + BLOCK ERR + RAW HEX/ASCII"),
+    ("02_rds_af_list", "02 RDS AF METHOD B LIST + AUDITION/HOME"),
+    ("03_rds_eon_ta_hold", "03 RDS EON NETWORKS + TA 10S COUNTDOWN"),
+    ("04_fm_longps_oirt_polar", "04 OIRT POLAR LOCK + LONG PS + RAW RT"),
+    ("05_presets_pi_squelch", "05 MEMORY PRESETS + PI SQUELCH GATE"),
+    ("06_device_about_chip", "06 DEVICE > ABOUT (CHIP / V205 / FMSI)"),
 ]
 
 # Compact 5x7 uppercase bitmap font for overview labels (ASCII subset)
@@ -38,6 +38,7 @@ MINI_FONT = {
     ".": (0x00, 0x60, 0x60, 0x00, 0x00),
     "/": (0x20, 0x10, 0x08, 0x04, 0x02),
     ":": (0x00, 0x36, 0x36, 0x00, 0x00),
+    ">": (0x41, 0x22, 0x14, 0x08, 0x00),
     "0": (0x3E, 0x51, 0x49, 0x45, 0x3E),
     "1": (0x00, 0x42, 0x7F, 0x40, 0x00),
     "2": (0x42, 0x61, 0x51, 0x49, 0x46),
@@ -222,7 +223,7 @@ def build_overview(frames: list[tuple[str, int, int, bytes]], out_path: Path) ->
     cv.draw_text(
         pad,
         18,
-        "TEF6686-ESP32-IDF  BATCH 2 P0 PREVIEW (AM NR / RDSRAW / AUTO-SCALE DX SCAN / SW GRID)",
+        "TEF6686-ESP32-IDF  BATCH 3 P1 PREVIEW (RDS SUITE / AF / EON / PI-SQL / POLAR / ABOUT)",
         accent,
         scale=3,
     )

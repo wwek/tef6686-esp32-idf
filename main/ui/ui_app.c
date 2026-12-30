@@ -6,8 +6,11 @@
 #include "app_settings.h"
 #include "board_config.h"
 #include "board_rtc.h"
+#include "tef6686.h"
+#include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
 #include "tuner_spectrum.h"
+#include "version.h"
 #include "ui_action.h"
 #include "ui_display.h"
 #include "ui_gfx.h"
@@ -27,7 +30,7 @@
 
 static const char *TAG = "ui_app";
 
-#define UI_TASK_STACK_BYTES       6144
+#define UI_TASK_STACK_BYTES       7168
 #define UI_TASK_PRIO              3
 #define UI_INPUT_POLL_MS          20
 #define UI_RENDER_INTERVAL_MS     100
@@ -41,6 +44,9 @@ static uint16_t *s_band_buf[2];
 static const ui_display_ops_t *s_disp;
 static const ui_input_ops_t *s_input;
 static bool s_last_amp_muted;
+// Keep large snapshots off the UI task stack (classic ESP32 has no PSRAM).
+static tuner_rds_state_t s_rds_snap;
+static tuner_rds_stats_t s_rds_stats_snap;
 
 // ---- Layer 1 backend callbacks injected into ui_presenter ------------------
 
@@ -143,6 +149,51 @@ static bool be_set_rds_mode(void *ctx, uint8_t mode)
 {
     (void)ctx;
     return app_settings_set_rds_mode((tuner_rds_mode_t)mode) == ESP_OK;
+}
+
+static bool be_set_polar_mode(void *ctx, uint8_t mode)
+{
+    (void)ctx;
+    return app_settings_set_ext_polar_mode(mode) == ESP_OK;
+}
+
+static bool be_set_fmsi(void *ctx, bool enabled)
+{
+    (void)ctx;
+    return app_settings_set_fmsi(enabled) == ESP_OK;
+}
+
+static bool be_set_pi_squelch(void *ctx, bool enabled, const char *target_pi)
+{
+    (void)ctx;
+    if (app_settings_set_pi_squelch(enabled) != ESP_OK) {
+        return false;
+    }
+    return tuner_controller_set_pi_squelch(enabled, target_pi) == ESP_OK;
+}
+
+static bool be_set_long_ps_mode(void *ctx, uint8_t mode)
+{
+    (void)ctx;
+    return app_settings_set_long_ps_mode(mode) == ESP_OK;
+}
+
+static bool be_set_raw_rt(void *ctx, bool enabled)
+{
+    (void)ctx;
+    return app_settings_set_raw_rt(enabled) == ESP_OK;
+}
+
+static bool be_set_eon_ta_enabled(void *ctx, bool enabled)
+{
+    (void)ctx;
+    return app_settings_set_eon_ta_enabled(enabled) == ESP_OK;
+}
+
+static bool be_eon_ta_return_now(void *ctx)
+{
+    (void)ctx;
+    return tuner_controller_eon_ta_return_now() == ESP_OK;
 }
 
 static bool be_set_squelch(void *ctx, int16_t threshold_db)
@@ -273,6 +324,13 @@ static bool be_save_preset(void *ctx, uint8_t index, uint8_t band, uint32_t freq
     return ui_storage_save_preset(index, band, freq_khz, label) == ESP_OK;
 }
 
+static bool be_save_preset_pi(void *ctx, uint8_t index, uint8_t band, uint32_t freq_khz,
+                              const char *label, const char *pi)
+{
+    (void)ctx;
+    return ui_storage_save_preset_pi(index, band, freq_khz, label, pi) == ESP_OK;
+}
+
 static bool be_clear_preset(void *ctx, uint8_t index)
 {
     (void)ctx;
@@ -355,6 +413,13 @@ static const ui_radio_backend_t s_backend = {
     .set_am_nb = be_set_am_nb,
     .set_am_cochannel = be_set_am_cochannel,
     .set_rds_mode = be_set_rds_mode,
+    .set_polar_mode = be_set_polar_mode,
+    .set_fmsi = be_set_fmsi,
+    .set_pi_squelch = be_set_pi_squelch,
+    .set_long_ps_mode = be_set_long_ps_mode,
+    .set_raw_rt = be_set_raw_rt,
+    .set_eon_ta_enabled = be_set_eon_ta_enabled,
+    .eon_ta_return_now = be_eon_ta_return_now,
     .set_squelch = be_set_squelch,
     .set_auto_squelch = be_set_auto_squelch,
     .set_fixed_squelch = be_set_fixed_squelch,
@@ -372,6 +437,7 @@ static const ui_radio_backend_t s_backend = {
     .sweep_stop = be_sweep_stop,
     .save_cfg = be_save_cfg,
     .save_preset = be_save_preset,
+    .save_preset_pi = be_save_preset_pi,
     .clear_preset = be_clear_preset,
     .set_wifi_enabled = be_set_wifi_enabled,
     .set_tcp_enabled = be_set_tcp_enabled,
@@ -388,12 +454,13 @@ static void snapshot_shared_state(ui_vm_t *vm)
     tuner_state_t t = tuner_controller_get_state();
     tuner_ext_state_t ext;
     tuner_controller_get_ext_state(&ext);
-    tuner_rds_state_t rds;
-    tuner_controller_get_rds_state(&rds);
+    tuner_controller_get_rds_state(&s_rds_snap);
     app_tuner_settings_t tcfg;
     app_device_settings_t dcfg;
     app_settings_get_tuner(&tcfg);
     app_settings_get_device(&dcfg);
+    tef_capabilities_t caps = {0};
+    (void)tef6686_get_capabilities(&caps);
 
     vm->radio.band = (uint8_t)t.active_band;
     vm->radio.demod = (uint8_t)ext.settings.demod;
@@ -434,6 +501,22 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.am_cochannel = ext.am_cochannel;
     vm->radio.am_nr_cut_db10 = ext.am_nr_cut_db10;
     vm->radio.rds_mode = (uint8_t)ext.rds_mode;
+    vm->radio.polar_mode = ext.settings.polar_mode;
+    vm->radio.polar_active = ext.polar_active;
+    vm->radio.polar_locked = ext.polar_locked;
+    vm->radio.fmsi_supported = caps.supports_fmsi;
+    vm->radio.fmsi_unlocked = caps.fmsi_unlocked;
+    vm->radio.fmsi_enabled = ext.fmsi_enabled;
+    vm->radio.pi_squelch_enabled = ext.pi_squelch_enabled;
+    memcpy(vm->radio.pi_squelch_target, ext.pi_squelch_target, sizeof(vm->radio.pi_squelch_target));
+    vm->radio.long_ps_mode = app_settings_get_long_ps_mode();
+    vm->radio.raw_rt_enabled = app_settings_get_raw_rt();
+    vm->radio.eon_ta_enabled = ext.eon_ta_enabled;
+    vm->radio.eon_ta_switched = ext.eon_ta_switched;
+    vm->radio.eon_ta_origin_khz = ext.eon_ta_origin_khz;
+    vm->radio.eon_ta_target_khz = ext.eon_ta_target_khz;
+    vm->radio.eon_ta_target_pi = ext.eon_ta_target_pi;
+    vm->radio.eon_ta_rem_sec = ext.eon_ta_rem_sec;
 
     vm->radio.decoder_running = ext.decoder_running;
     vm->radio.decoder_mode = (uint8_t)ext.decoder_mode;
@@ -462,28 +545,47 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.tcp_running = xdr_tcp_is_running();
     vm->radio.tcp_connected = xdr_tcp_is_client_connected();
 
-    vm->radio.rds_synced = rds.synced;
-    vm->radio.rds_has_pi = rds.has_pi;
-    vm->radio.rds_has_ps = rds.has_ps;
-    vm->radio.rds_has_rt = rds.has_rt;
-    vm->radio.rds_has_pty = rds.has_pty;
-    vm->radio.rds_has_ms = rds.has_ms;
-    vm->radio.rds_has_ecc = rds.has_ecc;
-    vm->radio.rds_pi_sure = rds.pi_sure;
-    memcpy(vm->radio.rds_pi, rds.pi, sizeof(vm->radio.rds_pi));
-    memcpy(vm->radio.rds_ps, rds.ps, sizeof(vm->radio.rds_ps));
-    memcpy(vm->radio.rds_rt, rds.rt, sizeof(vm->radio.rds_rt));
-    vm->radio.rds_pty = rds.pty;
-    vm->radio.rds_ecc = rds.ecc;
-    vm->radio.rds_tp = rds.tp;
-    vm->radio.rds_ta = rds.ta;
-    vm->radio.rds_ms = rds.ms;
-    vm->radio.rds_af_count = rds.af_count;
+    vm->radio.rds_synced = s_rds_snap.synced;
+    vm->radio.rds_has_pi = s_rds_snap.has_pi;
+    vm->radio.rds_has_ps = s_rds_snap.has_ps;
+    vm->radio.rds_has_long_ps = s_rds_snap.has_long_ps;
+    vm->radio.rds_has_rt = s_rds_snap.has_rt;
+    vm->radio.rds_has_pty = s_rds_snap.has_pty;
+    vm->radio.rds_has_ms = s_rds_snap.has_ms;
+    vm->radio.rds_has_ecc = s_rds_snap.has_ecc;
+    vm->radio.rds_pi_sure = s_rds_snap.pi_sure;
+    memcpy(vm->radio.rds_pi, s_rds_snap.pi, sizeof(vm->radio.rds_pi));
+    memcpy(vm->radio.rds_ps, s_rds_snap.ps, sizeof(vm->radio.rds_ps));
+    memcpy(vm->radio.rds_long_ps, s_rds_snap.long_ps, sizeof(vm->radio.rds_long_ps));
+    memcpy(vm->radio.rds_rt, s_rds_snap.rt, sizeof(vm->radio.rds_rt));
+    memcpy(vm->radio.rds_rt_raw, s_rds_snap.rt_raw, sizeof(vm->radio.rds_rt_raw));
+    vm->radio.rds_pty = s_rds_snap.pty;
+    vm->radio.rds_ecc = s_rds_snap.ecc;
+    vm->radio.rds_tp = s_rds_snap.tp;
+    vm->radio.rds_ta = s_rds_snap.ta;
+    vm->radio.rds_ms = s_rds_snap.ms;
+    vm->radio.rds_af_count = s_rds_snap.af_count <= UI_RDS_AF_MAX ? s_rds_snap.af_count : UI_RDS_AF_MAX;
+    vm->radio.rds_af_method_b = s_rds_snap.af_method_b;
+    memcpy(vm->radio.rds_af_list_khz, s_rds_snap.af_list_khz, sizeof(vm->radio.rds_af_list_khz));
+    memcpy(vm->radio.rds_af_is_regional, s_rds_snap.af_is_regional, sizeof(vm->radio.rds_af_is_regional));
+
+    uint8_t eon_n = s_rds_snap.eon_count <= UI_RDS_EON_MAX ? s_rds_snap.eon_count : UI_RDS_EON_MAX;
+    vm->radio.rds_eon_count = eon_n;
+    for (uint8_t i = 0U; i < eon_n; i++) {
+        vm->radio.rds_eon[i].pi = s_rds_snap.eon[i].pi;
+        memcpy(vm->radio.rds_eon[i].pi_hex, s_rds_snap.eon[i].pi_hex, sizeof(vm->radio.rds_eon[i].pi_hex));
+        memcpy(vm->radio.rds_eon[i].ps, s_rds_snap.eon[i].ps, sizeof(vm->radio.rds_eon[i].ps));
+        vm->radio.rds_eon[i].mapped_freq_khz = s_rds_snap.eon[i].mapped_freq_khz;
+        vm->radio.rds_eon[i].pty = s_rds_snap.eon[i].pty;
+        vm->radio.rds_eon[i].has_pty = s_rds_snap.eon[i].has_pty;
+        vm->radio.rds_eon[i].tp = s_rds_snap.eon[i].tp;
+        vm->radio.rds_eon[i].ta = s_rds_snap.eon[i].ta;
+    }
 
     // Drain any deferred SNTP -> RTC writeback and allow offline RDS CT sync.
     board_rtc_poll_pending_sync();
-    if (rds.has_ct && rds.ct[0] != '\0') {
-        board_rtc_sync_from_rds_ct(rds.ct, rds.ct_offset_minutes);
+    if (s_rds_snap.has_ct && s_rds_snap.ct[0] != '\0') {
+        board_rtc_sync_from_rds_ct(s_rds_snap.ct, s_rds_snap.ct_offset_minutes);
     }
     uint8_t clk_h = 0;
     uint8_t clk_m = 0;
@@ -492,6 +594,46 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.time_minute = vm->radio.time_valid ? clk_m : 0U;
     strncpy(vm->radio.rtc_chip, board_rtc_get_chip_name(), sizeof(vm->radio.rtc_chip) - 1U);
     vm->radio.rtc_chip[sizeof(vm->radio.rtc_chip) - 1U] = '\0';
+
+    if (vm->view == UI_VIEW_RDS_STATS) {
+        tuner_controller_get_rds_stats(&s_rds_stats_snap);
+        vm->rds_stats.total_groups = s_rds_stats_snap.total_groups;
+        memcpy(vm->rds_stats.group_counts, s_rds_stats_snap.group_counts, sizeof(vm->rds_stats.group_counts));
+        memcpy(vm->rds_stats.block_total, s_rds_stats_snap.block_total, sizeof(vm->rds_stats.block_total));
+        memcpy(vm->rds_stats.block_err_bins, s_rds_stats_snap.block_err_bins, sizeof(vm->rds_stats.block_err_bins));
+        for (uint8_t i = 0U; i < UI_RDS_GROUP_SLOTS; i++) {
+            vm->rds_stats.last_frame[i].block_a = s_rds_stats_snap.last_frame[i].block_a;
+            vm->rds_stats.last_frame[i].block_b = s_rds_stats_snap.last_frame[i].block_b;
+            vm->rds_stats.last_frame[i].block_c = s_rds_stats_snap.last_frame[i].block_c;
+            vm->rds_stats.last_frame[i].block_d = s_rds_stats_snap.last_frame[i].block_d;
+            vm->rds_stats.last_frame[i].dec_error = s_rds_stats_snap.last_frame[i].dec_error;
+            vm->rds_stats.last_frame[i].valid = s_rds_stats_snap.last_frame[i].valid;
+        }
+    }
+
+    if (vm->view == UI_VIEW_ABOUT) {
+        uint16_t model_id = caps.chip_model != 0U ? caps.chip_model : caps.active_device_id;
+        const char *cname = tef6686_chip_model_name(model_id);
+        strncpy(vm->about.chip_name, cname ? cname : "TEF6686", sizeof(vm->about.chip_name) - 1U);
+        vm->about.chip_name[sizeof(vm->about.chip_name) - 1U] = '\0';
+        vm->about.chip_model_id = caps.chip_model;
+        vm->about.active_dev_id = caps.active_device_id;
+        vm->about.patch_version = (uint16_t)caps.patch_version;
+        vm->about.supports_fmsi = caps.supports_fmsi;
+        vm->about.fmsi_unlocked = caps.fmsi_unlocked;
+        vm->about.fmsi_enabled = ext.fmsi_enabled;
+        strncpy(vm->about.rtc_chip, board_rtc_get_chip_name(), sizeof(vm->about.rtc_chip) - 1U);
+        vm->about.rtc_chip[sizeof(vm->about.rtc_chip) - 1U] = '\0';
+        strncpy(vm->about.board_id, BOARD_ID_STR, sizeof(vm->about.board_id) - 1U);
+        vm->about.board_id[sizeof(vm->about.board_id) - 1U] = '\0';
+        strncpy(vm->about.fw_version, FIRMWARE_VERSION, sizeof(vm->about.fw_version) - 1U);
+        vm->about.fw_version[sizeof(vm->about.fw_version) - 1U] = '\0';
+        strncpy(vm->about.fw_commit, FIRMWARE_COMMIT, sizeof(vm->about.fw_commit) - 1U);
+        vm->about.fw_commit[sizeof(vm->about.fw_commit) - 1U] = '\0';
+        uint8_t xtal = tef6686_xtal_config_get_active();
+        strncpy(vm->about.xtal_name, tef6686_xtal_type_name(xtal), sizeof(vm->about.xtal_name) - 1U);
+        vm->about.xtal_name[sizeof(vm->about.xtal_name) - 1U] = '\0';
+    }
 
     if (vm->view == UI_VIEW_SPECTRUM) {
         tuner_sweep_snapshot_t sw;

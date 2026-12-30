@@ -89,6 +89,15 @@ static const ui_menu_item_t s_menu_tuner_items[] = {
 static const ui_menu_item_t s_menu_fm_rds_items[] = {
     UI_MENU_RDS_MODE,
     UI_MENU_OPEN_MPX,
+    UI_MENU_OPEN_RDS_STATS,
+    UI_MENU_OPEN_AF_LIST,
+    UI_MENU_OPEN_EON_LIST,
+    UI_MENU_LONG_PS_MODE,
+    UI_MENU_RAW_RT,
+    UI_MENU_EON_TA_AUTO,
+    UI_MENU_PI_SQUELCH,
+    UI_MENU_POLAR_STEREO,
+    UI_MENU_FMSI,
     UI_MENU_DEEMPHASIS,
     UI_MENU_AGC,
     UI_MENU_IMS,
@@ -121,6 +130,7 @@ static const ui_menu_item_t s_menu_device_items[] = {
     UI_MENU_WIFI,
     UI_MENU_XDR_TCP,
     UI_MENU_RTC_INFO,
+    UI_MENU_OPEN_ABOUT,
     UI_MENU_BACK_ROOT,
 };
 
@@ -243,6 +253,100 @@ const char *ui_rds_mode_short_name(uint8_t mode)
     case UI_RDS_MODE_STANDARD:
     default:                 return "STD";
     }
+}
+
+const char *ui_long_ps_mode_name(uint8_t mode)
+{
+    switch (mode) {
+    case UI_LONG_PS_OFF:    return "PS ONLY";
+    case UI_LONG_PS_PREFER: return "LONG PS";
+    case UI_LONG_PS_SCROLL:
+    default:                return "PS+LPS";
+    }
+}
+
+const char *ui_polar_mode_name(uint8_t mode)
+{
+    switch (mode) {
+    case UI_POLAR_STEREO: return "STEREO";
+    case UI_POLAR_MONO:   return "MONO";
+    case UI_POLAR_OFF:
+    default:              return "OFF";
+    }
+}
+
+const char *ui_rds_group_label(uint8_t group_idx)
+{
+    static const char *const k_names[UI_RDS_GROUP_SLOTS] = {
+        "0A",  "0B",  "1A",  "1B",  "2A",  "2B",  "3A",  "3B",
+        "4A",  "4B",  "5A",  "5B",  "6A",  "6B",  "7A",  "7B",
+        "8A",  "8B",  "9A",  "9B",  "10A", "10B", "11A", "11B",
+        "12A", "12B", "13A", "13B", "14A", "14B", "15A", "15B",
+    };
+    return (group_idx < UI_RDS_GROUP_SLOTS) ? k_names[group_idx] : "--";
+}
+
+void ui_format_ps_display(const ui_vm_t *vm, char *buf, size_t len)
+{
+    if (buf == NULL || len == 0U) {
+        return;
+    }
+    buf[0] = '\0';
+    if (vm == NULL) {
+        snprintf(buf, len, "--------");
+        return;
+    }
+    const bool has_ps = vm->radio.rds_has_ps && vm->radio.rds_ps[0] != '\0';
+    const bool has_lps = vm->radio.rds_has_long_ps && vm->radio.rds_long_ps[0] != '\0';
+
+    if (vm->radio.long_ps_mode == UI_LONG_PS_OFF || !has_lps) {
+        snprintf(buf, len, "%s", has_ps ? vm->radio.rds_ps : "--------");
+        return;
+    }
+    if (vm->radio.long_ps_mode == UI_LONG_PS_PREFER) {
+        snprintf(buf, len, "%s", vm->radio.rds_long_ps);
+        return;
+    }
+    // UI_LONG_PS_SCROLL: combined PS + Long PS rolling marquee
+    char combined[80];
+    if (has_ps && strcmp(vm->radio.rds_ps, vm->radio.rds_long_ps) != 0) {
+        snprintf(combined, sizeof(combined), "%s - %s   ", vm->radio.rds_ps, vm->radio.rds_long_ps);
+    } else {
+        snprintf(combined, sizeof(combined), "%s   ", vm->radio.rds_long_ps);
+    }
+    size_t clen = strlen(combined);
+    if (clen <= 10U) {
+        snprintf(buf, len, "%s", combined);
+        return;
+    }
+    size_t off = vm->ps_scroll_offset % clen;
+    size_t out_n = (len - 1U < clen) ? (len - 1U) : clen;
+    for (size_t i = 0U; i < out_n; i++) {
+        buf[i] = combined[(off + i) % clen];
+    }
+    buf[out_n] = '\0';
+}
+
+void ui_format_rds_raw_ascii(const ui_rds_group_frame_t *frame, char out[9])
+{
+    if (out == NULL) {
+        return;
+    }
+    if (frame == NULL || !frame->valid) {
+        memcpy(out, "........", 9);
+        return;
+    }
+    const uint8_t bytes[8] = {
+        (uint8_t)(frame->block_a >> 8), (uint8_t)(frame->block_a & 0xFFU),
+        (uint8_t)(frame->block_b >> 8), (uint8_t)(frame->block_b & 0xFFU),
+        (uint8_t)(frame->block_c >> 8), (uint8_t)(frame->block_c & 0xFFU),
+        (uint8_t)(frame->block_d >> 8), (uint8_t)(frame->block_d & 0xFFU),
+    };
+    for (size_t i = 0U; i < 8U; i++) {
+        uint8_t b = bytes[i];
+        out[i] = (b >= 0x20U && b <= 0x7EU) ? (char)b : '.';
+    }
+    out[8] = '\0';
 }
 
 const ui_sw_band_def_t *ui_sw_band_get(uint8_t idx)
@@ -1601,13 +1705,17 @@ ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm)
         return UI_INPUT_CTX_MAIN;
     }
     switch (vm->view) {
-    case UI_VIEW_PRESETS:  return UI_INPUT_CTX_PRESETS;
-    case UI_VIEW_SPECTRUM: return UI_INPUT_CTX_SPECTRUM;
-    case UI_VIEW_MPX:      return UI_INPUT_CTX_MPX;
-    case UI_VIEW_MENU:     return UI_INPUT_CTX_MENU;
-    case UI_VIEW_SW_GRID:  return UI_INPUT_CTX_SW_GRID;
+    case UI_VIEW_PRESETS:   return UI_INPUT_CTX_PRESETS;
+    case UI_VIEW_SPECTRUM:  return UI_INPUT_CTX_SPECTRUM;
+    case UI_VIEW_MPX:       return UI_INPUT_CTX_MPX;
+    case UI_VIEW_MENU:      return UI_INPUT_CTX_MENU;
+    case UI_VIEW_SW_GRID:   return UI_INPUT_CTX_SW_GRID;
+    case UI_VIEW_RDS_STATS: return UI_INPUT_CTX_RDS_STATS;
+    case UI_VIEW_AF_LIST:   return UI_INPUT_CTX_AF_LIST;
+    case UI_VIEW_EON_LIST:  return UI_INPUT_CTX_EON_LIST;
+    case UI_VIEW_ABOUT:     return UI_INPUT_CTX_ABOUT;
     case UI_VIEW_MAIN:
-    default:               return UI_INPUT_CTX_MAIN;
+    default:                return UI_INPUT_CTX_MAIN;
     }
 }
 
@@ -1727,6 +1835,52 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
         vm->mpx_reset_pending = true;
         vm->force_redraw = true;
         return;
+    case UI_MENU_OPEN_RDS_STATS:
+        vm->view = UI_VIEW_RDS_STATS;
+        vm->rds_raw_popup = false;
+        vm->rds_stats_cursor = 0U;
+        for (uint8_t i = 0U; i < UI_RDS_GROUP_SLOTS; i++) {
+            if (vm->rds_stats.group_counts[i] > 0U) {
+                vm->rds_stats_cursor = i;
+                break;
+            }
+        }
+        vm->force_redraw = true;
+        return;
+    case UI_MENU_OPEN_AF_LIST: {
+        memset(&vm->af_view, 0, sizeof(vm->af_view));
+        vm->af_view.frozen = true;
+        vm->af_view.origin_band = vm->radio.band;
+        vm->af_view.origin_freq_khz = vm->radio.freq_khz;
+        if (vm->radio.rds_has_ps) {
+            strncpy(vm->af_view.origin_ps, vm->radio.rds_ps, sizeof(vm->af_view.origin_ps) - 1U);
+        }
+        if (vm->radio.rds_has_pi) {
+            strncpy(vm->af_view.origin_pi, vm->radio.rds_pi, sizeof(vm->af_view.origin_pi) - 1U);
+        }
+        vm->af_view.method_b = vm->radio.rds_af_method_b;
+        uint8_t cnt = vm->radio.rds_af_count;
+        if (cnt > UI_RDS_AF_MAX) cnt = UI_RDS_AF_MAX;
+        vm->af_view.count = cnt;
+        for (uint8_t i = 0U; i < cnt; i++) {
+            vm->af_view.freqs_khz[i] = vm->radio.rds_af_list_khz[i];
+            vm->af_view.is_regional[i] = vm->radio.rds_af_is_regional[i];
+        }
+        vm->af_view.cursor = 0U;
+        vm->af_view.audition_khz = 0U;
+        vm->view = UI_VIEW_AF_LIST;
+        vm->force_redraw = true;
+        return;
+    }
+    case UI_MENU_OPEN_EON_LIST:
+        vm->view = UI_VIEW_EON_LIST;
+        vm->eon_cursor = 0U;
+        vm->force_redraw = true;
+        return;
+    case UI_MENU_OPEN_ABOUT:
+        vm->view = UI_VIEW_ABOUT;
+        vm->force_redraw = true;
+        return;
     case UI_MENU_RDS_MODE: {
         uint8_t next = (uint8_t)((vm->radio.rds_mode + 1U) % 3U);
         bool ok = (be == NULL || be->set_rds_mode == NULL) ? true : be->set_rds_mode(be->ctx, next);
@@ -1735,6 +1889,81 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
             char msg[32];
             snprintf(msg, sizeof(msg), "RDS Mode: %s", ui_rds_mode_short_name(next));
             show_toast(vm, msg, now_ms);
+        }
+        break;
+    }
+    case UI_MENU_LONG_PS_MODE: {
+        uint8_t next = (uint8_t)((vm->radio.long_ps_mode + 1U) % 3U);
+        bool ok = (be == NULL || be->set_long_ps_mode == NULL) ? true : be->set_long_ps_mode(be->ctx, next);
+        if (ok) {
+            vm->radio.long_ps_mode = next;
+            vm->ps_scroll_offset = 0U;
+            char msg[32];
+            snprintf(msg, sizeof(msg), "Long PS: %s", ui_long_ps_mode_name(next));
+            show_toast(vm, msg, now_ms);
+        }
+        break;
+    }
+    case UI_MENU_RAW_RT: {
+        bool next = !vm->radio.raw_rt_enabled;
+        bool ok = (be == NULL || be->set_raw_rt == NULL) ? true : be->set_raw_rt(be->ctx, next);
+        if (ok) {
+            vm->radio.raw_rt_enabled = next;
+            show_toast(vm, next ? "Raw RT Codes: ON" : "Raw RT Codes: OFF", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_EON_TA_AUTO: {
+        bool next = !vm->radio.eon_ta_enabled;
+        bool ok = (be == NULL || be->set_eon_ta_enabled == NULL) ? true : be->set_eon_ta_enabled(be->ctx, next);
+        if (ok) {
+            vm->radio.eon_ta_enabled = next;
+            show_toast(vm, next ? "EON TA Auto-Sw: ON" : "EON TA Auto-Sw: OFF", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_PI_SQUELCH: {
+        bool next = !vm->radio.pi_squelch_enabled;
+        const char *tgt = next ? vm->radio.pi_squelch_target : "";
+        bool ok = (be == NULL || be->set_pi_squelch == NULL) ? true : be->set_pi_squelch(be->ctx, next, tgt);
+        if (ok) {
+            vm->radio.pi_squelch_enabled = next;
+            if (!next) {
+                vm->radio.pi_squelch_target[0] = '\0';
+            }
+            show_toast(vm, next ? "PI Squelch: ON" : "PI Squelch: OFF", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_POLAR_STEREO: {
+        uint8_t next = (uint8_t)((vm->radio.polar_mode + 1U) % 3U);
+        bool ok = (be == NULL || be->set_polar_mode == NULL) ? true : be->set_polar_mode(be->ctx, next);
+        if (ok) {
+            vm->radio.polar_mode = next;
+            vm->radio.polar_active = (next != UI_POLAR_OFF);
+            if (next == UI_POLAR_OFF) {
+                vm->radio.polar_locked = false;
+            }
+            char msg[32];
+            snprintf(msg, sizeof(msg), "Polar Stereo: %s", ui_polar_mode_name(next));
+            show_toast(vm, msg, now_ms);
+        } else {
+            show_toast(vm, "Polar requires FM/OIRT WFM", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_FMSI: {
+        if (!vm->radio.fmsi_supported) {
+            show_toast(vm, "FMSI not supported on chip", now_ms);
+            break;
+        }
+        bool next = !vm->radio.fmsi_enabled;
+        bool ok = (be == NULL || be->set_fmsi == NULL) ? true : be->set_fmsi(be->ctx, next);
+        if (ok) {
+            vm->radio.fmsi_enabled = next;
+            show_toast(vm, next ? "FMSI Stereo: ON" : "FMSI Stereo: OFF", now_ms);
+        } else {
+            show_toast(vm, "FMSI toggle failed", now_ms);
         }
         break;
     }
@@ -2322,6 +2551,13 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                                        ? vm->radio.demod
                                        : ui_demod_default_for_band(slot->band);
                 (void)apply_tune_hz(vm, be, slot->band, target_demod, slot->freq_khz * 1000U);
+                if (vm->radio.pi_squelch_enabled) {
+                    const char *pi_tgt = slot->pi[0] != '\0' ? slot->pi : "";
+                    if (be != NULL && be->set_pi_squelch != NULL) {
+                        (void)be->set_pi_squelch(be->ctx, true, pi_tgt);
+                    }
+                    ui_storage_sanitize_pi(pi_tgt, vm->radio.pi_squelch_target);
+                }
                 vm->view = UI_VIEW_MAIN;
                 show_toast(vm, "Preset recalled", now_ms);
             } else {
@@ -2329,16 +2565,57 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             }
             break;
         }
+        case UI_ACT_PRESET_SEEK_PI: {
+            const ui_preset_t *slot = &vm->presets.slots[vm->preset_cursor];
+            if (!ui_storage_preset_is_valid(slot) || slot->pi[0] == '\0') {
+                show_toast(vm, "Slot has no saved PI code", now_ms);
+                break;
+            }
+            if (be != NULL && be->switch_band != NULL) {
+                (void)be->switch_band(be->ctx, slot->band);
+            }
+            uint8_t target_demod = ui_demod_is_allowed(slot->band, vm->radio.demod)
+                                   ? vm->radio.demod
+                                   : ui_demod_default_for_band(slot->band);
+            (void)apply_tune_hz(vm, be, slot->band, target_demod, slot->freq_khz * 1000U);
+            bool ok = (be == NULL || be->set_pi_squelch == NULL)
+                          ? true : be->set_pi_squelch(be->ctx, true, slot->pi);
+            if (ok) {
+                vm->radio.pi_squelch_enabled = true;
+                ui_storage_sanitize_pi(slot->pi, vm->radio.pi_squelch_target);
+                vm->view = UI_VIEW_MAIN;
+                char msg[36];
+                snprintf(msg, sizeof(msg), "PI-SQL [%s] Monitor", slot->pi);
+                show_toast(vm, msg, now_ms);
+            }
+            break;
+        }
         case UI_ACT_SAVE_PRESET: {
             const char *lbl = vm->radio.rds_has_ps ? vm->radio.rds_ps : ui_band_short_name(vm->radio.band);
-            if (be != NULL && be->save_preset != NULL &&
-                be->save_preset(be->ctx, vm->preset_cursor, vm->radio.band, vm->radio.freq_khz, lbl)) {
+            const char *pi = (ui_band_is_fm_like(vm->radio.band) && vm->radio.rds_has_pi)
+                             ? vm->radio.rds_pi : "";
+            bool ok = false;
+            if (be != NULL && be->save_preset_pi != NULL) {
+                ok = be->save_preset_pi(be->ctx, vm->preset_cursor, vm->radio.band,
+                                        vm->radio.freq_khz, lbl, pi);
+            } else if (be != NULL && be->save_preset != NULL) {
+                ok = be->save_preset(be->ctx, vm->preset_cursor, vm->radio.band,
+                                     vm->radio.freq_khz, lbl);
+            }
+            if (ok) {
                 ui_preset_t *dst = &vm->presets.slots[vm->preset_cursor];
                 dst->band = vm->radio.band;
                 dst->freq_khz = vm->radio.freq_khz;
                 strncpy(dst->label, lbl, UI_PRESET_LABEL_MAX - 1U);
                 dst->label[UI_PRESET_LABEL_MAX - 1U] = '\0';
-                show_toast(vm, "Preset saved!", now_ms);
+                ui_storage_sanitize_pi(pi, dst->pi);
+                if (dst->pi[0] != '\0') {
+                    char msg[32];
+                    snprintf(msg, sizeof(msg), "Saved w/ PI:%s", dst->pi);
+                    show_toast(vm, msg, now_ms);
+                } else {
+                    show_toast(vm, "Preset saved!", now_ms);
+                }
             }
             break;
         }
@@ -2538,6 +2815,168 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         return;
     }
 
+    if (vm->view == UI_VIEW_RDS_STATS) {
+        switch (act) {
+        case UI_ACT_NAV_DELTA: {
+            int next = (int)vm->rds_stats_cursor + (int)value;
+            while (next < 0) next += (int)UI_RDS_GROUP_SLOTS;
+            vm->rds_stats_cursor = (uint8_t)(next % (int)UI_RDS_GROUP_SLOTS);
+            vm->force_redraw = true;
+            break;
+        }
+        case UI_ACT_CONFIRM:
+            vm->rds_raw_popup = !vm->rds_raw_popup;
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_BACK:
+            if (vm->rds_raw_popup) {
+                vm->rds_raw_popup = false;
+                vm->force_redraw = true;
+            } else {
+                vm->view = UI_VIEW_MENU;
+                vm->force_redraw = true;
+            }
+            break;
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            vm->rds_raw_popup = false;
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    if (vm->view == UI_VIEW_AF_LIST) {
+        switch (act) {
+        case UI_ACT_NAV_DELTA:
+            if (vm->af_view.count > 0U) {
+                int next = (int)vm->af_view.cursor + (int)value;
+                while (next < 0) next += (int)vm->af_view.count;
+                vm->af_view.cursor = (uint8_t)(next % (int)vm->af_view.count);
+                vm->force_redraw = true;
+            }
+            break;
+        case UI_ACT_CONFIRM:
+            if (vm->af_view.count > 0U && vm->af_view.cursor < vm->af_view.count) {
+                uint32_t target_khz = vm->af_view.freqs_khz[vm->af_view.cursor];
+                uint8_t band = (target_khz >= 65000U && target_khz <= 74000U)
+                               ? UI_BAND_OIRT : UI_BAND_FM;
+                if (target_khz < 46000U) {
+                    band = (target_khz <= 513U) ? UI_BAND_LW : UI_BAND_MW;
+                }
+                uint8_t demod = ui_demod_default_for_band(band);
+                (void)apply_tune_hz(vm, be, band, demod, target_khz * 1000U);
+                vm->af_view.audition_khz = target_khz;
+                char fbuf[16];
+                char msg[36];
+                ui_format_freq_str(band, target_khz, fbuf, sizeof(fbuf));
+                snprintf(msg, sizeof(msg), "AF Audition: %s %s",
+                         fbuf, ui_band_is_fm_like(band) ? "MHz" : "kHz");
+                show_toast(vm, msg, now_ms);
+            }
+            break;
+        case UI_ACT_RESCAN:
+            if (vm->af_view.origin_freq_khz > 0U) {
+                uint8_t oband = vm->af_view.origin_band;
+                uint8_t odemod = ui_demod_default_for_band(oband);
+                (void)apply_tune_hz(vm, be, oband, odemod, vm->af_view.origin_freq_khz * 1000U);
+                vm->af_view.audition_khz = 0U;
+                char fbuf[16];
+                char msg[36];
+                ui_format_freq_str(oband, vm->af_view.origin_freq_khz, fbuf, sizeof(fbuf));
+                snprintf(msg, sizeof(msg), "Returned: %s MHz", fbuf);
+                show_toast(vm, msg, now_ms);
+            }
+            break;
+        case UI_ACT_BACK:
+            vm->view = UI_VIEW_MENU;
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    if (vm->view == UI_VIEW_EON_LIST) {
+        switch (act) {
+        case UI_ACT_NAV_DELTA:
+            if (vm->radio.rds_eon_count > 0U) {
+                int next = (int)vm->eon_cursor + (int)value;
+                while (next < 0) next += (int)vm->radio.rds_eon_count;
+                vm->eon_cursor = (uint8_t)(next % (int)vm->radio.rds_eon_count);
+                vm->force_redraw = true;
+            }
+            break;
+        case UI_ACT_CONFIRM:
+            if (vm->radio.rds_eon_count > 0U && vm->eon_cursor < vm->radio.rds_eon_count) {
+                const ui_rds_eon_item_t *e = &vm->radio.rds_eon[vm->eon_cursor];
+                if (e->mapped_freq_khz > 0U) {
+                    uint8_t band = (e->mapped_freq_khz >= 65000U && e->mapped_freq_khz <= 74000U)
+                                   ? UI_BAND_OIRT : UI_BAND_FM;
+                    (void)apply_tune_hz(vm, be, band, UI_DEMOD_WFM, e->mapped_freq_khz * 1000U);
+                    vm->view = UI_VIEW_MAIN;
+                    char fbuf[16];
+                    char msg[36];
+                    ui_format_freq_str(band, e->mapped_freq_khz, fbuf, sizeof(fbuf));
+                    snprintf(msg, sizeof(msg), "EON Tune: %s %s", e->pi_hex, fbuf);
+                    show_toast(vm, msg, now_ms);
+                } else {
+                    show_toast(vm, "No mapped freq for EON", now_ms);
+                }
+            }
+            break;
+        case UI_ACT_RESCAN:
+            if (vm->radio.eon_ta_switched) {
+                if (be != NULL && be->eon_ta_return_now != NULL) {
+                    (void)be->eon_ta_return_now(be->ctx);
+                }
+                vm->radio.eon_ta_switched = false;
+                vm->radio.eon_ta_rem_sec = 0U;
+                show_toast(vm, "EON TA: Returned to origin", now_ms);
+            }
+            break;
+        case UI_ACT_BACK:
+            vm->view = UI_VIEW_MENU;
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    if (vm->view == UI_VIEW_ABOUT) {
+        switch (act) {
+        case UI_ACT_BACK:
+            vm->view = UI_VIEW_MENU;
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_CONFIRM:
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
     if (vm->view == UI_VIEW_MENU) {
         uint8_t count = ui_menu_group_item_count(vm->menu_group);
         if (count == 0U) {
@@ -2610,6 +3049,7 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
 
     if ((now_ms - vm->rt_scroll_tick) >= 350U) {
         vm->rt_scroll_offset++;
+        vm->ps_scroll_offset++;
         vm->rt_scroll_tick = now_ms;
     }
 

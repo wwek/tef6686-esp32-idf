@@ -1,0 +1,303 @@
+// Host unit tests for Batch 3 P1 RDS protocol stack extensions:
+// - Group 15A Long PS (32-byte UTF-8, 0x0D terminator, Standard vs Fast mode)
+// - Raw RT control-code preservation (<0D>, <0A>, <0B>)
+// - AF Method A & Method B (regional flag, LF/MF 250 escape, 50-entry cap)
+// - Group 14A/14B EON linked networks + TA auto-switch & 10 s wrap-safe return
+// - Group 0A-15B counters, A/B/C/D block error histograms, and last raw frame cache
+#include "rds_decoder.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int s_tests_passed = 0;
+
+#define CHECK(cond) do { \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        return 1; \
+    } \
+} while (0)
+
+static tef_rds_raw_t make_rds(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t err)
+{
+    tef_rds_raw_t r;
+    r.status = (uint16_t)((1U << 15) | (1U << 9)); // data available + synced
+    r.block_a = a;
+    r.block_b = b;
+    r.block_c = c;
+    r.block_d = d;
+    r.dec_error = err;
+    return r;
+}
+
+static int test_long_ps_group_15a(void)
+{
+    tuner_rds_decoder_t dec;
+    tuner_rds_decoder_reset(&dec);
+
+    // Group 15A: type=15, version=0 (A) => (15 << 12) | seg(0..7)
+    // Message: "Radio Bavaria FM 103.9\r" (23 bytes -> 6 segments of 4 bytes)
+    const char *msg = "Radio Bavaria FM 103.9\r";
+    uint8_t padded[32];
+    memset(padded, 0, sizeof(padded));
+    memcpy(padded, msg, strlen(msg));
+
+    // Standard mode requires 2 matching cycles before committing long_ps.
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint8_t seg = 0; seg < 6; seg++) {
+            uint16_t b = (uint16_t)((15U << 12) | seg);
+            uint16_t c = (uint16_t)(((uint16_t)padded[seg * 4] << 8) | padded[seg * 4 + 1]);
+            uint16_t d = (uint16_t)(((uint16_t)padded[seg * 4 + 2] << 8) | padded[seg * 4 + 3]);
+            tef_rds_raw_t r = make_rds(0xD311U, b, c, d, 0U);
+            tuner_rds_decoder_process(&dec, &r);
+        }
+        tuner_rds_state_t st;
+        tuner_rds_decoder_snapshot(&dec, &st);
+        if (pass == 0) {
+            CHECK(!st.has_long_ps);
+        } else {
+            CHECK(st.has_long_ps);
+            CHECK(strcmp(st.long_ps, "Radio Bavaria FM 103.9") == 0);
+        }
+    }
+
+    // Fast mode commits on first complete cycle (and supports full 32-byte UTF-8).
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_mode(&dec, TUNER_RDS_MODE_FAST);
+    const char *utf8_msg = "M\xC3\xBCnchen Klassik FM\r";
+    memset(padded, 0, sizeof(padded));
+    memcpy(padded, utf8_msg, strlen(utf8_msg));
+    for (uint8_t seg = 0; seg < 5; seg++) {
+        uint16_t b = (uint16_t)((15U << 12) | seg);
+        uint16_t c = (uint16_t)(((uint16_t)padded[seg * 4] << 8) | padded[seg * 4 + 1]);
+        uint16_t d = (uint16_t)(((uint16_t)padded[seg * 4 + 2] << 8) | padded[seg * 4 + 3]);
+        tef_rds_raw_t r = make_rds(0xD312U, b, c, d, 0U);
+        tuner_rds_decoder_process(&dec, &r);
+    }
+    tuner_rds_state_t st;
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_long_ps);
+    CHECK(strcmp(st.long_ps, "M\xC3\xBCnchen Klassik FM") == 0);
+
+    s_tests_passed++;
+    return 0;
+}
+
+static int test_raw_rt_control_codes(void)
+{
+    tuner_rds_decoder_t dec;
+    tuner_rds_decoder_reset(&dec);
+
+    // Group 2A with 0x0B (headline break) and 0x0D (end of RT)
+    // "News\x0BLive\x0D" -> seg 0: "News", seg 1: "\x0BLiv", seg 2: "e\x0D  "
+    tef_rds_raw_t g0 = make_rds(0xC001U, (uint16_t)((2U << 12) | 0U), 0x4E65U, 0x7773U, 0U);
+    tef_rds_raw_t g1 = make_rds(0xC001U, (uint16_t)((2U << 12) | 1U), 0x0B4CU, 0x6976U, 0U);
+    tef_rds_raw_t g2 = make_rds(0xC001U, (uint16_t)((2U << 12) | 2U), 0x650DU, 0x2020U, 0U);
+    tuner_rds_decoder_process(&dec, &g0);
+    tuner_rds_decoder_process(&dec, &g1);
+    tuner_rds_decoder_process(&dec, &g2);
+
+    tuner_rds_state_t st;
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_rt);
+    CHECK(strcmp(st.rt, "News Live") == 0);
+    CHECK(strstr(st.rt_raw, "<0B>") != NULL);
+    CHECK(strstr(st.rt_raw, "<0D>") != NULL);
+    CHECK(strstr(st.rt_raw, "News<0B>Live<0D>") != NULL);
+
+    s_tests_passed++;
+    return 0;
+}
+
+static int test_af_method_a_and_b_and_cap50(void)
+{
+    // 1) Method A with FM frequencies + LF/MF (250 escape)
+    tuner_rds_decoder_t dec;
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_tuned_freq(&dec, 98500U); // code 110
+
+    // Header 224+3=227, AF 88.7 (12), AF 103.9 (164), LF/MF escape 250 + MW 999 kHz (code 69 -> 531 + (69-16)*9 = 1008)
+    tef_rds_raw_t a0 = make_rds(0xC001U, 0x0000U, (uint16_t)((227U << 8) | 12U), 0x434EU, 0U);
+    tef_rds_raw_t a1 = make_rds(0xC001U, 0x0001U, (uint16_t)((164U << 8) | 250U), 0x5231U, 0U);
+    tef_rds_raw_t a2 = make_rds(0xC001U, 0x0002U, (uint16_t)((69U << 8) | 205U), 0x2020U, 0U);
+    tuner_rds_decoder_process(&dec, &a0);
+    tuner_rds_decoder_process(&dec, &a1);
+    tuner_rds_decoder_process(&dec, &a2);
+
+    tuner_rds_state_t st;
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(!st.af_method_b);
+    CHECK(st.af_count == 3U);
+    CHECK(st.af_list_khz[0] == 1008U);
+    CHECK(st.af_list_khz[1] == 88700U);
+    CHECK(st.af_list_khz[2] == 103900U);
+
+    // 2) Method B: pairs containing tuned freq (98.5 MHz = code 110)
+    //    Ascending pair (94.1=66, 98.5=110) -> same program (regional=false)
+    //    Descending pair (98.5=110, 91.8=43) -> regional variant (regional=true)
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_tuned_freq(&dec, 98500U);
+    tef_rds_raw_t b0 = make_rds(0xD3A1U, 0x0000U, (uint16_t)((228U << 8) | 110U), 0x5744U, 0U);
+    tef_rds_raw_t b1 = make_rds(0xD3A1U, 0x0001U, (uint16_t)((66U << 8) | 110U), 0x5220U, 0U);  // 94.1 same
+    tef_rds_raw_t b2 = make_rds(0xD3A1U, 0x0002U, (uint16_t)((110U << 8) | 43U), 0x3220U, 0U);  // 91.8 regional
+    tef_rds_raw_t b3 = make_rds(0xD3A1U, 0x0003U, (uint16_t)((110U << 8) | 117U), 0x2020U, 0U); // 99.2 same (asc)
+    tuner_rds_decoder_process(&dec, &b0);
+    tuner_rds_decoder_process(&dec, &b1);
+    tuner_rds_decoder_process(&dec, &b2);
+    tuner_rds_decoder_process(&dec, &b3);
+
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.af_method_b);
+    CHECK(st.af_count == 3U);
+    CHECK(st.af_list_khz[0] == 91800U && st.af_is_regional[0] == true);
+    CHECK(st.af_list_khz[1] == 94100U && st.af_is_regional[1] == false);
+    CHECK(st.af_list_khz[2] == 99200U && st.af_is_regional[2] == false);
+
+    // 3) Stress capacity cap at TUNER_RDS_AF_MAX (50)
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_tuned_freq(&dec, 87500U);
+    for (uint8_t c1 = 1; c1 <= 120; c1 = (uint8_t)(c1 + 2)) {
+        tef_rds_raw_t f = make_rds(0x1234U, 0x0000U, (uint16_t)((c1 << 8) | (c1 + 1U)), 0x4142U, 0U);
+        tuner_rds_decoder_process(&dec, &f);
+    }
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.af_count == TUNER_RDS_AF_MAX);
+    // Verify strictly ascending unique order
+    for (uint8_t i = 1; i < st.af_count; i++) {
+        CHECK(st.af_list_khz[i] > st.af_list_khz[i - 1U]);
+    }
+
+    s_tests_passed++;
+    return 0;
+}
+
+static int test_eon_group_14ab_and_ta_10s_wrap_return(void)
+{
+    tuner_rds_decoder_t dec;
+    tuner_rds_decoder_reset(&dec);
+    tuner_rds_decoder_set_tuned_freq(&dec, 98500U);
+
+    // Group 14A: PS for ON PI=0xD302 ("WDR 4   "), mapped freq 94.6 MHz (code 71), PTY=1
+    // Variant 0..3: PS chars
+    const char *ps = "WDR 4   ";
+    for (uint8_t v = 0; v < 4; v++) {
+        uint16_t b = (uint16_t)((14U << 12) | (1U << 4) | v); // TP_ON=1, variant=v
+        uint16_t c = (uint16_t)(((uint16_t)ps[v * 2] << 8) | (uint8_t)ps[v * 2 + 1]);
+        tef_rds_raw_t r = make_rds(0xD3A1U, b, c, 0xD302U, 0U);
+        tuner_rds_decoder_process(&dec, &r);
+    }
+    // Variant 5: mapped FM freq (TN=98.5 -> code 110, ON=94.6 -> code 71)
+    tef_rds_raw_t r_map = make_rds(0xD3A1U, (uint16_t)((14U << 12) | (1U << 4) | 5U),
+                                   (uint16_t)((110U << 8) | 71U), 0xD302U, 0U);
+    tuner_rds_decoder_process(&dec, &r_map);
+    // Variant 13: PTY=1 (News), TA_ON=0
+    tef_rds_raw_t r_pty = make_rds(0xD3A1U, (uint16_t)((14U << 12) | (1U << 4) | 13U),
+                                   (uint16_t)(1U << 11), 0xD302U, 0U);
+    tuner_rds_decoder_process(&dec, &r_pty);
+
+    tuner_rds_state_t st;
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.eon_count == 1U);
+    CHECK(st.eon[0].pi == 0xD302U);
+    CHECK(strcmp(st.eon[0].pi_hex, "D302") == 0);
+    CHECK(strcmp(st.eon[0].ps, "WDR 4") == 0);
+    CHECK(st.eon[0].mapped_freq_khz == 94600U);
+    CHECK(st.eon[0].has_pty && st.eon[0].pty == 1U);
+    CHECK(st.eon[0].tp && !st.eon[0].ta);
+    CHECK(!st.eon_ta_active);
+
+    // Group 14B: TA_ON=1 (bit 3) + TP_ON=1 (bit 4) for PI=0xD302 triggers EON TA switch!
+    tef_rds_raw_t r_14b = make_rds(0xD3A1U, (uint16_t)((14U << 12) | (1U << 11) | (1U << 4) | (1U << 3)),
+                                   0x0000U, 0xD302U, 0U);
+    tuner_rds_decoder_process(&dec, &r_14b);
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.eon[0].ta);
+    CHECK(st.eon_ta_active);
+    CHECK(st.eon_ta_freq_khz == 94600U);
+    CHECK(st.eon_ta_pi == 0xD302U);
+
+    // Verify 32-bit tick wrap-safe EON TA tracker state machine (near UINT32_MAX!)
+    tuner_eon_ta_tracker_t tr;
+    tuner_eon_ta_init(&tr);
+    tuner_eon_ta_set_enabled(&tr, true);
+
+    uint32_t t0 = 0xFFFFF000U; // 4096 ms before wrap
+    uint32_t out_khz = 0U;
+    tuner_eon_ta_action_t act = tuner_eon_ta_step(&tr, &st, 0U, 98500U, t0, &out_khz);
+    CHECK(act == TUNER_EON_TA_ACT_TUNE_TO_TA);
+    CHECK(out_khz == 94600U);
+    CHECK(tr.state == TUNER_EON_TA_SWITCHED);
+    CHECK(tr.origin_freq_khz == 98500U);
+
+    // On the switched TA frequency, TA is still active at t0 + 3000 ms (refreshes timer)
+    tuner_rds_state_t ta_st;
+    memset(&ta_st, 0, sizeof(ta_st));
+    ta_st.has_ta = true;
+    ta_st.ta = true;
+    act = tuner_eon_ta_step(&tr, &ta_st, 0U, 94600U, t0 + 3000U, &out_khz);
+    CHECK(act == TUNER_EON_TA_ACT_NONE);
+    CHECK(tuner_eon_ta_remaining_sec(&tr, t0 + 3000U) == 10U);
+
+    // TA drops! Clock wraps across 0xFFFFFFFF -> 0x0000...
+    ta_st.ta = false;
+    uint32_t t_drop = t0 + 3000U; // last_ta_seen_ms
+    // 6 s after drop: still holding, 4 s remaining
+    act = tuner_eon_ta_step(&tr, &ta_st, 0U, 94600U, t_drop + 6000U, &out_khz);
+    CHECK(act == TUNER_EON_TA_ACT_NONE);
+    CHECK(tuner_eon_ta_remaining_sec(&tr, t_drop + 6000U) == 4U);
+
+    // Exactly 10 s after drop: must return to origin 98500 kHz
+    act = tuner_eon_ta_step(&tr, &ta_st, 0U, 94600U, t_drop + TUNER_EON_TA_RETURN_TIMEOUT_MS, &out_khz);
+    CHECK(act == TUNER_EON_TA_ACT_RETURN_ORIGIN);
+    CHECK(out_khz == 98500U);
+    CHECK(tr.state == TUNER_EON_TA_IDLE);
+
+    s_tests_passed++;
+    return 0;
+}
+
+static int test_rds_stats_and_raw_cache(void)
+{
+    tuner_rds_decoder_t dec;
+    tuner_rds_decoder_reset(&dec);
+
+    // Block error levels: A=0, B=1, C=2, D=3 => (0<<14)|(1<<12)|(2<<10)|(3<<8) = 0x1B00
+    // Feed one 0A group (clean) and one 2A group (with block errors)
+    tef_rds_raw_t g0a = make_rds(0xC001U, 0x0000U, 0xE10CU, 0x4142U, 0x0000U);
+    tef_rds_raw_t g2a = make_rds(0xC001U, 0x2084U, 0x4865U, 0x6C6FU, 0x1B00U);
+    tuner_rds_decoder_process(&dec, &g0a);
+    tuner_rds_decoder_process(&dec, &g2a);
+
+    tuner_rds_stats_t stats;
+    tuner_rds_decoder_get_stats(&dec, &stats);
+    CHECK(stats.total_groups == 2U);
+    CHECK(stats.group_counts[0] == 1U); // 0A
+    CHECK(stats.group_counts[4] == 1U); // 2A
+    CHECK(stats.block_total[0] == 2U && stats.block_err_bins[0][0] == 2U);
+    CHECK(stats.block_err_bins[1][0] == 1U && stats.block_err_bins[1][1] == 1U);
+    CHECK(stats.block_err_bins[2][0] == 1U && stats.block_err_bins[2][2] == 1U);
+    CHECK(stats.block_err_bins[3][0] == 1U && stats.block_err_bins[3][3] == 1U);
+
+    CHECK(stats.last_frame[0].valid && stats.last_frame[0].block_d == 0x4142U);
+    CHECK(stats.last_frame[4].valid && stats.last_frame[4].block_c == 0x4865U);
+    CHECK(stats.last_frame[4].block_d == 0x6C6FU && stats.last_frame[4].dec_error == 0x1B00U);
+    CHECK(!stats.last_frame[30].valid);
+    CHECK(strcmp(tuner_rds_group_name(0U), "0A") == 0);
+    CHECK(strcmp(tuner_rds_group_name(30U), "15A") == 0);
+
+    s_tests_passed++;
+    return 0;
+}
+
+int main(void)
+{
+    if (test_long_ps_group_15a() != 0) return 1;
+    if (test_raw_rt_control_codes() != 0) return 1;
+    if (test_af_method_a_and_b_and_cap50() != 0) return 1;
+    if (test_eon_group_14ab_and_ta_10s_wrap_return() != 0) return 1;
+    if (test_rds_stats_and_raw_cache() != 0) return 1;
+
+    printf("Batch 3 RDS protocol stack tests: %d passed, 0 failed\n", s_tests_passed);
+    return 0;
+}

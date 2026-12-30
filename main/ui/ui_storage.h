@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef ESP_PLATFORM
@@ -17,16 +18,19 @@ typedef int esp_err_t;
 #endif
 #endif
 
-#define UI_STORAGE_VERSION          1U
-#define UI_PRESET_SLOTS             16U
-#define UI_PRESET_LABEL_MAX         12U
-#define UI_BACKLIGHT_MIN_PCT        10U
-#define UI_BACKLIGHT_MAX_PCT        100U
-#define UI_BACKLIGHT_DEFAULT_PCT    80U
-#define UI_ROTATION_COUNT           4U
-#define UI_SLEEP_TIMEOUT_COUNT      4U
-#define UI_FM_STEP_COUNT            5U
-#define UI_AM_STEP_COUNT            4U
+#define UI_STORAGE_VERSION             1U
+#define UI_STORAGE_PRESETS_VERSION_V1  1U
+#define UI_STORAGE_PRESETS_VERSION     2U
+#define UI_PRESET_SLOTS                16U
+#define UI_PRESET_LABEL_MAX            12U
+#define UI_PRESET_PI_MAX               5U
+#define UI_BACKLIGHT_MIN_PCT           10U
+#define UI_BACKLIGHT_MAX_PCT           100U
+#define UI_BACKLIGHT_DEFAULT_PCT       80U
+#define UI_ROTATION_COUNT              4U
+#define UI_SLEEP_TIMEOUT_COUNT         4U
+#define UI_FM_STEP_COUNT               5U
+#define UI_AM_STEP_COUNT               4U
 
 typedef struct {
     uint16_t version;
@@ -39,11 +43,28 @@ typedef struct {
     uint8_t reserved;
 } ui_display_cfg_t;
 
+// Legacy v1 preset slot & bank layout preserved for lossless NVS migration.
 typedef struct {
     uint32_t freq_khz;       // 0 = empty slot
     uint8_t band;            // tef_band_t value
     uint8_t reserved[3];
     char label[UI_PRESET_LABEL_MAX];
+} ui_preset_v1_t;
+
+typedef struct {
+    uint16_t version;
+    uint16_t reserved;
+    ui_preset_v1_t slots[UI_PRESET_SLOTS];
+} ui_preset_bank_v1_t;
+
+// v2 preset slot extends v1 with optional 4-hex RDS PI code for PI Squelch.
+typedef struct {
+    uint32_t freq_khz;       // 0 = empty slot
+    uint8_t band;            // tef_band_t value
+    uint8_t reserved[3];
+    char label[UI_PRESET_LABEL_MAX];
+    char pi[UI_PRESET_PI_MAX]; // "" or 4 uppercase hex digits + NUL
+    uint8_t pi_pad[3];
 } ui_preset_t;
 
 typedef struct {
@@ -56,6 +77,9 @@ void ui_storage_default_cfg(ui_display_cfg_t *cfg);
 void ui_storage_sanitize_cfg(ui_display_cfg_t *cfg);
 void ui_storage_default_presets(ui_preset_bank_t *bank);
 bool ui_storage_preset_is_valid(const ui_preset_t *slot);
+void ui_storage_sanitize_pi(const char *src, char out[UI_PRESET_PI_MAX]);
+// Decode either a v2 preset blob or migrate a legacy v1 preset blob losslessly.
+bool ui_storage_decode_presets_blob(const void *blob, size_t len, ui_preset_bank_t *out);
 
 uint32_t ui_storage_fm_step_khz(uint8_t idx);
 uint32_t ui_storage_am_step_khz(uint8_t idx);
@@ -68,5 +92,7 @@ void ui_storage_get_cfg(ui_display_cfg_t *out);
 esp_err_t ui_storage_save_cfg(const ui_display_cfg_t *cfg);
 void ui_storage_get_presets(ui_preset_bank_t *out);
 esp_err_t ui_storage_save_preset(uint8_t index, uint8_t band, uint32_t freq_khz, const char *label);
+esp_err_t ui_storage_save_preset_pi(uint8_t index, uint8_t band, uint32_t freq_khz,
+                                    const char *label, const char *pi);
 esp_err_t ui_storage_clear_preset(uint8_t index);
 #endif

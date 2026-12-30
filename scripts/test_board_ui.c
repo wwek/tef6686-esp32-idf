@@ -19,6 +19,7 @@
 #include "ui_presenter.h"
 #include "ui_storage.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int s_tests_passed = 0;
@@ -1539,6 +1540,323 @@ static int test_batch2_am_nr_rds_mode_dxscan_and_sw_grid(void)
     return 0;
 }
 
+typedef struct {
+    uint8_t last_polar_mode;
+    bool last_fmsi;
+    bool last_pi_sql_en;
+    char last_pi_sql_tgt[5];
+    uint8_t last_long_ps_mode;
+    bool last_raw_rt;
+    bool last_eon_ta_en;
+    int eon_return_calls;
+    uint32_t last_freq_hz;
+    uint8_t last_band;
+    char saved_pi[5];
+    char saved_label[UI_PRESET_LABEL_MAX];
+    int save_pi_calls;
+} mock_b3_t;
+
+static bool b3_tune_hz(void *ctx, uint8_t band, uint8_t demod, uint32_t freq_hz)
+{
+    mock_b3_t *m = (mock_b3_t *)ctx;
+    (void)demod;
+    m->last_band = band;
+    m->last_freq_hz = freq_hz;
+    return true;
+}
+
+static bool b3_switch_band(void *ctx, uint8_t band)
+{
+    mock_b3_t *m = (mock_b3_t *)ctx;
+    m->last_band = band;
+    return true;
+}
+
+static bool b3_set_polar(void *ctx, uint8_t mode)
+{
+    ((mock_b3_t *)ctx)->last_polar_mode = mode;
+    return true;
+}
+
+static bool b3_set_fmsi(void *ctx, bool enabled)
+{
+    ((mock_b3_t *)ctx)->last_fmsi = enabled;
+    return true;
+}
+
+static bool b3_set_pi_sql(void *ctx, bool enabled, const char *target_pi)
+{
+    mock_b3_t *m = (mock_b3_t *)ctx;
+    m->last_pi_sql_en = enabled;
+    ui_storage_sanitize_pi(target_pi, m->last_pi_sql_tgt);
+    return true;
+}
+
+static bool b3_set_lps(void *ctx, uint8_t mode)
+{
+    ((mock_b3_t *)ctx)->last_long_ps_mode = mode;
+    return true;
+}
+
+static bool b3_set_raw_rt(void *ctx, bool enabled)
+{
+    ((mock_b3_t *)ctx)->last_raw_rt = enabled;
+    return true;
+}
+
+static bool b3_set_eon_ta(void *ctx, bool enabled)
+{
+    ((mock_b3_t *)ctx)->last_eon_ta_en = enabled;
+    return true;
+}
+
+static bool b3_eon_ret(void *ctx)
+{
+    ((mock_b3_t *)ctx)->eon_return_calls++;
+    return true;
+}
+
+static bool b3_save_preset_pi(void *ctx, uint8_t index, uint8_t band, uint32_t freq_khz,
+                              const char *label, const char *pi)
+{
+    mock_b3_t *m = (mock_b3_t *)ctx;
+    (void)index;
+    (void)band;
+    (void)freq_khz;
+    m->save_pi_calls++;
+    strncpy(m->saved_label, label ? label : "", sizeof(m->saved_label) - 1U);
+    m->saved_label[sizeof(m->saved_label) - 1U] = '\0';
+    ui_storage_sanitize_pi(pi, m->saved_pi);
+    return true;
+}
+
+static int test_batch3_rds_suite_pi_squelch_polar_fmsi_about(void)
+{
+    // 1) Backward-compatible v1 -> v2 NVS preset blob migration & PI sanitize
+    ui_preset_bank_v1_t v1;
+    memset(&v1, 0, sizeof(v1));
+    v1.version = UI_STORAGE_PRESETS_VERSION_V1;
+    v1.slots[0].band = UI_BAND_FM;
+    v1.slots[0].freq_khz = 103900U;
+    strcpy(v1.slots[0].label, "CNR-1 FM");
+    v1.slots[2].band = UI_BAND_SW;
+    v1.slots[2].freq_khz = 9550U;
+    strcpy(v1.slots[2].label, "31m BC");
+    v1.slots[5].band = 99U; // Invalid band must be sanitized to empty
+    v1.slots[5].freq_khz = 10000U;
+
+    ui_preset_bank_t decoded;
+    CHECK(ui_storage_decode_presets_blob(&v1, sizeof(v1), &decoded));
+    CHECK(decoded.version == UI_STORAGE_PRESETS_VERSION);
+    CHECK(decoded.slots[0].freq_khz == 103900U && strcmp(decoded.slots[0].label, "CNR-1 FM") == 0);
+    CHECK(decoded.slots[0].pi[0] == '\0');
+    CHECK(decoded.slots[2].freq_khz == 9550U && strcmp(decoded.slots[2].label, "31m BC") == 0);
+    CHECK(decoded.slots[5].freq_khz == 0U);
+
+    // v2 roundtrip preserves uppercase PI and rejects malformed PI
+    ui_storage_sanitize_pi("c0a1", decoded.slots[0].pi);
+    CHECK(strcmp(decoded.slots[0].pi, "C0A1") == 0);
+    ui_preset_bank_t v2_copy;
+    CHECK(ui_storage_decode_presets_blob(&decoded, sizeof(decoded), &v2_copy));
+    CHECK(strcmp(v2_copy.slots[0].pi, "C0A1") == 0);
+
+    // Invalid size / version must return false
+    uint8_t bogus[16] = {0};
+    CHECK(!ui_storage_decode_presets_blob(bogus, sizeof(bogus), &v2_copy));
+    v1.version = 99U;
+    CHECK(!ui_storage_decode_presets_blob(&v1, sizeof(v1), &v2_copy));
+
+    // 2) Presenter state machine for Batch 3 views & controls
+    mock_b3_t mock;
+    memset(&mock, 0, sizeof(mock));
+    ui_radio_backend_t be = {
+        .ctx = &mock,
+        .tune_freq_hz = b3_tune_hz,
+        .switch_band = b3_switch_band,
+        .set_polar_mode = b3_set_polar,
+        .set_fmsi = b3_set_fmsi,
+        .set_pi_squelch = b3_set_pi_sql,
+        .set_long_ps_mode = b3_set_lps,
+        .set_raw_rt = b3_set_raw_rt,
+        .set_eon_ta_enabled = b3_set_eon_ta,
+        .eon_ta_return_now = b3_eon_ret,
+        .save_preset_pi = b3_save_preset_pi,
+    };
+
+    ui_vm_t *vm = calloc(1, sizeof(ui_vm_t));
+    CHECK(vm != NULL);
+    ui_presenter_init(vm, NULL, &v2_copy, 1000U);
+    vm->radio.band = UI_BAND_FM;
+    vm->radio.demod = UI_DEMOD_WFM;
+    vm->radio.freq_khz = 98500U;
+    vm->radio.freq_hz = 98500000U;
+    vm->radio.fmsi_supported = true;
+    vm->radio.fmsi_unlocked = true;
+    vm->radio.rds_has_pi = true;
+    strcpy(vm->radio.rds_pi, "D3A1");
+    vm->radio.rds_has_ps = true;
+    strcpy(vm->radio.rds_ps, "WDR 2");
+    vm->radio.rds_has_long_ps = true;
+    strcpy(vm->radio.rds_long_ps, "Westdeutscher Rundfunk 2");
+    vm->radio.rds_af_method_b = true;
+    vm->radio.rds_af_count = 3U;
+    vm->radio.rds_af_list_khz[0] = 91800U;
+    vm->radio.rds_af_is_regional[0] = true;
+    vm->radio.rds_af_list_khz[1] = 94100U;
+    vm->radio.rds_af_list_khz[2] = 99200U;
+
+    // Long PS display policy formatting (PS ONLY / LONG PS / PS+LPS scroll)
+    char ps_out[48];
+    vm->radio.long_ps_mode = UI_LONG_PS_OFF;
+    ui_format_ps_display(vm, ps_out, sizeof(ps_out));
+    CHECK(strcmp(ps_out, "WDR 2") == 0);
+    vm->radio.long_ps_mode = UI_LONG_PS_PREFER;
+    ui_format_ps_display(vm, ps_out, sizeof(ps_out));
+    CHECK(strcmp(ps_out, "Westdeutscher Rundfunk 2") == 0);
+    vm->radio.long_ps_mode = UI_LONG_PS_SCROLL;
+    ui_format_ps_display(vm, ps_out, sizeof(ps_out));
+    CHECK(strstr(ps_out, "WDR 2 - Westdeutscher") != NULL);
+
+    // Menu FM/RDS: Open RDS Stats -> inspect raw popup -> close -> back
+    vm->view = UI_VIEW_MENU;
+    vm->menu_group = UI_MENU_GRP_FM_RDS;
+    vm->rds_stats.total_groups = 10U;
+    vm->rds_stats.group_counts[4] = 7U; // 2A
+    vm->rds_stats.last_frame[4].valid = true;
+    vm->rds_stats.last_frame[4].block_a = 0xD3A1U;
+    vm->rds_stats.last_frame[4].block_b = 0x2084U;
+    vm->rds_stats.last_frame[4].block_c = 0x4142U;
+    vm->rds_stats.last_frame[4].block_d = 0x4344U;
+    vm->menu_cursor = 2U;
+    CHECK(ui_menu_group_item_at(vm->menu_group, vm->menu_cursor) == UI_MENU_OPEN_RDS_STATS);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1100U);
+    CHECK(vm->view == UI_VIEW_RDS_STATS && ui_presenter_input_context(vm) == UI_INPUT_CTX_RDS_STATS);
+    CHECK(vm->rds_stats_cursor == 4U && !vm->rds_raw_popup);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1150U);
+    CHECK(vm->rds_raw_popup);
+    char raw_asc[9];
+    ui_format_rds_raw_ascii(&vm->rds_stats.last_frame[4], raw_asc);
+    CHECK(strstr(raw_asc, "ABCD") != NULL);
+    ui_presenter_handle_action(vm, &be, UI_ACT_BACK, 0, 1200U);
+    CHECK(!vm->rds_raw_popup && vm->view == UI_VIEW_RDS_STATS);
+    ui_presenter_handle_action(vm, &be, UI_ACT_BACK, 0, 1250U);
+    CHECK(vm->view == UI_VIEW_MENU);
+
+    // Menu FM/RDS: Open AF List -> freeze snapshot -> audition 94.1 MHz -> return home 98.5 MHz
+    vm->menu_cursor = 3U;
+    CHECK(ui_menu_group_item_at(vm->menu_group, vm->menu_cursor) == UI_MENU_OPEN_AF_LIST);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1300U);
+    CHECK(vm->view == UI_VIEW_AF_LIST && vm->af_view.frozen && vm->af_view.count == 3U);
+    CHECK(vm->af_view.origin_freq_khz == 98500U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, +1, 1350U);
+    CHECK(vm->af_view.cursor == 1U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1400U);
+    CHECK(mock.last_freq_hz == 94100000U && vm->af_view.audition_khz == 94100U);
+    CHECK(vm->af_view.count == 3U); // Frozen list preserved across retune!
+    ui_presenter_handle_action(vm, &be, UI_ACT_RESCAN, 0, 1450U);
+    CHECK(mock.last_freq_hz == 98500000U && vm->af_view.audition_khz == 0U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_BACK, 0, 1500U);
+    CHECK(vm->view == UI_VIEW_MENU);
+
+    // Menu FM/RDS: Open EON List -> TA return now -> tune linked EON
+    vm->radio.rds_eon_count = 1U;
+    vm->radio.rds_eon[0].pi = 0xD302U;
+    strcpy(vm->radio.rds_eon[0].pi_hex, "D302");
+    strcpy(vm->radio.rds_eon[0].ps, "WDR 4");
+    vm->radio.rds_eon[0].mapped_freq_khz = 94600U;
+    vm->radio.eon_ta_switched = true;
+    vm->radio.eon_ta_origin_khz = 98500U;
+    vm->radio.eon_ta_target_khz = 94600U;
+    vm->radio.eon_ta_rem_sec = 6U;
+    vm->menu_cursor = 4U;
+    CHECK(ui_menu_group_item_at(vm->menu_group, vm->menu_cursor) == UI_MENU_OPEN_EON_LIST);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1550U);
+    CHECK(vm->view == UI_VIEW_EON_LIST && ui_presenter_input_context(vm) == UI_INPUT_CTX_EON_LIST);
+    ui_presenter_handle_action(vm, &be, UI_ACT_RESCAN, 0, 1600U);
+    CHECK(mock.eon_return_calls == 1 && !vm->radio.eon_ta_switched);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1650U);
+    CHECK(mock.last_freq_hz == 94600000U && vm->view == UI_VIEW_MAIN);
+
+    // Menu FM/RDS: Polar Stereo (OFF->STEREO->MONO) & FMSI toggle & PI Squelch & Long PS & Raw RT & EON TA
+    vm->view = UI_VIEW_MENU;
+    vm->menu_group = UI_MENU_GRP_FM_RDS;
+    vm->menu_cursor = 5U; // UI_MENU_LONG_PS_MODE
+    CHECK(ui_menu_group_item_at(vm->menu_group, 5U) == UI_MENU_LONG_PS_MODE);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1700U);
+    CHECK(mock.last_long_ps_mode == UI_LONG_PS_OFF);
+    vm->menu_cursor = 6U; // UI_MENU_RAW_RT
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1710U);
+    CHECK(mock.last_raw_rt && vm->radio.raw_rt_enabled);
+    vm->menu_cursor = 7U; // UI_MENU_EON_TA_AUTO
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1720U);
+    CHECK(mock.last_eon_ta_en && vm->radio.eon_ta_enabled);
+    vm->menu_cursor = 8U; // UI_MENU_PI_SQUELCH
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1730U);
+    CHECK(mock.last_pi_sql_en && vm->radio.pi_squelch_enabled);
+    vm->menu_cursor = 9U; // UI_MENU_POLAR_STEREO
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1740U);
+    CHECK(mock.last_polar_mode == UI_POLAR_STEREO && vm->radio.polar_active);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1750U);
+    CHECK(mock.last_polar_mode == UI_POLAR_MONO);
+    vm->menu_cursor = 10U; // UI_MENU_FMSI
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1760U);
+    CHECK(mock.last_fmsi && vm->radio.fmsi_enabled);
+
+    // Presets PI save & PI-SQL monitor activation
+    vm->view = UI_VIEW_PRESETS;
+    vm->preset_cursor = 1U;
+    vm->radio.band = UI_BAND_FM;
+    vm->radio.freq_khz = 98500U;
+    ui_presenter_handle_action(vm, &be, UI_ACT_SAVE_PRESET, 0, 1800U);
+    CHECK(mock.save_pi_calls == 1 && strcmp(mock.saved_pi, "D3A1") == 0);
+    CHECK(strcmp(vm->presets.slots[1].pi, "D3A1") == 0);
+    ui_presenter_handle_action(vm, &be, UI_ACT_PRESET_SEEK_PI, 0, 1850U);
+    CHECK(vm->view == UI_VIEW_MAIN && vm->radio.pi_squelch_enabled);
+    CHECK(strcmp(vm->radio.pi_squelch_target, "D3A1") == 0);
+    CHECK(strcmp(mock.last_pi_sql_tgt, "D3A1") == 0);
+
+    // Device > About screen & full-frame render sanity for all 4 new views + Polar badge
+    vm->view = UI_VIEW_MENU;
+    vm->menu_group = UI_MENU_GRP_DEVICE;
+    vm->menu_cursor = 3U;
+    CHECK(ui_menu_group_item_at(vm->menu_group, 3U) == UI_MENU_OPEN_ABOUT);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1900U);
+    CHECK(vm->view == UI_VIEW_ABOUT && ui_presenter_input_context(vm) == UI_INPUT_CTX_ABOUT);
+
+    strcpy(vm->about.chip_name, "TEA685x");
+    vm->about.patch_version = 205U;
+    vm->about.supports_fmsi = true;
+    vm->about.fmsi_unlocked = true;
+    vm->about.fmsi_enabled = true;
+    strcpy(vm->about.board_id, "dp666");
+    strcpy(vm->about.fw_version, "v0.1.0");
+
+    static uint16_t band_buf[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    ui_gfx_t g;
+    const ui_view_t b3_views[5] = {
+        UI_VIEW_RDS_STATS, UI_VIEW_AF_LIST, UI_VIEW_EON_LIST, UI_VIEW_ABOUT, UI_VIEW_MAIN
+    };
+    vm->rds_raw_popup = true;
+    vm->radio.polar_active = true;
+    vm->radio.polar_locked = true;
+    for (size_t v = 0; v < 5U; v++) {
+        vm->view = b3_views[v];
+        size_t lit = 0;
+        for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+            ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+            ui_layout_render_band(vm, &g, 2000U);
+            for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
+                if (band_buf[i] != UI_COL_BG) lit++;
+            }
+        }
+        CHECK(lit > 6000U);
+    }
+
+    free(vm);
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -1557,6 +1875,7 @@ int main(void)
     if (test_v3_modes_airband_decoder_and_keylock() != 0) return 1;
     if (test_batch1_mpx_bw_preview_squelch_and_grouped_menu() != 0) return 1;
     if (test_batch2_am_nr_rds_mode_dxscan_and_sw_grid() != 0) return 1;
+    if (test_batch3_rds_suite_pi_squelch_polar_fmsi_about() != 0) return 1;
 
     printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;

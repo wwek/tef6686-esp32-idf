@@ -28,6 +28,10 @@
 #define TUNER_EXT_SETTINGS_NVS_KEY_AMNB  "am_nb"
 #define TUNER_EXT_SETTINGS_NVS_KEY_AMCC  "am_cc"
 #define TUNER_EXT_SETTINGS_NVS_KEY_RDSMD "rds_md"
+#define TUNER_EXT_SETTINGS_NVS_KEY_PISQL "pi_sql"
+#define TUNER_EXT_SETTINGS_NVS_KEY_LPSMD "lps_md"
+#define TUNER_EXT_SETTINGS_NVS_KEY_RTRAW "rt_raw"
+#define TUNER_EXT_SETTINGS_NVS_KEY_EONTA "eon_ta"
 
 // Coalesce high-frequency tuning/slider updates into one flash commit.
 #define APP_SETTINGS_PERSIST_DEBOUNCE_US (2500 * 1000)
@@ -98,6 +102,22 @@ static tuner_rds_mode_t s_rds_mode = TUNER_RDS_MODE_STANDARD;
 static bool s_rds_mode_dirty;
 static tuner_rds_mode_t s_rds_mode_persisted = TUNER_RDS_MODE_STANDARD;
 static bool s_rds_mode_persisted_valid;
+static bool s_pi_squelch_enabled;
+static bool s_pi_squelch_dirty;
+static bool s_pi_squelch_persisted;
+static bool s_pi_squelch_persisted_valid;
+static uint8_t s_long_ps_mode = 2U; // 0=OFF, 1=LPS, 2=SCROLL
+static bool s_long_ps_mode_dirty;
+static uint8_t s_long_ps_mode_persisted = 2U;
+static bool s_long_ps_mode_persisted_valid;
+static bool s_raw_rt_enabled;
+static bool s_raw_rt_dirty;
+static bool s_raw_rt_persisted;
+static bool s_raw_rt_persisted_valid;
+static bool s_eon_ta_enabled;
+static bool s_eon_ta_dirty;
+static bool s_eon_ta_persisted;
+static bool s_eon_ta_persisted_valid;
 static const char *s_tuner_reason;
 static const char *s_ext_reason;
 static tuner_settings_blob_t s_tuner_persisted;
@@ -765,6 +785,54 @@ static esp_err_t flush_pending_locked(const char *reason)
             first_err = err;
         }
     }
+    if (s_pi_squelch_dirty) {
+        s_pi_squelch_dirty = false;
+        esp_err_t err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_PISQL,
+            s_pi_squelch_enabled,
+            &s_pi_squelch_persisted,
+            &s_pi_squelch_persisted_valid,
+            reason != NULL ? reason : "set_pi_squelch");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_long_ps_mode_dirty) {
+        s_long_ps_mode_dirty = false;
+        esp_err_t err = write_u8_ext_val_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_LPSMD,
+            s_long_ps_mode,
+            &s_long_ps_mode_persisted,
+            &s_long_ps_mode_persisted_valid,
+            reason != NULL ? reason : "set_long_ps_mode");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_raw_rt_dirty) {
+        s_raw_rt_dirty = false;
+        esp_err_t err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_RTRAW,
+            s_raw_rt_enabled,
+            &s_raw_rt_persisted,
+            &s_raw_rt_persisted_valid,
+            reason != NULL ? reason : "set_raw_rt");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_eon_ta_dirty) {
+        s_eon_ta_dirty = false;
+        esp_err_t err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_EONTA,
+            s_eon_ta_enabled,
+            &s_eon_ta_persisted,
+            &s_eon_ta_persisted_valid,
+            reason != NULL ? reason : "set_eon_ta");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
     return first_err;
 }
 
@@ -1109,6 +1177,14 @@ esp_err_t app_settings_init(void)
     bool am_cc_cache_valid = false;
     tuner_rds_mode_t loaded_rds_mode = TUNER_RDS_MODE_STANDARD;
     bool rds_mode_cache_valid = false;
+    bool loaded_pi_squelch = false;
+    bool pi_squelch_cache_valid = false;
+    uint8_t loaded_long_ps_mode = 2U;
+    bool long_ps_mode_cache_valid = false;
+    bool loaded_raw_rt = false;
+    bool raw_rt_cache_valid = false;
+    bool loaded_eon_ta = false;
+    bool eon_ta_cache_valid = false;
     s_tuner_ext_loaded = false;
     err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
@@ -1163,6 +1239,30 @@ esp_err_t app_settings_init(void)
             stored_flag <= (uint8_t)TUNER_RDS_MODE_RAW_DX) {
             loaded_rds_mode = (tuner_rds_mode_t)stored_flag;
             rds_mode_cache_valid = true;
+        }
+        stored_flag = 0U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_PISQL, &stored_flag) == ESP_OK &&
+            stored_flag <= 1U) {
+            loaded_pi_squelch = stored_flag != 0;
+            pi_squelch_cache_valid = true;
+        }
+        stored_flag = 2U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_LPSMD, &stored_flag) == ESP_OK &&
+            stored_flag <= 2U) {
+            loaded_long_ps_mode = stored_flag;
+            long_ps_mode_cache_valid = true;
+        }
+        stored_flag = 0U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_RTRAW, &stored_flag) == ESP_OK &&
+            stored_flag <= 1U) {
+            loaded_raw_rt = stored_flag != 0;
+            raw_rt_cache_valid = true;
+        }
+        stored_flag = 0U;
+        if (nvs_get_u8(handle, TUNER_EXT_SETTINGS_NVS_KEY_EONTA, &stored_flag) == ESP_OK &&
+            stored_flag <= 1U) {
+            loaded_eon_ta = stored_flag != 0;
+            eon_ta_cache_valid = true;
         }
         err = nvs_get_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &ext_blob, &ext_len);
         if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
@@ -1254,6 +1354,18 @@ esp_err_t app_settings_init(void)
     s_rds_mode = loaded_rds_mode;
     s_rds_mode_persisted = loaded_rds_mode;
     s_rds_mode_persisted_valid = rds_mode_cache_valid;
+    s_pi_squelch_enabled = loaded_pi_squelch;
+    s_pi_squelch_persisted = loaded_pi_squelch;
+    s_pi_squelch_persisted_valid = pi_squelch_cache_valid;
+    s_long_ps_mode = loaded_long_ps_mode;
+    s_long_ps_mode_persisted = loaded_long_ps_mode;
+    s_long_ps_mode_persisted_valid = long_ps_mode_cache_valid;
+    s_raw_rt_enabled = loaded_raw_rt;
+    s_raw_rt_persisted = loaded_raw_rt;
+    s_raw_rt_persisted_valid = raw_rt_cache_valid;
+    s_eon_ta_enabled = loaded_eon_ta;
+    s_eon_ta_persisted = loaded_eon_ta;
+    s_eon_ta_persisted_valid = eon_ta_cache_valid;
     s_tuner_dirty = false;
     s_ext_dirty = false;
     s_fmsi_dirty = false;
@@ -1263,6 +1375,10 @@ esp_err_t app_settings_init(void)
     s_am_nb_dirty = false;
     s_am_cc_dirty = false;
     s_rds_mode_dirty = false;
+    s_pi_squelch_dirty = false;
+    s_long_ps_mode_dirty = false;
+    s_raw_rt_dirty = false;
+    s_eon_ta_dirty = false;
     s_busy_owner = APP_SETTINGS_BUSY_OWNER_NONE;
     s_initialized = true;
     xSemaphoreGive(s_settings_mutex);
@@ -1407,6 +1523,8 @@ esp_err_t app_settings_apply(void)
     if (rds_err != ESP_OK) {
         ESP_LOGW(TAG, "apply rds_mode setting returned: %s", esp_err_to_name(rds_err));
     }
+    (void)tuner_controller_set_pi_squelch(app_settings_get_pi_squelch(), "");
+    (void)tuner_controller_set_eon_ta_enabled(app_settings_get_eon_ta_enabled());
     return apply_device_settings(device_settings(&settings));
 }
 
@@ -1445,7 +1563,8 @@ esp_err_t app_settings_get_nvs_health(app_nvs_health_t *out)
     out->last_error = s_last_persist_error;
     out->dirty = s_tuner_dirty || s_ext_dirty || s_fmsi_dirty ||
                  s_cw_narrow_dirty || s_fixed_squelch_dirty ||
-                 s_am_nr_dirty || s_am_nb_dirty || s_am_cc_dirty || s_rds_mode_dirty;
+                 s_am_nr_dirty || s_am_nb_dirty || s_am_cc_dirty || s_rds_mode_dirty ||
+                 s_pi_squelch_dirty || s_long_ps_mode_dirty || s_raw_rt_dirty || s_eon_ta_dirty;
 
     nvs_stats_t stats = {0};
     esp_err_t err = nvs_get_stats(NULL, &stats);
@@ -1559,6 +1678,12 @@ esp_err_t app_settings_reset_all(void)
         err = tuner_controller_set_rds_mode(TUNER_RDS_MODE_STANDARD);
     }
     if (err == ESP_OK) {
+        err = tuner_controller_set_pi_squelch(false, "");
+    }
+    if (err == ESP_OK) {
+        err = tuner_controller_set_eon_ta_enabled(false);
+    }
+    if (err == ESP_OK) {
         err = apply_device_settings(&defaults.device);
     }
     if (err != ESP_OK) {
@@ -1581,6 +1706,10 @@ esp_err_t app_settings_reset_all(void)
     s_am_nb_dirty = false;
     s_am_cc_dirty = false;
     s_rds_mode_dirty = false;
+    s_pi_squelch_dirty = false;
+    s_long_ps_mode_dirty = false;
+    s_raw_rt_dirty = false;
+    s_eon_ta_dirty = false;
     s_tuner_persisted_valid = false;
     s_device_persisted_valid = false;
     s_ext_persisted_valid = false;
@@ -1591,6 +1720,10 @@ esp_err_t app_settings_reset_all(void)
     s_am_nb_persisted_valid = false;
     s_am_cc_persisted_valid = false;
     s_rds_mode_persisted_valid = false;
+    s_pi_squelch_persisted_valid = false;
+    s_long_ps_mode_persisted_valid = false;
+    s_raw_rt_persisted_valid = false;
+    s_eon_ta_persisted_valid = false;
     s_settings = defaults;
     s_tuner_ext = ext_defaults;
     s_fmsi_enabled = true;
@@ -1600,6 +1733,10 @@ esp_err_t app_settings_reset_all(void)
     s_am_nb_start = 0U;
     s_am_cc_start = 0U;
     s_rds_mode = TUNER_RDS_MODE_STANDARD;
+    s_pi_squelch_enabled = false;
+    s_long_ps_mode = 2U;
+    s_raw_rt_enabled = false;
+    s_eon_ta_enabled = false;
     s_tuner_ext_loaded = false;
 
     // Hold the settings mutex across all key erases so a concurrent setter
@@ -1634,6 +1771,18 @@ esp_err_t app_settings_reset_all(void)
     }
     if (err == ESP_OK) {
         err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_RDSMD);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_PISQL);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_LPSMD);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_RTRAW);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_EONTA);
     }
     xSemaphoreGive(s_settings_mutex);
     return err;
@@ -2767,6 +2916,165 @@ esp_err_t app_settings_set_rds_mode(tuner_rds_mode_t mode)
             &s_rds_mode_persisted_valid,
             "set_rds_mode");
         s_rds_mode_persisted = (tuner_rds_mode_t)persisted_u8;
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+bool app_settings_get_pi_squelch(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    bool en = s_pi_squelch_enabled;
+    xSemaphoreGive(s_settings_mutex);
+    return en;
+}
+
+esp_err_t app_settings_set_pi_squelch(bool enabled)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_pi_squelch(enabled, NULL);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_pi_squelch_enabled = enabled;
+    s_pi_squelch_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_pi_squelch_dirty = false;
+        err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_PISQL,
+            s_pi_squelch_enabled,
+            &s_pi_squelch_persisted,
+            &s_pi_squelch_persisted_valid,
+            "set_pi_squelch");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+uint8_t app_settings_get_long_ps_mode(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return 2U;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    uint8_t mode = s_long_ps_mode;
+    xSemaphoreGive(s_settings_mutex);
+    return mode;
+}
+
+esp_err_t app_settings_set_long_ps_mode(uint8_t mode)
+{
+    if (mode > 2U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_long_ps_mode = mode;
+    s_long_ps_mode_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_long_ps_mode_dirty = false;
+        err = write_u8_ext_val_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_LPSMD,
+            s_long_ps_mode,
+            &s_long_ps_mode_persisted,
+            &s_long_ps_mode_persisted_valid,
+            "set_long_ps_mode");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+bool app_settings_get_raw_rt(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    bool en = s_raw_rt_enabled;
+    xSemaphoreGive(s_settings_mutex);
+    return en;
+}
+
+esp_err_t app_settings_set_raw_rt(bool enabled)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_raw_rt_enabled = enabled;
+    s_raw_rt_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_raw_rt_dirty = false;
+        err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_RTRAW,
+            s_raw_rt_enabled,
+            &s_raw_rt_persisted,
+            &s_raw_rt_persisted_valid,
+            "set_raw_rt");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+bool app_settings_get_eon_ta_enabled(void)
+{
+    if (!s_initialized || s_settings_mutex == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    bool en = s_eon_ta_enabled;
+    xSemaphoreGive(s_settings_mutex);
+    return en;
+}
+
+esp_err_t app_settings_set_eon_ta_enabled(bool enabled)
+{
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_eon_ta_enabled(enabled);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_eon_ta_enabled = enabled;
+    s_eon_ta_dirty = true;
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_eon_ta_dirty = false;
+        err = write_u8_ext_flag_if_changed_locked(
+            TUNER_EXT_SETTINGS_NVS_KEY_EONTA,
+            s_eon_ta_enabled,
+            &s_eon_ta_persisted,
+            &s_eon_ta_persisted_valid,
+            "set_eon_ta");
     }
     xSemaphoreGive(s_settings_mutex);
     return err;

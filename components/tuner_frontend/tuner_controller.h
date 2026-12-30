@@ -67,6 +67,14 @@ typedef struct {
     uint16_t am_cochannel;      // 0=OFF or 50..150 (%)
     int16_t am_nr_cut_db10;     // Current dynamic AM/SSB NR attenuation (0.1 dB)
     tuner_rds_mode_t rds_mode;  // Standard / Fast / Raw DX
+    bool pi_squelch_enabled;
+    char pi_squelch_target[5];  // Empty = any valid PI opens squelch; else 4-hex PI
+    bool eon_ta_enabled;
+    bool eon_ta_switched;
+    uint32_t eon_ta_origin_khz;
+    uint32_t eon_ta_target_khz;
+    uint16_t eon_ta_target_pi;
+    uint8_t eon_ta_rem_sec;
     cw_decoder_mode_t decoder_mode;
     bool decoder_running;
     uint8_t decoder_rtty_mode;
@@ -131,6 +139,13 @@ void tuner_controller_get_xdr_settings(tuner_xdr_settings_t *settings);
 esp_err_t tuner_controller_get_stereo_status(tef_stereo_status_t *st);
 esp_err_t tuner_controller_get_rds_data(tef_rds_raw_t *rds);
 void tuner_controller_get_rds_state(tuner_rds_state_t *rds);
+void tuner_controller_get_rds_stats(tuner_rds_stats_t *stats);
+esp_err_t tuner_controller_set_pi_squelch(bool enabled, const char *target_pi);
+void tuner_controller_get_pi_squelch(bool *enabled, char *target_pi, size_t len);
+esp_err_t tuner_controller_set_eon_ta_enabled(bool enabled);
+bool tuner_controller_get_eon_ta_enabled(void);
+void tuner_controller_get_eon_ta_status(tuner_eon_ta_tracker_t *out);
+esp_err_t tuner_controller_eon_ta_return_now(void);
 esp_err_t tuner_controller_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_t *sw_ver);
 
 // --- V3 extended control (Phase 2C) ---

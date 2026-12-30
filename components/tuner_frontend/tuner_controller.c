@@ -131,6 +131,10 @@ static uint16_t s_am_nb_start;
 static uint16_t s_am_cochannel_start;
 static uint8_t s_am_cochannel_level = 3U;
 static tuner_rds_mode_t s_rds_mode = TUNER_RDS_MODE_STANDARD;
+static bool s_pi_squelch_enabled;
+static char s_pi_squelch_target[5];
+static tuner_eon_ta_tracker_t s_eon_ta;
+static bool s_eon_ta_internal_tune;
 
 // Session-only filter memory: band (LW/MW/SW/AIR) x mode class
 // (AM/SSB/TEXT/NFM), plus custom FM bandwidth per FM/OIRT band.
@@ -262,6 +266,17 @@ static esp_err_t apply_effective_mute_locked(void)
     return err;
 }
 
+static bool pi_squelch_matches_locked(void)
+{
+    if (!s_rds_decoder.state.has_pi || s_rds_decoder.state.pi[0] == '\0') {
+        return false;
+    }
+    if (s_pi_squelch_target[0] == '\0') {
+        return true;
+    }
+    return strcasecmp(s_rds_decoder.state.pi, s_pi_squelch_target) == 0;
+}
+
 // Fix #6: squelch during seek is unconditional, not gated by squelch_enabled()
 static void update_squelch_state(tef_band_t band, bool tuned, const tef_quality_t *quality)
 {
@@ -285,16 +300,23 @@ static void update_squelch_state(tef_band_t band, bool tuned, const tef_quality_
 
     if (seeking) {
         squelched = true;
-    } else if (enabled && quality != NULL) {
-        const int16_t close_threshold = squelch_close_threshold_for_band_state(band, auto_squelch_enabled, manual_squelch_threshold_db);
-        const int16_t open_threshold = squelch_open_threshold_for_band_state(band, auto_squelch_enabled, manual_squelch_threshold_db);
+    } else {
+        if (enabled && quality != NULL) {
+            const int16_t close_threshold = squelch_close_threshold_for_band_state(band, auto_squelch_enabled, manual_squelch_threshold_db);
+            const int16_t open_threshold = squelch_open_threshold_for_band_state(band, auto_squelch_enabled, manual_squelch_threshold_db);
 
-        if (!tuned) {
-            squelched = true;
-        } else if (currently_squelched) {
-            squelched = quality->level < open_threshold;
-        } else {
-            squelched = quality->level < close_threshold;
+            if (!tuned) {
+                squelched = true;
+            } else if (currently_squelched) {
+                squelched = quality->level < open_threshold;
+            } else {
+                squelched = quality->level < close_threshold;
+            }
+        }
+        if (!squelched && s_pi_squelch_enabled && band_is_fm(band)) {
+            if (!pi_squelch_matches_locked()) {
+                squelched = true;
+            }
         }
     }
 
@@ -309,7 +331,8 @@ static esp_err_t refresh_squelch_state_now(void)
     esp_err_t err;
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    bool enabled = squelch_enabled_state(s_auto_squelch_enabled, s_manual_squelch_threshold_db);
+    bool enabled = squelch_enabled_state(s_auto_squelch_enabled, s_manual_squelch_threshold_db) ||
+                   (s_pi_squelch_enabled && band_is_fm(s_active_band));
     xSemaphoreGive(s_state_mutex);
 
     if (!enabled) {
@@ -387,6 +410,7 @@ static void sync_rds_context(tef_band_t band, uint32_t freq_khz)
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     if (!s_rds_context_valid || s_rds_context_band != band || s_rds_context_freq_khz != freq_khz) {
         reset_rds_decoder_locked();
+        tuner_rds_decoder_set_tuned_freq(&s_rds_decoder, freq_khz);
         s_rds_context_band = band;
         s_rds_context_freq_khz = freq_khz;
         s_rds_context_valid = true;
@@ -1460,6 +1484,37 @@ static void event_task(void *arg)
             process_rds_sample_for_band(band, rds_freq_khz);
         }
 
+        // EON TA auto-switch & 10 s return state machine (FM/OIRT WFM only).
+        if (!s_seeking && !raw_mode_active() && band_is_fm(band)) {
+            uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+            uint32_t target_khz = 0;
+            tuner_eon_ta_action_t ta_act = TUNER_EON_TA_ACT_NONE;
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            if (s_ext_settings.demod == TEF_DEMOD_WFM && s_rds_context_valid) {
+                ta_act = tuner_eon_ta_step(&s_eon_ta,
+                                           &s_rds_decoder.state,
+                                           (uint8_t)band,
+                                           s_rds_context_freq_khz,
+                                           now_ms,
+                                           &target_khz);
+            }
+            xSemaphoreGive(s_state_mutex);
+
+            if ((ta_act == TUNER_EON_TA_ACT_TUNE_TO_TA ||
+                 ta_act == TUNER_EON_TA_ACT_RETURN_ORIGIN) && target_khz > 0U) {
+                s_eon_ta_internal_tune = true;
+                esp_err_t ta_err = tune_ext_hz_internal(target_khz * 1000U, TEF_DEMOD_WFM, false);
+                s_eon_ta_internal_tune = false;
+                if (ta_err != ESP_OK) {
+                    ESP_LOGW(TAG, "EON TA retune to %" PRIu32 " kHz failed: %s",
+                             target_khz, esp_err_to_name(ta_err));
+                    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                    tuner_eon_ta_cancel(&s_eon_ta);
+                    xSemaphoreGive(s_state_mutex);
+                }
+            }
+        }
+
         tef_demod_t demod;
         bool polar_active;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -1668,6 +1723,7 @@ esp_err_t tuner_controller_start(void)
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     reset_quality_history_locked();
     reset_rds_decoder_locked();
+    tuner_eon_ta_init(&s_eon_ta);
     bw_mem_seed_locked(s_ext_settings.am_filter,
                        (uint8_t)s_ext_settings.fm_custom_bw_khz);
     xSemaphoreGive(s_state_mutex);
@@ -1809,6 +1865,11 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
 
     esp_err_t err = tef6686_tune_fm(freq_khz);
     if (err == ESP_OK) {
+        if (!s_eon_ta_internal_tune && s_state_mutex) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            tuner_eon_ta_cancel(&s_eon_ta);
+            xSemaphoreGive(s_state_mutex);
+        }
         active_band_sync(TEF_BAND_FM);
         ext_sync_legacy_tune(TEF_BAND_FM, freq_khz, TEF_DEMOD_WFM);
         reset_quality_history();
@@ -1853,6 +1914,11 @@ esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
 
     esp_err_t err = tef6686_tune_am(freq_khz);
     if (err == ESP_OK) {
+        if (!s_eon_ta_internal_tune && s_state_mutex) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            tuner_eon_ta_cancel(&s_eon_ta);
+            xSemaphoreGive(s_state_mutex);
+        }
         tef_band_t am_band = infer_am_band_from_freq(freq_khz);
         active_band_sync(am_band);
         ext_sync_legacy_tune(am_band, freq_khz, TEF_DEMOD_AM);
@@ -2227,6 +2293,137 @@ void tuner_controller_get_rds_state(tuner_rds_state_t *rds)
     xSemaphoreGive(s_state_mutex);
 }
 
+void tuner_controller_get_rds_stats(tuner_rds_stats_t *stats)
+{
+    if (stats == NULL) {
+        return;
+    }
+
+    if (!s_state_mutex) {
+        memset(stats, 0, sizeof(*stats));
+        return;
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    tuner_rds_decoder_get_stats(&s_rds_decoder, stats);
+    xSemaphoreGive(s_state_mutex);
+}
+
+static void sanitize_pi_hex4(const char *src, char out[5])
+{
+    memset(out, 0, 5);
+    if (src == NULL || src[0] == '\0') {
+        return;
+    }
+    char tmp[5] = {0};
+    size_t n = 0;
+    for (size_t i = 0; src[i] != '\0' && n < 4U; i++) {
+        char c = src[i];
+        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) {
+            tmp[n++] = c;
+        } else if (c >= 'a' && c <= 'f') {
+            tmp[n++] = (char)(c - 'a' + 'A');
+        }
+    }
+    if (n == 4U) {
+        memcpy(out, tmp, 5);
+    }
+}
+
+esp_err_t tuner_controller_set_pi_squelch(bool enabled, const char *target_pi)
+{
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_pi_squelch_enabled = enabled;
+        if (target_pi != NULL) {
+            sanitize_pi_hex4(target_pi, s_pi_squelch_target);
+        }
+        xSemaphoreGive(s_state_mutex);
+        return refresh_squelch_state_now();
+    }
+    s_pi_squelch_enabled = enabled;
+    if (target_pi != NULL) {
+        sanitize_pi_hex4(target_pi, s_pi_squelch_target);
+    }
+    return ESP_OK;
+}
+
+void tuner_controller_get_pi_squelch(bool *enabled, char *target_pi, size_t len)
+{
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    }
+    if (enabled != NULL) {
+        *enabled = s_pi_squelch_enabled;
+    }
+    if (target_pi != NULL && len > 0U) {
+        strncpy(target_pi, s_pi_squelch_target, len - 1U);
+        target_pi[len - 1U] = '\0';
+    }
+    if (s_state_mutex) {
+        xSemaphoreGive(s_state_mutex);
+    }
+}
+
+esp_err_t tuner_controller_set_eon_ta_enabled(bool enabled)
+{
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        tuner_eon_ta_set_enabled(&s_eon_ta, enabled);
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        tuner_eon_ta_set_enabled(&s_eon_ta, enabled);
+    }
+    return ESP_OK;
+}
+
+bool tuner_controller_get_eon_ta_enabled(void)
+{
+    if (!s_state_mutex) {
+        return s_eon_ta.enabled;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    bool en = s_eon_ta.enabled;
+    xSemaphoreGive(s_state_mutex);
+    return en;
+}
+
+void tuner_controller_get_eon_ta_status(tuner_eon_ta_tracker_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    if (!s_state_mutex) {
+        *out = s_eon_ta;
+        return;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    *out = s_eon_ta;
+    xSemaphoreGive(s_state_mutex);
+}
+
+esp_err_t tuner_controller_eon_ta_return_now(void)
+{
+    uint32_t origin_khz = 0;
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    if (s_eon_ta.state == TUNER_EON_TA_SWITCHED && s_eon_ta.origin_freq_khz > 0U) {
+        origin_khz = s_eon_ta.origin_freq_khz;
+    }
+    tuner_eon_ta_cancel(&s_eon_ta);
+    xSemaphoreGive(s_state_mutex);
+
+    if (origin_khz == 0U) {
+        return ESP_OK;
+    }
+    s_eon_ta_internal_tune = true;
+    esp_err_t err = tune_ext_hz_internal(origin_khz * 1000U, TEF_DEMOD_WFM, false);
+    s_eon_ta_internal_tune = false;
+    return err;
+}
+
 esp_err_t tuner_controller_get_identification(uint16_t *device, uint16_t *hw_ver, uint16_t *sw_ver)
 {
     return tef6686_get_identification(device, hw_ver, sw_ver);
@@ -2249,6 +2446,14 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
         state->am_cochannel = s_am_cochannel_start;
         state->am_nr_cut_db10 = tef6686_get_am_nr_cut_db10();
         state->rds_mode = s_rds_mode;
+        state->pi_squelch_enabled = s_pi_squelch_enabled;
+        memcpy(state->pi_squelch_target, s_pi_squelch_target, sizeof(state->pi_squelch_target));
+        state->eon_ta_enabled = s_eon_ta.enabled;
+        state->eon_ta_switched = (s_eon_ta.state == TUNER_EON_TA_SWITCHED);
+        state->eon_ta_origin_khz = s_eon_ta.origin_freq_khz;
+        state->eon_ta_target_khz = s_eon_ta.target_freq_khz;
+        state->eon_ta_target_pi = s_eon_ta.target_pi;
+        state->eon_ta_rem_sec = 0;
         state->decoder_mode = s_decoder_requested_mode;
         state->decoder_rtty_mode = s_decoder_rtty_mode;
         state->decoder_reverse = s_decoder_reverse;
@@ -2277,6 +2482,15 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     state->am_cochannel = s_am_cochannel_start;
     state->am_nr_cut_db10 = tef6686_get_am_nr_cut_db10();
     state->rds_mode = s_rds_mode;
+    state->pi_squelch_enabled = s_pi_squelch_enabled;
+    memcpy(state->pi_squelch_target, s_pi_squelch_target, sizeof(state->pi_squelch_target));
+    state->eon_ta_enabled = s_eon_ta.enabled;
+    state->eon_ta_switched = (s_eon_ta.state == TUNER_EON_TA_SWITCHED);
+    state->eon_ta_origin_khz = s_eon_ta.origin_freq_khz;
+    state->eon_ta_target_khz = s_eon_ta.target_freq_khz;
+    state->eon_ta_target_pi = s_eon_ta.target_pi;
+    state->eon_ta_rem_sec = tuner_eon_ta_remaining_sec(
+        &s_eon_ta, (uint32_t)(esp_timer_get_time() / 1000LL));
     state->decoder_mode = s_decoder_requested_mode;
     state->decoder_running = s_decoder_task_active;
     state->decoder_rtty_mode = s_decoder_rtty_mode;
@@ -2448,6 +2662,9 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod, bool 
     }
     s_ext_freq_hz = freq_hz;
     record_band_freq_hz_locked(live_band, freq_hz);
+    if (!s_eon_ta_internal_tune) {
+        tuner_eon_ta_cancel(&s_eon_ta);
+    }
     xSemaphoreGive(s_state_mutex);
 
     reset_quality_history();

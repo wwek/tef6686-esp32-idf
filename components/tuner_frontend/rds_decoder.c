@@ -7,12 +7,12 @@
 #include "esp_heap_caps.h"
 #endif
 
-#define RDS_STATUS_SYNC      (1U << 15)
-#define RDS_STATUS_RAW_LOST  (1U << 14)
-#define RDS_STATUS_DATA_LOST (1U << 13)
-#define RDS_STATUS_DATA_AVAIL (1U << 9)
+#define RDS_STATUS_SYNC        (1U << 15)
+#define RDS_STATUS_RAW_LOST    (1U << 14)
+#define RDS_STATUS_DATA_LOST   (1U << 13)
+#define RDS_STATUS_DATA_AVAIL  (1U << 9)
 #define RDS_PS_STABLE_REQUIRED 2U
-#define RDS_DECODER_MAGIC    0x52445332UL
+#define RDS_DECODER_MAGIC      0x52445332UL
 
 static const char *const s_rds_utf8_ext[128] = {
     "á", "à", "é", "è", "í", "ì", "ó", "ò",
@@ -32,6 +32,21 @@ static const char *const s_rds_utf8_ext[128] = {
     "ã", "å", "æ", "œ", "ŵ", "ý", "õ", "ø",
     "þ", "ŋ", "ŕ", "ć", "ś", "ź", "ŧ", " "
 };
+
+static const char *const s_rds_group_names[TUNER_RDS_GROUP_SLOTS] = {
+    "0A",  "0B",  "1A",  "1B",  "2A",  "2B",  "3A",  "3B",
+    "4A",  "4B",  "5A",  "5B",  "6A",  "6B",  "7A",  "7B",
+    "8A",  "8B",  "9A",  "9B",  "10A", "10B", "11A", "11B",
+    "12A", "12B", "13A", "13B", "14A", "14B", "15A", "15B",
+};
+
+const char *tuner_rds_group_name(uint8_t group_idx)
+{
+    if (group_idx >= TUNER_RDS_GROUP_SLOTS) {
+        return "--";
+    }
+    return s_rds_group_names[group_idx];
+}
 
 static uint8_t block_error(uint16_t dec_error, unsigned shift)
 {
@@ -108,6 +123,69 @@ static void copy_clean_text(char *dst, size_t dst_size, const char *src, size_t 
     trim_right(dst);
 }
 
+// Preserve raw RT bytes with explicit control-code markers (<0D>, <0A>, <0B>, etc.).
+static void copy_raw_rt_text(char *dst, size_t dst_size, const char *src, size_t src_len)
+{
+    if (dst == NULL || dst_size == 0 || src == NULL) {
+        return;
+    }
+    size_t effective_len = src_len;
+    while (effective_len > 0U && src[effective_len - 1U] == ' ') {
+        effective_len--;
+    }
+    size_t out = 0U;
+    for (size_t i = 0U; i < effective_len && out + 1U < dst_size; i++) {
+        uint8_t b = (uint8_t)src[i];
+        if (b < 0x20U || b == 0x7FU) {
+            char tok[6];
+            int n = snprintf(tok, sizeof(tok), "<%02X>", (unsigned)b);
+            if (n > 0 && out + (size_t)n < dst_size) {
+                memcpy(&dst[out], tok, (size_t)n);
+                out += (size_t)n;
+            } else {
+                break;
+            }
+            if (b == 0x0DU) {
+                break;
+            }
+        } else if (b < 0x80U) {
+            dst[out++] = (char)b;
+        } else {
+            const char *utf8 = s_rds_utf8_ext[b - 0x80U];
+            size_t ulen = strlen(utf8);
+            if (out + ulen < dst_size) {
+                memcpy(&dst[out], utf8, ulen);
+                out += ulen;
+            } else {
+                break;
+            }
+        }
+    }
+    dst[out] = '\0';
+}
+
+// Group 15A Long PS carries UTF-8 bytes directly (up to 32 bytes, terminated by 0x0D or NUL).
+static void copy_long_ps_utf8(char *dst, size_t dst_size, const char *src, size_t max_bytes)
+{
+    if (dst == NULL || dst_size == 0U || src == NULL) {
+        return;
+    }
+    size_t out = 0U;
+    for (size_t i = 0U; i < max_bytes && out + 1U < dst_size; i++) {
+        uint8_t b = (uint8_t)src[i];
+        if (b == 0x0DU || b == 0x00U) {
+            break;
+        }
+        if (b < 0x20U || b == 0x7FU) {
+            dst[out++] = ' ';
+        } else {
+            dst[out++] = (char)b;
+        }
+    }
+    dst[out] = '\0';
+    trim_right(dst);
+}
+
 static bool raw_text_has_end(const char *src, size_t src_len)
 {
     for (size_t i = 0; i < src_len; i++) {
@@ -146,6 +224,14 @@ static void reset_rt_buffer(tuner_rds_decoder_t *decoder)
     decoder->rt_expected_segments = 0;
 }
 
+static void reset_lps_buffer(tuner_rds_decoder_t *decoder)
+{
+    memset(decoder->lps_buffer, ' ', 32);
+    decoder->lps_buffer[32] = '\0';
+    memset(decoder->lps_pending, 0, sizeof(decoder->lps_pending));
+    decoder->lps_segments = 0U;
+}
+
 static void sync_rt_context(tuner_rds_decoder_t *decoder, bool ab, bool is_2b)
 {
     if (!decoder->rt_ab_valid) {
@@ -155,6 +241,7 @@ static void sync_rt_context(tuner_rds_decoder_t *decoder, bool ab, bool is_2b)
         reset_rt_buffer(decoder);
         decoder->rt_ab = ab;
         decoder->state.rt[0] = '\0';
+        decoder->state.rt_raw[0] = '\0';
         decoder->state.has_rt = false;
     }
 
@@ -165,6 +252,7 @@ static void sync_rt_context(tuner_rds_decoder_t *decoder, bool ab, bool is_2b)
         reset_rt_buffer(decoder);
         decoder->rt_is_2b = is_2b;
         decoder->state.rt[0] = '\0';
+        decoder->state.rt_raw[0] = '\0';
         decoder->state.has_rt = false;
     }
 }
@@ -232,21 +320,249 @@ static void decode_clock_time(tuner_rds_decoder_t *decoder, const tef_rds_raw_t 
     decoder->state.has_ct = true;
 }
 
-static void record_af_code(tuner_rds_decoder_t *decoder, uint8_t code)
+static uint32_t af_code_to_khz(uint8_t code)
 {
-    // IEC 62106 FM AF codes: 1..204 map to 87.6..107.9 MHz.
     if (code < 1U || code > 204U) {
+        return 0U;
+    }
+    return 87500U + (uint32_t)code * 100U;
+}
+
+static uint32_t af_lf_mf_code_to_khz(uint8_t code)
+{
+    if (code >= 1U && code <= 15U) {
+        return 153U + (uint32_t)(code - 1U) * 9U;
+    }
+    if (code >= 16U && code <= 135U) {
+        return 531U + (uint32_t)(code - 16U) * 9U;
+    }
+    return 0U;
+}
+
+static void record_af_freq(tuner_rds_decoder_t *decoder, uint32_t freq_khz, bool is_regional)
+{
+    bool valid_fm = (freq_khz >= 87600U && freq_khz <= 107900U);
+    bool valid_am = (freq_khz >= 153U && freq_khz <= 1602U);
+    if (!valid_fm && !valid_am) {
         return;
     }
+    // Skip duplicates; update regional tag if seen again in Method B.
     uint8_t count = decoder->state.af_count;
-    for (uint8_t i = 0; i < count; i++) {
-        if (decoder->af_codes[i] == code) {
+    for (uint8_t i = 0U; i < count; i++) {
+        if (decoder->state.af_list_khz[i] == freq_khz) {
+            if (is_regional) {
+                decoder->state.af_is_regional[i] = true;
+            }
             return;
         }
     }
-    if (count < sizeof(decoder->af_codes)) {
-        decoder->af_codes[count] = code;
-        decoder->state.af_count = (uint8_t)(count + 1U);
+    if (count >= TUNER_RDS_AF_MAX) {
+        return;
+    }
+    // Insert sorted ascending by frequency for clean UI presentation.
+    uint8_t pos = count;
+    while (pos > 0U && decoder->state.af_list_khz[pos - 1U] > freq_khz) {
+        decoder->state.af_list_khz[pos] = decoder->state.af_list_khz[pos - 1U];
+        decoder->state.af_is_regional[pos] = decoder->state.af_is_regional[pos - 1U];
+        decoder->af_codes[pos] = decoder->af_codes[pos - 1U];
+        pos--;
+    }
+    decoder->state.af_list_khz[pos] = freq_khz;
+    decoder->state.af_is_regional[pos] = is_regional;
+    decoder->af_codes[pos] = valid_fm ? (uint8_t)((freq_khz - 87500U) / 100U) : 0U;
+    decoder->state.af_count = (uint8_t)(count + 1U);
+}
+
+static void decode_af_pair(tuner_rds_decoder_t *decoder, uint8_t hi, uint8_t lo)
+{
+    // Code 250 marks that the next byte is an LF/MF frequency (IEC 62106 Table 10).
+    if (decoder->af_lf_mf_next) {
+        decoder->af_lf_mf_next = false;
+        uint32_t am_khz = af_lf_mf_code_to_khz(hi);
+        if (am_khz > 0U) {
+            record_af_freq(decoder, am_khz, false);
+        }
+        hi = 0U;
+    }
+    if (hi == 250U) {
+        uint32_t am_khz = af_lf_mf_code_to_khz(lo);
+        if (am_khz > 0U) {
+            record_af_freq(decoder, am_khz, false);
+        }
+        return;
+    }
+    if (lo == 250U) {
+        decoder->af_lf_mf_next = true;
+    }
+
+    uint32_t f1 = af_code_to_khz(hi);
+    uint32_t f2 = af_code_to_khz(lo);
+    uint32_t tuned = decoder->tuned_freq_khz;
+
+    // IEC 62106 Method B detection: pairs include the tuned frequency (100 kHz snapped)
+    // alongside each AF. When f1 == tuned && f2 > f1: same program; when f2 == tuned && f1 < f2: regional variant.
+    if (tuned >= 87500U && tuned <= 108000U && f1 > 0U && f2 > 0U && f1 != f2) {
+        uint32_t tuned_100 = ((tuned + 50U) / 100U) * 100U;
+        if (f1 == tuned_100) {
+            decoder->state.af_method_b = true;
+            record_af_freq(decoder, f2, f2 < f1);
+            return;
+        }
+        if (f2 == tuned_100) {
+            decoder->state.af_method_b = true;
+            record_af_freq(decoder, f1, f1 > f2);
+            return;
+        }
+    }
+
+    if (f1 > 0U && (tuned == 0U || f1 != ((tuned + 50U) / 100U) * 100U)) {
+        record_af_freq(decoder, f1, false);
+    }
+    if (f2 > 0U && (tuned == 0U || f2 != ((tuned + 50U) / 100U) * 100U)) {
+        record_af_freq(decoder, f2, false);
+    }
+}
+
+static int find_or_add_eon(tuner_rds_decoder_t *decoder, uint16_t on_pi)
+{
+    if (on_pi == 0U) {
+        return -1;
+    }
+    for (uint8_t i = 0U; i < decoder->state.eon_count; i++) {
+        if (decoder->state.eon[i].pi == on_pi) {
+            return (int)i;
+        }
+    }
+    if (decoder->state.eon_count >= TUNER_RDS_EON_MAX) {
+        return -1;
+    }
+    uint8_t idx = decoder->state.eon_count++;
+    tuner_rds_eon_entry_t *e = &decoder->state.eon[idx];
+    memset(e, 0, sizeof(*e));
+    e->pi = on_pi;
+    snprintf(e->pi_hex, sizeof(e->pi_hex), "%04X", (unsigned)on_pi);
+    memset(decoder->eon_ps_buf[idx], ' ', 8);
+    decoder->eon_ps_buf[idx][8] = '\0';
+    return (int)idx;
+}
+
+static void decode_eon_14a(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw,
+                           bool a_ok, bool c_ok, bool d_ok)
+{
+    if (!a_ok || !c_ok || !d_ok || raw->block_d == 0U || raw->block_d == raw->block_a) {
+        return;
+    }
+    bool clean = (raw->dec_error & 0xFF00U) == 0U;
+    int idx = find_or_add_eon(decoder, raw->block_d);
+    if (idx < 0) {
+        return;
+    }
+
+    tuner_rds_eon_entry_t *e = &decoder->state.eon[idx];
+    if ((raw->block_b & (1U << 4)) != 0U) {
+        e->tp = true;
+    }
+
+    uint8_t variant = (uint8_t)(raw->block_b & 0x0FU);
+    if (variant < 4U) {
+        size_t pos = (size_t)variant * 2U;
+        decoder->eon_ps_buf[idx][pos] = (char)(raw->block_c >> 8);
+        decoder->eon_ps_buf[idx][pos + 1U] = (char)(raw->block_c & 0xFFU);
+        decoder->eon_ps_buf[idx][8] = '\0';
+        copy_clean_text(e->ps, sizeof(e->ps), decoder->eon_ps_buf[idx], 8);
+    } else if (variant == 4U) {
+        // AF Method A list for other network (take first valid FM code if mapped freq empty)
+        uint32_t f1 = af_code_to_khz((uint8_t)(raw->block_c >> 8));
+        uint32_t f2 = af_code_to_khz((uint8_t)(raw->block_c & 0xFFU));
+        if (e->mapped_freq_khz == 0U) {
+            if (f1 > 0U) e->mapped_freq_khz = f1;
+            else if (f2 > 0U) e->mapped_freq_khz = f2;
+        }
+    } else if (variant >= 5U && variant <= 8U && clean) {
+        // Mapped frequency pair: high byte = tuned TN frequency, low byte = ON mapped frequency.
+        uint32_t tn_khz = af_code_to_khz((uint8_t)(raw->block_c >> 8));
+        uint32_t on_khz = af_code_to_khz((uint8_t)(raw->block_c & 0xFFU));
+        uint32_t tuned_100 = (decoder->tuned_freq_khz > 0U)
+                                 ? (((decoder->tuned_freq_khz + 50U) / 100U) * 100U) : 0U;
+        if (on_khz > 0U && (tuned_100 == 0U || tn_khz == tuned_100)) {
+            e->mapped_freq_khz = on_khz;
+        }
+    } else if (variant == 13U) {
+        e->pty = (uint8_t)((raw->block_c >> 11) & 0x1FU);
+        e->has_pty = true;
+        e->ta = (raw->block_c & 0x01U) != 0U;
+        if (clean && e->tp && (e->ta || e->pty == 31U) && e->mapped_freq_khz > 0U) {
+            decoder->state.eon_ta_active = true;
+            decoder->state.eon_ta_freq_khz = e->mapped_freq_khz;
+            decoder->state.eon_ta_pi = e->pi;
+        } else if (decoder->state.eon_ta_active && decoder->state.eon_ta_pi == e->pi && !e->ta) {
+            decoder->state.eon_ta_active = false;
+        }
+    }
+}
+
+static void decode_eon_14b(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw,
+                           bool a_ok, bool d_ok)
+{
+    if (!a_ok || !d_ok || raw->block_d == 0U || raw->block_d == raw->block_a) {
+        return;
+    }
+    bool clean = (raw->dec_error & 0xFF00U) == 0U;
+    int idx = find_or_add_eon(decoder, raw->block_d);
+    if (idx < 0) {
+        return;
+    }
+    tuner_rds_eon_entry_t *e = &decoder->state.eon[idx];
+    e->tp = (raw->block_b & (1U << 4)) != 0U;
+    e->ta = (raw->block_b & (1U << 3)) != 0U;
+    if (clean && e->tp && e->ta && e->mapped_freq_khz > 0U) {
+        decoder->state.eon_ta_active = true;
+        decoder->state.eon_ta_freq_khz = e->mapped_freq_khz;
+        decoder->state.eon_ta_pi = e->pi;
+    } else if (decoder->state.eon_ta_active && decoder->state.eon_ta_pi == e->pi && !e->ta) {
+        decoder->state.eon_ta_active = false;
+    }
+}
+
+static void decode_long_ps_15a(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw,
+                               bool c_ok, bool d_ok)
+{
+    if (!c_ok || !d_ok) {
+        return;
+    }
+    uint8_t seg = (uint8_t)(raw->block_b & 0x07U);
+    size_t offset = (size_t)seg * 4U;
+    decoder->lps_buffer[offset + 0U] = (char)(raw->block_c >> 8);
+    decoder->lps_buffer[offset + 1U] = (char)(raw->block_c & 0xFFU);
+    decoder->lps_buffer[offset + 2U] = (char)(raw->block_d >> 8);
+    decoder->lps_buffer[offset + 3U] = (char)(raw->block_d & 0xFFU);
+    decoder->lps_buffer[32] = '\0';
+    decoder->lps_segments |= (uint8_t)(1U << seg);
+
+    bool has_cr = raw_text_has_end(decoder->lps_buffer, 32U);
+    bool ready = has_cr || (decoder->lps_segments == 0xFFU);
+    if (!ready) {
+        return;
+    }
+
+    char candidate[33] = { 0 };
+    copy_long_ps_utf8(candidate, sizeof(candidate), decoder->lps_buffer, 32U);
+    if (candidate[0] == '\0') {
+        return;
+    }
+    if (decoder->mode == TUNER_RDS_MODE_STANDARD) {
+        if (strcmp(decoder->lps_pending, candidate) == 0) {
+            strncpy(decoder->state.long_ps, candidate, sizeof(decoder->state.long_ps) - 1U);
+            decoder->state.long_ps[sizeof(decoder->state.long_ps) - 1U] = '\0';
+            decoder->state.has_long_ps = true;
+        } else {
+            strncpy(decoder->lps_pending, candidate, sizeof(decoder->lps_pending) - 1U);
+            decoder->lps_pending[sizeof(decoder->lps_pending) - 1U] = '\0';
+        }
+    } else {
+        strncpy(decoder->state.long_ps, candidate, sizeof(decoder->state.long_ps) - 1U);
+        decoder->state.long_ps[sizeof(decoder->state.long_ps) - 1U] = '\0';
+        decoder->state.has_long_ps = true;
     }
 }
 
@@ -282,12 +598,15 @@ static void reset_decoded_fields_only(tuner_rds_decoder_t *decoder)
     bool initialized = (decoder->magic == RDS_DECODER_MAGIC);
     tuner_rds_mode_t saved_mode = initialized ? decoder->mode : TUNER_RDS_MODE_STANDARD;
     rds_raw_t *saved_raw = initialized ? decoder->raw_ctx : NULL;
+    uint32_t saved_freq = initialized ? decoder->tuned_freq_khz : 0U;
     memset(decoder, 0, sizeof(*decoder));
     decoder->magic = RDS_DECODER_MAGIC;
     decoder->mode = saved_mode;
     decoder->raw_ctx = saved_raw;
+    decoder->tuned_freq_khz = saved_freq;
     decoder->state.mode = (uint8_t)saved_mode;
     reset_rt_buffer(decoder);
+    reset_lps_buffer(decoder);
 }
 
 void tuner_rds_decoder_reset(tuner_rds_decoder_t *decoder)
@@ -313,6 +632,7 @@ void tuner_rds_decoder_deinit(tuner_rds_decoder_t *decoder)
     }
     memset(decoder, 0, sizeof(*decoder));
     reset_rt_buffer(decoder);
+    reset_lps_buffer(decoder);
 }
 
 void tuner_rds_decoder_set_mode(tuner_rds_decoder_t *decoder, tuner_rds_mode_t mode)
@@ -348,10 +668,24 @@ tuner_rds_mode_t tuner_rds_decoder_get_mode(const tuner_rds_decoder_t *decoder)
     return decoder->mode;
 }
 
+void tuner_rds_decoder_set_tuned_freq(tuner_rds_decoder_t *decoder, uint32_t freq_khz)
+{
+    if (decoder == NULL) {
+        return;
+    }
+    if (decoder->magic != RDS_DECODER_MAGIC) {
+        tuner_rds_decoder_reset(decoder);
+    }
+    decoder->tuned_freq_khz = freq_khz;
+}
+
 void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw)
 {
     if (decoder == NULL || raw == NULL) {
         return;
+    }
+    if (decoder->magic != RDS_DECODER_MAGIC) {
+        tuner_rds_decoder_reset(decoder);
     }
 
     if ((raw->status & RDS_STATUS_SYNC) == 0) {
@@ -377,6 +711,22 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
     decoder->previous_c = raw->block_c;
     decoder->previous_d = raw->block_d;
 
+    uint8_t err_a = block_error(raw->dec_error, 14);
+    uint8_t err_b = block_error(raw->dec_error, 12);
+    uint8_t err_c = block_error(raw->dec_error, 10);
+    uint8_t err_d = block_error(raw->dec_error, 8);
+
+    // Record per-block error histogram (0=clean, 1=repaired, 2=doubtful, 3=uncorrectable)
+    decoder->stats.total_groups++;
+    decoder->stats.block_total[0]++;
+    decoder->stats.block_total[1]++;
+    decoder->stats.block_total[2]++;
+    decoder->stats.block_total[3]++;
+    decoder->stats.block_err_bins[0][err_a & 3U]++;
+    decoder->stats.block_err_bins[1][err_b & 3U]++;
+    decoder->stats.block_err_bins[2][err_c & 3U]++;
+    decoder->stats.block_err_bins[3][err_d & 3U]++;
+
     bool a_ok = block_ok(raw->dec_error, 14);
     bool b_ok = block_ok(raw->dec_error, 12);
     bool c_ok = block_ok(raw->dec_error, 10);
@@ -392,6 +742,17 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
     }
 
     uint8_t group = (uint8_t)(raw->block_b >> 11);
+    if (group < TUNER_RDS_GROUP_SLOTS) {
+        decoder->stats.group_counts[group]++;
+        tuner_rds_group_frame_t *frm = &decoder->stats.last_frame[group];
+        frm->block_a = raw->block_a;
+        frm->block_b = raw->block_b;
+        frm->block_c = raw->block_c;
+        frm->block_d = raw->block_d;
+        frm->dec_error = raw->dec_error;
+        frm->valid = true;
+    }
+
     switch (group) {
     case 0:
     case 1: {
@@ -404,10 +765,9 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
         decoder->state.tp = (raw->block_b & (1U << 10)) != 0;
         decoder->state.has_tp = true;
 
-        // Group 0A (group == 0) carries two AF codes in block C.
+        // Group 0A (group == 0) carries two AF codes in block C (Method A or Method B).
         if (group == 0 && c_ok) {
-            record_af_code(decoder, (uint8_t)(raw->block_c >> 8));
-            record_af_code(decoder, (uint8_t)(raw->block_c & 0xFFU));
+            decode_af_pair(decoder, (uint8_t)(raw->block_c >> 8), (uint8_t)(raw->block_c & 0xFFU));
         }
 
         if (d_ok) {
@@ -475,6 +835,7 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
             decoder->rt_segments |= (uint16_t)(1U << (pos / 4U));
             if (raw_text_has_end(decoder->rt_buffer, pos + 4U) || all_rt_segments_ready(decoder)) {
                 copy_clean_text(decoder->state.rt, sizeof(decoder->state.rt), decoder->rt_buffer, 64);
+                copy_raw_rt_text(decoder->state.rt_raw, sizeof(decoder->state.rt_raw), decoder->rt_buffer, 64);
                 decoder->state.has_rt = decoder->state.rt[0] != '\0';
             }
         }
@@ -497,6 +858,7 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
             decoder->rt_segments |= (uint16_t)(1U << (pos / 2U));
             if (raw_text_has_end(decoder->rt_buffer, pos + 2U) || all_rt_segments_ready(decoder)) {
                 copy_clean_text(decoder->state.rt, sizeof(decoder->state.rt), decoder->rt_buffer, 32);
+                copy_raw_rt_text(decoder->state.rt_raw, sizeof(decoder->state.rt_raw), decoder->rt_buffer, 32);
                 decoder->state.has_rt = decoder->state.rt[0] != '\0';
             }
         }
@@ -533,6 +895,21 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
         }
         break;
     }
+    case 28: {
+        // Group 14A: Enhanced Other Networks (EON)
+        decode_eon_14a(decoder, raw, a_ok, c_ok, d_ok);
+        break;
+    }
+    case 29: {
+        // Group 14B: EON fast TA switching
+        decode_eon_14b(decoder, raw, a_ok, d_ok);
+        break;
+    }
+    case 30: {
+        // Group 15A: Long PS (32-byte UTF-8)
+        decode_long_ps_15a(decoder, raw, c_ok, d_ok);
+        break;
+    }
     default:
         break;
     }
@@ -542,6 +919,9 @@ bool tuner_rds_decoder_process_raw_bits(tuner_rds_decoder_t *decoder, uint16_t s
 {
     if (decoder == NULL || (status & RDS_STATUS_SYNC) == 0U) {
         return false;
+    }
+    if (decoder->magic != RDS_DECODER_MAGIC) {
+        tuner_rds_decoder_reset(decoder);
     }
     if (decoder->raw_ctx == NULL) {
         decoder->raw_ctx = rds_raw_alloc();
@@ -584,6 +964,134 @@ void tuner_rds_decoder_snapshot(const tuner_rds_decoder_t *decoder, tuner_rds_st
     if (decoder == NULL || state == NULL) {
         return;
     }
+    if (decoder->magic != RDS_DECODER_MAGIC) {
+        memset(state, 0, sizeof(*state));
+        return;
+    }
 
     *state = decoder->state;
+}
+
+void tuner_rds_decoder_get_stats(const tuner_rds_decoder_t *decoder, tuner_rds_stats_t *stats)
+{
+    if (decoder == NULL || stats == NULL) {
+        return;
+    }
+    if (decoder->magic != RDS_DECODER_MAGIC) {
+        memset(stats, 0, sizeof(*stats));
+        return;
+    }
+    *stats = decoder->stats;
+}
+
+// ---- EON TA auto-switch & 10-second return state machine -------------------
+
+void tuner_eon_ta_init(tuner_eon_ta_tracker_t *tr)
+{
+    if (tr == NULL) {
+        return;
+    }
+    memset(tr, 0, sizeof(*tr));
+}
+
+void tuner_eon_ta_set_enabled(tuner_eon_ta_tracker_t *tr, bool enabled)
+{
+    if (tr == NULL) {
+        return;
+    }
+    tr->enabled = enabled;
+    if (!enabled) {
+        tr->state = TUNER_EON_TA_IDLE;
+    }
+}
+
+void tuner_eon_ta_cancel(tuner_eon_ta_tracker_t *tr)
+{
+    if (tr == NULL) {
+        return;
+    }
+    tr->state = TUNER_EON_TA_IDLE;
+    tr->origin_freq_khz = 0U;
+    tr->target_freq_khz = 0U;
+    tr->target_pi = 0U;
+    tr->target_ps[0] = '\0';
+}
+
+tuner_eon_ta_action_t tuner_eon_ta_step(tuner_eon_ta_tracker_t *tr,
+                                        const tuner_rds_state_t *rds,
+                                        uint8_t current_band,
+                                        uint32_t current_freq_khz,
+                                        uint32_t now_ms,
+                                        uint32_t *out_target_freq_khz)
+{
+    if (out_target_freq_khz != NULL) {
+        *out_target_freq_khz = 0U;
+    }
+    if (tr == NULL || rds == NULL) {
+        return TUNER_EON_TA_ACT_NONE;
+    }
+
+    if (tr->state == TUNER_EON_TA_IDLE) {
+        if (!tr->enabled || !rds->eon_ta_active || rds->eon_ta_freq_khz == 0U ||
+            rds->eon_ta_freq_khz == current_freq_khz) {
+            return TUNER_EON_TA_ACT_NONE;
+        }
+        tr->state = TUNER_EON_TA_SWITCHED;
+        tr->origin_band = current_band;
+        tr->origin_freq_khz = current_freq_khz;
+        tr->target_freq_khz = rds->eon_ta_freq_khz;
+        tr->target_pi = rds->eon_ta_pi;
+        tr->target_ps[0] = '\0';
+        for (uint8_t i = 0U; i < rds->eon_count; i++) {
+            if (rds->eon[i].pi == rds->eon_ta_pi && rds->eon[i].ps[0] != '\0') {
+                strncpy(tr->target_ps, rds->eon[i].ps, sizeof(tr->target_ps) - 1U);
+                tr->target_ps[sizeof(tr->target_ps) - 1U] = '\0';
+                break;
+            }
+        }
+        tr->last_ta_seen_ms = now_ms;
+        if (out_target_freq_khz != NULL) {
+            *out_target_freq_khz = tr->target_freq_khz;
+        }
+        return TUNER_EON_TA_ACT_TUNE_TO_TA;
+    }
+
+    // TUNER_EON_TA_SWITCHED: refresh timer while TA flag stays asserted on target station.
+    if (rds->has_ta && rds->ta) {
+        tr->last_ta_seen_ms = now_ms;
+        if (rds->has_ps && rds->ps[0] != '\0') {
+            strncpy(tr->target_ps, rds->ps, sizeof(tr->target_ps) - 1U);
+            tr->target_ps[sizeof(tr->target_ps) - 1U] = '\0';
+        }
+        return TUNER_EON_TA_ACT_NONE;
+    }
+
+    // Unsigned modular subtraction is 32-bit tick wrap-safe.
+    if ((uint32_t)(now_ms - tr->last_ta_seen_ms) >= TUNER_EON_TA_RETURN_TIMEOUT_MS) {
+        uint32_t origin = tr->origin_freq_khz;
+        tr->state = TUNER_EON_TA_IDLE;
+        tr->origin_freq_khz = 0U;
+        tr->target_freq_khz = 0U;
+        tr->target_pi = 0U;
+        tr->target_ps[0] = '\0';
+        if (out_target_freq_khz != NULL) {
+            *out_target_freq_khz = origin;
+        }
+        return origin > 0U ? TUNER_EON_TA_ACT_RETURN_ORIGIN : TUNER_EON_TA_ACT_NONE;
+    }
+
+    return TUNER_EON_TA_ACT_NONE;
+}
+
+uint8_t tuner_eon_ta_remaining_sec(const tuner_eon_ta_tracker_t *tr, uint32_t now_ms)
+{
+    if (tr == NULL || tr->state != TUNER_EON_TA_SWITCHED) {
+        return 0U;
+    }
+    uint32_t elapsed = (uint32_t)(now_ms - tr->last_ta_seen_ms);
+    if (elapsed >= TUNER_EON_TA_RETURN_TIMEOUT_MS) {
+        return 0U;
+    }
+    uint32_t rem_ms = TUNER_EON_TA_RETURN_TIMEOUT_MS - elapsed;
+    return (uint8_t)((rem_ms + 999U) / 1000U);
 }
