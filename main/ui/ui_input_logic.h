@@ -70,8 +70,22 @@ int8_t UI_IRAM_ATTR ui_rotary_sm_step(ui_rotary_sm_t *sm, uint8_t ab);
 // Convert detent delta and current timestamp into accelerated tuning steps.
 int16_t ui_rotary_sm_accelerate(ui_rotary_sm_t *sm, int8_t detent, uint32_t now_ms);
 
+typedef struct {
+    bool holding;
+    bool fired;
+    bool suppress_release;
+    uint32_t hold_start_ms;
+} ui_combo_hold_sm_t;
+
 void ui_button_sm_init(ui_button_sm_t *sm);
 ui_btn_event_t ui_button_sm_update(ui_button_sm_t *sm, bool pressed_now, uint32_t now_ms);
+
+void ui_combo_hold_sm_init(ui_combo_hold_sm_t *sm);
+// Non-blocking dual-key hold detector (e.g. MODE+BAND held for 1500 ms -> key lock).
+// Returns true once when the combo hold threshold is reached. Sets *suppress_keys
+// to true while both keys are down or until both keys are released after a combo.
+bool ui_combo_hold_sm_update(ui_combo_hold_sm_t *sm, bool key_a_pressed, bool key_b_pressed,
+                             uint32_t now_ms, uint32_t hold_ms, bool *suppress_keys);
 
 void ui_battery_filter_init(ui_battery_filter_t *flt);
 uint8_t ui_battery_mv_to_percent(uint16_t mv);

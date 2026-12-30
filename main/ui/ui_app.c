@@ -45,17 +45,83 @@ static bool s_last_amp_muted;
 static bool be_tune_freq(void *ctx, uint8_t band, uint32_t freq_khz)
 {
     (void)ctx;
+    if (band == UI_BAND_OIRT || band == UI_BAND_AIR) {
+        tuner_ext_state_t ext;
+        tuner_controller_get_ext_state(&ext);
+        tef_demod_t demod = ext.settings.demod;
+        if (!ui_demod_is_allowed(band, (uint8_t)demod)) {
+            demod = (tef_demod_t)ui_demod_default_for_band(band);
+        }
+        return app_settings_tune_ext(freq_khz * 1000U, demod) == ESP_OK;
+    }
     if (ui_band_is_fm_like(band)) {
         return app_settings_tune_fm(freq_khz) == ESP_OK;
     }
     return app_settings_tune_am(freq_khz) == ESP_OK;
 }
 
+static bool be_tune_freq_hz(void *ctx, uint8_t band, uint8_t demod, uint32_t freq_hz)
+{
+    (void)ctx;
+    if (band == UI_BAND_FM && demod == UI_DEMOD_WFM && (freq_hz % 10000U) == 0U) {
+        return app_settings_tune_fm(freq_hz / 1000U) == ESP_OK;
+    }
+    if ((band == UI_BAND_LW || band == UI_BAND_MW || band == UI_BAND_SW) &&
+        demod == UI_DEMOD_AM && (freq_hz % 1000U) == 0U) {
+        return app_settings_tune_am(freq_hz / 1000U) == ESP_OK;
+    }
+    return app_settings_tune_ext(freq_hz, (tef_demod_t)demod) == ESP_OK;
+}
+
 static bool be_switch_band(void *ctx, uint8_t band)
 {
     (void)ctx;
-    uint32_t applied = 0;
-    return app_settings_switch_band((tef_band_t)band, &applied) == ESP_OK;
+    uint32_t applied_hz = 0;
+    return app_settings_switch_band_ext((tef_band_t)band, &applied_hz) == ESP_OK;
+}
+
+static bool be_set_demod(void *ctx, uint8_t demod)
+{
+    (void)ctx;
+    return app_settings_set_ext_demod((tef_demod_t)demod) == ESP_OK;
+}
+
+static bool be_set_am_filter(void *ctx, uint8_t choice)
+{
+    (void)ctx;
+    return app_settings_set_ext_am_filter(choice) == ESP_OK;
+}
+
+static bool be_set_fm_custom_bw(void *ctx, uint16_t bw_khz)
+{
+    (void)ctx;
+    return app_settings_set_ext_fm_custom_bw(bw_khz) == ESP_OK;
+}
+
+static bool be_set_step_hz(void *ctx, uint32_t step_hz)
+{
+    (void)ctx;
+    return app_settings_set_ext_step_hz(step_hz) == ESP_OK;
+}
+
+static bool be_set_ssb_agc_fast(void *ctx, bool fast)
+{
+    (void)ctx;
+    return app_settings_set_ext_ssb_agc_fast(fast) == ESP_OK;
+}
+
+static bool be_set_sam_side(void *ctx, uint8_t side)
+{
+    (void)ctx;
+    return app_settings_set_ext_sam_side(side) == ESP_OK;
+}
+
+static bool be_set_decoder(void *ctx, uint8_t decoder_mode, uint8_t rtty_mode,
+                           bool reverse, uint32_t pitch_hz)
+{
+    (void)ctx;
+    return tuner_controller_set_decoder((cw_decoder_mode_t)decoder_mode,
+                                        rtty_mode, reverse, pitch_hz) == ESP_OK;
 }
 
 static bool be_set_volume(void *ctx, uint8_t volume_pct)
@@ -221,7 +287,15 @@ static void be_display_wake(void *ctx, uint8_t pct)
 static const ui_radio_backend_t s_backend = {
     .ctx = NULL,
     .tune_freq = be_tune_freq,
+    .tune_freq_hz = be_tune_freq_hz,
     .switch_band = be_switch_band,
+    .set_demod = be_set_demod,
+    .set_am_filter = be_set_am_filter,
+    .set_fm_custom_bw = be_set_fm_custom_bw,
+    .set_step_hz = be_set_step_hz,
+    .set_ssb_agc_fast = be_set_ssb_agc_fast,
+    .set_sam_side = be_set_sam_side,
+    .set_decoder = be_set_decoder,
     .set_volume = be_set_volume,
     .set_mute = be_set_mute,
     .set_forced_mono = be_set_forced_mono,
@@ -248,6 +322,8 @@ static const ui_radio_backend_t s_backend = {
 static void snapshot_shared_state(ui_vm_t *vm)
 {
     tuner_state_t t = tuner_controller_get_state();
+    tuner_ext_state_t ext;
+    tuner_controller_get_ext_state(&ext);
     tuner_rds_state_t rds;
     tuner_controller_get_rds_state(&rds);
     app_tuner_settings_t tcfg;
@@ -256,7 +332,9 @@ static void snapshot_shared_state(ui_vm_t *vm)
     app_settings_get_device(&dcfg);
 
     vm->radio.band = (uint8_t)t.active_band;
+    vm->radio.demod = (uint8_t)ext.settings.demod;
     vm->radio.freq_khz = t.status.frequency;
+    vm->radio.freq_hz = (ext.freq_hz > 0U) ? ext.freq_hz : (t.status.frequency * 1000U);
     vm->radio.stereo = t.status.stereo;
     vm->radio.seeking = t.seeking;
     vm->radio.level_db10 = t.quality.level;
@@ -276,6 +354,34 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.eq_enabled = tcfg.eq_enabled;
     vm->radio.fm_bw_khz = tcfg.fm_bandwidth_khz;
     vm->radio.am_bw_khz = tcfg.am_bandwidth_khz;
+
+    vm->radio.am_filter = ext.settings.am_filter;
+    vm->radio.fm_custom_bw_khz = ext.settings.fm_custom_bw_khz;
+    vm->radio.step_hz = ext.settings.step_hz;
+    vm->radio.ssb_agc_fast = ext.settings.ssb_agc_fast;
+    vm->radio.sam_side = ext.settings.sam_side;
+
+    vm->radio.decoder_running = ext.decoder_running;
+    vm->radio.decoder_mode = (uint8_t)ext.decoder_mode;
+    vm->radio.decoder_rtty_mode = ext.decoder_rtty_mode;
+    vm->radio.decoder_reverse = ext.decoder_reverse;
+    vm->radio.decoder_pitch_hz = (uint16_t)(ext.decoder_pitch_hz > 0U ? ext.decoder_pitch_hz : 700U);
+    if (ext.decoder_running || ui_demod_is_text_decoder(vm->radio.demod)) {
+        tuner_controller_decoder_snapshot_text(vm->radio.decoder_text, sizeof(vm->radio.decoder_text));
+        cw_decoder_stats_t dstats;
+        if (tuner_controller_decoder_get_stats(&dstats)) {
+            vm->radio.decoder_wpm = (dstats.wpm > 0.5f && dstats.wpm < 200.0f)
+                                    ? (uint16_t)(dstats.wpm + 0.5f) : 0U;
+            vm->radio.decoder_baud100 = (dstats.baud > 0.1f && dstats.baud < 600.0f)
+                                        ? (uint16_t)(dstats.baud * 100.0f + 0.5f) : 0U;
+            vm->radio.decoder_offset_hz = (int16_t)dstats.offset_hz;
+        }
+    } else {
+        vm->radio.decoder_text[0] = '\0';
+        vm->radio.decoder_wpm = 0U;
+        vm->radio.decoder_baud100 = 0U;
+        vm->radio.decoder_offset_hz = 0;
+    }
 
     vm->radio.wifi_mode = (uint8_t)wifi_manager_get_mode();
     vm->radio.tcp_enabled = dcfg.tcp_enabled;

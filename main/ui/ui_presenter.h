@@ -1,7 +1,8 @@
 // Layer 3 Common UI Presenter (board- and panel-agnostic pure C).
-// Owns view state machines, radio control actions, volume quick-mode,
-// auto-sleep/wake power saving, direct numeric frequency entry, and
-// bidirectional sync with Layer 1 Radio Core through injected callbacks.
+// Owns view state machines, radio control actions, V3 demod/band/filter/step
+// orchestration, CW/RTTY/PSK31 decoder text formatting, key lock, volume
+// quick-mode, auto-sleep/wake power saving, direct numeric frequency entry,
+// and bidirectional sync with Layer 1 Radio Core through injected callbacks.
 #pragma once
 
 #include "ui_action.h"
@@ -18,6 +19,40 @@
 #define UI_PEAK_HOLD_MS         1500U
 #define UI_PEAK_DECAY_STEP_MS   100U
 #define UI_PEAK_DECAY_DB10      30
+#define UI_LOCK_FLASH_MS        750U
+#define UI_DECODER_TEXT_MAX     192U
+#define UI_AM_FILTER_COUNT      14U
+#define UI_NFM_FILTER_COUNT     5U
+
+// Band numeric values match tef_band_t in components/tef6686/tef6686.h
+#define UI_BAND_FM              0U
+#define UI_BAND_LW              1U
+#define UI_BAND_MW              2U
+#define UI_BAND_SW              3U
+#define UI_BAND_OIRT            4U
+#define UI_BAND_AIR             5U
+
+// Demodulator numeric values match tef_demod_t in components/tef6686/tef6686.h
+#define UI_DEMOD_WFM            0U
+#define UI_DEMOD_AM             1U
+#define UI_DEMOD_USB            2U
+#define UI_DEMOD_LSB            3U
+#define UI_DEMOD_CW             4U
+#define UI_DEMOD_RTTY           5U
+#define UI_DEMOD_PSK            6U
+#define UI_DEMOD_SAM            7U
+#define UI_DEMOD_NFM            8U
+
+// Decoder numeric values match cw_decoder_mode_t in cw_decoder.h
+#define UI_DECODER_OFF          0U
+#define UI_DECODER_CW           1U
+#define UI_DECODER_RTTY         2U
+#define UI_DECODER_PSK31        3U
+
+// SAM sideband selection matches tef6686_set_sam_sideband()
+#define UI_SAM_SIDE_BOTH        0U
+#define UI_SAM_SIDE_USB         1U
+#define UI_SAM_SIDE_LSB         2U
 
 typedef enum {
     UI_VIEW_MAIN = 0,
@@ -27,7 +62,11 @@ typedef enum {
 } ui_view_t;
 
 typedef enum {
-    UI_MENU_VOLUME = 0,
+    UI_MENU_DEMOD = 0,
+    UI_MENU_SAM_SIDE,
+    UI_MENU_SSB_AGC,
+    UI_MENU_KEY_LOCK,
+    UI_MENU_VOLUME,
     UI_MENU_SEEK_UP,
     UI_MENU_SEEK_DOWN,
     UI_MENU_DEEMPHASIS,
@@ -47,8 +86,10 @@ typedef enum {
 
 // Compact, ESP-IDF-free radio snapshot consumed by Layer 3 presenter & Layer 4 layouts.
 typedef struct {
-    uint8_t band;             // 0=FM, 1=LW, 2=MW, 3=SW, 4=OIRT, 5=AIR
-    uint32_t freq_khz;
+    uint8_t band;             // UI_BAND_* (0=FM, 1=LW, 2=MW, 3=SW, 4=OIRT, 5=AIR)
+    uint8_t demod;            // UI_DEMOD_* (WFM/AM/USB/LSB/CW/RTTY/PSK/SAM/NFM)
+    uint32_t freq_khz;        // Rounded kHz (legacy & preset compatibility)
+    uint32_t freq_hz;         // Exact Hz (0 => falls back to freq_khz * 1000)
     bool stereo;
     bool seeking;
     int16_t level_db10;       // dBf * 10
@@ -66,8 +107,24 @@ typedef struct {
     uint8_t agc_index;        // 0..3
     bool ims_enabled;
     bool eq_enabled;
-    uint16_t fm_bw_khz;       // 0=AUTO
-    uint16_t am_bw_khz;
+    uint16_t fm_bw_khz;       // 0=AUTO or 56..311 (or 28..48 custom)
+    uint16_t am_bw_khz;       // legacy 3/4/6/8 kHz
+    // V3 extended DSP state
+    uint8_t am_filter;        // 0=legacy am_bw_khz, 1..14 custom AM/SSB filter
+    uint16_t fm_custom_bw_khz;// 0=off, 28/32/36/42/48 kHz (NFM / narrow FM)
+    uint32_t step_hz;         // 0=use active band/mode step table
+    bool ssb_agc_fast;        // false=SLOW, true=FAST
+    uint8_t sam_side;         // UI_SAM_SIDE_BOTH / USB / LSB
+    // Live CW / RTTY / PSK31 decoder snapshot
+    bool decoder_running;
+    uint8_t decoder_mode;     // UI_DECODER_*
+    uint8_t decoder_rtty_mode;// 0=45.45/170, 1=50/450, 2=75/170
+    bool decoder_reverse;
+    uint16_t decoder_pitch_hz;// Default 700 Hz
+    uint16_t decoder_wpm;     // Measured CW WPM (0 = estimating)
+    uint16_t decoder_baud100; // RTTY/PSK31 baud * 100 (e.g. 4545, 3125)
+    int16_t decoder_offset_hz;// Tone offset in Hz
+    char decoder_text[UI_DECODER_TEXT_MAX];
     // Connectivity
     uint8_t wifi_mode;        // 0=OFF, 1=AP, 2=STA, 3=APSTA
     bool tcp_enabled;
@@ -126,6 +183,10 @@ typedef struct {
     ui_direct_entry_t direct;
     bool vol_adjust_mode;
     uint32_t vol_mode_until_ms;
+    bool key_locked;
+    uint32_t lock_flash_until_ms;
+    uint8_t ssb_step_idx;     // 0=10Hz, 1=100Hz, 2=1kHz, 3=5kHz
+    uint8_t air_step_idx;     // 0=8.33k, 1=12.5k, 2=25k, 3=100k, 4=1M
     bool sleeping;
     uint32_t last_activity_ms;
     uint8_t menu_cursor;
@@ -149,7 +210,16 @@ typedef struct {
 typedef struct {
     void *ctx;
     bool (*tune_freq)(void *ctx, uint8_t band, uint32_t freq_khz);
+    bool (*tune_freq_hz)(void *ctx, uint8_t band, uint8_t demod, uint32_t freq_hz);
     bool (*switch_band)(void *ctx, uint8_t band);
+    bool (*set_demod)(void *ctx, uint8_t demod);
+    bool (*set_am_filter)(void *ctx, uint8_t choice);
+    bool (*set_fm_custom_bw)(void *ctx, uint16_t bw_khz);
+    bool (*set_step_hz)(void *ctx, uint32_t step_hz);
+    bool (*set_ssb_agc_fast)(void *ctx, bool fast);
+    bool (*set_sam_side)(void *ctx, uint8_t side);
+    bool (*set_decoder)(void *ctx, uint8_t decoder_mode, uint8_t rtty_mode,
+                        bool reverse, uint32_t pitch_hz);
     bool (*set_volume)(void *ctx, uint8_t volume_pct);
     bool (*set_mute)(void *ctx, bool muted);
     bool (*set_forced_mono)(void *ctx, bool mono);
@@ -185,14 +255,43 @@ static inline bool ui_time_before(uint32_t now_ms, uint32_t deadline_ms)
 bool ui_band_is_fm_like(uint8_t band);
 const char *ui_band_short_name(uint8_t band);
 void ui_band_limits_khz(uint8_t band, uint32_t *min_khz, uint32_t *max_khz);
+void ui_band_limits_hz(uint8_t band, uint32_t *min_hz, uint32_t *max_hz);
+
+// V3 demodulation, filter, step, and sub-band helpers
+const char *ui_demod_short_name(uint8_t demod);
+const char *ui_sam_side_name(uint8_t sam_side);
+bool ui_demod_is_ssb_family(uint8_t demod);
+bool ui_demod_is_text_decoder(uint8_t demod);
+bool ui_demod_is_allowed(uint8_t band, uint8_t demod);
+uint8_t ui_demod_next_for_band(uint8_t band, uint8_t cur_demod);
+uint8_t ui_demod_default_for_band(uint8_t band);
+uint8_t ui_decoder_mode_for_demod(uint8_t demod);
+
+uint16_t ui_am_filter_width_x10(uint8_t choice);
+uint8_t ui_am_filter_next_choice(uint8_t current_choice);
+uint16_t ui_nfm_filter_next_khz(uint16_t current_bw_khz);
+void ui_format_bw_short(const ui_radio_snapshot_t *r, char *buf, size_t len);
+void ui_format_step_short(uint32_t step_hz, char *buf, size_t len);
+
+uint32_t ui_radio_effective_freq_hz(const ui_radio_snapshot_t *r);
+uint32_t ui_presenter_active_step_hz(const ui_vm_t *vm);
 void ui_format_freq_str(uint8_t band, uint32_t freq_khz, char *buf, size_t len);
+void ui_format_freq_hz_str(uint8_t band, uint8_t demod, uint32_t freq_hz, char *buf, size_t len);
 bool ui_direct_freq_parse(uint8_t band, const char *digits, uint32_t *out_khz);
 // Return character index in freq_str corresponding to the active tuning step, or -1.
 int8_t ui_freq_step_digit_index(uint8_t band, const char *freq_str, uint32_t step_khz);
+int8_t ui_freq_step_digit_index_hz(uint8_t band, uint8_t demod, const char *freq_str, uint32_t step_hz);
 // Return broadcast/amateur meter-band label for LW/MW/SW frequencies (or NULL for FM-like).
 const char *ui_am_sw_meter_band_name(uint8_t band, uint32_t freq_khz);
+// Return VHF/Airband allocation name for 108-327 MHz.
+const char *ui_vhf_air_subband_name(uint32_t freq_khz);
 // Return 2-letter ISO/DXCC country code from IEC 62106 (PI country nibble + ECC), or NULL.
 const char *ui_rds_ecc_country_code(const char *pi_hex, bool has_ecc, uint8_t ecc);
+// Format rolling CW/RTTY/PSK31 decoder text into the latest two display lines.
+void ui_decoder_format_two_lines(const char *raw_text,
+                                 char *line1, size_t line1_sz,
+                                 char *line2, size_t line2_sz,
+                                 size_t max_cols);
 // Find first valid preset matching (band, freq_khz); returns 0..UI_PRESET_SLOTS-1 or -1.
 int8_t ui_presenter_find_preset(const ui_preset_bank_t *presets, uint8_t band, uint32_t freq_khz);
 // Update S-Meter 1.5s peak-hold tracker from vm->radio (wrap-safe).

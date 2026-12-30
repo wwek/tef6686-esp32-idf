@@ -20,6 +20,7 @@ typedef struct {
     int16_t rotary_steps; // Accelerated tuning steps since last poll
     int8_t rotary_raw;    // Unaccelerated detents (for menu/list navigation)
     ui_btn_event_t key_events[UI_KEY_COUNT];
+    bool keylock_combo_triggered; // MODE + BAND held together for 1.5s (PE5PVB v3 convention)
 } ui_input_raw_poll_t;
 
 esp_err_t ui_input_hw_init(void);

@@ -31,7 +31,15 @@ static int s_tests_passed = 0;
 
 typedef struct {
     uint32_t last_freq_khz;
+    uint32_t last_freq_hz;
     uint8_t last_band;
+    uint8_t last_demod;
+    uint8_t last_am_filter;
+    uint16_t last_fm_custom_bw;
+    uint32_t last_step_hz;
+    bool last_ssb_agc_fast;
+    uint8_t last_sam_side;
+    uint8_t last_decoder_mode;
     uint8_t volume_pct;
     bool muted;
     int sleep_calls;
@@ -45,6 +53,70 @@ static bool mock_tune(void *ctx, uint8_t band, uint32_t freq_khz)
     mock_be_t *m = (mock_be_t *)ctx;
     m->last_band = band;
     m->last_freq_khz = freq_khz;
+    m->last_freq_hz = freq_khz * 1000U;
+    return true;
+}
+
+static bool mock_tune_hz(void *ctx, uint8_t band, uint8_t demod, uint32_t freq_hz)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_band = band;
+    m->last_demod = demod;
+    m->last_freq_hz = freq_hz;
+    m->last_freq_khz = (freq_hz + 500U) / 1000U;
+    return true;
+}
+
+static bool mock_set_demod(void *ctx, uint8_t demod)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_demod = demod;
+    return true;
+}
+
+static bool mock_set_am_filter(void *ctx, uint8_t choice)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_am_filter = choice;
+    return true;
+}
+
+static bool mock_set_fm_custom_bw(void *ctx, uint16_t bw_khz)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_fm_custom_bw = bw_khz;
+    return true;
+}
+
+static bool mock_set_step_hz(void *ctx, uint32_t step_hz)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_step_hz = step_hz;
+    return true;
+}
+
+static bool mock_set_ssb_agc_fast(void *ctx, bool fast)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_ssb_agc_fast = fast;
+    return true;
+}
+
+static bool mock_set_sam_side(void *ctx, uint8_t side)
+{
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_sam_side = side;
+    return true;
+}
+
+static bool mock_set_decoder(void *ctx, uint8_t decoder_mode, uint8_t rtty_mode,
+                             bool reverse, uint32_t pitch_hz)
+{
+    (void)rtty_mode;
+    (void)reverse;
+    (void)pitch_hz;
+    mock_be_t *m = (mock_be_t *)ctx;
+    m->last_decoder_mode = decoder_mode;
     return true;
 }
 
@@ -543,7 +615,7 @@ static int test_clock_and_rtc_menu(void)
     ui_gfx_begin_band(&g, band_unset, UI_GFX_SCREEN_W, 0, UI_GFX_BAND_H);
     ui_layout_render_band(&vm, &g, 200U);
 
-    // Top bar with synced UTC clock (14:28) must differ in the clock badge region (x: 200..238)
+    // Top bar with synced UTC clock (14:28) must differ in the clock badge region (x: 222..258)
     vm.radio.time_valid = true;
     vm.radio.time_hour = 14U;
     vm.radio.time_minute = 28U;
@@ -553,7 +625,7 @@ static int test_clock_and_rtc_menu(void)
 
     size_t clk_diff = 0;
     for (int y = 4; y < 20; y++) {
-        for (int x = 200; x < 238; x++) {
+        for (int x = 222; x < 258; x++) {
             if (band_unset[y * UI_GFX_SCREEN_W + x] != band_synced[y * UI_GFX_SCREEN_W + x]) {
                 clk_diff++;
             }
@@ -725,6 +797,225 @@ static int test_dx_polish_features(void)
     return 0;
 }
 
+static int test_v3_modes_airband_decoder_and_keylock(void)
+{
+    mock_be_t mock;
+    memset(&mock, 0, sizeof(mock));
+    mock.volume_pct = 60U;
+
+    ui_radio_backend_t be = {
+        .ctx = &mock,
+        .tune_freq = mock_tune,
+        .tune_freq_hz = mock_tune_hz,
+        .switch_band = mock_switch_band,
+        .set_demod = mock_set_demod,
+        .set_am_filter = mock_set_am_filter,
+        .set_fm_custom_bw = mock_set_fm_custom_bw,
+        .set_step_hz = mock_set_step_hz,
+        .set_ssb_agc_fast = mock_set_ssb_agc_fast,
+        .set_sam_side = mock_set_sam_side,
+        .set_decoder = mock_set_decoder,
+        .set_volume = mock_set_vol,
+        .set_mute = mock_set_mute,
+        .save_cfg = mock_save_cfg,
+    };
+
+    ui_vm_t vm;
+    ui_presenter_init(&vm, NULL, NULL, 1000U);
+    vm.radio.band = UI_BAND_FM;
+    vm.radio.demod = UI_DEMOD_WFM;
+    vm.radio.freq_khz = 103900U;
+    vm.radio.freq_hz = 103900000U;
+
+    // 1) All 6 bands cycle cleanly including OIRT and VHF/Airband
+    const uint8_t expected_bands[6] = {
+        UI_BAND_OIRT, UI_BAND_LW, UI_BAND_MW, UI_BAND_SW, UI_BAND_AIR, UI_BAND_FM
+    };
+    for (size_t i = 0; i < 6U; i++) {
+        ui_presenter_handle_action(&vm, &be, UI_ACT_BAND_NEXT, 0, (uint32_t)(1100U + i * 50U));
+        CHECK(vm.radio.band == expected_bands[i]);
+        CHECK(mock.last_band == expected_bands[i]);
+    }
+
+    // 2) SW cycles all 8 modes in PE5PVB v3 order: AM -> SAM -> USB -> LSB -> CW -> RTTY -> PSK -> NFM -> AM
+    vm.radio.band = UI_BAND_SW;
+    vm.radio.demod = UI_DEMOD_AM;
+    vm.radio.freq_khz = 7105U;
+    vm.radio.freq_hz = 7105000U;
+    const uint8_t sw_modes[8] = {
+        UI_DEMOD_SAM, UI_DEMOD_USB, UI_DEMOD_LSB, UI_DEMOD_CW,
+        UI_DEMOD_RTTY, UI_DEMOD_PSK, UI_DEMOD_NFM, UI_DEMOD_AM
+    };
+    for (size_t i = 0; i < 8U; i++) {
+        ui_presenter_handle_action(&vm, &be, UI_ACT_DEMOD_NEXT, 0, (uint32_t)(2000U + i * 50U));
+        CHECK(vm.radio.demod == sw_modes[i]);
+        CHECK(mock.last_demod == sw_modes[i]);
+        if (sw_modes[i] == UI_DEMOD_CW) {
+            CHECK(vm.radio.decoder_running && mock.last_decoder_mode == UI_DECODER_CW);
+        } else if (sw_modes[i] == UI_DEMOD_RTTY) {
+            CHECK(vm.radio.decoder_running && mock.last_decoder_mode == UI_DECODER_RTTY);
+        } else if (sw_modes[i] == UI_DEMOD_PSK) {
+            CHECK(vm.radio.decoder_running && mock.last_decoder_mode == UI_DECODER_PSK31);
+        } else {
+            CHECK(!vm.radio.decoder_running && mock.last_decoder_mode == UI_DECODER_OFF);
+        }
+    }
+
+    // 3) 14-step AM/SSB filter cycle covers 1.8 kHz .. 17.0 kHz monotonically in width order
+    vm.radio.demod = UI_DEMOD_USB;
+    vm.radio.am_filter = 0U;
+    uint16_t prev_w10 = 0U;
+    for (size_t i = 0; i < UI_AM_FILTER_COUNT; i++) {
+        ui_presenter_handle_action(&vm, &be, UI_ACT_BW_NEXT, 0, (uint32_t)(3000U + i * 50U));
+        uint16_t w10 = ui_am_filter_width_x10(vm.radio.am_filter);
+        CHECK(w10 > prev_w10);
+        CHECK(mock.last_am_filter == vm.radio.am_filter);
+        prev_w10 = w10;
+    }
+    CHECK(prev_w10 == 170U); // 17.0 kHz max
+    ui_presenter_handle_action(&vm, &be, UI_ACT_BW_NEXT, 0, 3800U);
+    CHECK(ui_am_filter_width_x10(vm.radio.am_filter) == 18U); // wraps back to 1.8 kHz
+
+    // 4) 5-step NFM filter cycle covers 28 -> 32 -> 36 -> 42 -> 48 -> 28 kHz
+    vm.radio.demod = UI_DEMOD_NFM;
+    vm.radio.fm_custom_bw_khz = 0U;
+    const uint16_t nfm_bws[6] = { 28U, 32U, 36U, 42U, 48U, 28U };
+    for (size_t i = 0; i < 6U; i++) {
+        ui_presenter_handle_action(&vm, &be, UI_ACT_BW_NEXT, 0, (uint32_t)(4000U + i * 50U));
+        CHECK(vm.radio.fm_custom_bw_khz == nfm_bws[i]);
+        CHECK(mock.last_fm_custom_bw == nfm_bws[i]);
+    }
+
+    // 5) SW USB 100 Hz fine tuning & step underline index
+    vm.radio.band = UI_BAND_SW;
+    vm.radio.demod = UI_DEMOD_USB;
+    vm.radio.freq_hz = 7105000U;
+    vm.radio.freq_khz = 7105U;
+    vm.ssb_step_idx = 1U; // 100 Hz
+    vm.radio.step_hz = 100U;
+    char fbuf[16];
+    ui_format_freq_hz_str(UI_BAND_SW, UI_DEMOD_USB, 7105000U, fbuf, sizeof(fbuf));
+    CHECK(strcmp(fbuf, "7105.0") == 0);
+    CHECK(ui_freq_step_digit_index_hz(UI_BAND_SW, UI_DEMOD_USB, fbuf, 100U) == 5);  // '.0'
+    CHECK(ui_freq_step_digit_index_hz(UI_BAND_SW, UI_DEMOD_USB, fbuf, 1000U) == 3); // '5'
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +3, 4500U);
+    CHECK(vm.radio.freq_hz == 7105300U && mock.last_freq_hz == 7105300U);
+
+    // 6) VHF / Airband (108-327 MHz) exact 8.33 kHz aviation channel raster + step underline
+    vm.radio.band = UI_BAND_AIR;
+    vm.radio.demod = UI_DEMOD_AM;
+    vm.radio.freq_hz = 118400000U;
+    vm.radio.freq_khz = 118400U;
+    vm.air_step_idx = 0U; // 8.33 kHz
+    vm.radio.step_hz = 8333U;
+    CHECK(strstr(ui_vhf_air_subband_name(118400U), "Civil Airband") != NULL);
+    CHECK(strstr(ui_vhf_air_subband_name(243000U), "UHF Mil") != NULL);
+    ui_format_freq_hz_str(UI_BAND_AIR, UI_DEMOD_AM, 118400000U, fbuf, sizeof(fbuf));
+    CHECK(strcmp(fbuf, "118.400") == 0);
+    CHECK(ui_freq_step_digit_index_hz(UI_BAND_AIR, UI_DEMOD_AM, fbuf, 8333U) == 6);
+    CHECK(ui_freq_step_digit_index_hz(UI_BAND_AIR, UI_DEMOD_AM, fbuf, 25000U) == 5);
+    CHECK(ui_freq_step_digit_index_hz(UI_BAND_AIR, UI_DEMOD_AM, fbuf, 100000U) == 4);
+    CHECK(ui_freq_step_digit_index_hz(UI_BAND_AIR, UI_DEMOD_AM, fbuf, 1000000U) == 2);
+
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +1, 4600U);
+    CHECK(vm.radio.freq_hz == 118408000U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +1, 4650U);
+    CHECK(vm.radio.freq_hz == 118417000U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +1, 4700U);
+    CHECK(vm.radio.freq_hz == 118425000U); // Exact 25 kHz convergence after 3 steps!
+
+    // 7) SAM sideband & SSB AGC menu toggles
+    vm.view = UI_VIEW_MENU;
+    vm.menu_cursor = UI_MENU_SAM_SIDE;
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 5000U);
+    CHECK(vm.radio.sam_side == UI_SAM_SIDE_USB && mock.last_sam_side == UI_SAM_SIDE_USB);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 5050U);
+    CHECK(vm.radio.sam_side == UI_SAM_SIDE_LSB && mock.last_sam_side == UI_SAM_SIDE_LSB);
+    vm.menu_cursor = UI_MENU_SSB_AGC;
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 5100U);
+    CHECK(vm.radio.ssb_agc_fast && mock.last_ssb_agc_fast);
+
+    // 8) CW / RTTY / PSK31 two-line rolling formatter + live decoder card rendering
+    char l1[64], l2[64];
+    ui_decoder_format_two_lines("LINE ONE\nCQ DE BG1DX\nUR RST 599 K", l1, sizeof(l1), l2, sizeof(l2), 48U);
+    CHECK(strcmp(l1, "CQ DE BG1DX") == 0);
+    CHECK(strcmp(l2, "UR RST 599 K") == 0);
+
+    static uint16_t band_idle[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    static uint16_t band_live[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    ui_gfx_t g;
+    vm.view = UI_VIEW_MAIN;
+    vm.radio.band = UI_BAND_SW;
+    vm.radio.demod = UI_DEMOD_CW;
+    vm.radio.decoder_running = true;
+    vm.radio.decoder_wpm = 20U;
+    vm.radio.decoder_text[0] = '\0';
+    ui_gfx_begin_band(&g, band_idle, UI_GFX_SCREEN_W, 186, UI_GFX_BAND_H);
+    ui_layout_render_band(&vm, &g, 5200U);
+    strcpy(vm.radio.decoder_text, "CQ CQ DE BG1DX K\nDE JA1XYZ 599");
+    ui_gfx_begin_band(&g, band_live, UI_GFX_SCREEN_W, 186, UI_GFX_BAND_H);
+    ui_layout_render_band(&vm, &g, 5250U);
+    size_t dec_diff = 0;
+    for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
+        if (band_idle[i] != band_live[i]) dec_diff++;
+    }
+    CHECK(dec_diff > 100U);
+
+    // 9) Key-lock combo detector (MODE+BAND 1500 ms) + presenter lock interception
+    ui_combo_hold_sm_t combo;
+    ui_combo_hold_sm_init(&combo);
+    bool suppress = false;
+    CHECK(!ui_combo_hold_sm_update(&combo, true, true, 1000U, 1500U, &suppress) && suppress);
+    CHECK(!ui_combo_hold_sm_update(&combo, true, true, 2400U, 1500U, &suppress) && suppress);
+    CHECK(ui_combo_hold_sm_update(&combo, true, true, 2500U, 1500U, &suppress) && suppress);
+    // Holding further does not re-fire; releasing one key keeps suppressing until both released
+    CHECK(!ui_combo_hold_sm_update(&combo, true, true, 2800U, 1500U, &suppress) && suppress);
+    CHECK(!ui_combo_hold_sm_update(&combo, true, false, 2900U, 1500U, &suppress) && suppress);
+    CHECK(!ui_combo_hold_sm_update(&combo, false, false, 2950U, 1500U, &suppress) && !suppress);
+
+    uint32_t locked_freq_hz = vm.radio.freq_hz;
+    uint8_t locked_band = vm.radio.band;
+    ui_presenter_handle_action(&vm, &be, UI_ACT_KEY_LOCK_TOGGLE, 0, 6000U);
+    CHECK(vm.key_locked);
+    // All local inputs swallowed while locked
+    ui_presenter_handle_action(&vm, &be, UI_ACT_TUNE_DELTA, +5, 6100U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_BAND_NEXT, 0, 6150U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_MENU_TOGGLE, 0, 6200U);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_DIGIT_9, 0, 6250U);
+    CHECK(vm.radio.freq_hz == locked_freq_hz);
+    CHECK(vm.radio.band == locked_band);
+    CHECK(vm.view == UI_VIEW_MAIN);
+    CHECK(!vm.direct.active);
+    CHECK(ui_time_before(6250U, vm.lock_flash_until_ms));
+
+    // Unlock restores normal control
+    ui_presenter_handle_action(&vm, &be, UI_ACT_KEY_LOCK_TOGGLE, 0, 6400U);
+    CHECK(!vm.key_locked);
+    ui_presenter_handle_action(&vm, &be, UI_ACT_MENU_TOGGLE, 0, 6450U);
+    CHECK(vm.view == UI_VIEW_MENU);
+    // Menu item UI_MENU_KEY_LOCK locks and returns to main view
+    vm.menu_cursor = UI_MENU_KEY_LOCK;
+    ui_presenter_handle_action(&vm, &be, UI_ACT_CONFIRM, 0, 6500U);
+    CHECK(vm.key_locked && vm.view == UI_VIEW_MAIN);
+
+    // Render all 6 modes/views full-frame to ensure zero OOB / sanitizer warnings
+    const uint8_t render_modes[6] = {
+        UI_DEMOD_WFM, UI_DEMOD_NFM, UI_DEMOD_SAM, UI_DEMOD_USB, UI_DEMOD_RTTY, UI_DEMOD_PSK
+    };
+    for (size_t m = 0; m < 6U; m++) {
+        vm.radio.demod = render_modes[m];
+        vm.radio.band = (render_modes[m] == UI_DEMOD_WFM) ? UI_BAND_FM :
+                        (render_modes[m] == UI_DEMOD_NFM) ? UI_BAND_AIR : UI_BAND_SW;
+        for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+            ui_gfx_begin_band(&g, band_live, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+            ui_layout_render_band(&vm, &g, 6550U);
+        }
+    }
+
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -740,6 +1031,7 @@ int main(void)
     if (test_clock_and_rtc_menu() != 0) return 1;
     if (test_rds_ms_and_af_count() != 0) return 1;
     if (test_dx_polish_features() != 0) return 1;
+    if (test_v3_modes_airband_decoder_and_keylock() != 0) return 1;
 
     printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;

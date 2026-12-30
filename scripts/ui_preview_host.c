@@ -64,14 +64,14 @@ static void populate_demo_presets(ui_preset_bank_t *bank)
         uint32_t freq_khz;
         const char *label;
     } items[] = {
-        { 0, 0, 88700U,  "HIT FM" },
-        { 1, 0, 98500U,  "CLASSIC" },
-        { 2, 0, 103900U, "CNR-1 FM" },
-        { 3, 3, 9550U,   "CNR-1 SW" },
-        { 4, 3, 7050U,   "40m HAM" },
-        { 5, 2, 1008U,   "CRI AM" },
-        { 6, 3, 15180U,  "19m DX" },
-        { 7, 1, 198U,    "BBC R4" },
+        { 0, UI_BAND_FM,  88700U,  "HIT FM" },
+        { 1, UI_BAND_FM,  98500U,  "CLASSIC" },
+        { 2, UI_BAND_FM,  103900U, "CNR-1 FM" },
+        { 3, UI_BAND_SW,  9550U,   "CNR-1 SW" },
+        { 4, UI_BAND_SW,  7105U,   "40m SSB" },
+        { 5, UI_BAND_SW,  7023U,   "40m CW" },
+        { 6, UI_BAND_AIR, 118400U, "TWR 118.4" },
+        { 7, UI_BAND_MW,  1008U,   "CRI AM" },
     };
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
         ui_preset_t *slot = &bank->slots[items[i].idx];
@@ -89,7 +89,7 @@ static void init_common_vm(ui_vm_t *vm, const ui_preset_bank_t *presets)
     cfg.fm_step_idx = 2;  // 100 kHz
     cfg.am_step_idx = 1;  // 5 kHz
     cfg.backlight_pct = 80;
-    cfg.sleep_timeout_idx = 2; // 5 min
+    cfg.sleep_timeout_idx = 2; // 60s
     ui_presenter_init(vm, &cfg, presets, 1000U);
 
     vm->battery.valid = true;
@@ -140,11 +140,13 @@ int main(int argc, char **argv)
     populate_demo_presets(&presets);
     ui_vm_t vm;
 
-    // 1) FM main screen: RDS + [CN] ECC + 100k step underline + S-Meter ruler & peak hold
+    // 1) FM + RDS + ECC + 100k step underline + S-Meter ruler & peak hold
     init_common_vm(&vm, &presets);
     vm.view = UI_VIEW_MAIN;
-    vm.radio.band = 0; // FM
+    vm.radio.band = UI_BAND_FM;
+    vm.radio.demod = UI_DEMOD_WFM;
     vm.radio.freq_khz = 103900U;
+    vm.radio.freq_hz = 103900000U;
     vm.radio.stereo = true;
     vm.radio.level_db10 = 685; // Seed peak at 68.5 dBf
     vm.radio.snr_db = 34;
@@ -170,48 +172,102 @@ int main(int argc, char **argv)
     vm.radio.rds_ms = true;
     vm.radio.rds_af_count = 6;
     ui_presenter_update_peak(&vm, 1000U);
-    vm.radio.level_db10 = 548; // Current signal faded to 54.8 dBf while peak holds at 68.5 dBf
+    vm.radio.level_db10 = 548; // Current signal 54.8 dBf, peak holds at 68.5 dBf
     ui_presenter_update_peak(&vm, 1800U);
     if (dump_scene(out_dir, "01_fm_main_rds", &vm, 1800U, fb) != 0) {
         free(fb);
         return 1;
     }
 
-    // 2) SW DX main screen: 31m Broadcast + MEM #04 + 5k step underline + peak hold
+    // 2) SW 40m USB SSB (7105.0 kHz, 100 Hz step underline, 2.4 kHz filter, FAST AGC)
     init_common_vm(&vm, &presets);
     vm.view = UI_VIEW_MAIN;
-    vm.radio.band = 3; // SW
-    vm.radio.freq_khz = 9550U;
-    vm.radio.stereo = false;
-    vm.radio.level_db10 = 520; // Peak at 52.0 dBf
-    vm.radio.snr_db = 22;
-    vm.radio.wam_pct = 18;
-    vm.radio.usn_pct = 14;
-    vm.radio.mod_pct = 64;
-    vm.radio.deviation_khz10 = 0;
-    vm.radio.offset_khz = -1;
+    vm.radio.band = UI_BAND_SW;
+    vm.radio.demod = UI_DEMOD_USB;
+    vm.radio.freq_khz = 7105U;
+    vm.radio.freq_hz = 7105000U;
+    vm.ssb_step_idx = 1U; // 100 Hz
+    vm.radio.step_hz = 100U;
+    vm.radio.am_filter = 7U; // 2.4 kHz SSB filter
+    vm.radio.ssb_agc_fast = true;
+    vm.radio.level_db10 = 515;
+    vm.radio.snr_db = 24;
+    vm.radio.wam_pct = 15;
+    vm.radio.usn_pct = 10;
+    vm.radio.mod_pct = 58;
+    vm.radio.offset_khz = 0;
     ui_presenter_update_peak(&vm, 2000U);
-    vm.radio.level_db10 = 382; // Current 38.2 dBf with peak-hold marker visible
-    ui_presenter_update_peak(&vm, 2600U);
-    if (dump_scene(out_dir, "02_sw_dx_main", &vm, 2600U, fb) != 0) {
+    vm.radio.level_db10 = 412;
+    ui_presenter_update_peak(&vm, 2500U);
+    if (dump_scene(out_dir, "02_sw_usb_ssb", &vm, 2500U, fb) != 0) {
         free(fb);
         return 1;
     }
 
-    // 3) Presets screen (16 memory slots)
+    // 3) CW Live Decoder screen (7023.0 kHz, 100 Hz step, 1.8 kHz filter, callsign & QSO)
     init_common_vm(&vm, &presets);
-    vm.view = UI_VIEW_PRESETS;
-    vm.preset_cursor = 3; // Highlight #04 SW 9550 CNR-1 SW
-    if (dump_scene(out_dir, "03_presets_mem", &vm, 3000U, fb) != 0) {
+    vm.view = UI_VIEW_MAIN;
+    vm.radio.band = UI_BAND_SW;
+    vm.radio.demod = UI_DEMOD_CW;
+    vm.radio.freq_khz = 7023U;
+    vm.radio.freq_hz = 7023000U;
+    vm.ssb_step_idx = 1U; // 100 Hz
+    vm.radio.step_hz = 100U;
+    vm.radio.am_filter = 5U; // 1.8 kHz narrow filter
+    vm.radio.ssb_agc_fast = true;
+    vm.radio.decoder_running = true;
+    vm.radio.decoder_mode = UI_DECODER_CW;
+    vm.radio.decoder_pitch_hz = 700U;
+    vm.radio.decoder_wpm = 20U;
+    strncpy(vm.radio.decoder_text,
+            "CQ CQ DX DE BG1DX BG1DX PSE K\n"
+            "BG1DX DE JA1XYZ UR RST 599 599 BK",
+            sizeof(vm.radio.decoder_text) - 1U);
+    vm.radio.level_db10 = 468;
+    vm.radio.snr_db = 27;
+    vm.radio.wam_pct = 8;
+    vm.radio.usn_pct = 6;
+    vm.radio.mod_pct = 72;
+    vm.radio.offset_khz = 0;
+    ui_presenter_update_peak(&vm, 3000U);
+    vm.radio.level_db10 = 390;
+    ui_presenter_update_peak(&vm, 3400U);
+    if (dump_scene(out_dir, "03_cw_live_decoder", &vm, 3400U, fb) != 0) {
         free(fb);
         return 1;
     }
 
-    // 4) Spectrum scan screen: 5 x-axis ticks + 20/50 dBf dashed lines + * MEM #02 badge
+    // 4) VHF Airband (118.400 MHz, AM, 8.33 kHz aviation step underline + Key Lock badge)
+    init_common_vm(&vm, &presets);
+    vm.view = UI_VIEW_MAIN;
+    vm.radio.band = UI_BAND_AIR;
+    vm.radio.demod = UI_DEMOD_AM;
+    vm.radio.freq_khz = 118400U;
+    vm.radio.freq_hz = 118400000U;
+    vm.air_step_idx = 0U; // 8.33 kHz
+    vm.radio.step_hz = 8333U;
+    vm.radio.am_filter = 3U; // 6.0 kHz AM airband filter
+    vm.key_locked = true;
+    vm.lock_flash_until_ms = 0U; // Steady amber LOCK badge
+    vm.radio.level_db10 = 560;
+    vm.radio.snr_db = 29;
+    vm.radio.wam_pct = 11;
+    vm.radio.usn_pct = 7;
+    vm.radio.mod_pct = 68;
+    vm.radio.offset_khz = 0;
+    ui_presenter_update_peak(&vm, 4000U);
+    vm.radio.level_db10 = 475;
+    ui_presenter_update_peak(&vm, 4500U);
+    if (dump_scene(out_dir, "04_vhf_airband", &vm, 4500U, fb) != 0) {
+        free(fb);
+        return 1;
+    }
+
+    // 5) FM Spectrum scan: 5 x-axis ticks + 20/50 dBf dashed lines + * MEM #02 badge
     init_common_vm(&vm, &presets);
     vm.view = UI_VIEW_SPECTRUM;
     vm.sweep.running = false;
-    vm.sweep.band = 0; // FM
+    vm.sweep.band = UI_BAND_FM;
     vm.sweep.start_khz = 88000U;
     vm.sweep.step_khz = 100U;
     vm.sweep.total_points = 201U;
@@ -230,7 +286,6 @@ int main(int argc, char **argv)
         { 186, 510 }, // 106.6 MHz
     };
     for (uint16_t i = 0; i < vm.sweep.total_points; i++) {
-        // Gentle deterministic noise floor around 8..14 dBf
         int16_t lv = (int16_t)(85 + ((i * 29U) % 45U));
         for (size_t s = 0; s < sizeof(stations) / sizeof(stations[0]); s++) {
             int dist = (int)i - (int)stations[s].idx;
@@ -245,16 +300,19 @@ int main(int argc, char **argv)
         vm.sweep.levels_db10[i] = lv;
     }
     vm.spec_cursor_idx = 105U; // 98.50 MHz -> matches preset #02
-    if (dump_scene(out_dir, "04_spectrum_scan", &vm, 4000U, fb) != 0) {
+    if (dump_scene(out_dir, "05_fm_spectrum_mem", &vm, 5000U, fb) != 0) {
         free(fb);
         return 1;
     }
 
-    // 5) Settings menu screen: showcases refined g/p/q/y descenders & RTC Clock row
+    // 6) Settings menu screen: showcases RTC Clock row & system settings
     init_common_vm(&vm, &presets);
     vm.view = UI_VIEW_MENU;
-    vm.menu_cursor = UI_MENU_RTC_INFO; // Shows Screen Sleep, Rotation, Wi-Fi, XDR TCP, RTC Clock
-    if (dump_scene(out_dir, "05_settings_menu", &vm, 5000U, fb) != 0) {
+    vm.radio.demod = UI_DEMOD_USB;
+    vm.radio.sam_side = UI_SAM_SIDE_USB;
+    vm.radio.ssb_agc_fast = true;
+    vm.menu_cursor = UI_MENU_RTC_INFO;
+    if (dump_scene(out_dir, "06_settings_menu_rtc", &vm, 6000U, fb) != 0) {
         free(fb);
         return 1;
     }

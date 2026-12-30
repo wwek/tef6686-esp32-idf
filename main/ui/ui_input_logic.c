@@ -139,6 +139,52 @@ ui_btn_event_t ui_button_sm_update(ui_button_sm_t *sm, bool pressed_now, uint32_
     return UI_BTN_EVENT_NONE;
 }
 
+void ui_combo_hold_sm_init(ui_combo_hold_sm_t *sm)
+{
+    if (sm == NULL) {
+        return;
+    }
+    memset(sm, 0, sizeof(*sm));
+}
+
+bool ui_combo_hold_sm_update(ui_combo_hold_sm_t *sm, bool key_a_pressed, bool key_b_pressed,
+                             uint32_t now_ms, uint32_t hold_ms, bool *suppress_keys)
+{
+    if (sm == NULL) {
+        if (suppress_keys != NULL) {
+            *suppress_keys = false;
+        }
+        return false;
+    }
+
+    bool triggered = false;
+    bool both_down = key_a_pressed && key_b_pressed;
+    bool any_down = key_a_pressed || key_b_pressed;
+
+    if (both_down) {
+        sm->suppress_release = true;
+        if (!sm->holding) {
+            sm->holding = true;
+            sm->fired = false;
+            sm->hold_start_ms = now_ms;
+        } else if (!sm->fired && (now_ms - sm->hold_start_ms) >= hold_ms) {
+            sm->fired = true;
+            triggered = true;
+        }
+    } else {
+        sm->holding = false;
+        if (!any_down) {
+            sm->fired = false;
+            sm->suppress_release = false;
+        }
+    }
+
+    if (suppress_keys != NULL) {
+        *suppress_keys = both_down || sm->suppress_release;
+    }
+    return triggered;
+}
+
 void ui_battery_filter_init(ui_battery_filter_t *flt)
 {
     if (flt == NULL) {

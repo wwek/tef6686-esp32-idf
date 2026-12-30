@@ -19,11 +19,12 @@ import zlib
 from pathlib import Path
 
 SCENES = [
-    ("01_fm_main_rds", "01 FM MAIN / RDS + ECC + PEAK"),
-    ("02_sw_dx_main", "02 SW 31M DX CARD + MEM #04"),
-    ("03_presets_mem", "03 MEMORY PRESETS (16 SLOTS)"),
-    ("04_spectrum_scan", "04 SPECTRUM SCAN + AXIS + MEM"),
-    ("05_settings_menu", "05 SETTINGS MENU + DESCENDERS"),
+    ("01_fm_main_rds", "01 FM + RDS + ECC + PEAK"),
+    ("02_sw_usb_ssb", "02 SW 40M USB SSB (7105.0 KHZ / 100HZ)"),
+    ("03_cw_live_decoder", "03 CW LIVE DECODER (7023.0 KHZ)"),
+    ("04_vhf_airband", "04 VHF AIRBAND (118.400 MHZ / 8.33K / LOCK)"),
+    ("05_fm_spectrum_mem", "05 FM SPECTRUM SCAN + MEM #02"),
+    ("06_settings_menu_rtc", "06 SETTINGS MENU + RTC CLOCK"),
 ]
 
 # Compact 5x7 uppercase bitmap font for overview labels (ASCII subset)
@@ -214,8 +215,6 @@ def build_overview(frames: list[tuple[str, int, int, bytes]], out_path: Path) ->
     border_col = (56, 78, 106)
     accent = (56, 189, 248)
     text_col = (238, 244, 250)
-    muted = (140, 158, 180)
-    amber = (245, 158, 11)
 
     cv = Canvas(canvas_w, canvas_h, bg)
     cv.fill_rect(0, 0, canvas_w, header_h, (15, 22, 33))
@@ -223,7 +222,7 @@ def build_overview(frames: list[tuple[str, int, int, bytes]], out_path: Path) ->
     cv.draw_text(
         pad,
         18,
-        "TEF6686-ESP32-IDF  320X240 DX UI PREVIEW (REAL LAYER 3/4 RENDERER)",
+        "TEF6686-ESP32-IDF  320X240 V3 DX UI PREVIEW (SSB / CW / AIRBAND / LOCK)",
         accent,
         scale=3,
     )
@@ -240,29 +239,6 @@ def build_overview(frames: list[tuple[str, int, int, bytes]], out_path: Path) ->
 
         sw, sh, srgb = scale_nearest(w, h, rgb, tile_scale)
         cv.blit(cx + bezel, cy + title_bar_h, sw, sh, srgb)
-
-    # 6th cell: concise spec & legend panel
-    cx = pad + 2 * (cell_w + pad)
-    cy = header_h + pad + 1 * (cell_h + pad)
-    cv.fill_rect(cx, cy, cell_w, cell_h, card_bg)
-    cv.draw_rect(cx, cy, cell_w, cell_h, border_col, t=2)
-    cv.draw_text(cx + 12, cy + 8, "06 DX VISUAL HIGHLIGHTS", accent, scale=2)
-    cv.fill_rect(cx + 12, cy + 36, cell_w - 24, 2, border_col)
-
-    notes = [
-        ("STEP UNDERLINE", "CYAN MARKER UNDER ACTIVE TUNING DIGIT"),
-        ("S-METER RULER", "0/20/40/60/80 DBF SCALE + 1.5S PEAK"),
-        ("AM/SW DX CARD", "METER BAND + MEM/VFO + BW/STEP/MOD"),
-        ("FM RDS ECC", "IEC 62106 REGION CODE NEXT TO PI"),
-        ("SPECTRUM AXIS", "5 FREQ TICKS + 20/50 DBF + * MEM"),
-        ("FONT POLISH", "TRUE 8-ROW DESCENDERS FOR G/P/Q/Y"),
-        ("ZERO-HW PIPE", "GENERATED DIRECTLY FROM MAIN/UI/*.C"),
-    ]
-    ny = cy + 56
-    for head, desc in notes:
-        cv.draw_text(cx + 22, ny, head, amber, scale=2)
-        cv.draw_text(cx + 22, ny + 22, desc, muted, scale=2)
-        ny += 62
 
     write_png(out_path, canvas_w, canvas_h, bytes(cv.buf))
 

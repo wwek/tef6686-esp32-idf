@@ -20,6 +20,8 @@ static volatile int32_t s_detent_accum;
 static portMUX_TYPE s_rot_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static ui_button_sm_t s_btn_sm[UI_KEY_COUNT];
+static ui_combo_hold_sm_t s_keylock_combo_sm;
+#define UI_KEYLOCK_COMBO_HOLD_MS 1500U
 static const int s_key_pins[UI_KEY_COUNT] = {
     BOARD_UI_ROT_SW_PIN,
     BOARD_UI_BTN_BAND_PIN,
@@ -126,6 +128,7 @@ static void init_battery_adc(void)
 
 esp_err_t ui_input_hw_init(void)
 {
+    ui_combo_hold_sm_init(&s_keylock_combo_sm);
     for (int i = 0; i < UI_KEY_COUNT; i++) {
         ui_button_sm_init(&s_btn_sm[i]);
         int pin = s_key_pins[i];
@@ -207,13 +210,38 @@ void ui_input_hw_poll_raw(ui_input_raw_poll_t *out)
         out->rotary_steps = accel_total;
     }
 
+    bool pressed_now[UI_KEY_COUNT] = { false, false, false, false };
+    for (int i = 0; i < UI_KEY_COUNT; i++) {
+        int pin = s_key_pins[i];
+        if (pin >= 0) {
+            pressed_now[i] = (gpio_get_level((gpio_num_t)pin) == 0);
+        }
+    }
+
+    // PE5PVB v3.0.0 key-lock gesture: hold BAND + MODE together for 1.5 s.
+    bool suppress_combo_keys = false;
+    if (s_key_pins[UI_KEY_BAND] >= 0 && s_key_pins[UI_KEY_MODE] >= 0) {
+        out->keylock_combo_triggered = ui_combo_hold_sm_update(
+            &s_keylock_combo_sm,
+            pressed_now[UI_KEY_BAND],
+            pressed_now[UI_KEY_MODE],
+            now_ms,
+            UI_KEYLOCK_COMBO_HOLD_MS,
+            &suppress_combo_keys);
+    }
+
     for (int i = 0; i < UI_KEY_COUNT; i++) {
         int pin = s_key_pins[i];
         if (pin < 0) {
             continue;
         }
-        bool pressed = (gpio_get_level((gpio_num_t)pin) == 0);
-        out->key_events[i] = ui_button_sm_update(&s_btn_sm[i], pressed, now_ms);
+        if (suppress_combo_keys && (i == UI_KEY_BAND || i == UI_KEY_MODE)) {
+            // Reset single-key button SMs while combo is active to avoid spurious edges.
+            ui_button_sm_init(&s_btn_sm[i]);
+            out->key_events[i] = UI_BTN_EVENT_NONE;
+            continue;
+        }
+        out->key_events[i] = ui_button_sm_update(&s_btn_sm[i], pressed_now[i], now_ms);
     }
 }
 
@@ -222,6 +250,11 @@ void ui_input_hw_map_common_actions(ui_input_context_t ctx,
                                     ui_action_batch_t *out)
 {
     if (raw == NULL || out == NULL) {
+        return;
+    }
+
+    if (raw->keylock_combo_triggered) {
+        ui_action_batch_push(out, UI_ACT_KEY_LOCK_TOGGLE, 0);
         return;
     }
 

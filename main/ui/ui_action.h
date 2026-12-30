@@ -24,9 +24,11 @@ typedef enum {
     UI_ACT_VOL_DELTA,           // value = volume step delta (signed, e.g. +/-5)
     UI_ACT_VOL_MODE_TOGGLE,     // toggle rotary quick-volume mode on main screen
     UI_ACT_BAND_NEXT,
+    UI_ACT_DEMOD_NEXT,
     UI_ACT_STEP_NEXT,
     UI_ACT_BW_NEXT,
     UI_ACT_STEREO_TOGGLE,
+    UI_ACT_KEY_LOCK_TOGGLE,
     UI_ACT_SEEK_UP,
     UI_ACT_SEEK_DOWN,
     UI_ACT_VIEW_NEXT,           // cycle Main -> Presets -> Spectrum -> Main

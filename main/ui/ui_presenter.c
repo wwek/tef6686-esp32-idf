@@ -4,47 +4,311 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Full FM stock bandwidths (AUTO, 311..56 kHz)
 static const uint16_t s_fm_bw_steps[] = { 0, 311, 254, 200, 151, 114, 84, 56 };
-static const uint16_t s_am_bw_steps[] = { 8, 6, 4, 3 };
-static const uint8_t s_band_cycle[] = { 0, 1, 2, 3 }; // FM, LW, MW, SW
+// Custom NFM / narrow FM filter widths matching tef6686_set_fm_filter_custom()
+static const uint16_t s_nfm_bw_steps[UI_NFM_FILTER_COUNT] = { 28, 32, 36, 42, 48 };
+// 14 custom AM/SSB filter widths (0.1 kHz units) indexed by choice 1..14
+static const uint16_t s_am_filter_widths_x10[UI_AM_FILTER_COUNT] = {
+    30, 40, 60, 80, 18, 20, 24, 35, 47, 51, 70, 100, 120, 170
+};
+// Width-sorted choice order (1.8 kHz .. 17 kHz), matching PE5PVB v3 amFilterOrder
+static const uint8_t s_am_filter_order[UI_AM_FILTER_COUNT] = {
+    5, 6, 7, 1, 8, 2, 9, 10, 3, 11, 4, 12, 13, 14
+};
+// All 6 supported bands in cycle order
+static const uint8_t s_band_cycle[] = {
+    UI_BAND_FM, UI_BAND_OIRT, UI_BAND_LW, UI_BAND_MW, UI_BAND_SW, UI_BAND_AIR
+};
+// PE5PVB v3 SelectorList order
+static const uint8_t s_demod_cycle_order[] = {
+    UI_DEMOD_AM, UI_DEMOD_SAM, UI_DEMOD_USB, UI_DEMOD_LSB,
+    UI_DEMOD_CW, UI_DEMOD_RTTY, UI_DEMOD_PSK, UI_DEMOD_NFM, UI_DEMOD_WFM
+};
+// Fine step tables for SSB/CW/RTTY/PSK31 and VHF/Airband
+static const uint32_t s_ssb_steps_hz[] = { 10U, 100U, 1000U, 5000U };
+static const uint32_t s_air_steps_hz[] = { 8333U, 12500U, 25000U, 100000U, 1000000U };
 
 bool ui_band_is_fm_like(uint8_t band)
 {
-    return band == 0U || band == 4U || band == 5U;
+    return band == UI_BAND_FM || band == UI_BAND_OIRT || band == UI_BAND_AIR;
 }
 
 const char *ui_band_short_name(uint8_t band)
 {
     switch (band) {
-    case 0: return "FM";
-    case 1: return "LW";
-    case 2: return "MW";
-    case 3: return "SW";
-    case 4: return "OIRT";
-    case 5: return "AIR";
-    default: return "FM";
+    case UI_BAND_FM:   return "FM";
+    case UI_BAND_LW:   return "LW";
+    case UI_BAND_MW:   return "MW";
+    case UI_BAND_SW:   return "SW";
+    case UI_BAND_OIRT: return "OIRT";
+    case UI_BAND_AIR:  return "AIR";
+    default:           return "FM";
     }
 }
 
 void ui_band_limits_khz(uint8_t band, uint32_t *min_khz, uint32_t *max_khz)
 {
     switch (band) {
-    case 0: *min_khz = 65000U;  *max_khz = 108000U; break;
-    case 4: *min_khz = 65000U;  *max_khz = 74000U;  break;
-    case 5: *min_khz = 108000U; *max_khz = 137000U; break;
-    case 1: *min_khz = 144U;    *max_khz = 513U;    break;
-    case 2: *min_khz = 520U;    *max_khz = 1720U;   break;
-    case 3:
+    case UI_BAND_FM:   *min_khz = 65000U;  *max_khz = 108000U; break;
+    case UI_BAND_OIRT: *min_khz = 65000U;  *max_khz = 74000U;  break;
+    case UI_BAND_AIR:  *min_khz = 108000U; *max_khz = 327100U; break;
+    case UI_BAND_LW:   *min_khz = 144U;    *max_khz = 513U;    break;
+    case UI_BAND_MW:   *min_khz = 520U;    *max_khz = 1720U;   break;
+    case UI_BAND_SW:
     default:
         *min_khz = 1700U;
-        *max_khz = 27000U;
+        *max_khz = 32766U;
         break;
     }
 }
 
+void ui_band_limits_hz(uint8_t band, uint32_t *min_hz, uint32_t *max_hz)
+{
+    uint32_t min_k = 0U;
+    uint32_t max_k = 0U;
+    ui_band_limits_khz(band, &min_k, &max_k);
+    *min_hz = min_k * 1000U;
+    *max_hz = max_k * 1000U;
+}
+
+const char *ui_demod_short_name(uint8_t demod)
+{
+    switch (demod) {
+    case UI_DEMOD_WFM:  return "WFM";
+    case UI_DEMOD_AM:   return "AM";
+    case UI_DEMOD_USB:  return "USB";
+    case UI_DEMOD_LSB:  return "LSB";
+    case UI_DEMOD_CW:   return "CW";
+    case UI_DEMOD_RTTY: return "RTTY";
+    case UI_DEMOD_PSK:  return "PSK";
+    case UI_DEMOD_SAM:  return "SAM";
+    case UI_DEMOD_NFM:  return "NFM";
+    default:            return "WFM";
+    }
+}
+
+const char *ui_sam_side_name(uint8_t sam_side)
+{
+    switch (sam_side) {
+    case UI_SAM_SIDE_USB: return "USB";
+    case UI_SAM_SIDE_LSB: return "LSB";
+    case UI_SAM_SIDE_BOTH:
+    default:              return "BOTH";
+    }
+}
+
+bool ui_demod_is_ssb_family(uint8_t demod)
+{
+    return demod == UI_DEMOD_USB || demod == UI_DEMOD_LSB ||
+           demod == UI_DEMOD_CW || demod == UI_DEMOD_RTTY ||
+           demod == UI_DEMOD_PSK;
+}
+
+bool ui_demod_is_text_decoder(uint8_t demod)
+{
+    return demod == UI_DEMOD_CW || demod == UI_DEMOD_RTTY || demod == UI_DEMOD_PSK;
+}
+
+uint8_t ui_decoder_mode_for_demod(uint8_t demod)
+{
+    switch (demod) {
+    case UI_DEMOD_CW:   return UI_DECODER_CW;
+    case UI_DEMOD_RTTY: return UI_DECODER_RTTY;
+    case UI_DEMOD_PSK:  return UI_DECODER_PSK31;
+    default:            return UI_DECODER_OFF;
+    }
+}
+
+bool ui_demod_is_allowed(uint8_t band, uint8_t demod)
+{
+    switch (band) {
+    case UI_BAND_FM:
+    case UI_BAND_OIRT:
+        return demod == UI_DEMOD_WFM || demod == UI_DEMOD_NFM;
+    case UI_BAND_LW:
+    case UI_BAND_MW:
+        return demod == UI_DEMOD_AM || demod == UI_DEMOD_SAM;
+    case UI_BAND_SW:
+        return demod == UI_DEMOD_AM || demod == UI_DEMOD_SAM ||
+               demod == UI_DEMOD_USB || demod == UI_DEMOD_LSB ||
+               demod == UI_DEMOD_CW || demod == UI_DEMOD_RTTY ||
+               demod == UI_DEMOD_PSK || demod == UI_DEMOD_NFM;
+    case UI_BAND_AIR:
+        return demod == UI_DEMOD_AM || demod == UI_DEMOD_SAM ||
+               demod == UI_DEMOD_USB || demod == UI_DEMOD_LSB ||
+               demod == UI_DEMOD_CW || demod == UI_DEMOD_RTTY ||
+               demod == UI_DEMOD_NFM || demod == UI_DEMOD_WFM;
+    default:
+        return demod == UI_DEMOD_WFM;
+    }
+}
+
+uint8_t ui_demod_default_for_band(uint8_t band)
+{
+    if (band == UI_BAND_FM || band == UI_BAND_OIRT) {
+        return UI_DEMOD_WFM;
+    }
+    return UI_DEMOD_AM;
+}
+
+uint8_t ui_demod_next_for_band(uint8_t band, uint8_t cur_demod)
+{
+    uint8_t allowed[9];
+    size_t count = 0;
+
+    if (band == UI_BAND_FM || band == UI_BAND_OIRT) {
+        allowed[count++] = UI_DEMOD_WFM;
+        allowed[count++] = UI_DEMOD_NFM;
+    } else {
+        for (size_t i = 0; i < sizeof(s_demod_cycle_order) / sizeof(s_demod_cycle_order[0]); i++) {
+            uint8_t m = s_demod_cycle_order[i];
+            if (ui_demod_is_allowed(band, m)) {
+                allowed[count++] = m;
+            }
+        }
+    }
+    if (count == 0U) {
+        return ui_demod_default_for_band(band);
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (allowed[i] == cur_demod) {
+            return allowed[(i + 1U) % count];
+        }
+    }
+    return allowed[0];
+}
+
+uint16_t ui_am_filter_width_x10(uint8_t choice)
+{
+    if (choice < 1U || choice > UI_AM_FILTER_COUNT) {
+        return 0U;
+    }
+    return s_am_filter_widths_x10[choice - 1U];
+}
+
+uint8_t ui_am_filter_next_choice(uint8_t current_choice)
+{
+    for (size_t i = 0; i < UI_AM_FILTER_COUNT; i++) {
+        if (s_am_filter_order[i] == current_choice) {
+            return s_am_filter_order[(i + 1U) % UI_AM_FILTER_COUNT];
+        }
+    }
+    // Start at narrowest 1.8 kHz (choice 5) if previously unset
+    return s_am_filter_order[0];
+}
+
+uint16_t ui_nfm_filter_next_khz(uint16_t current_bw_khz)
+{
+    for (size_t i = 0; i < UI_NFM_FILTER_COUNT; i++) {
+        if (s_nfm_bw_steps[i] == current_bw_khz) {
+            return s_nfm_bw_steps[(i + 1U) % UI_NFM_FILTER_COUNT];
+        }
+    }
+    return s_nfm_bw_steps[0];
+}
+
+void ui_format_bw_short(const ui_radio_snapshot_t *r, char *buf, size_t len)
+{
+    if (r == NULL || buf == NULL || len == 0U) {
+        return;
+    }
+    if (r->demod == UI_DEMOD_NFM) {
+        uint16_t bw = r->fm_custom_bw_khz;
+        if (bw == 0U) {
+            bw = (r->fm_bw_khz >= 28U && r->fm_bw_khz <= 48U) ? r->fm_bw_khz : 28U;
+        }
+        snprintf(buf, len, "%uk", (unsigned)bw);
+        return;
+    }
+    if (r->demod == UI_DEMOD_WFM && ui_band_is_fm_like(r->band)) {
+        if (r->fm_custom_bw_khz >= 28U && r->fm_custom_bw_khz <= 48U) {
+            snprintf(buf, len, "%uk", (unsigned)r->fm_custom_bw_khz);
+        } else if (r->fm_bw_khz == 0U) {
+            snprintf(buf, len, "AUTO");
+        } else {
+            snprintf(buf, len, "%uk", (unsigned)r->fm_bw_khz);
+        }
+        return;
+    }
+
+    // AM / SAM / USB / LSB / CW / RTTY / PSK31 (14-step custom AM/SSB filter)
+    uint16_t w10 = ui_am_filter_width_x10(r->am_filter);
+    if (w10 == 0U) {
+        uint16_t legacy = (r->am_bw_khz > 0U) ? r->am_bw_khz : 4U;
+        w10 = (uint16_t)(legacy * 10U);
+    }
+    if (w10 % 10U == 0U) {
+        snprintf(buf, len, "%uk", (unsigned)(w10 / 10U));
+    } else {
+        snprintf(buf, len, "%u.%uk", (unsigned)(w10 / 10U), (unsigned)(w10 % 10U));
+    }
+}
+
+void ui_format_step_short(uint32_t step_hz, char *buf, size_t len)
+{
+    if (buf == NULL || len == 0U) {
+        return;
+    }
+    if (step_hz == 8333U || step_hz == 8330U) {
+        snprintf(buf, len, "8.33");
+    } else if (step_hz == 12500U) {
+        snprintf(buf, len, "12.5");
+    } else if (step_hz >= 1000000U) {
+        snprintf(buf, len, "%uM", (unsigned)(step_hz / 1000000U));
+    } else if (step_hz >= 1000U) {
+        snprintf(buf, len, "%uk", (unsigned)(step_hz / 1000U));
+    } else {
+        snprintf(buf, len, "%uH", (unsigned)step_hz);
+    }
+}
+
+uint32_t ui_radio_effective_freq_hz(const ui_radio_snapshot_t *r)
+{
+    if (r == NULL) {
+        return 0U;
+    }
+    if (r->freq_hz > 0U) {
+        return r->freq_hz;
+    }
+    return r->freq_khz * 1000U;
+}
+
+uint32_t ui_presenter_active_step_hz(const ui_vm_t *vm)
+{
+    if (vm == NULL) {
+        return 100000U;
+    }
+    if (vm->radio.step_hz > 0U) {
+        return vm->radio.step_hz;
+    }
+    if (vm->radio.band == UI_BAND_AIR) {
+        uint8_t idx = vm->air_step_idx;
+        if (idx >= (uint8_t)(sizeof(s_air_steps_hz) / sizeof(s_air_steps_hz[0]))) {
+            idx = 0U;
+        }
+        return s_air_steps_hz[idx];
+    }
+    if (ui_demod_is_ssb_family(vm->radio.demod)) {
+        uint8_t idx = vm->ssb_step_idx;
+        if (idx >= (uint8_t)(sizeof(s_ssb_steps_hz) / sizeof(s_ssb_steps_hz[0]))) {
+            idx = 1U;
+        }
+        return s_ssb_steps_hz[idx];
+    }
+    if (ui_band_is_fm_like(vm->radio.band)) {
+        return ui_storage_fm_step_khz(vm->cfg.fm_step_idx) * 1000U;
+    }
+    return ui_storage_am_step_khz(vm->cfg.am_step_idx) * 1000U;
+}
+
 void ui_format_freq_str(uint8_t band, uint32_t freq_khz, char *buf, size_t len)
 {
-    if (ui_band_is_fm_like(band)) {
+    if (band == UI_BAND_AIR) {
+        uint32_t mhz = freq_khz / 1000U;
+        uint32_t rem = freq_khz % 1000U;
+        snprintf(buf, len, "%u.%03u", (unsigned)mhz, (unsigned)rem);
+    } else if (ui_band_is_fm_like(band)) {
         uint32_t mhz = freq_khz / 1000U;
         uint32_t rem = (freq_khz % 1000U) / 10U;
         snprintf(buf, len, "%u.%02u", (unsigned)mhz, (unsigned)rem);
@@ -53,7 +317,38 @@ void ui_format_freq_str(uint8_t band, uint32_t freq_khz, char *buf, size_t len)
     }
 }
 
-int8_t ui_freq_step_digit_index(uint8_t band, const char *freq_str, uint32_t step_khz)
+void ui_format_freq_hz_str(uint8_t band, uint8_t demod, uint32_t freq_hz, char *buf, size_t len)
+{
+    if (buf == NULL || len == 0U) {
+        return;
+    }
+    if (band == UI_BAND_AIR) {
+        uint32_t khz = (freq_hz + 500U) / 1000U;
+        uint32_t mhz = khz / 1000U;
+        uint32_t rem = khz % 1000U;
+        snprintf(buf, len, "%u.%03u", (unsigned)mhz, (unsigned)rem);
+        return;
+    }
+    if (ui_band_is_fm_like(band)) {
+        uint32_t khz = (freq_hz + 500U) / 1000U;
+        if ((khz % 10U) != 0U) {
+            snprintf(buf, len, "%u.%03u", (unsigned)(khz / 1000U), (unsigned)(khz % 1000U));
+        } else {
+            snprintf(buf, len, "%u.%02u", (unsigned)(khz / 1000U), (unsigned)((khz % 1000U) / 10U));
+        }
+        return;
+    }
+
+    // LW / MW / SW
+    if (ui_demod_is_ssb_family(demod) || demod == UI_DEMOD_SAM || (freq_hz % 1000U) != 0U) {
+        uint32_t khz_x10 = (freq_hz + 50U) / 100U;
+        snprintf(buf, len, "%u.%u", (unsigned)(khz_x10 / 10U), (unsigned)(khz_x10 % 10U));
+    } else {
+        snprintf(buf, len, "%u", (unsigned)(freq_hz / 1000U));
+    }
+}
+
+int8_t ui_freq_step_digit_index_hz(uint8_t band, uint8_t demod, const char *freq_str, uint32_t step_hz)
 {
     if (freq_str == NULL || freq_str[0] == '\0') {
         return -1;
@@ -63,29 +358,67 @@ int8_t ui_freq_step_digit_index(uint8_t band, const char *freq_str, uint32_t ste
         return -1;
     }
 
+    const char *dot_ptr = strchr(freq_str, '.');
     if (ui_band_is_fm_like(band)) {
-        const char *dot_ptr = strchr(freq_str, '.');
         if (dot_ptr == NULL) {
             return (int8_t)(len - 1U);
         }
         size_t dot = (size_t)(dot_ptr - freq_str);
-        if (step_khz <= 10U) {
+        size_t frac = len - dot - 1U;
+        if (frac >= 3U) {
+            // e.g. "118.400" (MHz with 3 decimals)
+            if (step_hz <= 8333U) {
+                return (int8_t)(dot + 3U); // 1 kHz / 8.33 kHz digit
+            }
+            if (step_hz < 100000U) {
+                return (int8_t)(dot + 2U); // 10 kHz / 12.5 kHz / 25 kHz digit
+            }
+            if (step_hz < 1000000U) {
+                return (int8_t)(dot + 1U); // 100 kHz digit
+            }
+            return (dot > 0U) ? (int8_t)(dot - 1U) : 0; // 1 MHz digit
+        }
+        // Standard 2-decimal MHz string e.g. "103.90"
+        if (step_hz <= 10000U) {
             return (int8_t)(len - 1U);
         }
-        if (step_khz < 1000U) {
+        if (step_hz < 1000000U) {
             return (dot + 1U < len) ? (int8_t)(dot + 1U) : (int8_t)(len - 1U);
         }
         return (dot > 0U) ? (int8_t)(dot - 1U) : 0;
     }
 
-    // AM / LW / MW / SW integer kHz string
-    if (step_khz < 10U) {
+    // LW / MW / SW
+    if (dot_ptr != NULL) {
+        // Fine kHz display with 1 decimal e.g. "7105.0"
+        size_t dot = (size_t)(dot_ptr - freq_str);
+        if (step_hz < 1000U) {
+            return (dot + 1U < len) ? (int8_t)(dot + 1U) : (int8_t)(len - 1U); // 10Hz / 100Hz
+        }
+        if (step_hz < 10000U) {
+            return (dot >= 1U) ? (int8_t)(dot - 1U) : 0; // 1kHz / 5kHz / 9kHz
+        }
+        if (step_hz < 100000U) {
+            return (dot >= 2U) ? (int8_t)(dot - 2U) : 0; // 10 kHz
+        }
+        return (dot >= 3U) ? (int8_t)(dot - 3U) : 0;
+    }
+
+    (void)demod;
+    // Integer kHz string e.g. "9550"
+    if (step_hz < 10000U) {
         return (int8_t)(len - 1U);
     }
-    if (step_khz < 100U) {
+    if (step_hz < 100000U) {
         return (len >= 2U) ? (int8_t)(len - 2U) : 0;
     }
     return (len >= 3U) ? (int8_t)(len - 3U) : 0;
+}
+
+int8_t ui_freq_step_digit_index(uint8_t band, const char *freq_str, uint32_t step_khz)
+{
+    uint8_t demod = ui_band_is_fm_like(band) ? UI_DEMOD_WFM : UI_DEMOD_AM;
+    return ui_freq_step_digit_index_hz(band, demod, freq_str, step_khz * 1000U);
 }
 
 const char *ui_am_sw_meter_band_name(uint8_t band, uint32_t freq_khz)
@@ -93,13 +426,13 @@ const char *ui_am_sw_meter_band_name(uint8_t band, uint32_t freq_khz)
     if (ui_band_is_fm_like(band)) {
         return NULL;
     }
-    if (band == 1U) {
+    if (band == UI_BAND_LW) {
         if (freq_khz >= 148U && freq_khz <= 283U) {
             return "LW Broadcast (148-283 kHz)";
         }
         return "LW Band (144-513 kHz)";
     }
-    if (band == 2U) {
+    if (band == UI_BAND_MW) {
         return "MW Broadcast (520-1720 kHz)";
     }
 
@@ -126,7 +459,21 @@ const char *ui_am_sw_meter_band_name(uint8_t band, uint32_t freq_khz)
     if (freq_khz > 21450U && freq_khz <= 21850U)  return "13m Broadcast (21450-21850 kHz)";
     if (freq_khz >= 24890U && freq_khz <= 24990U) return "12m Amateur (24890-24990 kHz)";
     if (freq_khz >= 25670U && freq_khz <= 26100U) return "11m Broadcast (25670-26100 kHz)";
+    if (freq_khz >= 26965U && freq_khz <= 27405U) return "CB 11m Citizens Band (27 MHz)";
+    if (freq_khz >= 28000U && freq_khz <= 29700U) return "10m Amateur (28.0-29.7 MHz)";
     return "SW Utility / General";
+}
+
+const char *ui_vhf_air_subband_name(uint32_t freq_khz)
+{
+    if (freq_khz >= 108000U && freq_khz < 118000U)  return "VHF VOR / ILS Nav (108-118 MHz)";
+    if (freq_khz >= 118000U && freq_khz <= 137000U) return "Civil Airband AM (118-137 MHz)";
+    if (freq_khz > 137000U && freq_khz <= 138000U)  return "Weather Satellite (137-138 MHz)";
+    if (freq_khz >= 144000U && freq_khz <= 148000U) return "2m Amateur VHF (144-148 MHz)";
+    if (freq_khz >= 162400U && freq_khz <= 162550U) return "NOAA Weather Radio (162.5 MHz)";
+    if (freq_khz >= 156000U && freq_khz <= 163000U) return "Marine VHF Band (156-163 MHz)";
+    if (freq_khz >= 225000U && freq_khz <= 327100U) return "UHF Mil / Airband (225-327 MHz)";
+    return "VHF / UHF Wideband (108-327 MHz)";
 }
 
 static int hex_nibble(char c)
@@ -236,6 +583,102 @@ const char *ui_rds_ecc_country_code(const char *pi_hex, bool has_ecc, uint8_t ec
     }
 }
 
+void ui_decoder_format_two_lines(const char *raw_text,
+                                 char *line1, size_t line1_sz,
+                                 char *line2, size_t line2_sz,
+                                 size_t max_cols)
+{
+    if (line1 != NULL && line1_sz > 0U) {
+        line1[0] = '\0';
+    }
+    if (line2 != NULL && line2_sz > 0U) {
+        line2[0] = '\0';
+    }
+    if (raw_text == NULL || raw_text[0] == '\0' || line1 == NULL || line2 == NULL ||
+        line1_sz < 2U || line2_sz < 2U || max_cols == 0U) {
+        return;
+    }
+
+    size_t cap1 = line1_sz - 1U;
+    size_t cap2 = line2_sz - 1U;
+    size_t limit = max_cols;
+    if (limit > cap1) limit = cap1;
+    if (limit > cap2) limit = cap2;
+    if (limit == 0U) {
+        return;
+    }
+
+    char rows[2][64];
+    memset(rows, 0, sizeof(rows));
+    size_t row_limit = limit < 63U ? limit : 63U;
+    uint8_t cur_row = 0U;
+    size_t cur_len = 0U;
+
+    for (const char *p = raw_text; *p != '\0'; p++) {
+        unsigned char uc = (unsigned char)*p;
+        if (uc == '\r') {
+            continue;
+        }
+        if (uc == '\n') {
+            if (cur_len == 0U && cur_row == 0U) {
+                continue;
+            }
+            if (cur_row == 0U) {
+                cur_row = 1U;
+                cur_len = 0U;
+            } else {
+                memcpy(rows[0], rows[1], sizeof(rows[0]));
+                rows[1][0] = '\0';
+                cur_len = 0U;
+            }
+            continue;
+        }
+        if (uc < 0x20U || uc > 0x7EU) {
+            continue;
+        }
+        if (cur_len >= row_limit) {
+            // Soft word-wrap on last space if within last 12 characters
+            size_t split = 0U;
+            for (size_t k = cur_len; k > 0U && (cur_len - k) <= 12U; k--) {
+                if (rows[cur_row][k - 1U] == ' ') {
+                    split = k;
+                    break;
+                }
+            }
+            char tail[64];
+            size_t tail_len = 0U;
+            if (split > 0U && split < cur_len) {
+                tail_len = cur_len - split;
+                memcpy(tail, rows[cur_row] + split, tail_len);
+                tail[tail_len] = '\0';
+                rows[cur_row][split - 1U] = '\0';
+            }
+            if (cur_row == 0U) {
+                cur_row = 1U;
+            } else {
+                memcpy(rows[0], rows[1], sizeof(rows[0]));
+            }
+            memset(rows[1], 0, sizeof(rows[1]));
+            if (tail_len > 0U) {
+                memcpy(rows[1], tail, tail_len);
+            }
+            cur_len = tail_len;
+            if (cur_len == 0U && uc == ' ') {
+                continue;
+            }
+        }
+        if (cur_len < row_limit) {
+            rows[cur_row][cur_len++] = (char)uc;
+            rows[cur_row][cur_len] = '\0';
+        }
+    }
+
+    strncpy(line1, rows[0], cap1);
+    line1[cap1] = '\0';
+    strncpy(line2, rows[1], cap2);
+    line2[cap2] = '\0';
+}
+
 int8_t ui_presenter_find_preset(const ui_preset_bank_t *presets, uint8_t band, uint32_t freq_khz)
 {
     if (presets == NULL || freq_khz == 0U) {
@@ -293,15 +736,6 @@ void ui_presenter_update_peak(ui_vm_t *vm, uint32_t now_ms)
     }
 }
 
-// Parse direct numeric keypad entry into kHz within the active band bounds.
-// FM/OIRT/AIR conventions:
-//   "98"    -> 98.00 MHz (98000 kHz)
-//   "985"   -> 98.50 MHz (98500 kHz)
-//   "1039"  -> 103.90 MHz (103900 kHz)
-//   "9850"  -> 98.50 MHz (98500 kHz)
-//   "10110" -> 101.10 MHz (101100 kHz)
-//   "101100"-> 101.10 MHz (101100 kHz)
-// AM (LW/MW/SW): direct kHz value (e.g. "1008" -> 1008 kHz).
 bool ui_direct_freq_parse(uint8_t band, const char *digits, uint32_t *out_khz)
 {
     if (digits == NULL || digits[0] == '\0' || out_khz == NULL) {
@@ -331,23 +765,21 @@ bool ui_direct_freq_parse(uint8_t band, const char *digits, uint32_t *out_khz)
     if (!ui_band_is_fm_like(band)) {
         khz = val;
     } else {
-        // Try scaling factors (x1000 MHz, x100 0.1MHz, x10 0.01MHz, x1 kHz)
-        // preferring the most natural radio keypad interpretation first.
         uint32_t candidates[4];
         size_t count = 0;
         if (len <= 2U) {
             candidates[count++] = val * 1000U;
         } else if (len == 3U) {
-            candidates[count++] = val * 100U;  // e.g. 985 -> 98.5 MHz
-            candidates[count++] = val * 1000U; // e.g. 101 -> 101.0 MHz
+            candidates[count++] = val * 100U;
+            candidates[count++] = val * 1000U;
         } else if (len == 4U) {
-            candidates[count++] = val * 100U;  // e.g. 1039 -> 103.9 MHz
-            candidates[count++] = val * 10U;   // e.g. 9850 -> 98.50 MHz
+            candidates[count++] = val * 100U;
+            candidates[count++] = val * 10U;
         } else if (len == 5U) {
-            candidates[count++] = val * 10U;   // e.g. 10110 -> 101.10 MHz
-            candidates[count++] = val;         // e.g. 98500 -> 98.50 MHz
+            candidates[count++] = val * 10U;
+            candidates[count++] = val;
         } else {
-            candidates[count++] = val;         // e.g. 101100 -> 101.10 MHz
+            candidates[count++] = val;
         }
 
         for (size_t i = 0; i < count; i++) {
@@ -389,6 +821,80 @@ static void update_direct_preview(ui_vm_t *vm)
     vm->direct.preview_khz = vm->direct.preview_valid ? khz : 0U;
 }
 
+static bool apply_tune_hz(ui_vm_t *vm, const ui_radio_backend_t *be,
+                          uint8_t band, uint8_t demod, uint32_t freq_hz)
+{
+    bool ok = true;
+    if (be != NULL && be->tune_freq_hz != NULL) {
+        ok = be->tune_freq_hz(be->ctx, band, demod, freq_hz);
+    } else if (be != NULL && be->tune_freq != NULL) {
+        ok = be->tune_freq(be->ctx, band, (freq_hz + 500U) / 1000U);
+    }
+    if (ok) {
+        vm->radio.band = band;
+        vm->radio.demod = demod;
+        vm->radio.freq_hz = freq_hz;
+        vm->radio.freq_khz = (freq_hz + 500U) / 1000U;
+    }
+    return ok;
+}
+
+static void sync_decoder_for_demod(ui_vm_t *vm, const ui_radio_backend_t *be, uint8_t demod)
+{
+    uint8_t dec_mode = ui_decoder_mode_for_demod(demod);
+    uint16_t pitch = (vm->radio.decoder_pitch_hz >= 50U && vm->radio.decoder_pitch_hz <= 5000U)
+                     ? vm->radio.decoder_pitch_hz : 700U;
+    if (be != NULL && be->set_decoder != NULL) {
+        (void)be->set_decoder(be->ctx, dec_mode, vm->radio.decoder_rtty_mode,
+                              vm->radio.decoder_reverse, pitch);
+    }
+    vm->radio.decoder_mode = dec_mode;
+    vm->radio.decoder_running = (dec_mode != UI_DECODER_OFF);
+    if (dec_mode == UI_DECODER_OFF) {
+        vm->radio.decoder_text[0] = '\0';
+        vm->radio.decoder_wpm = 0U;
+    }
+}
+
+static void cycle_demod_mode(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
+{
+    uint8_t next = ui_demod_next_for_band(vm->radio.band, vm->radio.demod);
+    bool ok = true;
+    if (be != NULL && be->set_demod != NULL) {
+        ok = be->set_demod(be->ctx, next);
+    }
+    if (!ok) {
+        show_toast(vm, "Mode switch unavailable", now_ms);
+        return;
+    }
+    vm->radio.demod = next;
+    vm->radio.step_hz = 0U; // Let the new mode pick its natural step table
+    sync_decoder_for_demod(vm, be, next);
+
+    // Ensure NFM gets a valid custom filter width and SSB gets a sensible default
+    if (next == UI_DEMOD_NFM && vm->radio.fm_custom_bw_khz == 0U) {
+        vm->radio.fm_custom_bw_khz = 28U;
+        if (be != NULL && be->set_fm_custom_bw != NULL) {
+            (void)be->set_fm_custom_bw(be->ctx, 28U);
+        }
+    } else if (next == UI_DEMOD_WFM && vm->radio.fm_custom_bw_khz != 0U) {
+        vm->radio.fm_custom_bw_khz = 0U;
+        if (be != NULL && be->set_fm_custom_bw != NULL) {
+            (void)be->set_fm_custom_bw(be->ctx, 0U);
+        }
+    }
+
+    char msg[32];
+    if (next == UI_DEMOD_SAM) {
+        snprintf(msg, sizeof(msg), "Mode: SAM (%s)", ui_sam_side_name(vm->radio.sam_side));
+    } else if (ui_demod_is_text_decoder(next)) {
+        snprintf(msg, sizeof(msg), "Mode: %s (Decoder ON)", ui_demod_short_name(next));
+    } else {
+        snprintf(msg, sizeof(msg), "Mode: %s", ui_demod_short_name(next));
+    }
+    show_toast(vm, msg, now_ms);
+}
+
 void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
                        const ui_preset_bank_t *presets, uint32_t now_ms)
 {
@@ -408,6 +914,9 @@ void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
         ui_storage_default_presets(&vm->presets);
     }
     vm->view = UI_VIEW_MAIN;
+    vm->ssb_step_idx = 1U; // 100 Hz default for SSB/CW/RTTY/PSK31
+    vm->air_step_idx = 0U; // 8.33 kHz default for VHF Airband
+    vm->radio.decoder_pitch_hz = 700U;
     vm->last_activity_ms = now_ms;
     vm->force_redraw = true;
 }
@@ -450,30 +959,86 @@ static void tune_by_steps(ui_vm_t *vm, const ui_radio_backend_t *be, int16_t ste
         return;
     }
     uint8_t band = vm->radio.band;
-    uint32_t min_khz = 0;
-    uint32_t max_khz = 0;
-    ui_band_limits_khz(band, &min_khz, &max_khz);
+    uint8_t demod = vm->radio.demod;
+    uint32_t min_hz = 0U;
+    uint32_t max_hz = 0U;
+    ui_band_limits_hz(band, &min_hz, &max_hz);
 
-    uint32_t step = ui_band_is_fm_like(band)
-                    ? ui_storage_fm_step_khz(vm->cfg.fm_step_idx)
-                    : ui_storage_am_step_khz(vm->cfg.am_step_idx);
+    uint32_t cur_hz = ui_radio_effective_freq_hz(&vm->radio);
+    uint32_t step_hz = ui_presenter_active_step_hz(vm);
+    int64_t next_hz = 0;
 
-    int64_t next = (int64_t)vm->radio.freq_khz + (int64_t)steps * (int64_t)step;
-    if (next < (int64_t)min_khz) {
-        next = (int64_t)max_khz;
-    } else if (next > (int64_t)max_khz) {
-        next = (int64_t)min_khz;
+    if (band == UI_BAND_AIR && (step_hz == 8333U || step_hz == 8330U)) {
+        // Exact 25 kHz / 3 aviation channel raster (e.g. 118.400 -> 118.408 -> 118.417 -> 118.425)
+        int64_t rel_hz = (int64_t)cur_hz - (int64_t)min_hz;
+        int64_t ch = (rel_hz * 3 + 12500) / 25000;
+        int64_t next_ch = ch + (int64_t)steps;
+        int64_t max_ch = ((int64_t)(max_hz - min_hz) * 3) / 25000;
+        if (next_ch < 0) {
+            next_ch = max_ch;
+        } else if (next_ch > max_ch) {
+            next_ch = 0;
+        }
+        int64_t exact_hz = (int64_t)min_hz + (next_ch * 25000 + 1) / 3;
+        // Round to nominal 1 kHz aviation channel readout (e.g. 118408 kHz)
+        next_hz = ((exact_hz + 500) / 1000) * 1000;
+    } else {
+        next_hz = (int64_t)cur_hz + (int64_t)steps * (int64_t)step_hz;
+        if (next_hz < (int64_t)min_hz) {
+            next_hz = (int64_t)max_hz;
+        } else if (next_hz > (int64_t)max_hz) {
+            next_hz = (int64_t)min_hz;
+        }
     }
 
-    if (be != NULL && be->tune_freq != NULL && be->tune_freq(be->ctx, band, (uint32_t)next)) {
-        vm->radio.freq_khz = (uint32_t)next;
-    }
+    (void)apply_tune_hz(vm, be, band, demod, (uint32_t)next_hz);
     vm->force_redraw = true;
+}
+
+static void toggle_key_lock(ui_vm_t *vm, uint32_t now_ms)
+{
+    vm->key_locked = !vm->key_locked;
+    vm->vol_adjust_mode = false;
+    clear_direct_entry(vm);
+    if (vm->key_locked) {
+        vm->view = UI_VIEW_MAIN;
+        vm->lock_flash_until_ms = now_ms + UI_LOCK_FLASH_MS;
+        show_toast(vm, "KEYS LOCKED (Hold BND+MOD)", now_ms);
+    } else {
+        vm->lock_flash_until_ms = now_ms;
+        show_toast(vm, "KEYS UNLOCKED", now_ms);
+    }
 }
 
 static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
 {
     switch ((ui_menu_item_t)vm->menu_cursor) {
+    case UI_MENU_DEMOD:
+        cycle_demod_mode(vm, be, now_ms);
+        break;
+    case UI_MENU_SAM_SIDE: {
+        uint8_t next = (uint8_t)((vm->radio.sam_side + 1U) % 3U);
+        bool ok = (be == NULL || be->set_sam_side == NULL) ? true : be->set_sam_side(be->ctx, next);
+        if (ok) {
+            vm->radio.sam_side = next;
+            char msg[28];
+            snprintf(msg, sizeof(msg), "SAM Sideband: %s", ui_sam_side_name(next));
+            show_toast(vm, msg, now_ms);
+        }
+        break;
+    }
+    case UI_MENU_SSB_AGC: {
+        bool next = !vm->radio.ssb_agc_fast;
+        bool ok = (be == NULL || be->set_ssb_agc_fast == NULL) ? true : be->set_ssb_agc_fast(be->ctx, next);
+        if (ok) {
+            vm->radio.ssb_agc_fast = next;
+            show_toast(vm, next ? "SSB/CW AGC: FAST" : "SSB/CW AGC: SLOW", now_ms);
+        }
+        break;
+    }
+    case UI_MENU_KEY_LOCK:
+        toggle_key_lock(vm, now_ms);
+        break;
     case UI_MENU_VOLUME: {
         int next = (int)vm->radio.volume_pct + 10;
         if (next > 100) next = 0;
@@ -623,9 +1188,7 @@ static void handle_direct_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uin
     }
     uint32_t target_khz = 0U;
     if (ui_direct_freq_parse(vm->radio.band, vm->direct.digits, &target_khz)) {
-        if (be != NULL && be->tune_freq != NULL && be->tune_freq(be->ctx, vm->radio.band, target_khz)) {
-            vm->radio.freq_khz = target_khz;
-        }
+        (void)apply_tune_hz(vm, be, vm->radio.band, vm->radio.demod, target_khz * 1000U);
         char fbuf[16];
         char msg[32];
         ui_format_freq_str(vm->radio.band, target_khz, fbuf, sizeof(fbuf));
@@ -636,6 +1199,77 @@ static void handle_direct_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uin
     } else {
         clear_direct_entry(vm);
         show_toast(vm, "Out of band range", now_ms);
+    }
+}
+
+static void handle_bw_next(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_ms)
+{
+    char msg[32];
+    if (vm->radio.demod == UI_DEMOD_NFM) {
+        uint16_t cur = vm->radio.fm_custom_bw_khz;
+        uint16_t next = ui_nfm_filter_next_khz(cur);
+        bool ok = true;
+        if (be != NULL && be->set_fm_custom_bw != NULL) {
+            ok = be->set_fm_custom_bw(be->ctx, next);
+        } else if (be != NULL && be->set_bandwidth != NULL) {
+            ok = be->set_bandwidth(be->ctx, vm->radio.band, next);
+        }
+        if (ok) {
+            vm->radio.fm_custom_bw_khz = next;
+            vm->radio.fm_bw_khz = next;
+            snprintf(msg, sizeof(msg), "NFM BW: %u kHz", (unsigned)next);
+            show_toast(vm, msg, now_ms);
+        }
+        return;
+    }
+
+    if (vm->radio.demod == UI_DEMOD_WFM && ui_band_is_fm_like(vm->radio.band)) {
+        size_t n = sizeof(s_fm_bw_steps) / sizeof(s_fm_bw_steps[0]);
+        size_t idx = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (s_fm_bw_steps[i] == vm->radio.fm_bw_khz) {
+                idx = (i + 1U) % n;
+                break;
+            }
+        }
+        uint16_t bw = s_fm_bw_steps[idx];
+        bool ok = true;
+        if (be != NULL && be->set_fm_custom_bw != NULL && vm->radio.fm_custom_bw_khz != 0U) {
+            (void)be->set_fm_custom_bw(be->ctx, 0U);
+        }
+        if (be != NULL && be->set_bandwidth != NULL) {
+            ok = be->set_bandwidth(be->ctx, vm->radio.band, bw);
+        }
+        if (ok) {
+            vm->radio.fm_custom_bw_khz = 0U;
+            vm->radio.fm_bw_khz = bw;
+            if (bw == 0U) snprintf(msg, sizeof(msg), "FM BW: AUTO");
+            else snprintf(msg, sizeof(msg), "FM BW: %u kHz", (unsigned)bw);
+            show_toast(vm, msg, now_ms);
+        }
+        return;
+    }
+
+    // All 14 custom AM / SAM / SSB / CW / RTTY / PSK31 filter choices (1.8..17 kHz)
+    uint8_t next_choice = ui_am_filter_next_choice(vm->radio.am_filter);
+    uint16_t w10 = ui_am_filter_width_x10(next_choice);
+    bool ok = true;
+    if (be != NULL && be->set_am_filter != NULL) {
+        ok = be->set_am_filter(be->ctx, next_choice);
+    } else if (be != NULL && be->set_bandwidth != NULL) {
+        ok = be->set_bandwidth(be->ctx, vm->radio.band, (uint16_t)((w10 + 5U) / 10U));
+    }
+    if (ok) {
+        vm->radio.am_filter = next_choice;
+        vm->radio.am_bw_khz = (uint16_t)((w10 + 5U) / 10U);
+        if (w10 % 10U == 0U) {
+            snprintf(msg, sizeof(msg), "%s BW: %u kHz",
+                     ui_demod_short_name(vm->radio.demod), (unsigned)(w10 / 10U));
+        } else {
+            snprintf(msg, sizeof(msg), "%s BW: %u.%u kHz",
+                     ui_demod_short_name(vm->radio.demod), (unsigned)(w10 / 10U), (unsigned)(w10 % 10U));
+        }
+        show_toast(vm, msg, now_ms);
     }
 }
 
@@ -660,6 +1294,19 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
 
     if (act == UI_ACT_WAKE) {
         vm->force_redraw = true;
+        return;
+    }
+
+    // Key-lock toggle always works from any view (PE5PVB v3 convention: Hold MODE+BAND 1.5s)
+    if (act == UI_ACT_KEY_LOCK_TOGGLE) {
+        toggle_key_lock(vm, now_ms);
+        return;
+    }
+
+    // While locked, swallow all other local input and flash the top-bar LOCK badge.
+    if (vm->key_locked) {
+        vm->lock_flash_until_ms = now_ms + UI_LOCK_FLASH_MS;
+        show_toast(vm, "LOCKED: Hold BND+MOD 1.5s", now_ms);
         return;
     }
 
@@ -706,7 +1353,6 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             handle_direct_confirm(vm, be, now_ms);
             return;
         }
-        // When not typing digits, Enter acts as Confirm in non-main views.
         if (vm->view != UI_VIEW_MAIN) {
             act = UI_ACT_CONFIRM;
         } else {
@@ -737,20 +1383,47 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             vm->vol_mode_until_ms = now_ms + UI_VOL_MODE_TIMEOUT_MS;
             show_toast(vm, vm->vol_adjust_mode ? "VOL MODE: Turn ENC" : "TUNE MODE", now_ms);
             break;
+        case UI_ACT_DEMOD_NEXT:
+            cycle_demod_mode(vm, be, now_ms);
+            break;
         case UI_ACT_STEP_NEXT: {
-            char msg[24];
-            if (ui_band_is_fm_like(vm->radio.band)) {
+            char msg[28];
+            char sbuf[12];
+            uint32_t next_step_hz = 0U;
+            if (vm->radio.band == UI_BAND_AIR) {
+                vm->air_step_idx = (uint8_t)((vm->air_step_idx + 1U) %
+                                             (sizeof(s_air_steps_hz) / sizeof(s_air_steps_hz[0])));
+                next_step_hz = s_air_steps_hz[vm->air_step_idx];
+                vm->radio.step_hz = (next_step_hz == 8333U) ? 8333U : 0U;
+                if (be != NULL && be->set_step_hz != NULL) {
+                    (void)be->set_step_hz(be->ctx, vm->radio.step_hz);
+                }
+            } else if (ui_demod_is_ssb_family(vm->radio.demod)) {
+                vm->ssb_step_idx = (uint8_t)((vm->ssb_step_idx + 1U) %
+                                             (sizeof(s_ssb_steps_hz) / sizeof(s_ssb_steps_hz[0])));
+                next_step_hz = s_ssb_steps_hz[vm->ssb_step_idx];
+                vm->radio.step_hz = (next_step_hz <= 100U) ? next_step_hz : 0U;
+                if (be != NULL && be->set_step_hz != NULL) {
+                    (void)be->set_step_hz(be->ctx, vm->radio.step_hz);
+                }
+            } else if (ui_band_is_fm_like(vm->radio.band)) {
                 vm->cfg.fm_step_idx = (uint8_t)((vm->cfg.fm_step_idx + 1U) % 4U);
-                snprintf(msg, sizeof(msg), "Step: %u kHz",
-                         (unsigned)ui_storage_fm_step_khz(vm->cfg.fm_step_idx));
+                vm->radio.step_hz = 0U;
+                next_step_hz = ui_storage_fm_step_khz(vm->cfg.fm_step_idx) * 1000U;
+                if (be != NULL && be->save_cfg != NULL) {
+                    (void)be->save_cfg(be->ctx, &vm->cfg);
+                }
             } else {
                 vm->cfg.am_step_idx = (uint8_t)((vm->cfg.am_step_idx + 1U) % 4U);
-                snprintf(msg, sizeof(msg), "Step: %u kHz",
-                         (unsigned)ui_storage_am_step_khz(vm->cfg.am_step_idx));
+                vm->radio.step_hz = 0U;
+                next_step_hz = ui_storage_am_step_khz(vm->cfg.am_step_idx) * 1000U;
+                if (be != NULL && be->save_cfg != NULL) {
+                    (void)be->save_cfg(be->ctx, &vm->cfg);
+                }
             }
-            if (be != NULL && be->save_cfg != NULL) {
-                (void)be->save_cfg(be->ctx, &vm->cfg);
-            }
+            ui_format_step_short(next_step_hz, sbuf, sizeof(sbuf));
+            snprintf(msg, sizeof(msg), "Step: %s%s", sbuf,
+                     (next_step_hz == 8333U || next_step_hz == 12500U) ? " kHz" : "");
             show_toast(vm, msg, now_ms);
             break;
         }
@@ -763,10 +1436,18 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                     break;
                 }
             }
-            if (be != NULL && be->switch_band != NULL && be->switch_band(be->ctx, s_band_cycle[idx])) {
-                vm->radio.band = s_band_cycle[idx];
-                char msg[24];
-                snprintf(msg, sizeof(msg), "Band: %s", ui_band_short_name(s_band_cycle[idx]));
+            uint8_t next_band = s_band_cycle[idx];
+            bool ok = (be == NULL || be->switch_band == NULL) ? true : be->switch_band(be->ctx, next_band);
+            if (ok) {
+                vm->radio.band = next_band;
+                if (!ui_demod_is_allowed(next_band, vm->radio.demod)) {
+                    vm->radio.demod = ui_demod_default_for_band(next_band);
+                    sync_decoder_for_demod(vm, be, vm->radio.demod);
+                }
+                vm->radio.step_hz = 0U;
+                char msg[28];
+                snprintf(msg, sizeof(msg), "Band: %s (%s)",
+                         ui_band_short_name(next_band), ui_demod_short_name(vm->radio.demod));
                 show_toast(vm, msg, now_ms);
             }
             break;
@@ -782,40 +1463,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             break;
         }
         case UI_ACT_BW_NEXT:
-            if (ui_band_is_fm_like(vm->radio.band)) {
-                size_t n = sizeof(s_fm_bw_steps) / sizeof(s_fm_bw_steps[0]);
-                size_t idx = 0;
-                for (size_t i = 0; i < n; i++) {
-                    if (s_fm_bw_steps[i] == vm->radio.fm_bw_khz) {
-                        idx = (i + 1U) % n;
-                        break;
-                    }
-                }
-                uint16_t bw = s_fm_bw_steps[idx];
-                if (be != NULL && be->set_bandwidth != NULL && be->set_bandwidth(be->ctx, vm->radio.band, bw)) {
-                    vm->radio.fm_bw_khz = bw;
-                    char msg[24];
-                    if (bw == 0U) snprintf(msg, sizeof(msg), "FM BW: AUTO");
-                    else snprintf(msg, sizeof(msg), "FM BW: %u kHz", (unsigned)bw);
-                    show_toast(vm, msg, now_ms);
-                }
-            } else {
-                size_t n = sizeof(s_am_bw_steps) / sizeof(s_am_bw_steps[0]);
-                size_t idx = 0;
-                for (size_t i = 0; i < n; i++) {
-                    if (s_am_bw_steps[i] == vm->radio.am_bw_khz) {
-                        idx = (i + 1U) % n;
-                        break;
-                    }
-                }
-                uint16_t bw = s_am_bw_steps[idx];
-                if (be != NULL && be->set_bandwidth != NULL && be->set_bandwidth(be->ctx, vm->radio.band, bw)) {
-                    vm->radio.am_bw_khz = bw;
-                    char msg[24];
-                    snprintf(msg, sizeof(msg), "AM BW: %u kHz", (unsigned)bw);
-                    show_toast(vm, msg, now_ms);
-                }
-            }
+            handle_bw_next(vm, be, now_ms);
             break;
         case UI_ACT_STEREO_TOGGLE: {
             bool next = !vm->radio.forced_mono;
@@ -858,11 +1506,10 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                 if (be != NULL && be->switch_band != NULL) {
                     (void)be->switch_band(be->ctx, slot->band);
                 }
-                if (be != NULL && be->tune_freq != NULL) {
-                    (void)be->tune_freq(be->ctx, slot->band, slot->freq_khz);
-                }
-                vm->radio.band = slot->band;
-                vm->radio.freq_khz = slot->freq_khz;
+                uint8_t target_demod = ui_demod_is_allowed(slot->band, vm->radio.demod)
+                                       ? vm->radio.demod
+                                       : ui_demod_default_for_band(slot->band);
+                (void)apply_tune_hz(vm, be, slot->band, target_demod, slot->freq_khz * 1000U);
                 vm->view = UI_VIEW_MAIN;
                 show_toast(vm, "Preset recalled", now_ms);
             } else {
@@ -939,11 +1586,10 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                 if (be != NULL && be->sweep_stop != NULL) {
                     be->sweep_stop(be->ctx, true);
                 }
-                if (be != NULL && be->tune_freq != NULL) {
-                    (void)be->tune_freq(be->ctx, vm->sweep.band, target);
-                }
-                vm->radio.band = vm->sweep.band;
-                vm->radio.freq_khz = target;
+                uint8_t target_demod = ui_demod_is_allowed(vm->sweep.band, vm->radio.demod)
+                                       ? vm->radio.demod
+                                       : ui_demod_default_for_band(vm->sweep.band);
+                (void)apply_tune_hz(vm, be, vm->sweep.band, target_demod, target * 1000U);
                 vm->view = UI_VIEW_MAIN;
                 vm->force_redraw = true;
             }

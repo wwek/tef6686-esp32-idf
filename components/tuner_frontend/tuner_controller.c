@@ -812,6 +812,28 @@ void tuner_controller_decoder_snapshot_text(char *out, size_t out_size)
     xSemaphoreGive(s_state_mutex);
 }
 
+bool tuner_controller_decoder_get_stats(cw_decoder_stats_t *out)
+{
+    if (!out) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!s_state_mutex) {
+        return false;
+    }
+    cw_decoder_t *ctx = NULL;
+    bool active = false;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    ctx = s_decoder_ctx;
+    active = s_decoder_task_active;
+    xSemaphoreGive(s_state_mutex);
+    if (!ctx || !active) {
+        return false;
+    }
+    cw_decoder_get_stats(ctx, out);
+    return true;
+}
+
 static bool ext_freq_in_range(uint32_t freq_hz, tef_demod_t demod)
 {
     switch (demod) {
