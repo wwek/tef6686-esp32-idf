@@ -169,7 +169,7 @@ static void handle_ext_diag(void)
     usb_cdc_puts(",scan=");
     bool found = false;
     for (uint8_t a = 3U; a < 0x78U; a++) {
-        if (stm32_i2c_probe(a)) {
+        if (stm32_i2c_scan_probe(a)) {
             if (found) {
                 usb_cdc_putc('/');
             }
@@ -702,7 +702,7 @@ static void handle_xdr_line(char *line)
                 } else if (arg[1] == 's') {
                     usb_cdc_puts("DSCAN");
                     for (uint8_t a = 3U; a < 0x78U; a++) {
-                        if (stm32_i2c_probe(a)) {
+                        if (stm32_i2c_scan_probe(a)) {
                             usb_cdc_putc(',');
                             usb_cdc_put_hex8(a);
                         }
@@ -740,13 +740,13 @@ static bool poll_line(void)
 {
     while (usb_cdc_rx_available()) {
         char c = (char)usb_cdc_rx_read();
-        if (c == '\r') {
+        if (c == '\r' || c == '\n') {
+            if (s_line_pos > 0U) {
+                s_line[s_line_pos] = '\0';
+                s_line_pos = 0;
+                return true;
+            }
             continue;
-        }
-        if (c == '\n') {
-            s_line[s_line_pos] = '\0';
-            s_line_pos = 0;
-            return true;
         }
         if (s_line_pos < (sizeof(s_line) - 1U)) {
             s_line[s_line_pos++] = c;
