@@ -11,6 +11,7 @@ Project-level engineering rules for AI coding assistants and human contributors 
 - **Zero-Regression Headless Guarantee**: When `CONFIG_TEF_UI_ENABLED=n` (`headless_esp32s3`), **zero** UI/display/input `.c` files may be compiled or linked.
 - **Honest Release Posture**: All boards are currently in **Early Preview / Experimental / Verification**. Never label any board `Stable` or `Beta` in docs until explicit maintainer sign-off.
 - **Minimal, Direct Changes**: Reuse existing modules (`tuner_controller`, `app_settings`, `board_config.h`, `ui_presenter`). Do not introduce speculative abstractions or revert unrelated changes.
+- **Protocol Change Gate (Mandatory)**: Before modifying any `XDR`, `USB CDC`, `XDR-TCP`, `BLE SPP`, or `@` extension protocol behavior (in `main/xdr_*` or `other/firmware-tef6686-stm32/`), **you MUST read [docs/xdr-protocol-compatibility.md](docs/xdr-protocol-compatibility.md)**. Keep Layer A (open standard `XDR-GTK` / `FM-DX-Tuner` / `fm-dx-webserver`) strictly intact, put all custom extensions under the orthogonal `@` namespace, never introduce third-party proprietary forks (e.g., BH7IHB `M2..M5`, `GDFU`, `UB/U=/UE`, 3-digit `G`), keep `docs/xdr-protocol-compatibility.md` in sync, and run `python3 scripts/test_xdr_compat.py`.
 
 ---
 
