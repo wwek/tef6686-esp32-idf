@@ -1,0 +1,121 @@
+#ifndef TEF_STM32_PATCH_DATA_H
+#define TEF_STM32_PATCH_DATA_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "../Config.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    uint16_t index;
+    uint8_t data[6];
+} tef_patch_word_t;
+
+typedef struct {
+    uint16_t index;
+    uint8_t data[2];
+} tef_lut_word_t;
+
+typedef struct {
+    uint16_t address;
+    uint16_t value;
+} tef_memory_value_t;
+
+#define TEF_PATCH_LUT_TOTAL_ITEMS 64U
+
+#if TEF_CHIP_V205
+#define TEF_PATCH_TOTAL_ITEMS     1024U
+extern const uint8_t *const tef_factory_patch_bytes;
+extern const size_t tef_factory_patch_size;
+extern const uint8_t *const tef_factory_lut_bytes;
+extern const size_t tef_factory_lut_size;
+
+extern const tef_patch_word_t basePatch205[];
+extern const size_t basePatch205Count;
+extern const tef_lut_word_t baseLut205[];
+extern const size_t baseLut205Count;
+
+extern const tef_patch_word_t demodPatch205[];
+extern const size_t demodPatch205Count;
+extern const tef_lut_word_t demodLut205[];
+extern const size_t demodLut205Count;
+
+extern const tef_patch_word_t agcPatch205[];
+extern const size_t agcPatch205Count;
+extern const tef_patch_word_t ssbPatch205[];
+extern const size_t ssbPatch205Count;
+extern const tef_patch_word_t nfmPatch205[];
+extern const size_t nfmPatch205Count;
+extern const tef_patch_word_t scalePatch205[];
+extern const size_t scalePatch205Count;
+extern const tef_patch_word_t halfPatch205[];
+extern const size_t halfPatch205Count;
+
+#if TEF_ENABLE_AIR
+extern const tef_patch_word_t airPatch205[];
+extern const size_t airPatch205Count;
+extern const tef_lut_word_t airLut205[];
+extern const size_t airLut205Count;
+extern const tef_patch_word_t finePatch205[];
+extern const size_t finePatch205Count;
+#endif
+
+#if TEF_ENABLE_IQ
+extern const tef_patch_word_t iqStereoOverlay205[];
+extern const size_t iqStereoOverlay205Count;
+#endif
+
+extern const uint16_t startValues205[];
+extern const size_t startValues205Count;
+
+#else /* TEF_CHIP_V102 */
+#define TEF_PATCH_TOTAL_ITEMS     1023U
+extern const uint8_t *const tef_factory_patch_bytes;
+extern const size_t tef_factory_patch_size;
+extern const uint8_t *const tef_factory_lut_bytes;
+extern const size_t tef_factory_lut_size;
+
+extern const tef_patch_word_t basePatch102[];
+extern const size_t basePatch102Count;
+extern const tef_lut_word_t baseLut102[];
+extern const size_t baseLut102Count;
+
+extern const tef_patch_word_t demodPatch102[];
+extern const size_t demodPatch102Count;
+extern const tef_lut_word_t demodLut102[];
+extern const size_t demodLut102Count;
+
+extern const tef_patch_word_t agcPatch102[];
+extern const size_t agcPatch102Count;
+extern const tef_patch_word_t ssbPatch102[];
+extern const size_t ssbPatch102Count;
+extern const tef_patch_word_t nfmPatch102[];
+extern const size_t nfmPatch102Count;
+extern const tef_patch_word_t scalePatch102[];
+extern const size_t scalePatch102Count;
+extern const tef_patch_word_t halfPatch102[];
+extern const size_t halfPatch102Count;
+extern const tef_lut_word_t halfLut102[];
+extern const size_t halfLut102Count;
+
+#if TEF_ENABLE_AIR
+extern const tef_patch_word_t airPatch102[];
+extern const size_t airPatch102Count;
+extern const tef_lut_word_t airLut102[];
+extern const size_t airLut102Count;
+extern const tef_patch_word_t finePatch102[];
+extern const size_t finePatch102Count;
+#endif
+
+extern const tef_memory_value_t startValues102[];
+extern const size_t startValues102Count;
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TEF_STM32_PATCH_DATA_H */
