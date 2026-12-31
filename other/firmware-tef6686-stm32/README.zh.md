@@ -99,26 +99,22 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/auto-full/tef6
 
 ### 标准 XDR-GTK 命令（现代 `fm-dx-webserver` 默认语义）
 
-- 会话：`x`（启动并初始化 TEF6686，成功回 `OK`，失败回 `E_INIT`）、`X`（休眠退出）
-- 调谐与模式：`M0`（WFM）、`M1`（AM）、`T<khz>`（若处于 IQ 模式自动退出后调谐；按频段自动切 WFM / AM / 航空波段）
-- 射频与音频：`D<0..2>`（去加重 50us/75us/关）、`A<0..3>`（RF AGC）、`V<att_db>`（衰减）、`W<bw_hz>`（带宽）、`Y<0..100>`（音量）、`Q<val>`（静噪）、`B<0..2>`（立体声/单声道/MPX）
-- **标准频谱扫描（`S*`）**：支持 `Sa<起频kHz>`、`Sb<止频kHz>`、`Sc<步进kHz>`、`Sw<带宽Hz>`、`Sz<天线>`（占位）、`S`（单次扫频）、`Sm`（连续扫频），输出标准 XDR 单行格式 `U<f1>=<dbf1>,<f2>=<dbf2>,...\n`；收到任意新命令自动中止扫频并恢复原频点、带宽与静音状态。
-- **现代 `fm-dx-webserver` 默认语义**：`G<eq><ims>`（严格 2 位 `G00..G11` 控制 cEQ 与 iMS）、`Z<0..3>`（单 SMA 天线协议占位回显），以及诊断快捷命令 `G?`（`@INFO`）、`G?i`（`DI2S`）、`G?s`（`DSCAN`）。
+- 会话：`x`（启动并初始化 TEF6686，回 `OK`、`T<khz>,<step>`、`B<0..2>`）、`X`（休眠退出）、空行（静默取消当前扫频并恢复电台状态）
+- 调谐与模式：`M0`（WFM）、`M1`（AM）、`T<khz>`（若处于 `@SIG` 会自动退出，且在已发过 `@` 的会话推送 `@SIG,off,...`；按频段自动切 WFM / AM / 航空波段）
+- 射频与音频：`D<0..2>`（去加重 50us/75us/关）、`A<0..3>`（RF AGC）、`V<0..100>`（RF 电平对齐，6 dB 步进 `0..36`）、`W<hz|khz>`（带宽，`0`=auto，`<1000`=kHz，`>=1000`=Hz）、`Y<0..100>`（音量）、`Q<val>`（静噪，`0`/`-1` 关闭并解静音）、`B<0..2>`（立体声/单声道/MPX）
+- **标准频谱扫描（`S*`）**：支持 `Sa<起频kHz>`、`Sb<止频kHz>`、`Sc<步进kHz>`、`Sw<带宽Hz>`、`Sz<天线>`（占位）、`S`（单次扫频）、`Sm`（连续扫频），输出标准 XDR 单行格式 `U<f1>=<dbf1>,<f2>=<dbf2>,...\n`（`+10.875 dB`，1 位小数）；收到任意新命令或空行自动中止扫频并恢复原频点、带宽与静音状态。
+- **现代 `fm-dx-webserver` 默认语义**：`G<eq><ims>`（严格 2 位 `G00..G11` 控制 cEQ 与 iMS）、`F<-1..15>`（FM 滤波器索引）、`I<31..1000>`（状态推送间隔 ms）、`Z<0..3>`（单 SMA 天线协议占位回显）。受 64 KB Flash 限制，有意裁剪 `C1/C2/C0`、`H`、`J`、`K`、`Sf`。
 
-### 扩展 `@` 命令（与 `TEFDeck` 及主仓 ESP-IDF 对齐）
+### 扩展 `@` 命令（严格对齐 [docs/xdr-protocol-compatibility.md](../../docs/xdr-protocol-compatibility.md)）
 
 | 命令 | 示例 | 返回与说明 |
 | --- | --- | --- |
-| `@CAP` | `@CAP` | `@CAP,chip=V102\|V205,fw=3.0.0-stm32,patch=auto,bands=fm,oirt,lw,mw,sw,air,demods=wfm,am,usb,lsb,cw,sam,nfm,iq,air=1,am_filters=14,iq=...,iq_fmt=real_if\|complex_iq,iq_max_bw=17000\|40000,iq_bw=12\|17,iq_draft=0\|1,iq_stereo_draft=0\|1,audio=uac2_48k` |
-| `@INFO` | `@INFO` | `@INFO,chip=V102\|V205,fw=3.0.0-stm32,mode=wfm,freq=87500000,bw=0,patch=0,ssb_agc=slow,iq=off,iq_fmt=real_if\|complex_iq,iq_max_bw=17000\|40000,iq_bw=0,iq_draft=0\|1,stage=7,i2c_err=ok`（`patch=0` 普通基线、`1` AIR、`2` SSB、`4` NFM、`16` IQ） |
-| `@DIAG` | `@DIAG` | 输出 I2C 时钟/错误码/ISR、`PB6/PB7` 电平、总线扫描、TEF 状态与芯片原始 ID、`det=V102\|V205`、`exp=AUTO`（或单芯片 `V102`/`V205`），以及实时音频统计 `i2s_en`、`i2s_ws_to`、`i2s_dma_cnt`、`i2s_peak`、`i2s_ovr`、`uac_alt`、`uac_tx_cnt`、`i2s_pins` |
-| `@BAND,<band>` | `@BAND,AIR`、`@BAND,FM`、`@BAND,SW`、`@BAND,MW` | 支持 `FM`、`OIRT`、`LW`、`MW`（兼容 `AM` 别名）、`SW`、`AIR`，返回 `@BAND,<NAME>,<freq_hz>`（自动退出 IQ） |
-| `@MODE,<demod>` | `@MODE,usb`、`@MODE,lsb`、`@MODE,cw`、`@MODE,sam`、`@MODE,nfm`、`@MODE,wfm`、`@MODE,am` | 切换解调模式并按需热重载 v3.0.0 DSP 补丁，返回 `@MODE,<demod>` |
-| `@MODE,iq[,...]` | `@MODE,iq`、`@MODE,iq,auto`、`@MODE,iq,default`、`@MODE,iq,12`、`@MODE,iq,17`、`@MODE,iq,lowif12[,12\|17]`、`@MODE,iq,off` | 进入/退出 48 kHz UAC2 IQ 输出（`patch=16`）。必须在 AM/LW/MW/SW 频段（`144..27000 kHz`）下调用，否则明确返回 `@ERR,iq_am_band_only`。`@MODE,iq` / `auto` / `default` 自动选择当前芯片极限能力：`V102` 进入单声道 `real_if`（`lowif12`，默认 12 kHz，可选 17 kHz，`draft=0`）；`V205` 进入立体声正交 IQ（`offset` @ 8 kHz，`complex_iq`，`draft=1`，异常时自动安全回退 `lowif12`）。 |
-| `@IQ,<submode>` | `@IQ,lowif12`、`@IQ,lowif12,17`、`@IQ,off` | 直接控制 IQ 模式（同时兼容 `@SIG,<off\|if12\|iq,...>` 别名） |
-| `@TUNE,<hz>` | `@TUNE,7074000`、`@TUNE,118100000` | Hz 级精调（SSB/CW/SAM/NFM 支持 10 Hz 步进），返回 `@TUNE,<freq_hz>` |
-| `@BW,<hz>` | `@BW,2400`、`@BW,114000` | 设定 FM 带宽或就近匹配 14 档 AM 中频滤波器，返回 `@BW,<bw_hz>` |
-| `@FILTER,am:<1..14>` | `@FILTER,am:5` | 选择 14 档自定义 AM/SSB 中频 FIR 滤波器（1.8 kHz – 17 kHz） |
-| `@SSB_AGC,<fast\|slow>` | `@SSB_AGC,fast` | 切换 SSB AGC 释放速度（V205 写芯片单元；V102 记录状态） |
-| `@SAM_SIDE,<both\|usb\|lsb>` | `@SAM_SIDE,usb` | 选择同步 AM 边带（双边带 / 上边带 / 下边带） |
-| `@CW_NARROW,<0\|1>` | `@CW_NARROW,1` | 开关 CW 窄带音频峰值滤波 |
+| `@CAP` | `@CAP` | 5 行 `proto=1` 分段帧（`|` 分隔列表）+ `@CAP,END`（`http_port=0`、`rtp_fmt=none`、`feat=cw_narrow`、动态 `paths`/`iq_modes`/`sig_bw`/`iq_draft`）。USB TX 缓冲为 512 B，避免 ~393 B 突发截断。 |
+| `@INFO` | `@INFO` | 动态运行态快照：`@INFO,band=<BAND>,mode=<demod>,freq=<hz>,bw=<hz>,sig=<off\|if\|iq>,fmt=<off\|real_if\|complex_iq>,draft=<0\|1>,stage=<n>` |
+| `@DIAG` | `@DIAG` | 受 `TEF_ENABLE_DIAG` 门控（关闭时回 `@ERR,unsupported`）：输出 I2C 时钟/错误码/ISR、`PB6/PB7` 电平、总线扫描、TEF 状态与原始 ID、`det=V102\|V205`、`exp=AUTO`（或单芯片 `V102`/`V205`），以及 I2S/UAC2 实时音频统计。 |
+| `@BAND,<band>` | `@BAND,AIR`、`@BAND,FM`、`@BAND,SW`、`@BAND,MW` | 支持 `FM`（`64..108 MHz`）、`OIRT`（`65..74 MHz`）、`LW`、`MW`（兼容 `AM` 别名）、`SW`、`AIR`，返回 `@BAND,<NAME>,<freq_hz>`（`@SIG` 激活态回 `@ERR,state`）。 |
+| `@MODE,<demod>` | `@MODE,usb`、`@MODE,lsb`、`@MODE,cw`、`@MODE,sam`、`@MODE,nfm`、`@MODE,wfm`、`@MODE,am` | 切换解调模式并按需重载 v3.0.0 DSP 补丁，返回 `@MODE,<demod>`（`@SIG` 激活时先安全退出；拒 `iq`/`disc`）。 |
+| `@SIG,<mode>` | `@SIG,if`、`@SIG,if,12`、`@SIG,iq,offset8,12`、`@SIG,off` | 唯一基带直出入口（48 kHz UAC2）。支持 AM 全范围（`5,000..32,766,000 Hz`，否则 `@ERR,band,iq_am_band_only`）；`@SIG,disc` 与 `TEF_ENABLE_IQ=0` 统一回 `@ERR,unsupported`。退出或失败回滚恢复进入前解调/频率/带宽。 |
+| `@TUNE,<hz>` | `@TUNE,7074000`、`@TUNE,118100000` | 全范围 Hz 精调（AM `5k..32.766M`、FM/VHF/UHF `46M..327.1M`、AIR `108M..327.1M`），返回 `@TUNE,<effective_hz>`（`@SIG` 激活态回 `@ERR,state`）。 |
+| `@BW,<hz>` | `@BW,500`、`@BW,2400`、`@BW,114000` | 唯一带宽/滤波入口：`0`=auto，CW `<1000 Hz` 映射 `500 Hz` 窄带，WFM 匹配最近档位，AM 就近匹配 14 档自定义 FIR 滤波器 -> `@BW,<effective_hz>`（`@SIG` 激活态回 `@ERR,state`）。 |
+| `@OPT,<key>,<val>` | `@OPT,ssb_agc,fast`、`@OPT,sam_side,usb` | 支持 `ssb_agc`（`slow\|fast`）与 `sam_side`（`both\|usb\|lsb`）；不支持的 key 返回 `@ERR,unsupported,<key>`。 |

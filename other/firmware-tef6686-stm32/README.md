@@ -99,26 +99,22 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/auto-full/tef6
 
 ### Standard XDR-GTK Commands (Modern `fm-dx-webserver` Semantics)
 
-- Session: `x` (start & initialize TEF6686 -> `OK` or `E_INIT`), `X` (standby/shutdown)
-- Tuning & mode: `M0` (WFM), `M1` (AM), `T<khz>` (auto-exits IQ if active; auto-selects WFM / AM / Airband)
-- RF & Audio: `D<0..2>` (50us / 75us / off), `A<0..3>` (RF AGC), `V<att_db>`, `W<bw_hz>`, `Y<0..100>` (volume), `Q<val>` (squelch), `B<0..2>` (stereo / mono / MPX)
-- **Standard spectrum scan (`S*`)**: `Sa<start_khz>`, `Sb<end_khz>`, `Sc<step_khz>`, `Sw<bw_hz>`, `Sz<ant>` (placeholder), `S` (single sweep), `Sm` (continuous sweep) outputting standard XDR single-line `U<f1>=<dbf1>,<f2>=<dbf2>,...\n`; any incoming command cleanly aborts the sweep and restores previous frequency/bandwidth/mute state.
-- **`fm-dx-webserver` defaults**: `G<eq><ims>` (strict 2-bit `G00..G11` cEQ & iMS control), `Z<0..3>` (single-SMA antenna placeholder echo), plus diagnostic helpers `G?` (`@INFO`), `G?i` (`DI2S`), `G?s` (`DSCAN`).
+- Session: `x` (start & initialize TEF6686 -> `OK`, `T<khz>,<step>`, `B<0..2>`), `X` (standby/shutdown), blank line (silently cancel active scan and restore state)
+- Tuning & mode: `M0` (WFM), `M1` (AM), `T<khz>` (auto-exits `@SIG` and emits `@SIG,off,...` if `@` was used; auto-selects WFM / AM / Airband)
+- RF & Audio: `D<0..2>` (50us / 75us / off), `A<0..3>` (RF AGC), `V<0..100>` (RF level alignment, 6 dB step `0..36`), `W<hz|khz>` (bandwidth; `0`=auto, `<1000`=kHz, `>=1000`=Hz), `Y<0..100>` (volume), `Q<val>` (squelch; `0`/`-1` disables and unmutes), `B<0..2>` (stereo / mono / MPX)
+- **Standard spectrum scan (`S*`)**: `Sa<start_khz>`, `Sb<end_khz>`, `Sc<step_khz>`, `Sw<bw_hz>`, `Sz<ant>` (placeholder), `S` (single sweep), `Sm` (continuous sweep) outputting standard XDR single-line `U<f1>=<dbf1>,<f2>=<dbf2>,...\n` (`+10.875 dB`, 1 decimal place); any incoming command or blank line cleanly aborts the sweep and restores previous frequency/bandwidth/mute state.
+- **`fm-dx-webserver` defaults**: `G<eq><ims>` (strict 2-bit `G00..G11` cEQ & iMS control), `F<-1..15>` (FM filter index), `I<31..1000>` (status push interval in ms), `Z<0..3>` (single-SMA antenna placeholder echo). Note: `C1/C2/C0`, `H`, `J`, `K`, and `Sf` are intentionally omitted on 64 KB Flash.
 
-### Extended `@` Commands (Aligned with `TEFDeck` & Main ESP-IDF Firmware)
+### Extended `@` Commands (Aligned with [docs/xdr-protocol-compatibility.md](../../docs/xdr-protocol-compatibility.md))
 
 | Command | Example | Response / Behavior |
 | --- | --- | --- |
-| `@CAP` | `@CAP` | `@CAP,chip=V102\|V205,fw=3.0.0-stm32,patch=auto,bands=fm,oirt,lw,mw,sw,air,demods=wfm,am,usb,lsb,cw,sam,nfm,iq,air=1,am_filters=14,iq=...,iq_fmt=real_if\|complex_iq,iq_max_bw=17000\|40000,iq_bw=12\|17,iq_draft=0\|1,iq_stereo_draft=0\|1,audio=uac2_48k` |
-| `@INFO` | `@INFO` | `@INFO,chip=V102\|V205,fw=3.0.0-stm32,mode=wfm,freq=87500000,bw=0,patch=0,ssb_agc=slow,iq=off,iq_fmt=real_if\|complex_iq,iq_max_bw=17000\|40000,iq_bw=0,iq_draft=0\|1,stage=7,i2c_err=ok` (`patch=0` Normal, `1` AIR, `2` SSB, `4` NFM, `16` IQ) |
-| `@DIAG` | `@DIAG` | I2C clock/error/ISR, `PB6/PB7` levels, bus scan, TEF state/raw ID, `det=V102\|V205`, `exp=AUTO` (or `V102`/`V205`), plus audio counters `i2s_en`, `i2s_ws_to`, `i2s_dma_cnt`, `i2s_peak`, `i2s_ovr`, `uac_alt`, `uac_tx_cnt`, `i2s_pins` |
-| `@BAND,<band>` | `@BAND,AIR`, `@BAND,FM`, `@BAND,SW`, `@BAND,MW` | Supports `FM`, `OIRT`, `LW`, `MW` (`AM` alias), `SW`, `AIR` -> `@BAND,<NAME>,<freq_hz>` (auto-exits IQ) |
-| `@MODE,<demod>` | `@MODE,usb`, `@MODE,lsb`, `@MODE,cw`, `@MODE,sam`, `@MODE,nfm`, `@MODE,wfm`, `@MODE,am` | Switches demodulator & loads v3.0.0 DSP patch as needed -> `@MODE,<demod>` |
-| `@MODE,iq[,...]` | `@MODE,iq`, `@MODE,iq,auto`, `@MODE,iq,default`, `@MODE,iq,12`, `@MODE,iq,17`, `@MODE,iq,lowif12[,12\|17]`, `@MODE,iq,off` | Enters/exits IQ over 48 kHz UAC2 (`patch=16`). Requires AM/LW/MW/SW frequency (`144..27000 kHz`); otherwise replies `@ERR,iq_am_band_only`. `@MODE,iq` / `auto` / `default` automatically selects each chip's maximum capability: `V102` -> `lowif12` (`real_if`, 12 kHz default / 17 kHz optional, `draft=0`); `V205` -> stereo quadrature IQ (`offset` @ 8 kHz, `complex_iq`, `draft=1`, automatic safe fallback to `lowif12`). |
-| `@IQ,<submode>` | `@IQ,lowif12`, `@IQ,lowif12,17`, `@IQ,off` | Direct IQ entry/exit (`@IQ,<mode>,fmt=...,fs=48000,center=...,bw=...,draft=...`); `@SIG,<off\|if12\|iq,...>` alias also supported. |
-| `@TUNE,<hz>` | `@TUNE,7074000`, `@TUNE,118100000` | Fine tuning in Hz (10 Hz resolution in SSB/CW/SAM/NFM) -> `@TUNE,<freq_hz>` |
-| `@BW,<hz>` | `@BW,2400`, `@BW,114000` | Sets FM or nearest 14-step AM IF bandwidth -> `@BW,<bw_hz>` |
-| `@FILTER,am:<1..14>` | `@FILTER,am:5` | Selects custom 14-step AM/SSB IF FIR filter (1.8 kHz – 17 kHz) |
-| `@SSB_AGC,<fast\|slow>` | `@SSB_AGC,fast` | Switches SSB AGC decay (V205 hardware cell; tracked on V102) |
-| `@SAM_SIDE,<both\|usb\|lsb>` | `@SAM_SIDE,usb` | Selects Synchronous AM sideband reception |
-| `@CW_NARROW,<0\|1>` | `@CW_NARROW,1` | Toggles narrow CW audio peaking filter |
+| `@CAP` | `@CAP` | 5-line `proto=1` burst (`|`-separated lists) ending with `@CAP,END` (`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`, dynamic `paths`/`iq_modes`/`sig_bw`/`iq_draft`). TX ring is 512 B so the full ~393 B burst never truncates. |
+| `@INFO` | `@INFO` | Dynamic runtime snapshot: `@INFO,band=<BAND>,mode=<demod>,freq=<hz>,bw=<hz>,sig=<off\|if\|iq>,fmt=<off\|real_if\|complex_iq>,draft=<0\|1>,stage=<n>` |
+| `@DIAG` | `@DIAG` | Gated by `TEF_ENABLE_DIAG` (`@ERR,unsupported` when disabled): I2C clock/error/ISR, `PB6/PB7` levels, bus scan, TEF state/raw ID, `det=V102\|V205`, `exp=AUTO` (or `V102`/`V205`), plus I2S/UAC2 audio counters. |
+| `@BAND,<band>` | `@BAND,AIR`, `@BAND,FM`, `@BAND,SW`, `@BAND,MW` | Supports `FM` (`64..108 MHz`), `OIRT` (`65..74 MHz`), `LW`, `MW` (`AM` alias), `SW`, `AIR` -> `@BAND,<NAME>,<freq_hz>` (`@ERR,state` while `@SIG` is active). |
+| `@MODE,<demod>` | `@MODE,usb`, `@MODE,lsb`, `@MODE,cw`, `@MODE,sam`, `@MODE,nfm`, `@MODE,wfm`, `@MODE,am` | Switches demodulator & loads v3.0.0 DSP patch as needed -> `@MODE,<demod>` (safely exits active `@SIG` first; rejects `iq`/`disc`). |
+| `@SIG,<mode>` | `@SIG,if`, `@SIG,if,12`, `@SIG,iq,offset8,12`, `@SIG,off` | Unified baseband output over 48 kHz UAC2. Allows full unlocked AM range (`5,000..32,766,000 Hz`, otherwise `@ERR,band,iq_am_band_only`); `@SIG,disc` and `TEF_ENABLE_IQ=0` return `@ERR,unsupported`. Restores prior demod/freq/bw on exit or failure rollback. |
+| `@TUNE,<hz>` | `@TUNE,7074000`, `@TUNE,118100000` | Unlocked Hz tuning (AM `5k..32.766M`, FM/VHF/UHF `46M..327.1M`, AIR `108M..327.1M`) -> `@TUNE,<effective_hz>` (`@ERR,state` while `@SIG` is active). |
+| `@BW,<hz>` | `@BW,500`, `@BW,2400`, `@BW,114000` | Unique bandwidth/filter entry: `0`=auto, CW `<1000 Hz` maps to `500 Hz` narrow, WFM picks nearest step, AM matches nearest of 14 custom FIR filters -> `@BW,<effective_hz>` (`@ERR,state` while `@SIG` is active). |
+| `@OPT,<key>,<val>` | `@OPT,ssb_agc,fast`, `@OPT,sam_side,usb` | Supported keys: `ssb_agc` (`slow\|fast`) and `sam_side` (`both\|usb\|lsb`); unsupported keys return `@ERR,unsupported,<key>`. |

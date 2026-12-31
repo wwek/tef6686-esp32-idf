@@ -80,6 +80,25 @@ static const band_profile_t s_band_profiles[] = {
     {TEF_BAND_SW, SW_MIN_FREQ_KHZ, SW_MAX_FREQ_KHZ, SW_STEP_KHZ, SW_DEFAULT_FREQ_KHZ},
 };
 
+// Rated broadcast sub-ranges keep C1/C2 and local seek fast instead of
+// sweeping unlocked VHF/UHF/VLF/10m extension bands.
+static const band_profile_t s_seek_profiles[] = {
+    {TEF_BAND_FM, TUNER_RULE_FM_RATED_MIN_KHZ, TUNER_RULE_FM_RATED_MAX_KHZ, FM_STEP_KHZ, FM_DEFAULT_FREQ_KHZ},
+    {TEF_BAND_LW, TUNER_RULE_LW_RATED_MIN_KHZ, TUNER_RULE_LW_MAX_KHZ, LW_STEP_KHZ, LW_DEFAULT_FREQ_KHZ},
+    {TEF_BAND_MW, TUNER_RULE_MW_MIN_KHZ, TUNER_RULE_MW_MAX_KHZ, MW_STEP_KHZ, MW_DEFAULT_FREQ_KHZ},
+    {TEF_BAND_SW, TUNER_RULE_SW_MIN_KHZ, TUNER_RULE_SW_RATED_MAX_KHZ, SW_STEP_KHZ, SW_DEFAULT_FREQ_KHZ},
+};
+
+static const band_profile_t *seek_profile_for(tef_band_t band)
+{
+    for (size_t i = 0; i < sizeof(s_seek_profiles) / sizeof(s_seek_profiles[0]); i++) {
+        if (s_seek_profiles[i].band == band) {
+            return &s_seek_profiles[i];
+        }
+    }
+    return NULL;
+}
+
 static SemaphoreHandle_t s_state_mutex;
 static TaskHandle_t s_seek_task;
 static TaskHandle_t s_event_task;
@@ -1583,7 +1602,7 @@ static void event_task(void *arg)
 static void do_seek_fm(bool up)
 {
     const int16_t seek_threshold = 300;
-    const band_profile_t *profile = band_profile_for(TEF_BAND_FM);
+    const band_profile_t *profile = seek_profile_for(TEF_BAND_FM);
     tef_status_t st = {0};
     uint32_t freq = profile->default_freq_khz;
     uint32_t attempts = 0;
@@ -1636,9 +1655,9 @@ static void do_seek_am(bool up)
         band = infer_am_band_from_freq(st.frequency);
     }
 
-    profile = band_profile_for(band);
+    profile = seek_profile_for(band);
     if (profile == NULL) {
-        profile = band_profile_for(TEF_BAND_MW);
+        profile = seek_profile_for(TEF_BAND_MW);
         band = TEF_BAND_MW;
     }
 

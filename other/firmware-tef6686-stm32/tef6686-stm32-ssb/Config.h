@@ -77,7 +77,7 @@
 #define TEF_ENABLE_SAM_FOLLOW 1
 #endif
 
-/* Enable diagnostic helpers (G?, G?i, G?s) */
+/* Enable @DIAG diagnostic snapshot command */
 #ifndef TEF_ENABLE_DIAG
 #define TEF_ENABLE_DIAG 1
 #endif

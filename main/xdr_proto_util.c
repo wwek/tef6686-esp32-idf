@@ -169,6 +169,7 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     if (cap->has_band_sweep)   (void)append_pipe_item(feat, sizeof(feat), &fpos, "sweep");
     if (cap->has_polar)        (void)append_pipe_item(feat, sizeof(feat), &fpos, "polar");
     if (cap->has_decoder)      (void)append_pipe_item(feat, sizeof(feat), &fpos, "dec");
+    if (cap->has_ssb)          (void)append_pipe_item(feat, sizeof(feat), &fpos, "cw_narrow");
     if (fpos == 0U) {
         (void)append_pipe_item(feat, sizeof(feat), &fpos, "none");
     }
@@ -230,7 +231,7 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     // Line 3: Network companion audio endpoints
     const char *audio_http = (cap->has_i2s && cap->audio_http) ? cap->audio_http : "";
     const char *audio_ws = (cap->has_i2s && cap->audio_ws) ? cap->audio_ws : "";
-    uint16_t http_port = cap->http_port ? cap->http_port : 80U;
+    uint16_t http_port = cap->http_port;
     uint16_t rtsp_port = cap->has_i2s ? cap->rtsp_port : 0U;
     int rtp_push = (cap->has_i2s && cap->rtp_push) ? 1 : 0;
     uint16_t rtp_port = cap->rtp_port ? cap->rtp_port : 5004U;
@@ -316,7 +317,9 @@ void xdr_line_framer_reset(xdr_line_framer_t *f)
     if (f == NULL) {
         return;
     }
+    bool keep_drop = f->keep_dropping_on_flood;
     memset(f, 0, sizeof(*f));
+    f->keep_dropping_on_flood = keep_drop;
 }
 
 xdr_line_result_t xdr_line_framer_push(xdr_line_framer_t *f, char byte,
@@ -326,15 +329,29 @@ xdr_line_result_t xdr_line_framer_push(xdr_line_framer_t *f, char byte,
         return XDR_LINE_NONE;
     }
 
+    // Collapse CRLF into a single terminator so blank-line cancel fires once.
+    if (byte == '\n' && f->last_was_cr) {
+        f->last_was_cr = false;
+        return XDR_LINE_NONE;
+    }
+
     if (f->dropping_until_nl) {
-        if (byte == '\n') {
+        if (byte == '\r' || byte == '\n') {
+            f->last_was_cr = (byte == '\r');
             f->dropping_until_nl = false;
             f->len = 0U;
             f->discarded_bytes = 0U;
             return XDR_LINE_OVERFLOW_DROPPED;
         }
+        f->last_was_cr = false;
         f->discarded_bytes++;
         if (f->discarded_bytes >= XDR_LINE_MAX_DISCARD_BYTES) {
+            if (f->keep_dropping_on_flood) {
+                // Non-disconnect transports (USB/BLE) must keep draining until
+                // the real EOL so overlong tails can never execute as commands.
+                f->discarded_bytes = 0U;
+                return XDR_LINE_NONE;
+            }
             f->dropping_until_nl = false;
             f->len = 0U;
             f->discarded_bytes = 0U;
@@ -343,14 +360,18 @@ xdr_line_result_t xdr_line_framer_push(xdr_line_framer_t *f, char byte,
         return XDR_LINE_NONE;
     }
 
-    if (byte == '\n') {
+    if (byte == '\r' || byte == '\n') {
+        f->last_was_cr = (byte == '\r');
         size_t end = f->len;
         while (end > 0U && (f->buf[end - 1U] == '\r' || f->buf[end - 1U] == '\n')) {
             end--;
         }
         f->len = 0U;
         if (end == 0U) {
-            return XDR_LINE_NONE;
+            if (out_line != NULL && out_cap > 0U) {
+                out_line[0] = '\0';
+            }
+            return XDR_LINE_EMPTY;
         }
         if (out_line != NULL && out_cap > 0U) {
             size_t copy_len = end < (out_cap - 1U) ? end : (out_cap - 1U);
@@ -360,7 +381,9 @@ xdr_line_result_t xdr_line_framer_push(xdr_line_framer_t *f, char byte,
         return XDR_LINE_READY;
     }
 
-    // Reserve 1 byte for NUL terminator; overflow transitions to drop-until-LF
+    f->last_was_cr = false;
+
+    // Reserve 1 byte for NUL terminator; overflow transitions to drop-until-EOL
     // rather than stalling recv() or executing a silently truncated command.
     if (f->len >= (XDR_LINE_FRAMER_CAP - 1U)) {
         f->dropping_until_nl = true;

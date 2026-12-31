@@ -1,5 +1,7 @@
 # IQ over 声卡：TEF6686 AM IQ 输出设计与使用指南
 
+> **历史归档文档提示**：本文记录了 Phase 3A/3B 设计与早期命令形态（如 `@IQ`、`@DISC`、`@MODE,iq|disc`）。现行对外协议契约与命令语法已收口至唯一权威规范 [xdr-protocol-compatibility.md](xdr-protocol-compatibility.md)（统一使用 `@SIG` 与 `@BW`）。
+
 本文档对应 Phase 3A/3B 及并列 DISC（`tef6686_iq_patch.{h,c}`、`tef6686.{c,h}`、`tuner_controller.{c,h}`、`audio.{c,h}`、`main/xdr_core.c`、`scripts/host_iq_sim.py` 与 `docs/iq-over-soundcard.md`），描述 TEF6686 V205/V102 在 AM/LW/MW/SW 下把解调器基带送到声卡的理论设计、固件入口、接线、软件配置、验证与回滚流程，并补充并列 **`DISC` 鉴频器原始基带直出** 与 **`IQ` 12/17 kHz 带宽切换**。固件已接线 `PATCH_IQ`、`@IQ`/`@MODE,iq`、`@DISC`/`@MODE,disc` 安全开关和 ESP32 raw passthrough，但全部新路径默认关闭、不持久化到 NVS，且 IQ/DISC 真机信号验证仍需按下文台架清单执行。
 
 > 重要状态说明（先看这里）

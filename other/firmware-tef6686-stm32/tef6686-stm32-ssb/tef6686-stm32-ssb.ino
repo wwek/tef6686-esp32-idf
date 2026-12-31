@@ -5,7 +5,7 @@
  *  PE5PVB/TEF6686_ESP32 v3.0.0.
  *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
  *
- *  - USB CDC (XDR-GTK + @ extended protocol, flow-controlled 256 B TX ring)
+ *  - USB CDC (XDR-GTK + @ extended protocol, flow-controlled 512 B TX ring)
  *  - USB UAC2 48 kHz 16-bit stereo audio over SPI1 I2S Slave (PA4/PA5/PA7)
  *  - Bare-metal I2C1 Master on PB6/PB7 (AF1)
  *  - Dual-chip auto-detect (TEF_PATCH_AUTO=1 default: V102 + V205 in one 64 KB

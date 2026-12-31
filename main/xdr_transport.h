@@ -19,7 +19,8 @@ typedef struct {
     bool (*connected)(struct xdr_client *c);
 
     // Non-blocking read of one CR/LF-terminated line into buf. Returns the
-    // line length (>0) when a full line is ready, 0 when no line is available.
+    // line length (>0) for a non-empty line, 0 for an empty line (buf[0]=='\0'),
+    // and <0 when no complete line is currently available.
     int (*read_line)(struct xdr_client *c, char *buf, int buf_size);
 
     // Write a frame back to the peer. drop_on_overflow selects retry-until-

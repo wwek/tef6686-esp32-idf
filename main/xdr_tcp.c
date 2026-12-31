@@ -179,7 +179,10 @@ static void tcp_pump_recv(void)
 
         char line[XDR_TCP_RX_LINE_MAX];
         xdr_line_result_t res = xdr_line_framer_push(&s_rx_framer, byte, line, sizeof(line));
-        if (res == XDR_LINE_READY) {
+        if (res == XDR_LINE_READY || res == XDR_LINE_EMPTY) {
+            if (res == XDR_LINE_EMPTY) {
+                line[0] = '\0';
+            }
             if (xQueueSend(s_rx_queue, line, 0) != pdTRUE) {
                 ESP_LOGW(TAG, "rx queue full, dropping line");
             }
@@ -200,10 +203,13 @@ static void tcp_pump_recv(void)
 static int tcp_transport_read_line(xdr_client_t *c, char *buf, int buf_size)
 {
     (void)c;
+    if (buf == NULL || buf_size <= 0) {
+        return -1;
+    }
     tcp_pump_recv();
     char line[XDR_TCP_RX_LINE_MAX];
     if (xQueueReceive(s_rx_queue, line, 0) != pdTRUE) {
-        return 0;
+        return -1;
     }
     int len = (int)strlen(line);
     if (len >= buf_size) len = buf_size - 1;

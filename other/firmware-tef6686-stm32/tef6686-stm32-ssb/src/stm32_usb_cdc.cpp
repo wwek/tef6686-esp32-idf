@@ -15,9 +15,9 @@
 #define CDC_RX_SIZE 128U
 #define CDC_RX_MASK (CDC_RX_SIZE - 1U)
 
-/* 256-byte TX ring accommodates full @CAP (~138 B) and @INFO (~90 B) bursts
- * without stalling or truncating when TinyUSB's TX FIFO is busy. */
-#define CDC_TX_SIZE 256U
+/* 512-byte TX ring accommodates the full 5-line @CAP burst (~393 B) and @INFO
+ * responses without stalling or truncating when TinyUSB's TX FIFO is busy. */
+#define CDC_TX_SIZE 512U
 #define CDC_TX_MASK (CDC_TX_SIZE - 1U)
 
 static volatile uint8_t s_rx_buf[CDC_RX_SIZE];

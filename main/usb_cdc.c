@@ -1,4 +1,5 @@
 #include "usb_cdc.h"
+#include "xdr_proto_util.h"
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
 #include "esp_log.h"
@@ -9,8 +10,8 @@
 
 static const char *TAG = "usb_cdc";
 
-static char s_rx_buf[256];
-static int s_rx_len;
+static xdr_line_framer_t s_rx_framer = { .keep_dropping_on_flood = true };
+static portMUX_TYPE s_rx_framer_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_connected;
 static bool s_line_seen;
 
@@ -26,6 +27,9 @@ static void cdc_line_state_cb(int itf, cdcacm_event_t *event)
     s_connected = dtr || rts;
     if (!s_connected) {
         s_line_seen = false;
+        taskENTER_CRITICAL(&s_rx_framer_mux);
+        xdr_line_framer_reset(&s_rx_framer);
+        taskEXIT_CRITICAL(&s_rx_framer_mux);
     }
     ESP_LOGI(TAG, "Line state: DTR=%d RTS=%d connected=%d", dtr, rts, s_connected);
 }
@@ -80,35 +84,36 @@ esp_err_t usb_cdc_write_fmt(const char *fmt, ...)
 
 int usb_cdc_read_line(char *buf, int buf_size)
 {
-    if (buf_size <= 0) return 0;
+    if (buf == NULL || buf_size <= 0) return -1;
 
-    while (s_rx_len < (int)sizeof(s_rx_buf) - 1) {
+    for (;;) {
         uint8_t byte;
         size_t rx_size = 0;
         esp_err_t err = tinyusb_cdcacm_read(TINYUSB_CDC_ACM_0, &byte, 1, &rx_size);
-        if (err != ESP_OK || rx_size == 0) break;
+        if (err != ESP_OK || rx_size == 0) {
+            return -1;
+        }
 
         s_line_seen = true;
         s_connected = true;
 
-        if (byte == '\r' || byte == '\n') {
-            if (s_rx_len > 0) {
-                break;
-            }
-            continue;
+        taskENTER_CRITICAL(&s_rx_framer_mux);
+        xdr_line_result_t res = xdr_line_framer_push(&s_rx_framer, (char)byte,
+                                                     buf, (size_t)buf_size);
+        taskEXIT_CRITICAL(&s_rx_framer_mux);
+        if (res == XDR_LINE_READY) {
+            return (int)strlen(buf);
         }
-
-        s_rx_buf[s_rx_len++] = (char)byte;
+        if (res == XDR_LINE_EMPTY) {
+            buf[0] = '\0';
+            return 0;
+        }
+        if (res == XDR_LINE_OVERFLOW_DROPPED || res == XDR_LINE_FLOOD_DISCONNECT) {
+            static const char k_err[] = "@ERR,range,line_too_long\n";
+            ESP_LOGW(TAG, "overlong rx line dropped");
+            (void)usb_cdc_write(k_err, sizeof(k_err) - 1U);
+        }
     }
-
-    if (s_rx_len == 0) return 0;
-
-    int copy_len = s_rx_len;
-    if (copy_len >= buf_size) copy_len = buf_size - 1;
-    memcpy(buf, s_rx_buf, copy_len);
-    buf[copy_len] = '\0';
-    s_rx_len = 0;
-    return copy_len;
 }
 
 bool usb_cdc_connected(void)
