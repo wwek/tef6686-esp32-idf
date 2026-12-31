@@ -346,14 +346,57 @@
 <button id="specSweepHoldBtn" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
 </div>
 <div class="spec-canvas-wrap">
-<canvas class="spec-canvas" id="specCanvas" width="880" height="190"></canvas>
+<canvas class="spec-canvas" id="specCanvas" width="880" height="192"></canvas>
 </div>
+<div id="specMpxDetails">
 <div class="spec-metrics" id="specMpxMetrics">
-<div class="stat"><div class="label" data-i18n="spec_mpx_peak">Peak Dev</div><div class="value mono" id="mpxPeakDev">--</div></div>
-<div class="stat"><div class="label" id="mpxPilotLabel" data-i18n="spec_mpx_pilot">Pilot</div><div class="value mono" id="mpxPilotVal">--</div></div>
-<div class="stat"><div class="label" data-i18n="spec_mpx_rds">RDS Dev</div><div class="value mono" id="mpxRdsVal">--</div></div>
-<div class="stat"><div class="label" data-i18n="spec_mpx_power">MPX Power</div><div class="value mono" id="mpxPowerVal">--</div></div>
-<div class="stat"><div class="label" data-i18n="spec_mpx_range">Range</div><div class="value mono" id="mpxRangeVal">-60 dB</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_peak">Peak Dev</div><div class="value mono" id="mpxPeakDev">--</div><div class="spec-sub-val" id="mpxPeakSub">±75 kHz ref</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_max_dev">Max Dev Hold</div><div class="value mono" id="mpxMaxDev">--</div><div class="spec-sub-val" id="mpxMaxSub">--</div></div>
+<div class="stat"><div class="label" id="mpxPilotLabel" data-i18n="spec_mpx_pilot">19k Pilot</div><div class="value mono" id="mpxPilotVal">--</div><div class="spec-sub-val" id="mpxPilotDb">-- dB</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_rds">57k RDS</div><div class="value mono" id="mpxRdsVal">--</div><div class="spec-sub-val" id="mpxRdsDb">-- dB</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_power">MPX Power</div><div class="value mono" id="mpxPowerVal">--</div><div class="spec-sub-val" id="mpxRangeVal">-60 dB</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_lpr">L+R (0-15k)</div><div class="value mono" id="mpxLprVal">--</div><div class="spec-sub-val" id="mpxLprAvg">--</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_lmr">L-R (23-53k)</div><div class="value mono" id="mpxLmrVal">--</div><div class="spec-sub-val" id="mpx38kVal">38k: --</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_diff">L-R vs L+R</div><div class="value mono" id="mpxDiffVal">--</div><div class="spec-sub-val" id="mpxDiffSub">--</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_sca">&gt;60k SCA/RDS2</div><div class="value mono" id="mpxScaVal">--</div><div class="spec-sub-val" id="mpxScaState">--</div></div>
+<div class="stat"><div class="label" data-i18n="spec_mpx_baseband">Baseband</div><div class="value mono" id="mpxStereoMode">--</div><div class="spec-sub-val" id="mpxRateVal">--</div></div>
+</div>
+<div class="mpx-rds-grid" id="mpxRdsDetail">
+<div class="mpx-subcard">
+<div class="mpx-subhead"><span data-i18n="spec_rds_detail">RDS Baseband Decoder</span><span class="mono" id="mpxRdsModeTag">--</span></div>
+<div class="mpx-kv">
+<div class="mpx-kv-row"><span class="k">PS / Long PS</span><span class="v" id="mpxRdsPs">--</span></div>
+<div class="mpx-kv-row"><span class="k">PI / PTY / ECC / CT</span><span class="v" id="mpxRdsMeta">--</span></div>
+<div class="mpx-kv-row"><span class="k">RT</span><span class="v" id="mpxRdsRt">--</span></div>
+<div class="mpx-kv-row hidden" id="mpxRdsRawRtRow"><span class="k" data-i18n="spec_rds_raw_rt">Raw RT</span><span class="v" id="mpxRdsRawRt">--</span></div>
+</div>
+<div>
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_af">AF List</span><span class="mono" id="mpxRdsAfMeta">0</span></div>
+<div class="mpx-chips" id="mpxRdsAf"><span class="mpx-empty">--</span></div>
+</div>
+<div class="hidden" id="mpxRdsEonWrap">
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_eon">EON Linked</span></div>
+<div class="mpx-chips" id="mpxRdsEon"></div>
+</div>
+</div>
+<div class="mpx-subcard">
+<div class="mpx-subhead"><span data-i18n="spec_rds_stats">RDS Groups &amp; BLER</span><span class="mono" id="mpxRdsBler">--</span></div>
+<div class="mpx-bler-row" id="mpxRdsBlockBler">
+<div class="mpx-bler-cell"><span>BLK A</span><b id="rdsBlerA">--</b></div>
+<div class="mpx-bler-cell"><span>BLK B</span><b id="rdsBlerB">--</b></div>
+<div class="mpx-bler-cell"><span>BLK C</span><b id="rdsBlerC">--</b></div>
+<div class="mpx-bler-cell"><span>BLK D</span><b id="rdsBlerD">--</b></div>
+</div>
+<div>
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_groups">Groups</span><span class="mono" id="mpxRdsTotalGrp">0</span></div>
+<div class="mpx-chips" id="mpxRdsGroups"><span class="mpx-empty">--</span></div>
+</div>
+<div>
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_frames">Raw Frames (A B C D)</span></div>
+<pre class="mpx-frames" id="mpxRdsFrames">--</pre>
+</div>
+</div>
+</div>
 </div>
 <div class="spec-foot">
 <span id="specHint" data-i18n="spec_mpx_hint"></span>
@@ -750,8 +793,10 @@ text('snrvBar',txt);
 text('instSnr',txt);
 renderSnrSegs(value);
 }
+let currentRdsData=null;
 function updateRds(d){
 if(!d)return;
+currentRdsData=d;
 const box=document.getElementById('rdsBox');
 if(box)box.classList.toggle('synced',!!d.synced);
 const ps=document.getElementById('rdsps');
@@ -787,6 +832,7 @@ if(ct){ct.hidden=!d.ct;if(d.ct)ct.textContent='CT:'+d.ct.replace('T',' ').slice(
 const tp=document.getElementById('rdstp'),ta=document.getElementById('rdsta');
 if(tp){tp.className=d.tp?'on-accent':'';tp.style.opacity=d.tp?1:.4;}
 if(ta){ta.className=d.ta?'on-red':'';ta.style.opacity=d.ta?1:.4;}
+if(typeof specUpdateRdsDetail==='function')specUpdateRdsDetail(d);
 }
 function updateWorkBadge(){
 const badge=document.getElementById('workModeBadge');
@@ -2017,7 +2063,7 @@ const SW_METER_BANDS=[
 ];
 let specMode='mpx';
 let mpxRunning=false,mpxInFlight=false,mpxTimer=null,mpxResetNext=false;
-let mpxPeakHold=false,mpxPeakBins=null,mpxLastData=null,mpxLastRange=60;
+let mpxPeakHold=false,mpxPeakBins=null,mpxLastData=null,mpxLastRange=60,mpxMaxDevKhz10=0,mpxLastFreqHz=0;
 let sweepAuto=false,sweepPollTimer=null,sweepAutoTimer=null,sweepInFlight=false;
 let sweepAutoScale=true,sweepPeakHold=false,sweepPeakLevels=null,sweepLastData=null,sweepLastGen=0;
 let specHoverX=-1,pendingSweepAction=null;
@@ -2135,7 +2181,7 @@ const tSwp=document.getElementById('specTabSweep');
 if(tMpx)tMpx.classList.toggle('active',specMode==='mpx');
 if(tSwp)tSwp.classList.toggle('active',specMode==='sweep');
 showEl('specMpxControls',specMode==='mpx');
-showEl('specMpxMetrics',specMode==='mpx');
+showEl('specMpxDetails',specMode==='mpx');
 showEl('specSweepControls',specMode==='sweep');
 const swField=document.getElementById('specSwBandField');
 if(swField)swField.classList.toggle('hidden',specResolveSweepBand()!=='SW');
@@ -2179,50 +2225,127 @@ if(!ctx)return null;
 ctx.setTransform(dpr,0,0,dpr,0,0);
 return {ctx,w:cw,h:ch};
 }
+function mpxBinToDb(binVal,rangeDb){
+return -((201-Math.max(1,Math.min(201,binVal)))/200)*(rangeDb||60);
+}
+function mpxAnalyzeBins(bins,rangeDb,polar){
+if(!Array.isArray(bins)||bins.length<240)return null;
+const r=rangeDb||60;
+const bandStats=(loKhz,hiKhz)=>{
+const i0=Math.max(0,Math.round(loKhz*4));
+const i1=Math.min(bins.length-1,Math.round(hiKhz*4));
+let peakDb=-r,linSum=0,cnt=0;
+for(let i=i0;i<=i1;i++){
+const db=mpxBinToDb(bins[i],r);
+if(db>peakDb)peakDb=db;
+linSum+=Math.pow(10,db/10);
+cnt++;
+}
+const pwrDb=cnt>0?10*Math.log10(linSum/cnt+1e-9):-r;
+return {peakDb,pwrDb};
+};
+const lpr=bandStats(0.5,15);
+const pilot=polar?bandStats(30.75,31.75):bandStats(18.5,19.5);
+const lmr=polar?bandStats(20,42):bandStats(23,53);
+const c38=polar?bandStats(30.75,31.75):bandStats(37.5,38.5);
+const rds=bandStats(55,59);
+const sca=bandStats(60,72.75);
+// Estimate noise floor from quietest 10th percentile across 0.5..72.75 kHz.
+const vals=[];
+for(let i=2;i<bins.length;i++)vals.push(mpxBinToDb(bins[i],r));
+vals.sort((a,b)=>a-b);
+const floorDb=vals[Math.floor(vals.length*0.1)]||-r;
+return {
+lprPeakDb:lpr.peakDb,lprPwrDb:lpr.pwrDb,
+pilotPeakDb:pilot.peakDb,
+lmrPeakDb:lmr.peakDb,lmrPwrDb:lmr.pwrDb,c38PeakDb:c38.peakDb,
+diffDb:lmr.pwrDb-lpr.pwrDb,
+rdsPeakDb:rds.peakDb,
+scaPeakDb:sca.peakDb,scaActive:(sca.peakDb-floorDb)>=8.0,
+floorDb
+};
+}
 function specDrawMpx(){
 const g=specPrepCanvas();
 if(!g)return;
 const {ctx,w,h}=g;
-const padL=40,padR=10,padT=12,padB=22;
+const padL=40,padR=10,padT=20,padB=22;
 const pw=w-padL-padR,ph=h-padT-padB;
-ctx.fillStyle='#0b0d0f';
+ctx.fillStyle='#080c12';
 ctx.fillRect(0,0,w,h);
 const rangeDb=(mpxLastData&&mpxLastData.range_db)||mpxLastRange||60;
 const polar=!!(mpxLastData&&mpxLastData.polar);
+const xAt=f=>padL+(f/73)*pw;
+// Sub-band shaded zones (0-15k L+R, 23-53k L-R, 55-59k RDS, >60k SCA/RDS2/DARC).
+const zones=polar?[
+{a:0,b:15,bg:'rgba(56,189,248,0.06)',lbl:'L+R',col:'#38bdf8'},
+{a:20,b:42.5,bg:'rgba(34,197,94,0.06)',lbl:'Polar 31.25k',col:'#22c55e'},
+{a:55,b:59,bg:'rgba(129,140,248,0.09)',lbl:'RDS',col:'#818cf8'},
+{a:60,b:73,bg:'rgba(249,115,22,0.055)',lbl:'SCA/RDS2',col:'#f97316'}
+]:[
+{a:0,b:15,bg:'rgba(56,189,248,0.065)',lbl:'0-15k L+R',col:'#38bdf8'},
+{a:18.2,b:19.8,bg:'rgba(245,158,11,0.11)',lbl:'',col:'#f59e0b'},
+{a:23,b:53,bg:'rgba(34,197,94,0.055)',lbl:'23-53k L-R (38k)',col:'#22c55e'},
+{a:55,b:59,bg:'rgba(129,140,248,0.09)',lbl:'57k RDS',col:'#818cf8'},
+{a:60,b:73,bg:'rgba(249,115,22,0.055)',lbl:'>60k SCA/RDS2',col:'#f97316'}
+];
+ctx.font='10px SFMono-Regular,Consolas,monospace';
+zones.forEach(z=>{
+const x0=xAt(z.a),x1=xAt(z.b);
+ctx.fillStyle=z.bg;
+ctx.fillRect(x0,padT,x1-x0,ph);
+if(z.lbl&&(x1-x0)>=34){
+ctx.fillStyle=z.col;
+ctx.textAlign='center';
+ctx.textBaseline='top';
+ctx.fillText(z.lbl,(x0+x1)/2,4);
+}
+});
 ctx.font='11px SFMono-Regular,Consolas,monospace';
 ctx.textAlign='right';
 ctx.textBaseline='middle';
 for(let i=0;i<=4;i++){
 const y=padT+(ph*i)/4;
-ctx.strokeStyle='#1f252c';
+ctx.strokeStyle='#1c2635';
 ctx.lineWidth=1;
 ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(padL+pw,y);ctx.stroke();
 if(i%2===0){
-ctx.fillStyle='#8c97a2';
+ctx.fillStyle='#8092a8';
 ctx.fillText(String(-Math.round(rangeDb*i/4)),padL-6,y);
 }
 }
-const markers=polar?[{f:31.25,t:'31.25k'},{f:57,t:'57k'}]:[{f:19,t:'19k'},{f:38,t:'38k'},{f:57,t:'57k'}];
+const markers=polar?[
+{f:15,t:'15k',c:'rgba(56,189,248,0.35)'},
+{f:31.25,t:'31.25k',c:'rgba(245,158,11,0.55)'},
+{f:57,t:'57k',c:'rgba(129,140,248,0.55)'},
+{f:60,t:'60k',c:'rgba(249,115,22,0.4)'}
+]:[
+{f:15,t:'15k',c:'rgba(56,189,248,0.35)'},
+{f:19,t:'19k',c:'rgba(245,158,11,0.6)'},
+{f:38,t:'38k',c:'rgba(34,197,94,0.48)'},
+{f:57,t:'57k',c:'rgba(129,140,248,0.6)'},
+{f:60,t:'60k',c:'rgba(249,115,22,0.4)'}
+];
 ctx.save();
 ctx.setLineDash([3,3]);
-ctx.strokeStyle='rgba(241,196,15,0.45)';
 ctx.textAlign='center';
 ctx.textBaseline='top';
 markers.forEach(m=>{
-const x=padL+(m.f/73)*pw;
+const x=xAt(m.f);
+ctx.strokeStyle=m.c;
 ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+ph);ctx.stroke();
-ctx.fillStyle='#f1c40f';
+ctx.fillStyle=m.f===19||m.f===31.25?'#f59e0b':m.f===38?'#22c55e':m.f===57?'#818cf8':'#8092a8';
 ctx.fillText(m.t,x,padT+ph+5);
 });
 ctx.restore();
-ctx.fillStyle='#8c97a2';
+ctx.fillStyle='#8092a8';
 ctx.textAlign='left';ctx.textBaseline='top';ctx.fillText('0',padL,padT+ph+5);
 ctx.textAlign='right';ctx.fillText('73 kHz',padL+pw,padT+ph+5);
 if(!mpxLastData||!Array.isArray(mpxLastData.bins)||!mpxLastData.bins.length)return;
 const bins=mpxLastData.bins,n=bins.length;
 const grad=ctx.createLinearGradient(0,padT,0,padT+ph);
-grad.addColorStop(0,'rgba(74,144,226,0.68)');
-grad.addColorStop(1,'rgba(58,210,159,0.12)');
+grad.addColorStop(0,'rgba(56,189,248,0.68)');
+grad.addColorStop(1,'rgba(34,197,94,0.1)');
 ctx.beginPath();
 ctx.moveTo(padL,padT+ph);
 for(let i=0;i<n;i++){
@@ -2242,7 +2365,7 @@ const norm=Math.max(0,Math.min(1,(bins[i]-1)/200));
 const y=padT+ph-norm*ph;
 if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
 }
-ctx.strokeStyle='#69b4ff';
+ctx.strokeStyle='#38bdf8';
 ctx.lineWidth=1.4;
 ctx.stroke();
 if(mpxPeakHold&&mpxPeakBins&&mpxPeakBins.length===n){
@@ -2253,9 +2376,30 @@ const norm=Math.max(0,Math.min(1,(mpxPeakBins[i]-1)/200));
 const y=padT+ph-norm*ph;
 if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
 }
-ctx.strokeStyle='rgba(241,196,15,0.85)';
+ctx.strokeStyle='rgba(245,158,11,0.85)';
 ctx.lineWidth=1;
 ctx.stroke();
+}
+// Highlight measured pilot (19k/31.25k) & 57k RDS peak dots directly on trace.
+const dotAt=(fKhz,col,lbl)=>{
+const idx=Math.max(0,Math.min(n-1,Math.round(fKhz*4)));
+let best=idx;
+for(let k=Math.max(0,idx-2);k<=Math.min(n-1,idx+2);k++)if(bins[k]>bins[best])best=k;
+const norm=Math.max(0,Math.min(1,(bins[best]-1)/200));
+const px=padL+(best/(n-1))*pw,py=padT+ph-norm*ph;
+ctx.fillStyle=col;
+ctx.beginPath();ctx.arc(px,py,3,0,Math.PI*2);ctx.fill();
+if(lbl){
+ctx.font='10px SFMono-Regular,Consolas,monospace';
+ctx.textAlign='center';ctx.textBaseline='bottom';
+ctx.fillText(lbl,px,Math.max(padT+10,py-4));
+}
+};
+if(Number.isFinite(mpxLastData.pilot_khz)&&mpxLastData.pilot_khz>0.2){
+dotAt(polar?31.25:19,'#f59e0b',mpxLastData.pilot_khz.toFixed(1)+'k');
+}
+if(Number.isFinite(mpxLastData.rds_khz)&&mpxLastData.rds_khz>0.1){
+dotAt(57,'#818cf8',mpxLastData.rds_khz.toFixed(1)+'k');
 }
 if(specHoverX>=padL&&specHoverX<=padL+pw){
 const frac=(specHoverX-padL)/pw;
@@ -2371,13 +2515,156 @@ if(specMode==='mpx')specDrawMpx();else specDrawSweep();
 }
 function specUpdateMpxMetrics(d){
 if(!d)return;
-text('mpxPeakDev',Number.isFinite(d.peak_dev_khz10)?((d.peak_dev_khz10/10).toFixed(1)+' kHz'):'--');
+if(d.freq_hz&&d.freq_hz!==mpxLastFreqHz){mpxLastFreqHz=d.freq_hz;mpxMaxDevKhz10=0;}
+const pkEl=document.getElementById('mpxPeakDev');
+const mxEl=document.getElementById('mpxMaxDev');
+if(Number.isFinite(d.peak_dev_khz10)){
+if(d.peak_dev_khz10>mpxMaxDevKhz10)mpxMaxDevKhz10=d.peak_dev_khz10;
+const curDev=d.peak_dev_khz10/10,maxDev=mpxMaxDevKhz10/10;
+if(pkEl){
+pkEl.textContent=curDev.toFixed(1)+' kHz';
+pkEl.className='value mono'+(curDev>75?' bad-text':curDev>68?' warn-text':'');
+}
+text('mpxPeakSub',curDev>75?(tr('spec_mpx_over')+' >75 kHz'):(Math.round((curDev/75)*100)+'% / 75 kHz'));
+if(mxEl){
+mxEl.textContent=maxDev.toFixed(1)+' kHz';
+mxEl.className='value mono'+(maxDev>75?' bad-text':maxDev>68?' warn-text':'');
+}
+text('mpxMaxSub',maxDev>75?(tr('spec_mpx_over')+' +'+(maxDev-75).toFixed(1)+'k'):'≤75 kHz OK');
+}else{
+text('mpxPeakDev','--');text('mpxMaxDev','--');
+}
 const pl=document.getElementById('mpxPilotLabel');
 if(pl)pl.textContent=tr(d.polar?'spec_mpx_polar':'spec_mpx_pilot');
-text('mpxPilotVal',Number.isFinite(d.pilot_khz)?(d.pilot_khz.toFixed(1)+' kHz'):'--');
-text('mpxRdsVal',Number.isFinite(d.rds_khz)?(d.rds_khz.toFixed(1)+' kHz'):'--');
-text('mpxPowerVal',(d.mpx_power_dbr!==null&&Number.isFinite(d.mpx_power_dbr))?((d.mpx_power_dbr>=0?'+':'')+d.mpx_power_dbr.toFixed(1)+' dBr'):'--');
+text('mpxPilotVal',Number.isFinite(d.pilot_khz)?(d.pilot_khz.toFixed(2)+' kHz'):'--');
+text('mpxRdsVal',Number.isFinite(d.rds_khz)?(d.rds_khz.toFixed(2)+' kHz'):'--');
+const pwrEl=document.getElementById('mpxPowerVal');
+if(pwrEl){
+const validPwr=d.mpx_power_dbr!==null&&Number.isFinite(d.mpx_power_dbr);
+pwrEl.textContent=validPwr?((d.mpx_power_dbr>=0?'+':'')+d.mpx_power_dbr.toFixed(1)+' dBr'):'--';
+pwrEl.className='value mono'+(validPwr&&d.mpx_power_dbr>0?' warn-text':'');
+}
 text('mpxRangeVal','-'+((d.range_db)||60)+' dB');
+const rateKhz=Number.isFinite(d.rate_hz)&&d.rate_hz>0?((d.rate_hz/1000).toFixed(1)+' kHz'):'--';
+text('mpxRateVal','Fs '+rateKhz);
+const stereoActive=!!(currentStatus&&currentStatus.stereo);
+text('mpxStereoMode',d.polar?'OIRT Polar':(stereoActive?tr('status_stereo'):tr('status_mono')));
+const info=mpxAnalyzeBins(d.bins,d.range_db||60,!!d.polar);
+if(info){
+text('mpxPilotDb',info.pilotPeakDb.toFixed(1)+' dB');
+text('mpxRdsDb',info.rdsPeakDb.toFixed(1)+' dB');
+text('mpxLprVal',info.lprPeakDb.toFixed(1)+' dB');
+text('mpxLprAvg','avg '+info.lprPwrDb.toFixed(1)+' dB');
+text('mpxLmrVal',info.lmrPeakDb.toFixed(1)+' dB');
+text('mpx38kVal',(d.polar?'31.25k ':'38k ')+info.c38PeakDb.toFixed(1)+' dB');
+text('mpxDiffVal',(info.diffDb>=0?'+':'')+info.diffDb.toFixed(1)+' dB');
+text('mpxDiffSub','floor '+info.floorDb.toFixed(0)+' dB');
+const scaEl=document.getElementById('mpxScaVal');
+if(scaEl){
+scaEl.textContent=info.scaPeakDb.toFixed(1)+' dB';
+scaEl.className='value mono'+(info.scaActive?' warn-text':'');
+}
+text('mpxScaState',tr(info.scaActive?'spec_mpx_sca_act':'spec_mpx_sca_floor'));
+}
+}
+function specUpdateRdsDetail(d){
+if(!d)return;
+const modeMap={std:'STD',fast:'FAST',raw_dx:'RAW DX'};
+text('mpxRdsModeTag',(modeMap[d.mode]||'STD')+(d.synced?' · SYNC':''));
+const psParts=[];
+if(d.ps&&d.ps.trim())psParts.push(d.ps.trim());
+if(d.long_ps&&d.long_ps.trim())psParts.push('LPS: '+d.long_ps.trim());
+text('mpxRdsPs',psParts.length?psParts.join(' · '):'--');
+const meta=[];
+if(d.pi)meta.push('PI:'+d.pi+(d.pi_sure?' ✓':''));
+if(Number.isFinite(d.pty)&&d.pty>=0&&d.pty<RDS_PTY_NAMES.length)meta.push('PTY:'+d.pty+' '+RDS_PTY_NAMES[d.pty]);
+if(d.ecc)meta.push('ECC:'+d.ecc);
+if(d.ms!==undefined)meta.push(d.ms?'MUS':'SPC');
+if(d.ptyn)meta.push('PTYN:'+d.ptyn);
+if(d.ct)meta.push('CT:'+d.ct.replace('T',' ').slice(0,16));
+text('mpxRdsMeta',meta.length?meta.join(' · '):'--');
+text('mpxRdsRt',(d.rt&&d.rt.trim())?d.rt.trim():'--');
+const rawRow=document.getElementById('mpxRdsRawRtRow');
+if(rawRow){
+const hasRaw=!!(d.rt_raw&&d.rt_raw.trim()&&d.rt_raw!==d.rt);
+rawRow.classList.toggle('hidden',!hasRaw);
+if(hasRaw)text('mpxRdsRawRt',d.rt_raw);
+}
+const afWrap=document.getElementById('mpxRdsAf');
+const afList=Array.isArray(d.af_list)?d.af_list:[];
+text('mpxRdsAfMeta',(d.af_count||afList.length)+(afList.length?(d.af_method_b?' · Method B':' · Method A'):''));
+if(afWrap){
+afWrap.textContent='';
+if(!afList.length){
+const sp=document.createElement('span');sp.className='mpx-empty';sp.textContent='--';afWrap.appendChild(sp);
+}else{
+afList.forEach(khz=>{
+const btn=document.createElement('button');
+btn.type='button';btn.className='mpx-chip af-btn';
+btn.textContent=(khz/1000).toFixed(khz%100===0?1:2)+' MHz';
+btn.addEventListener('click',()=>scheduleTuneHz(khz*1000,true));
+afWrap.appendChild(btn);
+});
+}
+}
+const eonWrap=document.getElementById('mpxRdsEonWrap');
+const eonList=Array.isArray(d.eon)?d.eon:[];
+if(eonWrap){
+eonWrap.classList.toggle('hidden',!eonList.length);
+const box=document.getElementById('mpxRdsEon');
+if(box){
+box.textContent='';
+eonList.forEach(e=>{
+const sp=document.createElement('span');sp.className='mpx-chip';
+const fTxt=e.freq>0?(' '+(e.freq/1000).toFixed(2)+'M'):'';
+sp.textContent=(e.pi||'----')+(e.ps?(' '+e.ps):'')+fTxt+(e.ta?' [TA]':e.tp?' [TP]':'');
+box.appendChild(sp);
+});
+}
+}
+const st=d.stats||null;
+const blerEl=document.getElementById('mpxRdsBler');
+if(st&&Number.isFinite(st.total_groups)&&st.total_groups>0){
+const b=Number(st.bler)||0;
+if(blerEl){
+blerEl.textContent='BLER '+b.toFixed(1)+'%';
+blerEl.className='mono'+(b>20?' bad-text':b>5?' warn-text':'');
+}
+const bb=Array.isArray(st.block_bler)?st.block_bler:[0,0,0,0];
+['rdsBlerA','rdsBlerB','rdsBlerC','rdsBlerD'].forEach((id,idx)=>{
+const el=document.getElementById(id);
+const v=Number(bb[idx])||0;
+if(el){el.textContent=v.toFixed(1)+'%';el.className=v>20?'bad-text':v>5?'warn-text':'';}
+});
+text('mpxRdsTotalGrp',String(st.total_groups));
+const grpBox=document.getElementById('mpxRdsGroups');
+if(grpBox){
+grpBox.textContent='';
+const grps=Array.isArray(st.groups)?st.groups:[];
+if(!grps.length){
+const sp=document.createElement('span');sp.className='mpx-empty';sp.textContent='--';grpBox.appendChild(sp);
+}else{
+grps.forEach(g=>{
+const sp=document.createElement('span');sp.className='mpx-chip grp';
+const b=document.createElement('b');b.textContent=String(g.g||'');
+sp.appendChild(b);sp.appendChild(document.createTextNode(' '+Number(g.n||0)));
+grpBox.appendChild(sp);
+});
+}
+}
+const frmEl=document.getElementById('mpxRdsFrames');
+if(frmEl){
+const frms=Array.isArray(st.frames)?st.frames:[];
+frmEl.textContent=frms.length?frms.map(f=>String(f.g).padEnd(3,' ')+' '+f.hex+'  E:'+(f.err?'0x'+Number(f.err).toString(16).toUpperCase():'0')).join('\n'):'--';
+}
+}else{
+if(blerEl){blerEl.textContent='--';blerEl.className='mono';}
+['rdsBlerA','rdsBlerB','rdsBlerC','rdsBlerD'].forEach(id=>text(id,'--'));
+text('mpxRdsTotalGrp','0');
+const grpBox=document.getElementById('mpxRdsGroups');
+if(grpBox){grpBox.textContent='';const sp=document.createElement('span');sp.className='mpx-empty';sp.textContent=tr('spec_rds_none');grpBox.appendChild(sp);}
+text('mpxRdsFrames','--');
+}
 }
 async function specMpxTick(){
 if(!mpxRunning||specMode!=='mpx'||document.hidden||mpxInFlight)return;
@@ -2544,7 +2831,7 @@ bind('specTabMpx','click',()=>specSwitchTab('mpx'));
 bind('specTabSweep','click',()=>specSwitchTab('sweep'));
 bind('specMpxToggle','click',()=>specSetMpxRunning(!mpxRunning));
 bind('specMpxHold','click',()=>{mpxPeakHold=!mpxPeakHold;if(mpxPeakHold&&mpxLastData&&Array.isArray(mpxLastData.bins))mpxPeakBins=mpxLastData.bins.slice();specUpdateButtons();specDrawMpx();});
-bind('specMpxReset','click',()=>{mpxPeakBins=null;mpxResetNext=true;if(mpxRunning)specMpxTick();else specDrawMpx();});
+bind('specMpxReset','click',()=>{mpxPeakBins=null;mpxMaxDevKhz10=0;mpxResetNext=true;text('mpxMaxDev','--');text('mpxMaxSub','--');if(mpxRunning)specMpxTick();else specDrawMpx();});
 bind('specSweepBand','change',()=>specUpdateButtons());
 bind('specSweepBtn','click',()=>specStartSweep(false));
 bind('specSweepAutoBtn','click',()=>{if(sweepAuto){specStopSweep();}else{sweepAuto=true;specUpdateButtons();specStartSweep(true);}});
@@ -2637,7 +2924,7 @@ updateAudioStatusLine();
 updateV3UI();
 updateSeekButtons();
 updateWorkBadge();
-if(typeof specPopulateSwBands==='function'){specPopulateSwBands();specUpdateButtons();specRedrawCurrent();}
+if(typeof specPopulateSwBands==='function'){specPopulateSwBands();specUpdateButtons();if(mpxLastData)specUpdateMpxMetrics(mpxLastData);if(currentRdsData)specUpdateRdsDetail(currentRdsData);specRedrawCurrent();}
 });
 }
 startPoll();

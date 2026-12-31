@@ -89,6 +89,12 @@ def test_html_css_structure():
           "Instrument status bar and 24-seg S-Meter / 10-seg SNR present")
     check('id="rdsecc"' in index_html and 'id="rdslps"' in index_html and 'id="rdsaf"' in index_html,
           "Extended RDS badges (Long PS / ECC / AF / M/S) present")
+    check('id="mpxMaxDev"' in index_html and 'id="mpxLprVal"' in index_html and 'id="mpxLmrVal"' in index_html and 'id="mpxScaVal"' in index_html,
+          "FM MPX baseband sub-band analyzer telemetry cards present")
+    check('id="mpxRdsDetail"' in index_html and 'id="mpxRdsBler"' in index_html and 'id="mpxRdsGroups"' in index_html and 'id="mpxRdsFrames"' in index_html and 'id="mpxRdsAf"' in index_html,
+          "FM MPX deep RDS decoder panel (PS/Long PS/AF/EON/BLER/groups/frames) present")
+    check('0-15k L+R' in index_html and '23-53k L-R (38k)' in index_html and '57k RDS' in index_html and '>60k SCA/RDS2' in index_html,
+          "FM MPX canvas sub-band zone labels present")
 
 
 def test_js_i18n_and_air_sweep():
@@ -199,7 +205,28 @@ assert.strictEqual(s2.specFormatFreq('AIR', 118025), '118.025 MHz');
 assert.strictEqual(s2.specFormatFreq('FM', 97500), '97.50 MHz');
 assert.strictEqual(s2.specFormatFreq('SW', 9500), '9500 kHz');
 
-console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), and AIR sweep logic verified');
+// 4. Test mpxAnalyzeBins() sub-band energy & SCA detection logic.
+const mpxStart = mainSrc.indexOf('function mpxBinToDb(');
+const mpxEnd = mainSrc.indexOf('function specDrawMpx(');
+assert(mpxStart > 0 && mpxEnd > mpxStart, 'mpxAnalyzeBins block not found');
+const mpxBox = {};
+vm.runInNewContext(mainSrc.slice(mpxStart, mpxEnd), mpxBox);
+const bins = new Array(292).fill(11); // ~ -57 dB noise floor at 60 dB range
+bins[4 * 1] = 181;   // 1 kHz L+R peak = -6 dB
+bins[4 * 19] = 131;  // 19 kHz pilot peak = -21 dB
+bins[4 * 38] = 141;  // 38 kHz L-R peak = -18 dB
+bins[4 * 57] = 101;  // 57 kHz RDS peak = -30 dB
+const a1 = mpxBox.mpxAnalyzeBins(bins, 60, false);
+assert(a1 && Math.abs(a1.lprPeakDb - (-6)) < 0.2, 'L+R peak mismatch');
+assert(Math.abs(a1.pilotPeakDb - (-21)) < 0.2, '19k pilot peak mismatch');
+assert(Math.abs(a1.c38PeakDb - (-18)) < 0.2, '38k L-R peak mismatch');
+assert(Math.abs(a1.rdsPeakDb - (-30)) < 0.2, '57k RDS peak mismatch');
+assert.strictEqual(a1.scaActive, false, 'SCA should be inactive at floor');
+bins[4 * 67] = 111;  // 67 kHz SCA carrier = -27 dB (+30 dB above floor)
+const a2 = mpxBox.mpxAnalyzeBins(bins, 60, false);
+assert.strictEqual(a2.scaActive, true, 'SCA should trigger active above floor');
+
+console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), AIR sweep, and MPX analyzer verified');
 """
     tmp_js = ROOT / "build" / "_tmp_main_inline.js"
     tmp_js.parent.mkdir(parents=True, exist_ok=True)
@@ -224,6 +251,8 @@ def test_backend_air_sweep_wiring():
     spec_c = (ROOT / "components" / "tuner_frontend" / "tuner_spectrum.c").read_text(encoding="utf-8")
     check('strcasecmp(s, "AIR") == 0' in web_c and "*out = TEF_BAND_AIR" in web_c,
           "web_server.c parse_spectrum_band accepts AIR")
+    check("tuner_controller_get_rds_stats" in web_c and '"block_bler"' in web_c and '"af_list"' in web_c and '"frames"' in web_c,
+          "web_server.c exposes read-only RDS stats/BLER/AF/EON/raw frames")
     check("case TEF_BAND_AIR:" in spec_c, "tuner_spectrum.c handles TEF_BAND_AIR")
     check("is_air ? tef6686_tune_hz(" in spec_c, "sweep_task tunes AIR via tef6686_tune_hz")
 

@@ -831,33 +831,152 @@ static void add_rds_state(cJSON *root)
         return;
     }
 
-    tuner_rds_state_t rds = {0};
-    tuner_controller_get_rds_state(&rds);
-    cJSON_AddBoolToObject(root, "synced", rds.synced);
-    cJSON_AddStringToObject(root, "pi", rds.has_pi ? rds.pi : "");
-    cJSON_AddStringToObject(root, "ps", rds.has_ps ? rds.ps : "");
-    cJSON_AddStringToObject(root, "long_ps", rds.has_long_ps ? rds.long_ps : "");
-    cJSON_AddStringToObject(root, "rt", rds.has_rt ? rds.rt : "");
-    cJSON_AddStringToObject(root, "ptyn", rds.has_ptyn ? rds.ptyn : "");
-    cJSON_AddStringToObject(root, "ct", rds.has_ct ? rds.ct : "");
-    if (rds.has_ct) {
-        cJSON_AddNumberToObject(root, "ctOffsetMinutes", rds.ct_offset_minutes);
+    tuner_rds_state_t *rds = (tuner_rds_state_t *)heap_caps_calloc(
+        1, sizeof(tuner_rds_state_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!rds) {
+        rds = (tuner_rds_state_t *)calloc(1, sizeof(tuner_rds_state_t));
     }
-    if (rds.has_pty) {
-        cJSON_AddNumberToObject(root, "pty", rds.pty);
+    if (!rds) {
+        return;
     }
-    if (rds.has_ecc) {
+
+    tuner_controller_get_rds_state(rds);
+    cJSON_AddBoolToObject(root, "synced", rds->synced);
+    cJSON_AddStringToObject(root, "pi", rds->has_pi ? rds->pi : "");
+    cJSON_AddStringToObject(root, "ps", rds->has_ps ? rds->ps : "");
+    cJSON_AddStringToObject(root, "long_ps", rds->has_long_ps ? rds->long_ps : "");
+    cJSON_AddStringToObject(root, "rt", rds->has_rt ? rds->rt : "");
+    if (rds->rt_raw[0] != '\0') {
+        cJSON_AddStringToObject(root, "rt_raw", rds->rt_raw);
+    }
+    cJSON_AddStringToObject(root, "ptyn", rds->has_ptyn ? rds->ptyn : "");
+    cJSON_AddStringToObject(root, "ct", rds->has_ct ? rds->ct : "");
+    if (rds->has_ct) {
+        cJSON_AddNumberToObject(root, "ctOffsetMinutes", rds->ct_offset_minutes);
+    }
+    if (rds->has_pty) {
+        cJSON_AddNumberToObject(root, "pty", rds->pty);
+    }
+    if (rds->has_ecc) {
         char ecc_hex[4];
-        snprintf(ecc_hex, sizeof(ecc_hex), "%02X", (unsigned)rds.ecc);
+        snprintf(ecc_hex, sizeof(ecc_hex), "%02X", (unsigned)rds->ecc);
         cJSON_AddStringToObject(root, "ecc", ecc_hex);
     }
-    if (rds.has_ms) {
-        cJSON_AddBoolToObject(root, "ms", rds.ms);
+    if (rds->has_ms) {
+        cJSON_AddBoolToObject(root, "ms", rds->ms);
     }
-    cJSON_AddNumberToObject(root, "af_count", rds.af_count);
-    cJSON_AddBoolToObject(root, "pi_sure", rds.pi_sure);
-    cJSON_AddBoolToObject(root, "tp", rds.has_tp && rds.tp);
-    cJSON_AddBoolToObject(root, "ta", rds.has_ta && rds.ta);
+    const char *mode_name = (rds->mode == TUNER_RDS_MODE_FAST) ? "fast" :
+                            (rds->mode == TUNER_RDS_MODE_RAW_DX) ? "raw_dx" : "std";
+    cJSON_AddStringToObject(root, "mode", mode_name);
+    cJSON_AddNumberToObject(root, "af_count", rds->af_count);
+    cJSON_AddBoolToObject(root, "af_method_b", rds->af_method_b);
+    if (rds->af_count > 0U) {
+        cJSON *af_arr = cJSON_CreateArray();
+        if (af_arr != NULL) {
+            uint8_t lim = rds->af_count;
+            if (lim > TUNER_RDS_AF_MAX) lim = TUNER_RDS_AF_MAX;
+            for (uint8_t i = 0; i < lim; i++) {
+                cJSON_AddItemToArray(af_arr, cJSON_CreateNumber((double)rds->af_list_khz[i]));
+            }
+            cJSON_AddItemToObject(root, "af_list", af_arr);
+        }
+    }
+    if (rds->eon_count > 0U) {
+        cJSON *eon_arr = cJSON_CreateArray();
+        if (eon_arr != NULL) {
+            uint8_t lim = rds->eon_count;
+            if (lim > TUNER_RDS_EON_MAX) lim = TUNER_RDS_EON_MAX;
+            for (uint8_t i = 0; i < lim; i++) {
+                cJSON *item = cJSON_CreateObject();
+                if (!item) continue;
+                cJSON_AddStringToObject(item, "pi", rds->eon[i].pi_hex);
+                cJSON_AddStringToObject(item, "ps", rds->eon[i].ps);
+                cJSON_AddNumberToObject(item, "freq", (double)rds->eon[i].mapped_freq_khz);
+                cJSON_AddBoolToObject(item, "tp", rds->eon[i].tp);
+                cJSON_AddBoolToObject(item, "ta", rds->eon[i].ta);
+                cJSON_AddItemToArray(eon_arr, item);
+            }
+            cJSON_AddItemToObject(root, "eon", eon_arr);
+        }
+    }
+    cJSON_AddBoolToObject(root, "pi_sure", rds->pi_sure);
+    cJSON_AddBoolToObject(root, "tp", rds->has_tp && rds->tp);
+    cJSON_AddBoolToObject(root, "ta", rds->has_ta && rds->ta);
+    free(rds);
+
+    tuner_rds_stats_t *st = (tuner_rds_stats_t *)heap_caps_calloc(
+        1, sizeof(tuner_rds_stats_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!st) {
+        st = (tuner_rds_stats_t *)calloc(1, sizeof(tuner_rds_stats_t));
+    }
+    if (st) {
+        tuner_controller_get_rds_stats(st);
+        cJSON *st_obj = cJSON_CreateObject();
+        if (st_obj != NULL) {
+            cJSON_AddNumberToObject(st_obj, "total_groups", (double)st->total_groups);
+            uint64_t total_blks = 0;
+            uint64_t err_blks = 0;
+            cJSON *blk_arr = cJSON_CreateArray();
+            for (int b = 0; b < 4; b++) {
+                uint32_t bt = st->block_total[b];
+                uint32_t be = st->block_err_bins[b][2] + st->block_err_bins[b][3];
+                total_blks += bt;
+                err_blks += be;
+                double pct = (bt > 0U) ? (round(((double)be * 1000.0) / (double)bt) / 10.0) : 0.0;
+                if (blk_arr != NULL) {
+                    cJSON_AddItemToArray(blk_arr, cJSON_CreateNumber(pct));
+                }
+            }
+            double total_bler = (total_blks > 0U)
+                                    ? (round(((double)err_blks * 1000.0) / (double)total_blks) / 10.0)
+                                    : 0.0;
+            cJSON_AddNumberToObject(st_obj, "bler", total_bler);
+            if (blk_arr != NULL) {
+                cJSON_AddItemToObject(st_obj, "block_bler", blk_arr);
+            }
+            cJSON *grp_arr = cJSON_CreateArray();
+            cJSON *frm_arr = cJSON_CreateArray();
+            int frm_count = 0;
+            for (uint8_t g = 0; g < TUNER_RDS_GROUP_SLOTS; g++) {
+                if (st->group_counts[g] == 0U) {
+                    continue;
+                }
+                const char *gname = tuner_rds_group_name(g);
+                if (grp_arr != NULL) {
+                    cJSON *gi = cJSON_CreateObject();
+                    if (gi != NULL) {
+                        cJSON_AddStringToObject(gi, "g", gname);
+                        cJSON_AddNumberToObject(gi, "n", (double)st->group_counts[g]);
+                        cJSON_AddItemToArray(grp_arr, gi);
+                    }
+                }
+                if (frm_arr != NULL && st->last_frame[g].valid && frm_count < 8) {
+                    cJSON *fi = cJSON_CreateObject();
+                    if (fi != NULL) {
+                        char hex[24];
+                        snprintf(hex, sizeof(hex), "%04X %04X %04X %04X",
+                                 (unsigned)st->last_frame[g].block_a,
+                                 (unsigned)st->last_frame[g].block_b,
+                                 (unsigned)st->last_frame[g].block_c,
+                                 (unsigned)st->last_frame[g].block_d);
+                        cJSON_AddStringToObject(fi, "g", gname);
+                        cJSON_AddStringToObject(fi, "hex", hex);
+                        cJSON_AddNumberToObject(fi, "err", (double)st->last_frame[g].dec_error);
+                        cJSON_AddItemToArray(frm_arr, fi);
+                        frm_count++;
+                    }
+                }
+            }
+            if (grp_arr != NULL) {
+                cJSON_AddItemToObject(st_obj, "groups", grp_arr);
+            }
+            if (frm_arr != NULL) {
+                cJSON_AddItemToObject(st_obj, "frames", frm_arr);
+            }
+            cJSON_AddItemToObject(root, "stats", st_obj);
+        }
+        free(st);
+    }
 }
 
 static void add_system_state(cJSON *root)
