@@ -8,34 +8,90 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230e1114'/%3E%3Cg%20fill='none'%20stroke='%234a90e2'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M9%2017a7%207%200%200%201%2014%200'/%3E%3Cpath%20d='M12%2017a4%204%200%200%201%208%200'/%3E%3C/g%3E%3Ccircle%20cx='16'%20cy='17'%20r='1.8'%20fill='%233ad29f'/%3E%3C/svg%3E">
-<title>TEF6686 Settings</title>
+<title>Settings · TEF6686-ESP32-IDF</title>
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
 <style>
-.settings{display:grid;grid-template-columns:1fr 1fr;gap:9px;align-items:start}
+.wrap.wrap-settings{width:min(1180px,100%)}
+.settings{display:grid;grid-template-columns:1fr;gap:10px;align-items:stretch}
 .wide{grid-column:1/-1}
-.sub-block{background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--radius-sm);padding:9px 11px;display:grid;gap:8px}
-.sub-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.settings > .card{display:grid;gap:9px;align-content:start;position:relative;transition:border-color var(--ease),box-shadow var(--ease)}
+.settings > .card.is-dirty{border-color:rgba(245,158,11,.62);box-shadow:0 0 0 1px rgba(245,158,11,.18),var(--shadow-card)}
+.card-head-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.dirty-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:1px 8px;border-radius:var(--radius-pill);font-size:.68rem;font-weight:600;
+  color:var(--warn);background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.5);
+  white-space:nowrap;
+}
+.dirty-pill::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.session-bar-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.dirty-jump{
+  background:rgba(245,158,11,.15);color:var(--warn);border:1px solid rgba(245,158,11,.55);
+  box-shadow:none;border-radius:var(--radius-pill);padding:3px 10px;font-size:.74rem;font-weight:600;
+}
+.dirty-jump:hover{background:rgba(245,158,11,.24);border-color:var(--warn)}
+button.btn-dirty{
+  background:linear-gradient(180deg,#f59e0b 0%,#d97706 100%)!important;
+  color:#0b0f14!important;border-color:#f59e0b!important;font-weight:600;
+  box-shadow:0 0 0 2px rgba(245,158,11,.22);
+}
+.sub-block{background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--radius-sm);padding:10px 11px;display:grid;gap:8px}
+.sub-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .sub-title{color:var(--muted);font-size:.7rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border-bottom:1px solid var(--line-soft);padding-bottom:4px}
+.sub-head .sub-title{border-bottom:0;padding-bottom:0}
 .checks label{font-size:.78rem}
-.device-layout{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
-.device-panel{display:grid;gap:8px}
 .toggle-stack{display:grid;gap:6px}
-.toggle-stack .toggle-label{min-height:32px;padding:5px 9px;background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--radius-sm)}
+.toggle-stack.two-col{grid-template-columns:repeat(2,minmax(0,1fr))}
+.toggle-stack .toggle-label{min-height:36px;padding:6px 10px;background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--radius-sm);cursor:pointer;transition:border-color var(--ease),background var(--ease)}
+.toggle-stack .toggle-label:hover{border-color:#3d454d;background:var(--panel-3)}
+.sub-block .toggle-stack .toggle-label{background:rgba(13,17,24,.65)}
 .setting-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
-.setting-line button{min-width:78px;height:32px}
-.field-hint{color:var(--muted-2);font-size:.7rem;margin-top:-3px}
+.setting-line button{min-width:78px;min-height:34px}
+.setting-line.single-col{grid-template-columns:minmax(0,1fr)}
+.field-hint{color:var(--muted);font-size:.71rem;line-height:1.38;margin-top:-2px}
+.pw-wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:stretch}
+.pw-toggle{
+  background:var(--panel-2);color:var(--muted);border:1px solid var(--line);box-shadow:none;
+  padding:4px 10px;font-size:.75rem;min-width:54px;white-space:nowrap;touch-action:manipulation;
+}
+.pw-toggle:hover{color:var(--text);background:var(--panel-3);border-color:#3d454d}
+.pw-toggle[aria-pressed="true"]{color:var(--accent);border-color:rgba(56,189,248,.55);background:var(--accent-soft)}
+.diag-text{font-size:.76rem;color:var(--muted);font-family:var(--font-mono);line-height:1.4;word-break:break-word}
+.toast{
+  position:fixed;right:18px;bottom:18px;z-index:80;max-width:min(380px,calc(100vw - 28px));
+  padding:9px 14px;border-radius:var(--radius);border:1px solid var(--line);
+  background:rgba(18,25,35,.96);color:var(--text);font-size:.82rem;line-height:1.4;
+  box-shadow:0 10px 30px rgba(0,0,0,.45);backdrop-filter:blur(8px);
+  opacity:0;transform:translateY(8px);pointer-events:none;
+  transition:opacity .18s var(--ease),transform .18s var(--ease);
+}
+.toast.show{opacity:1;transform:translateY(0)}
+.toast.ok{border-color:rgba(34,197,94,.55);color:#bbf7d0}
+.toast.warn{border-color:rgba(245,158,11,.55);color:#fde68a}
+.toast.err{border-color:rgba(239,68,68,.6);color:#fecaca}
+@media(min-width:960px){
+  .settings{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch}
+}
+@media(max-width:959px){
+  .settings{grid-template-columns:1fr}
+  .toggle-stack.two-col{grid-template-columns:1fr}
+  button,button.compact,input,select,.pw-toggle,.dirty-jump,.toggle-stack .toggle-label,details.drawer > summary{min-height:44px;touch-action:manipulation}
+  .toast{left:14px;right:14px;bottom:14px;max-width:none;text-align:center}
+}
 @media(max-width:760px){
-  .settings,.row,.checks,.device-layout,.setting-line{grid-template-columns:1fr}
+  .row,.checks,.setting-line{grid-template-columns:1fr}
   .action-align{align-items:stretch}
   .action-align button,.setting-line button{width:100%}
+  .session-bar{flex-direction:column;align-items:flex-start}
+  .session-bar-right{width:100%;justify-content:flex-start}
 }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="wrap wrap-settings">
 <header class="site">
 <div class="brand">
-<h1 data-i18n="settings_title">TEF6686 Settings</h1>
+<h1 data-i18n="settings_title">Settings · TEF6686-ESP32-IDF</h1>
 <div class="top" id="adminSummary" data-i18n="settings_admin">Web Admin</div>
 </div>
 <div class="links">
@@ -60,34 +116,175 @@
 </div>
 <div class="session-bar wide">
 <span id="sessionState" data-i18n="settings_logged_in">Logged in</span>
+<div class="session-bar-right">
+<button id="dirtySummaryBtn" class="dirty-jump hidden" type="button"></button>
 <a id="rebootLinkTop" class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
 </div>
+</div>
 
-<div class="card form wide">
+<!-- Row 1 Left: Wi-Fi / Network Access -->
+<section class="card form" id="cardWifi">
 <div class="section-head">
-<h2 data-i18n="settings_network_access">Network Access</h2>
+<h2 data-i18n="settings_network_access">Network</h2>
+<div class="card-head-badges">
+<span class="dirty-pill hidden" data-dirty-card="cardWifi" data-i18n="settings_dirty_badge">Unsaved</span>
+</div>
 </div>
 <div class="section-copy" data-i18n="settings_network_note"></div>
 <div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="wifiState">--</div></div>
-<div class="row">
+<div class="setting-line">
 <label class="field"><span data-i18n="settings_wifi_power_state">Wi-Fi power</span><select id="wifiPowerState"><option value="0" data-i18n="settings_wifi_power_off">Radio off</option><option value="1" data-i18n="settings_wifi_power_normal">Normal</option><option value="2" data-i18n="settings_wifi_power_sleep">Modem sleep</option></select></label>
-<div class="action-align"><button class="secondary" id="applyWifiPowerBtn" data-i18n="settings_apply_wifi_power">Apply power</button></div>
+<button class="secondary" id="applyWifiPowerBtn" type="button" data-i18n="settings_apply_wifi_power">Apply power</button>
 </div>
 <div class="row">
 <label class="field"><span data-i18n="settings_ssid">SSID</span><input id="wifiSsid" maxlength="32" autocomplete="off"></label>
-<label class="field"><span data-i18n="settings_wifi_password">Password</span><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password"></label>
+<label class="field"><span data-i18n="settings_wifi_password">Password</span>
+<span class="pw-wrap">
+<input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password">
+<button class="pw-toggle" id="wifiPasswordToggle" type="button" aria-pressed="false" data-i18n="settings_pw_show">Show</button>
+</span>
+</label>
 </div>
+<div class="field-hint" data-i18n="settings_wifi_pw_hint"></div>
 <div class="actions">
-<button class="secondary" id="saveWifiBtn" data-i18n="settings_save_wifi">Save Wi-Fi</button>
-<button class="secondary" id="clearWifiBtn" data-i18n="settings_clear_wifi">Clear Wi-Fi</button>
+<button class="secondary" id="saveWifiBtn" type="button" data-i18n="settings_save_wifi">Save Wi-Fi</button>
+<button class="secondary" id="clearWifiBtn" type="button" data-i18n="settings_clear_wifi">Clear Wi-Fi</button>
 </div>
 <div class="msg" id="wifiMsg" aria-live="polite"></div>
+</section>
+
+<!-- Row 1 Right: Control Ports (BLE / XDR-TCP) -->
+<section class="card form" id="cardControlPorts">
+<div class="section-head">
+<h2 data-i18n="settings_ble_tcp_section">Control Ports (BLE / TCP)</h2>
+<div class="card-head-badges">
+<span class="status-badge" id="tcpStatusPill">--</span>
+<span class="dirty-pill hidden" data-dirty-card="cardControlPorts" data-i18n="settings_dirty_badge">Unsaved</span>
+<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
+</div>
+</div>
+<div class="section-copy" data-i18n="settings_ble_tcp_note"></div>
+<div class="toggle-stack two-col">
+<label class="toggle-label"><input id="bleEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_ble_toggle"></span></label>
+<label class="toggle-label"><input id="tcpEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_tcp_toggle"></span></label>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_tcp_password">TCP password</span>
+<span class="pw-wrap">
+<input id="tcpPassword" type="password" maxlength="31" autocomplete="new-password" data-i18n-placeholder="settings_tcp_password_placeholder" disabled>
+<button class="pw-toggle" id="tcpPasswordToggle" type="button" aria-pressed="false" data-i18n="settings_pw_show">Show</button>
+</span>
+</label>
+<button class="secondary compact" id="applyTcpPasswordBtn" type="button" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="field-hint" id="tcpPasswordHint"></div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_tcp_port">TCP port</span><input id="tcpPort" type="number" min="1" max="65535" placeholder="7373" disabled></label>
+<button class="secondary compact" id="applyTcpPortBtn" type="button" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="stat diag-text" id="tcpDiag">--</div>
+<div class="msg" id="controlMsg" aria-live="polite"></div>
+<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
+</section>
+
+<!-- Row 2 Left: Network Audio (RTP / RTSP) -->
+<section class="card form" id="cardNetAudio">
+<div class="section-head">
+<h2 data-i18n="settings_net_audio_section">Network Audio (RTP / RTSP)</h2>
+<div class="card-head-badges">
+<span class="dirty-pill hidden" data-dirty-card="cardNetAudio" data-i18n="settings_dirty_badge">Unsaved</span>
+<span class="pill good" data-i18n="settings_runtime_runtime">Live</span>
+</div>
 </div>
 
-<div class="card form wide">
+<div class="sub-block">
+<div class="sub-head">
+<div class="sub-title" data-i18n="settings_net_audio">Network Audio (RTP)</div>
+<span class="status-badge" id="rtpStatusPill">--</span>
+</div>
+<div class="section-copy" style="margin:0" data-i18n="settings_net_audio_note"></div>
+<div class="toggle-stack">
+<label class="toggle-label"><input id="netAudioToggle" type="checkbox" disabled> <span data-i18n="settings_net_audio_toggle"></span></label>
+</div>
+<div class="setting-line single-col">
+<label class="field"><span data-i18n="settings_net_audio_host">Receiver host</span><input id="netAudioHost" type="text" data-i18n-placeholder="settings_net_audio_host_placeholder" disabled></label>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_net_audio_port">RTP port</span><input id="netAudioPort" type="number" min="1" max="65535" placeholder="5004" disabled></label>
+<button class="secondary compact" id="applyNetAudioBtn" type="button" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="setting-line">
+<button class="secondary compact" id="netAudioTestToneBtn" type="button" data-i18n="settings_net_audio_test_tone" disabled>Send test tone</button>
+<span class="stat diag-text" id="netAudioToneState"></span>
+</div>
+<div class="sub-head">
+<div class="sub-title" data-i18n="settings_net_audio_diag">RTP status</div>
+<button class="secondary compact" id="netAudioDiagRefreshBtn" type="button" data-i18n="settings_refresh_diag">Refresh</button>
+</div>
+<div class="stat diag-text" id="netAudioDiag">--</div>
+</div>
+
+<div class="sub-block">
+<div class="sub-head">
+<div class="sub-title" data-i18n="settings_rtsp">RTSP (session control)</div>
+<span class="status-badge" id="rtspStatusPill">--</span>
+</div>
+<div class="section-copy" style="margin:0" data-i18n="settings_rtsp_note"></div>
+<div class="toggle-stack">
+<label class="toggle-label"><input id="rtspToggle" type="checkbox" disabled> <span data-i18n="settings_rtsp_toggle"></span></label>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_rtsp_port">RTSP port (TCP)</span><input id="rtspPort" type="number" min="1" max="65535" placeholder="8554" disabled></label>
+<button class="secondary compact" id="applyRtspBtn" type="button" data-i18n="settings_apply" disabled>Apply</button>
+</div>
+<div class="stat diag-text" id="rtspDiag">--</div>
+</div>
+
+<div class="msg" id="deviceMsg" aria-live="polite"></div>
+<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
+</section>
+
+<!-- Row 2 Right: Hardware Profile (I2S / Audio Input & TEF Module) -->
+<section class="card form" id="cardHardware">
 <div class="section-head">
-<h2 data-i18n="settings_tuner_runtime">Tuner &amp; Audio Runtime</h2>
-<span class="pill good" data-i18n="settings_runtime_runtime">Runtime</span>
+<h2 data-i18n="settings_hardware_profile">Hardware Profile</h2>
+<div class="card-head-badges">
+<span class="dirty-pill hidden" data-dirty-card="cardHardware" data-i18n="settings_dirty_badge">Unsaved</span>
+<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
+</div>
+</div>
+<div class="section-copy" data-i18n="settings_hardware_note"></div>
+
+<div class="sub-block">
+<div class="sub-title" data-i18n="settings_audio_input">Audio Input</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_input_profile">Input mode</span><select id="setInputProfile"><option value="default" data-i18n="settings_default">Default</option><option value="tef-digital-i2s" data-i18n="settings_tef_digital_i2s">TEF digital I2S</option><option value="tef-analog-adc" data-i18n="settings_external_adc">External ADC</option></select></label>
+<button class="secondary" id="saveProfileBtn" type="button" data-i18n="settings_save_profile">Save input</button>
+</div>
+<div class="msg" id="profileMsg" aria-live="polite"></div>
+<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
+</div>
+
+<div class="sub-block">
+<div class="sub-title" data-i18n="settings_tef_module">TEF Module</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_tef_xtal">Crystal</span><select id="setTefXtal"><option value="0">4 MHz</option><option value="1">9.216 MHz</option><option value="2">12 MHz</option><option value="3">55 MHz</option></select></label>
+<button class="secondary" id="saveTefConfigBtn" type="button" data-i18n="settings_save_tef_config">Save TEF config</button>
+</div>
+<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="tefXtalState">--</div></div>
+<div class="msg" id="tefConfigMsg" aria-live="polite"></div>
+<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
+</div>
+</section>
+
+<!-- Row 3 Left: Tuner & Audio Runtime -->
+<section class="card form" id="cardTuner">
+<div class="section-head">
+<h2 data-i18n="settings_tuner_runtime">Tuner &amp; Audio</h2>
+<div class="card-head-badges">
+<span class="dirty-pill hidden" data-dirty-card="cardTuner" data-i18n="settings_dirty_badge">Unsaved</span>
+<span class="pill good" data-i18n="settings_runtime_runtime">Live</span>
+</div>
 </div>
 <div class="section-copy" data-i18n="settings_tuner_note"></div>
 <div class="row">
@@ -131,9 +328,20 @@
 </div>
 </details>
 <div class="actions">
-<button id="saveSettingsBtn" data-i18n="settings_save_tuner"></button>
+<button id="saveSettingsBtn" type="button" data-i18n="settings_save_tuner"></button>
 </div>
 <div class="msg" id="tunerMsg" aria-live="polite"></div>
+</section>
+
+<!-- Row 3 Right: Audio Processing (DSP) & Device / USB Audio -->
+<section class="card form" id="cardAudioDevice">
+<div class="section-head">
+<h2 data-i18n="settings_audio_device_section">DSP &amp; Device Runtime</h2>
+<div class="card-head-badges">
+<span class="dirty-pill hidden" data-dirty-card="cardAudioDevice" data-i18n="settings_dirty_badge">Unsaved</span>
+<span class="pill good" data-i18n="settings_runtime_runtime">Live</span>
+</div>
+</div>
 
 <div class="sub-block">
 <div class="sub-title" data-i18n="settings_audio_processing">Audio Processing</div>
@@ -146,129 +354,23 @@
 </div>
 
 <div class="sub-block">
-<div class="sub-title" data-i18n="settings_device_runtime"></div>
+<div class="sub-title" data-i18n="settings_device_runtime">Device &amp; USB Audio</div>
 <div class="section-copy" style="margin:0" data-i18n="settings_device_note"></div>
 <div class="row">
 <label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
 <label class="field"><span data-i18n="settings_uac_digital_gain"></span><input id="setDigitalAudioGain" type="number" inputmode="numeric" min="0" max="10"></label>
 </div>
 <div class="actions">
-<button id="saveDeviceSettingsBtn" data-i18n="settings_save_device"></button>
+<button id="saveDeviceSettingsBtn" type="button" data-i18n="settings_save_device"></button>
 </div>
 <div class="msg" id="usbDeviceMsg" aria-live="polite"></div>
 </div>
-</div>
-
-<div class="card form wide">
-<div class="section-head">
-<h2 data-i18n="settings_rtp_section">Network Audio &amp; Control Ports</h2>
-</div>
-
-<div class="sub-block">
-<div class="sub-head">
-<div class="sub-title" data-i18n="settings_net_audio"></div>
-<span class="pill good" data-i18n="settings_runtime_runtime">Runtime</span>
-</div>
-<div class="section-copy" style="margin:0" data-i18n="settings_net_audio_note"></div>
-<div class="toggle-stack">
-<label class="toggle-label"><input id="netAudioToggle" type="checkbox" disabled> <span data-i18n="settings_net_audio_toggle"></span></label>
-</div>
-<div class="setting-line">
-<label class="field"><span data-i18n="settings_net_audio_host">Receiver host</span><input id="netAudioHost" type="text" data-i18n-placeholder="settings_net_audio_host_placeholder" disabled></label>
-</div>
-<div class="setting-line">
-<label class="field"><span data-i18n="settings_net_audio_port">RTP port</span><input id="netAudioPort" type="number" min="1" max="65535" placeholder="5004" disabled></label>
-<button class="secondary compact" id="applyNetAudioBtn" data-i18n="settings_apply" disabled>Apply</button>
-</div>
-<div class="setting-line">
-<button class="secondary compact" id="netAudioTestToneBtn" data-i18n="settings_net_audio_test_tone" disabled>Send test tone</button>
-<span class="stat" id="netAudioToneState" style="font-size:.78rem;color:var(--muted)"></span>
-</div>
-<div class="sub-head">
-<div class="sub-title" data-i18n="settings_net_audio_diag">RTP diagnostics</div>
-<button class="secondary compact" id="netAudioDiagRefreshBtn" data-i18n="settings_refresh_diag"></button>
-</div>
-<div class="stat" id="netAudioDiag" style="font-size:.78rem;color:var(--muted)">--</div>
-</div>
-
-<div class="sub-block">
-<div class="sub-head">
-<div class="sub-title" data-i18n="settings_rtsp"></div>
-<span class="pill good" data-i18n="settings_runtime_runtime">Runtime</span>
-</div>
-<div class="section-copy" style="margin:0" data-i18n="settings_rtsp_note"></div>
-<div class="toggle-stack">
-<label class="toggle-label"><input id="rtspToggle" type="checkbox" disabled> <span data-i18n="settings_rtsp_toggle"></span></label>
-</div>
-<div class="setting-line">
-<label class="field"><span data-i18n="settings_rtsp_port">RTSP port (TCP)</span><input id="rtspPort" type="number" min="1" max="65535" placeholder="8554" disabled></label>
-<button class="secondary compact" id="applyRtspBtn" data-i18n="settings_apply" disabled>Apply</button>
-</div>
-<div class="stat" id="rtspDiag" style="font-size:.78rem;color:var(--muted)">--</div>
-</div>
-
-<div class="sub-block">
-<div class="sub-head">
-<div class="sub-title" data-i18n="settings_ble_tcp_section"></div>
-<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
-</div>
-<div class="section-copy" style="margin:0" data-i18n="settings_ble_tcp_note"></div>
-<div class="device-layout">
-<div class="device-panel">
-<div class="toggle-stack">
-<label class="toggle-label"><input id="bleEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_ble_toggle"></span></label>
-<label class="toggle-label"><input id="tcpEnabledToggle" type="checkbox" disabled> <span data-i18n="settings_tcp_toggle"></span></label>
-</div>
-</div>
-<div class="device-panel">
-<div class="setting-line">
-<label class="field"><span data-i18n="settings_tcp_password">TCP password</span><input id="tcpPassword" type="text" maxlength="31" data-i18n-placeholder="settings_tcp_password_placeholder" disabled></label>
-<button class="secondary compact" id="applyTcpPasswordBtn" data-i18n="settings_apply" disabled>Apply</button>
-</div>
-<div class="setting-line">
-<label class="field"><span data-i18n="settings_tcp_port">TCP port</span><input id="tcpPort" type="number" min="1" max="65535" placeholder="7373" disabled></label>
-<button class="secondary compact" id="applyTcpPortBtn" data-i18n="settings_apply" disabled>Apply</button>
-</div>
-<div class="stat" id="tcpDiag" style="font-size:.78rem;color:var(--muted)">--</div>
-</div>
-</div>
-</div>
-
-<div class="msg" id="deviceMsg" aria-live="polite"></div>
-<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
-</div>
-
-<div class="card form wide">
-<div class="section-head">
-<h2 data-i18n="settings_hardware_profile">Hardware Profile</h2>
-<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
-</div>
-<div class="section-copy" data-i18n="settings_hardware_note"></div>
-
-<div class="sub-block">
-<div class="sub-title" data-i18n="settings_audio_input">Audio Input</div>
-<div class="row">
-<label class="field"><span data-i18n="settings_input_profile">Input mode</span><select id="setInputProfile"><option value="default" data-i18n="settings_default">Default</option><option value="tef-digital-i2s" data-i18n="settings_tef_digital_i2s">TEF digital I2S</option><option value="tef-analog-adc" data-i18n="settings_external_adc">External ADC</option></select></label>
-<div class="action-align"><button class="secondary" id="saveProfileBtn" data-i18n="settings_save_profile">Save input</button></div>
-</div>
-<div class="msg" id="profileMsg" aria-live="polite"></div>
-<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
-</div>
-
-<div class="sub-block">
-<div class="sub-title" data-i18n="settings_tef_module">TEF Module</div>
-<div class="row">
-<label class="field"><span data-i18n="settings_tef_xtal">Crystal</span><select id="setTefXtal"><option value="0">4 MHz</option><option value="1">9.216 MHz</option><option value="2">12 MHz</option><option value="3">55 MHz</option></select></label>
-<div class="action-align"><button class="secondary" id="saveTefConfigBtn" data-i18n="settings_save_tef_config">Save TEF config</button></div>
-</div>
-<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="tefXtalState">--</div></div>
-<div class="msg" id="tefConfigMsg" aria-live="polite"></div>
-<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
-</div>
-</div>
+</section>
 </section>
 </main>
 </div>
+
+<div class="toast" id="settingsToast" role="status" aria-live="polite"></div>
 
 <script src="/common.js?v=__ASSET_VERSION__"></script>
 <script>
@@ -285,15 +387,27 @@ let netAudioDiag=null;
 let currentRtsp={listening:false,playing:false};
 const busyButtons={};
 let toneTimer=null,toneRemain=0;
+let toastTimer=null;
+const baselines={};
 
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
 function apiErr(code){return window.formatApiError?window.formatApiError(code):String(code||'unknown')}
+function showToast(value,kind){
+const el=document.getElementById('settingsToast');
+if(!el||!value)return;
+el.textContent=value;
+el.className='toast show'+(kind?' '+kind:'');
+if(toastTimer)clearTimeout(toastTimer);
+toastTimer=setTimeout(()=>{el.classList.remove('show');},3200);
+}
 function msg(id,value,kind){
 const el=document.getElementById(id);
-if(!el)return;
+if(el){
 el.textContent=value||'';
 el.className='msg'+(kind?' '+kind:'');
+}
+if(value&&(kind==='ok'||kind==='err'))showToast(value,kind);
 }
 function setBusy(id,on,busyKey){
 const btn=document.getElementById(id);
@@ -310,7 +424,7 @@ if(btn)btn.textContent=tr(busyButtons[id]);
 });
 }
 function clearMessages(){
-['profileMsg','tefConfigMsg','audioProcessingMsg','wifiMsg','tunerMsg','deviceMsg','usbDeviceMsg'].forEach(id=>msg(id,''));
+['profileMsg','tefConfigMsg','audioProcessingMsg','wifiMsg','tunerMsg','deviceMsg','controlMsg','usbDeviceMsg'].forEach(id=>msg(id,''));
 }
 function showRebootLinks(){
 document.querySelectorAll('.reboot-link').forEach(el=>el.classList.remove('hidden'));
@@ -337,6 +451,101 @@ const value=Number(raw);
 if(!Number.isFinite(value))throw new Error(tr('settings_must_number',{label}));
 return value;
 }
+
+// 脏状态追踪：仅跟踪需要显式点击保存/应用按钮的表单字段
+const DIRTY_GROUPS={
+wifiPower:{cardId:'cardWifi',btnId:'applyWifiPowerBtn',fields:['wifiPowerState']},
+wifiCreds:{cardId:'cardWifi',btnId:'saveWifiBtn',fields:['wifiSsid','wifiPassword']},
+tcpPassword:{cardId:'cardControlPorts',btnId:'applyTcpPasswordBtn',fields:['tcpPassword']},
+tcpPort:{cardId:'cardControlPorts',btnId:'applyTcpPortBtn',fields:['tcpPort']},
+netAudio:{cardId:'cardNetAudio',btnId:'applyNetAudioBtn',fields:['netAudioHost','netAudioPort']},
+rtsp:{cardId:'cardNetAudio',btnId:'applyRtspBtn',fields:['rtspPort']},
+profile:{cardId:'cardHardware',btnId:'saveProfileBtn',fields:['setInputProfile']},
+tefXtal:{cardId:'cardHardware',btnId:'saveTefConfigBtn',fields:['setTefXtal']},
+tuner:{cardId:'cardTuner',btnId:'saveSettingsBtn',fields:['setVolume','setDeemphasis','setAudioMode','setFmBw','setAmBw','setAgc','setSquelch','setMuted','setSoftFm','setSoftAm','setIms','setEq','setAutoSq']},
+device:{cardId:'cardAudioDevice',btnId:'saveDeviceSettingsBtn',fields:['setAntenna','setDigitalAudioGain']}
+};
+function readGroupState(groupKey){
+const g=DIRTY_GROUPS[groupKey];
+if(!g)return '';
+return JSON.stringify(g.fields.map(id=>{
+const el=document.getElementById(id);
+if(!el)return null;
+return el.type==='checkbox'?!!el.checked:String(el.value);
+}));
+}
+function captureBaseline(groupKey){
+baselines[groupKey]=readGroupState(groupKey);
+refreshDirtyUI();
+}
+function refreshDirtyUI(){
+const dirtyCards=new Set();
+Object.keys(DIRTY_GROUPS).forEach(k=>{
+const g=DIRTY_GROUPS[k];
+const hasBase=Object.prototype.hasOwnProperty.call(baselines,k);
+const dirty=hasBase&&readGroupState(k)!==baselines[k];
+const btn=document.getElementById(g.btnId);
+if(btn)btn.classList.toggle('btn-dirty',dirty);
+if(dirty)dirtyCards.add(g.cardId);
+});
+['cardWifi','cardControlPorts','cardNetAudio','cardHardware','cardTuner','cardAudioDevice'].forEach(cardId=>{
+const dirty=dirtyCards.has(cardId);
+const card=document.getElementById(cardId);
+if(card)card.classList.toggle('is-dirty',dirty);
+document.querySelectorAll('[data-dirty-card="'+cardId+'"]').forEach(p=>p.classList.toggle('hidden',!dirty));
+});
+const jumpBtn=document.getElementById('dirtySummaryBtn');
+if(jumpBtn){
+jumpBtn.classList.toggle('hidden',dirtyCards.size===0);
+if(dirtyCards.size>0)jumpBtn.textContent=tr('settings_dirty_summary',{count:dirtyCards.size});
+}
+}
+function bindDirtyListeners(){
+Object.keys(DIRTY_GROUPS).forEach(k=>{
+DIRTY_GROUPS[k].fields.forEach(id=>{
+const el=document.getElementById(id);
+if(!el)return;
+el.addEventListener('input',refreshDirtyUI);
+el.addEventListener('change',refreshDirtyUI);
+});
+});
+const jumpBtn=document.getElementById('dirtySummaryBtn');
+if(jumpBtn){
+jumpBtn.addEventListener('click',()=>{
+const first=document.querySelector('.settings > .card.is-dirty');
+if(first&&first.scrollIntoView)first.scrollIntoView({behavior:'smooth',block:'center'});
+});
+}
+}
+
+// 密码显隐切换
+function updatePasswordToggleBtn(btn,shown){
+if(!btn)return;
+btn.setAttribute('aria-pressed',shown?'true':'false');
+const key=shown?'settings_pw_hide':'settings_pw_show';
+btn.setAttribute('data-i18n',key);
+btn.textContent=tr(key);
+}
+function bindPasswordToggle(inputId,btnId){
+const input=document.getElementById(inputId);
+const btn=document.getElementById(btnId);
+if(!input||!btn)return;
+btn.addEventListener('click',()=>{
+const nextShown=input.type==='password';
+input.type=nextShown?'text':'password';
+updatePasswordToggleBtn(btn,nextShown);
+input.focus();
+});
+updatePasswordToggleBtn(btn,false);
+}
+function refreshPasswordToggles(){
+[['wifiPassword','wifiPasswordToggle'],['tcpPassword','tcpPasswordToggle']].forEach(([inId,btnId])=>{
+const input=document.getElementById(inId);
+const btn=document.getElementById(btnId);
+if(input&&btn)updatePasswordToggleBtn(btn,input.type==='text');
+});
+}
+
 function onLogin(){
 clearMessages();
 loadSettings();
@@ -346,14 +555,20 @@ loadNetAudioDiagnostics();
 renderLoginState();
 }
 function onLogout(message){
+Object.keys(baselines).forEach(k=>delete baselines[k]);
+refreshDirtyUI();
 renderLoginState();
 renderDefaultPwBanner();
 updateNetAudioTestToneBtn();
 }
 function updateTcpPasswordPlaceholder(){
 const el=document.getElementById('tcpPassword');
-if(!el)return;
-el.placeholder=tr(currentTcpPasswordSet?'settings_tcp_password_set_placeholder':'settings_tcp_password_placeholder');
+if(el)el.placeholder=tr(currentTcpPasswordSet?'settings_tcp_password_set_placeholder':'settings_tcp_password_placeholder');
+const hint=document.getElementById('tcpPasswordHint');
+if(hint){
+hint.textContent=tr(currentTcpPasswordSet?'settings_tcp_pw_hint_set':'settings_tcp_pw_hint_unset');
+hint.className='field-hint'+(currentTcpPasswordSet?'':' warn-text');
+}
 }
 function fillTunerSettings(d){
 document.getElementById('setVolume').value=d.volume??'';
@@ -369,6 +584,7 @@ document.getElementById('setSoftAm').checked=!!d.softmute_am;
 document.getElementById('setIms').checked=!!d.ims_enabled;
 document.getElementById('setEq').checked=!!d.eq_enabled;
 document.getElementById('setAutoSq').checked=!!d.auto_squelch_enabled;
+captureBaseline('tuner');
 }
 function updateNetAudioTestToneBtn(){
 const btn=document.getElementById('netAudioTestToneBtn');
@@ -384,6 +600,7 @@ btn.disabled=!(authToken()&&toggle&&toggle.checked);
 function fillDeviceSettings(d){
 document.getElementById('setAntenna').value=String(d.antenna_index??0);
 document.getElementById('setDigitalAudioGain').value=String(d.digital_audio_gain_db??3);
+captureBaseline('device');
 const bleToggle=document.getElementById('bleEnabledToggle');
 bleToggle.checked=!!d.ble_enabled;
 bleToggle.disabled=false;
@@ -396,10 +613,12 @@ updateTcpPasswordPlaceholder();
 tcpPass.value='';
 tcpPass.disabled=false;
 document.getElementById('applyTcpPasswordBtn').disabled=false;
+captureBaseline('tcpPassword');
 const tcpPort=document.getElementById('tcpPort');
 tcpPort.value=String(d.tcp_port??7373);
 tcpPort.disabled=false;
 document.getElementById('applyTcpPortBtn').disabled=false;
+captureBaseline('tcpPort');
 currentTcp={
 listening:!!d.tcp_listening,
 connected:!!d.tcp_client_connected,
@@ -417,6 +636,7 @@ const naPort=document.getElementById('netAudioPort');
 naPort.value=String(d.net_audio_port??5004);
 naPort.disabled=false;
 document.getElementById('applyNetAudioBtn').disabled=false;
+captureBaseline('netAudio');
 netAudioRunning=!!d.net_audio_running;
 updateNetAudioTestToneBtn();
 renderNetAudioDiag();
@@ -427,10 +647,16 @@ const rtspPort=document.getElementById('rtspPort');
 rtspPort.value=String(d.rtsp_port??8554);
 rtspPort.disabled=false;
 document.getElementById('applyRtspBtn').disabled=false;
+captureBaseline('rtsp');
 currentRtsp={listening:!!d.rtsp_listening,playing:!!d.rtsp_playing};
 renderRtspDiag();
 }
 function renderNetAudioDiag(){
+const pill=document.getElementById('rtpStatusPill');
+if(pill){
+pill.textContent=tr(netAudioRunning?'settings_rtp_running':'settings_rtp_idle');
+pill.className='status-badge '+(netAudioRunning?'good':'');
+}
 const el=document.getElementById('netAudioDiag');
 if(!el)return;
 if(!netAudioRunning){el.textContent='--';return;}
@@ -445,11 +671,35 @@ err:d.last_error||'--'
 });
 }
 function renderRtspDiag(){
+const pill=document.getElementById('rtspStatusPill');
+if(pill){
+if(currentRtsp.listening){
+pill.textContent=tr(currentRtsp.playing?'settings_rtsp_playing':'settings_rtsp_listening');
+pill.className='status-badge '+(currentRtsp.playing?'info':'good');
+}else{
+pill.textContent=tr('settings_rtsp_idle');
+pill.className='status-badge';
+}
+}
 const el=document.getElementById('rtspDiag');
 if(!el)return;
 el.textContent=currentRtsp.listening?tr(currentRtsp.playing?'settings_rtsp_playing':'settings_rtsp_listening'):'--';
 }
 function renderTcpDiag(){
+const pill=document.getElementById('tcpStatusPill');
+if(pill){
+if(currentTcp.listening){
+pill.textContent=tr(currentTcp.connected?'settings_tcp_badge_connected':'settings_tcp_badge_listening',{port:currentTcp.port});
+pill.className='status-badge '+(currentTcp.connected?'info':'good');
+}else{
+const reason=currentTcp.reason||'disabled';
+const bKey='settings_tcp_badge_'+reason;
+const bTxt=tr(bKey,{port:currentTcp.port});
+pill.textContent=bTxt===bKey?tr('settings_tcp_badge_disabled'):bTxt;
+const warnReason=reason==='password_not_set'||reason==='reboot_required'||reason==='wifi_not_ready';
+pill.className='status-badge'+(warnReason?' warn':'');
+}
+}
 const el=document.getElementById('tcpDiag');
 if(!el)return;
 if(currentTcp.listening){
@@ -486,14 +736,14 @@ const labels={0:'4 MHz',1:'9.216 MHz',2:'12 MHz',3:'55 MHz'};
 const label=labels[type]||(hz?String(Number(hz)/1000000).replace(/\.?0+$/,'')+' MHz':(name||'--'));
 return type===undefined||type===null?'--':label+' ('+String(type)+')';
 }
-function renderTefConfig(){
+function renderTefConfig(syncInput){
 if(!currentSystemState){
 text('tefXtalState','--');
 return;
 }
 const active=currentSystemState.tef_xtal_type;
 const next=currentSystemState.tef_xtal_saved_type;
-document.getElementById('setTefXtal').value=String(next??active??0);
+if(syncInput!==false)document.getElementById('setTefXtal').value=String(next??active??0);
 const activeText=formatTefXtal(active,currentSystemState.tef_xtal_name,currentSystemState.tef_xtal_hz);
 const nextText=formatTefXtal(next,currentSystemState.tef_xtal_saved_name,0);
 text('tefXtalState',next!==undefined&&next!==active?activeText+' -> '+nextText:activeText);
@@ -509,13 +759,16 @@ if(s.ok){
 const sys=await s.json();
 currentSystemState=sys;
 if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;
+captureBaseline('profile');
 if(sys.audio_enhancer_enabled!==undefined){
 currentAudioEnhancerEnabled=!!sys.audio_enhancer_enabled;
 currentAudioEnhancerPreset=sys.audio_enhancer_preset||'external_adc';
 renderAudioEnhancer();
 }
 if(sys.wifi_sta_ssid&&!document.getElementById('wifiSsid').value)document.getElementById('wifiSsid').value=sys.wifi_sta_ssid;
-renderTefConfig();
+captureBaseline('wifiCreds');
+renderTefConfig(true);
+captureBaseline('tefXtal');
 }
 }catch(_e){}
 }
@@ -526,6 +779,7 @@ if(!r.ok)return;
 const d=await r.json();
 currentWifiState=d;
 renderWifiState();
+captureBaseline('wifiPower');
 }catch(_e){}
 }
 async function loadAuthStatus(){
@@ -537,12 +791,12 @@ currentAuthStatus=d;
 renderAuthStatus();
 }catch(_e){}
 }
-function renderWifiState(){
+function renderWifiState(syncInput){
 if(!currentWifiState)return;
 const d=currentWifiState;
 const powerState=d.mode==='OFF'?0:(d.power_save?2:1);
 const powerText=powerState===0?tr('settings_wifi_power_off'):(powerState===2?tr('settings_wifi_power_sleep'):tr('settings_wifi_power_normal'));
-document.getElementById('wifiPowerState').value=String(powerState);
+if(syncInput!==false)document.getElementById('wifiPowerState').value=String(powerState);
 const state=powerText+' · '+(d.mode||'--')+' '+tr(d.connected?'settings_wifi_connected':'settings_wifi_not_connected')+' '+(d.ip||d.ap_ssid||'');
 text('wifiState',state.trim());
 }
@@ -563,6 +817,7 @@ const d=await apiPost('/api/wifi',{ssid,password},true);
 const nextIp=d.ip||'';
 msg('wifiMsg',nextIp?tr('settings_wifi_saved_reopen',{ip:nextIp}):tr('settings_wifi_saved'),'ok');
 document.getElementById('wifiPassword').value='';
+captureBaseline('wifiCreds');
 loadWifi();
 loadSettings();
 }catch(e){
@@ -579,6 +834,7 @@ try{
 const d=await apiPost('/api/wifi',{power_state:powerState},true);
 const nextIp=d.ip||'';
 msg('wifiMsg',nextIp?tr('settings_wifi_saved_reopen',{ip:nextIp}):tr('settings_wifi_saved'),'ok');
+captureBaseline('wifiPower');
 loadWifi();
 }catch(e){
 handleAuthError(e,'wifiMsg');
@@ -592,6 +848,7 @@ try{
 await apiPost('/api/wifi',{clear:true},true);
 document.getElementById('wifiSsid').value='';
 document.getElementById('wifiPassword').value='';
+captureBaseline('wifiCreds');
 msg('wifiMsg',tr('settings_wifi_cleared'),'ok');
 loadWifi();
 }catch(e){
@@ -662,6 +919,7 @@ const data=profile==='default'?{clear:true}:{profile};
 setBusy('saveProfileBtn',true,'settings_saving');
 try{
 await apiPost('/api/audio-profile',data,true);
+captureBaseline('profile');
 msg('profileMsg',tr('settings_profile_saved'),'ok');
 showRebootLinks();
 }catch(e){
@@ -676,7 +934,8 @@ setBusy('saveTefConfigBtn',true,'settings_saving');
 try{
 const d=await apiPost('/api/tef-config',{xtal_type:xtalType},true);
 currentSystemState=Object.assign({},currentSystemState||{},d);
-renderTefConfig();
+renderTefConfig(true);
+captureBaseline('tefXtal');
 msg('tefConfigMsg',tr(d.reboot_required?'settings_tef_config_saved':'settings_tef_config_saved_active'),'ok');
 if(d.reboot_required)showRebootLinks();
 }catch(e){
@@ -726,15 +985,15 @@ renderAudioEnhancer();
 async function setBleEnabled(enabled){
 const toggle=document.getElementById('bleEnabledToggle');
 toggle.disabled=true;
-msg('deviceMsg',tr('settings_ble_saving'),'warn');
+msg('controlMsg',tr('settings_ble_saving'),'warn');
 try{
 const d=await apiPost('/api/ble',{enabled},true);
 toggle.checked=!!d.ble_enabled;
-msg('deviceMsg',tr('settings_ble_saved_reboot'),'ok');
+msg('controlMsg',tr('settings_ble_saved_reboot'),'ok');
 showRebootLinks();
 }catch(e){
 toggle.checked=!enabled;
-handleAuthError(e,'deviceMsg');
+handleAuthError(e,'controlMsg');
 }finally{
 toggle.disabled=false;
 }
@@ -742,17 +1001,17 @@ toggle.disabled=false;
 async function setTcpEnabled(enabled){
 const toggle=document.getElementById('tcpEnabledToggle');
 toggle.disabled=true;
-msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+msg('controlMsg',tr('settings_tcp_saving'),'warn');
 try{
 const d=await apiPost('/api/tcp',{enabled},true);
 toggle.checked=!!d.tcp_enabled;
 currentTcp={listening:!!d.tcp_listening,connected:!!d.tcp_client_connected,reason:d.tcp_status_reason||'reboot_required',port:d.tcp_port??currentTcp.port};
 renderTcpDiag();
-msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+msg('controlMsg',tr('settings_tcp_saved_reboot'),'ok');
 showRebootLinks();
 }catch(e){
 toggle.checked=!enabled;
-handleAuthError(e,'deviceMsg');
+handleAuthError(e,'controlMsg');
 }finally{
 toggle.disabled=false;
 }
@@ -761,9 +1020,9 @@ async function applyTcpPassword(){
 const input=document.getElementById('tcpPassword');
 const btn=document.getElementById('applyTcpPasswordBtn');
 const pw=input.value.trim();
-if(!pw){msg('deviceMsg',tr('settings_tcp_password_empty'),'warn');return;}
+if(!pw){msg('controlMsg',tr('settings_tcp_password_empty'),'warn');showToast(tr('settings_tcp_password_empty'),'warn');return;}
 input.disabled=true;btn.disabled=true;
-msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+msg('controlMsg',tr('settings_tcp_saving'),'warn');
 try{
 const d=await apiPost('/api/tcp',{password:pw},true);
 input.value='';
@@ -771,10 +1030,11 @@ currentTcpPasswordSet=!!d.tcp_password_set;
 currentTcp={listening:!!d.tcp_listening,connected:!!d.tcp_client_connected,reason:d.tcp_status_reason||'reboot_required',port:d.tcp_port??currentTcp.port};
 updateTcpPasswordPlaceholder();
 renderTcpDiag();
-msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+captureBaseline('tcpPassword');
+msg('controlMsg',tr('settings_tcp_saved_reboot'),'ok');
 showRebootLinks();
 }catch(e){
-handleAuthError(e,'deviceMsg');
+handleAuthError(e,'controlMsg');
 }finally{
 input.disabled=false;btn.disabled=false;
 }
@@ -783,18 +1043,19 @@ async function applyTcpPort(){
 const input=document.getElementById('tcpPort');
 const btn=document.getElementById('applyTcpPortBtn');
 const port=parseInt(input.value,10);
-if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');return;}
+if(!port||port<1||port>65535){msg('controlMsg',tr('settings_tcp_port_invalid'),'warn');showToast(tr('settings_tcp_port_invalid'),'warn');return;}
 input.disabled=true;btn.disabled=true;
-msg('deviceMsg',tr('settings_tcp_saving'),'warn');
+msg('controlMsg',tr('settings_tcp_saving'),'warn');
 try{
 const d=await apiPost('/api/tcp',{port:port},true);
 input.value=String(d.tcp_port??port);
 currentTcp={listening:!!d.tcp_listening,connected:!!d.tcp_client_connected,reason:d.tcp_status_reason||'reboot_required',port:d.tcp_port??port};
 renderTcpDiag();
-msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
+captureBaseline('tcpPort');
+msg('controlMsg',tr('settings_tcp_saved_reboot'),'ok');
 showRebootLinks();
 }catch(e){
-handleAuthError(e,'deviceMsg');
+handleAuthError(e,'controlMsg');
 }finally{
 input.disabled=false;btn.disabled=false;
 }
@@ -826,7 +1087,7 @@ const hostInput=document.getElementById('netAudioHost');
 const portInput=document.getElementById('netAudioPort');
 const btn=document.getElementById('applyNetAudioBtn');
 const port=parseInt(portInput.value,10);
-if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');return;}
+if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');showToast(tr('settings_tcp_port_invalid'),'warn');return;}
 hostInput.disabled=true;portInput.disabled=true;btn.disabled=true;
 msg('deviceMsg',tr('settings_net_audio_saving'),'warn');
 try{
@@ -835,6 +1096,7 @@ hostInput.value=d.net_audio_host||'';
 portInput.value=String(d.net_audio_port??port);
 netAudioRunning=!!d.net_audio_running;
 netAudioDiag=null;
+captureBaseline('netAudio');
 updateNetAudioTestToneBtn();
 renderNetAudioDiag();
 loadNetAudioDiagnostics();
@@ -866,7 +1128,7 @@ async function applyRtsp(){
 const input=document.getElementById('rtspPort');
 const btn=document.getElementById('applyRtspBtn');
 const port=parseInt(input.value,10);
-if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');return;}
+if(!port||port<1||port>65535){msg('deviceMsg',tr('settings_tcp_port_invalid'),'warn');showToast(tr('settings_tcp_port_invalid'),'warn');return;}
 input.disabled=true;btn.disabled=true;
 msg('deviceMsg',tr('settings_rtsp_saving'),'warn');
 try{
@@ -874,6 +1136,7 @@ const d=await apiPost('/api/rtsp',{port:port},true);
 input.value=String(d.rtsp_port??port);
 currentRtsp={listening:!!d.rtsp_listening,playing:!!d.rtsp_playing};
 renderRtspDiag();
+captureBaseline('rtsp');
 msg('deviceMsg',tr('settings_rtsp_applied'),'ok');
 }catch(e){
 handleAuthError(e,'deviceMsg');
@@ -928,13 +1191,21 @@ document.getElementById('netAudioTestToneBtn').addEventListener('click',toggleTe
 document.getElementById('netAudioDiagRefreshBtn').addEventListener('click',loadNetAudioDiagnostics);
 document.getElementById('rtspToggle').addEventListener('change',e=>setRtspEnabled(e.target.checked));
 document.getElementById('applyRtspBtn').addEventListener('click',applyRtsp);
+bindPasswordToggle('wifiPassword','wifiPasswordToggle');
+bindPasswordToggle('tcpPassword','tcpPasswordToggle');
+bindDirtyListeners();
 if(window.I18N){
 I18N.init('settings_title');
+updateTcpPasswordPlaceholder();
+renderTcpDiag();
+renderNetAudioDiag();
+renderRtspDiag();
+refreshPasswordToggles();
 document.addEventListener('i18nchange',()=>{
 renderLoginState();
-renderWifiState();
+renderWifiState(false);
 renderAuthStatus();
-renderTefConfig();
+renderTefConfig(false);
 renderAudioEnhancer();
 renderNetAudioDiag();
 renderRtspDiag();
@@ -942,6 +1213,8 @@ renderTcpDiag();
 updateTcpPasswordPlaceholder();
 updateNetAudioTestToneBtn();
 renderBusyButtons();
+refreshPasswordToggles();
+refreshDirtyUI();
 });
 }
 if(window.AuthBar)AuthBar.init({

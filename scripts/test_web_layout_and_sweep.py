@@ -22,7 +22,57 @@ def check(cond, msg):
 
 def test_html_css_structure():
     index_html = (HTML_DIR / "index.html").read_text(encoding="utf-8")
+    settings_html = (HTML_DIR / "settings.html").read_text(encoding="utf-8")
+    system_html = (HTML_DIR / "system.html").read_text(encoding="utf-8")
+    web_c = (ROOT / "main" / "web_server.c").read_text(encoding="utf-8")
     common_css = (HTML_DIR / "common.css").read_text(encoding="utf-8")
+
+    # Verify unified page titles & header branding across all pages.
+    check('<title>TEF6686-ESP32-IDF</title>' in index_html,
+          "index.html <title> unified to TEF6686-ESP32-IDF")
+    check('<h1 data-i18n="status_title">TEF6686-ESP32-IDF</h1>' in index_html,
+          "index.html <h1> unified to TEF6686-ESP32-IDF")
+    check('<title>Settings · TEF6686-ESP32-IDF</title>' in settings_html,
+          "settings.html <title> unified to Settings · TEF6686-ESP32-IDF")
+    check('<title>System · TEF6686-ESP32-IDF</title>' in system_html,
+          "system.html <title> unified to System · TEF6686-ESP32-IDF")
+    check('<title>Logbook &middot; TEF6686-ESP32-IDF</title>' in web_c,
+          "/logbook <title> unified to Logbook · TEF6686-ESP32-IDF")
+
+    # Verify settings.html DOM IDs (all existing IDs preserved & unique) and 2-column grid CSS.
+    settings_ids = re.findall(r'\bid="([^"]+)"', settings_html)
+    settings_dupes = {i for i in settings_ids if settings_ids.count(i) > 1}
+    check(not settings_dupes, f"No duplicate DOM IDs in settings.html (dupes={settings_dupes})")
+    required_settings_ids = [
+        "adminSummary", "authState", "authLoginBtn", "authLogoutBtn",
+        "settingsBox", "defaultPwBanner", "sessionState", "rebootLinkTop",
+        "wifiState", "wifiPowerState", "applyWifiPowerBtn", "wifiSsid",
+        "wifiPassword", "saveWifiBtn", "clearWifiBtn", "wifiMsg",
+        "setVolume", "setDeemphasis", "setAudioMode", "tunerAdv",
+        "setFmBw", "setAmBw", "setAgc", "setSquelch",
+        "setMuted", "setSoftFm", "setSoftAm", "setIms", "setEq", "setAutoSq",
+        "saveSettingsBtn", "tunerMsg",
+        "audioEnhancerToggle", "audioEnhancerState", "audioEnhancerPreset", "audioProcessingMsg",
+        "setAntenna", "setDigitalAudioGain", "saveDeviceSettingsBtn", "usbDeviceMsg",
+        "netAudioToggle", "netAudioHost", "netAudioPort", "applyNetAudioBtn",
+        "netAudioTestToneBtn", "netAudioToneState", "netAudioDiagRefreshBtn", "netAudioDiag",
+        "rtspToggle", "rtspPort", "applyRtspBtn", "rtspDiag",
+        "bleEnabledToggle", "tcpEnabledToggle", "tcpPassword", "applyTcpPasswordBtn",
+        "tcpPort", "applyTcpPortBtn", "tcpDiag", "deviceMsg",
+        "setInputProfile", "saveProfileBtn", "profileMsg",
+        "setTefXtal", "saveTefConfigBtn", "tefXtalState", "tefConfigMsg",
+        "dirtySummaryBtn", "wifiPasswordToggle", "tcpPasswordToggle", "tcpPasswordHint",
+        "tcpStatusPill", "rtpStatusPill", "rtspStatusPill", "controlMsg", "settingsToast",
+    ]
+    missing_settings_ids = [i for i in required_settings_ids if i not in settings_ids]
+    check(not missing_settings_ids, f"All {len(required_settings_ids)} settings.html DOM IDs preserved")
+    check('@media(min-width:960px)' in settings_html and 'grid-template-columns:repeat(2,minmax(0,1fr))' in settings_html,
+          "settings.html enables 2-column card grid on PC wide >= 960px")
+    check('@media(max-width:959px)' in settings_html and 'min-height:44px' in settings_html,
+          "settings.html keeps single-column mobile < 960px with >= 44px touch targets")
+    settings_cards = re.findall(r'<section class="card form" id="(card[^"]+)"', settings_html)
+    check(len(settings_cards) == 6,
+          f"settings.html pairs 6 balanced cards in 3x2 grid without orphans (got {settings_cards})")
 
     # Verify required IDs exist and are unique.
     ids = re.findall(r'\bid="([^"]+)"', index_html)
@@ -107,15 +157,27 @@ def test_html_css_structure():
 
 def test_js_i18n_and_air_sweep():
     index_html = (HTML_DIR / "index.html").read_text(encoding="utf-8")
+    settings_html = (HTML_DIR / "settings.html").read_text(encoding="utf-8")
+    system_html = (HTML_DIR / "system.html").read_text(encoding="utf-8")
     common_js = (HTML_DIR / "common.js").read_text(encoding="utf-8")
 
     # Extract inline main script (last <script> tag).
     scripts = re.findall(r"<script(?:\s+[^>]*)?>(.*?)</script>", index_html, re.S)
     check(len(scripts) >= 3, "index.html contains worklet, common.js include, and main script")
     main_js = scripts[-1]
+    settings_scripts = re.findall(r"<script(?:\s+[^>]*)?>(.*?)</script>", settings_html, re.S)
+    check(len(settings_scripts) >= 2, "settings.html contains common.js include and main script")
+    settings_js = settings_scripts[-1]
+    system_scripts = re.findall(r"<script(?:\s+[^>]*)?>(.*?)</script>", system_html, re.S)
+    check(len(system_scripts) >= 2, "system.html contains common.js include and main script")
+    system_js = system_scripts[-1]
 
-    # Collect all data-i18n* keys referenced in index.html.
-    html_keys = sorted(set(re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', index_html)))
+    # Collect all data-i18n* keys referenced across index/settings/system HTML pages.
+    html_keys = sorted(set(
+        re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', index_html)
+        + re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', settings_html)
+        + re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', system_html)
+    ))
 
     node_script = r"""
 const fs = require('fs');
@@ -125,9 +187,13 @@ const assert = require('assert');
 const commonSrc = fs.readFileSync(process.argv[1], 'utf8');
 const mainSrc = fs.readFileSync(process.argv[2], 'utf8');
 const htmlKeys = JSON.parse(process.argv[3]);
+const settingsSrc = fs.readFileSync(process.argv[4], 'utf8');
+const systemSrc = fs.readFileSync(process.argv[5], 'utf8');
 
-// 1. Verify main script syntax cleanly parses via vm.Script.
+// 1. Verify inline scripts syntax cleanly parse via vm.Script.
 new vm.Script(mainSrc, { filename: 'index.html' });
+new vm.Script(settingsSrc, { filename: 'settings.html' });
+new vm.Script(systemSrc, { filename: 'system.html' });
 
 // 2. Load common.js i18n dictionary in a minimal sandbox.
 const sandbox = {
@@ -162,6 +228,23 @@ assert.strictEqual(msgs.en.spec_band_air, 'AIR (118-137 MHz)');
 assert.strictEqual(msgs.zh.spec_band_air, 'AIR 航空 (118-137 MHz)');
 assert.strictEqual(msgs.en.status_signal, 'Signal Quality');
 assert.strictEqual(msgs.zh.status_signal, '信号质量');
+assert.strictEqual(msgs.en.status_title, 'TEF6686-ESP32-IDF');
+assert.strictEqual(msgs.zh.status_title, 'TEF6686-ESP32-IDF');
+assert.strictEqual(msgs.en.settings_title, 'Settings · TEF6686-ESP32-IDF');
+assert.strictEqual(msgs.zh.settings_title, '设置 · TEF6686-ESP32-IDF');
+assert.strictEqual(msgs.en.system_title, 'System · TEF6686-ESP32-IDF');
+assert.strictEqual(msgs.zh.system_title, '系统 · TEF6686-ESP32-IDF');
+for (const k of [
+  'settings_dirty_badge', 'settings_dirty_summary', 'settings_pw_show', 'settings_pw_hide',
+  'settings_tcp_pw_hint_set', 'settings_tcp_pw_hint_unset',
+  'settings_tcp_badge_listening', 'settings_tcp_badge_connected',
+  'settings_tcp_badge_disabled', 'settings_tcp_badge_password_not_set',
+  'settings_tcp_badge_wifi_not_ready', 'settings_tcp_badge_reboot_required',
+  'settings_rtp_running', 'settings_rtp_idle', 'settings_rtsp_idle',
+]) {
+  assert(Object.prototype.hasOwnProperty.call(msgs.en, k), 'Missing en key: ' + k);
+  assert(Object.prototype.hasOwnProperty.call(msgs.zh, k), 'Missing zh key: ' + k);
+}
 
 // 3. Test AIR sweep helper functions extracted from index.html.
 const helperStart = mainSrc.indexOf('const SW_METER_BANDS=');
@@ -301,14 +384,140 @@ assert.strictEqual(audOirt.peaks.c38Khz, null, 'OIRT polar hides 38k subcarrier'
 assert.strictEqual(audOirt.hiddenSub.alert, true, '76 kHz RDS2/DARC spike should alert');
 assert.strictEqual(audOirt.hiddenSub.tag, '76k RDS2/DARC', '76 kHz spike should be labeled 76k RDS2/DARC');
 
-console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), AIR sweep, and audiophile MPX analyzer verified');
+// 7. Test settings.html interactive logic (dirty tracker, password toggle, TCP status badge, toast).
+const mkEl = (id, props = {}) => {
+  const listeners = {};
+  const attrs = {};
+  const cls = new Set((props.className || '').split(/\s+/).filter(Boolean));
+  return Object.assign({
+    id, value: '', checked: false, type: 'text', disabled: false, textContent: '', placeholder: '',
+    className: props.className || '',
+    classList: {
+      add: (c) => cls.add(c),
+      remove: (c) => cls.delete(c),
+      toggle: (c, f) => { if (f === undefined) { if (cls.has(c)) cls.delete(c); else cls.add(c); } else if (f) cls.add(c); else cls.delete(c); },
+      contains: (c) => cls.has(c),
+    },
+    setAttribute: (k, v) => { attrs[k] = String(v); },
+    getAttribute: (k) => attrs[k] || null,
+    addEventListener: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
+    dispatch: (ev) => { (listeners[ev] || []).forEach(fn => fn({ target: this })); },
+    focus: () => {},
+    scrollIntoView: () => {},
+  }, props);
+};
+const sDom = {};
+for (const id of [
+  'adminSummary', 'defaultPwBanner', 'sessionState', 'dirtySummaryBtn', 'rebootLinkTop',
+  'cardWifi', 'cardControlPorts', 'cardNetAudio', 'cardHardware', 'cardTuner', 'cardAudioDevice',
+  'wifiState', 'wifiPowerState', 'applyWifiPowerBtn', 'wifiSsid', 'wifiPassword', 'wifiPasswordToggle',
+  'saveWifiBtn', 'clearWifiBtn', 'wifiMsg',
+  'tcpStatusPill', 'bleEnabledToggle', 'tcpEnabledToggle', 'tcpPassword', 'tcpPasswordToggle',
+  'tcpPasswordHint', 'applyTcpPasswordBtn', 'tcpPort', 'applyTcpPortBtn', 'tcpDiag', 'controlMsg',
+  'rtpStatusPill', 'netAudioToggle', 'netAudioHost', 'netAudioPort', 'applyNetAudioBtn',
+  'netAudioTestToneBtn', 'netAudioToneState', 'netAudioDiagRefreshBtn', 'netAudioDiag',
+  'rtspStatusPill', 'rtspToggle', 'rtspPort', 'applyRtspBtn', 'rtspDiag', 'deviceMsg',
+  'setInputProfile', 'saveProfileBtn', 'profileMsg', 'setTefXtal', 'saveTefConfigBtn', 'tefXtalState', 'tefConfigMsg',
+  'setVolume', 'setDeemphasis', 'setAudioMode', 'setFmBw', 'setAmBw', 'setAgc', 'setSquelch',
+  'setMuted', 'setSoftFm', 'setSoftAm', 'setIms', 'setEq', 'setAutoSq', 'saveSettingsBtn', 'tunerMsg',
+  'audioEnhancerToggle', 'audioEnhancerState', 'audioEnhancerPreset', 'audioProcessingMsg',
+  'setAntenna', 'setDigitalAudioGain', 'saveDeviceSettingsBtn', 'usbDeviceMsg', 'settingsToast',
+]) {
+  sDom[id] = mkEl(id, {
+    type: (id === 'wifiPassword' || id === 'tcpPassword') ? 'password'
+        : (/Toggle$|^set(Muted|Soft|Ims|Eq|AutoSq)/.test(id) ? 'checkbox' : 'text'),
+  });
+}
+const dirtyPills = {
+  cardWifi: [mkEl('dp1', { className: 'dirty-pill hidden' })],
+  cardControlPorts: [mkEl('dp2', { className: 'dirty-pill hidden' })],
+  cardNetAudio: [mkEl('dp3', { className: 'dirty-pill hidden' })],
+  cardHardware: [mkEl('dp4', { className: 'dirty-pill hidden' })],
+  cardTuner: [mkEl('dp5', { className: 'dirty-pill hidden' })],
+  cardAudioDevice: [mkEl('dp6', { className: 'dirty-pill hidden' })],
+};
+const sBox = {
+  window: {},
+  I18N: {
+    lang: 'zh',
+    t: (k, vars) => {
+      const m = (msgs.zh && msgs.zh[k]) || msgs.en[k] || k;
+      return m.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, n) => (vars && vars[n] !== undefined ? String(vars[n]) : ''));
+    },
+    init: () => {},
+  },
+  AuthBar: { init: () => {}, isLoggedIn: () => false, getToken: () => '', apiPost: async () => ({}), handleAuthError: () => {}, clearSession: () => {} },
+  document: {
+    getElementById: (id) => sDom[id] || null,
+    querySelectorAll: (sel) => {
+      const m = sel.match(/^\[data-dirty-card="([^"]+)"\]$/);
+      return m ? (dirtyPills[m[1]] || []) : [];
+    },
+    querySelector: () => null,
+    addEventListener: () => {},
+  },
+  setTimeout: () => 1,
+  clearTimeout: () => {},
+  setInterval: () => 1,
+  clearInterval: () => {},
+  fetch: async () => ({ ok: false }),
+  confirm: () => true,
+  console,
+};
+sBox.window = sBox;
+vm.runInNewContext(settingsSrc, sBox);
+
+// Verify password toggle flips input type & aria-pressed.
+assert.strictEqual(sDom.tcpPassword.type, 'password');
+sDom.tcpPasswordToggle.dispatch('click');
+assert.strictEqual(sDom.tcpPassword.type, 'text');
+assert.strictEqual(sDom.tcpPasswordToggle.getAttribute('aria-pressed'), 'true');
+sDom.tcpPasswordToggle.dispatch('click');
+assert.strictEqual(sDom.tcpPassword.type, 'password');
+
+// Verify TCP status pill reflects tcp_listening & tcp_status_reason states.
+sBox.fillDeviceSettings({ tcp_enabled: true, tcp_password_set: false, tcp_port: 7373, tcp_listening: false, tcp_client_connected: false, tcp_status_reason: 'password_not_set' });
+assert(sDom.tcpStatusPill.textContent.includes('未设密码'), 'Unset password pill: ' + sDom.tcpStatusPill.textContent);
+assert(sDom.tcpStatusPill.className.includes('warn'), 'Unset password pill should be warn');
+assert(sDom.tcpPasswordHint.textContent.includes('7373'), 'Unset password hint mentions 7373');
+
+sBox.fillDeviceSettings({ tcp_enabled: true, tcp_password_set: true, tcp_port: 7373, tcp_listening: true, tcp_client_connected: false, tcp_status_reason: 'listening' });
+assert(sDom.tcpStatusPill.textContent.includes('7373'), 'Listening pill: ' + sDom.tcpStatusPill.textContent);
+assert(sDom.tcpStatusPill.className.includes('good'), 'Listening pill should be good');
+assert(sDom.tcpPasswordHint.textContent.includes('留空'), 'Set password hint mentions leave blank');
+
+// Verify dirty tracker highlights modified card/button and clears after baseline capture.
+sBox.fillTunerSettings({ volume: 80, deemphasis_us: 50, fm_bandwidth_khz: 0, am_bandwidth_khz: 4, agc_index: 2, audio_mode: 0, squelch_threshold_db: -1 });
+assert.strictEqual(sDom.cardTuner.classList.contains('is-dirty'), false);
+sDom.setVolume.value = '95';
+sDom.setVolume.dispatch('input');
+assert.strictEqual(sDom.cardTuner.classList.contains('is-dirty'), true, 'Tuner card should mark dirty on change');
+assert.strictEqual(sDom.saveSettingsBtn.classList.contains('btn-dirty'), true, 'Save button should highlight dirty');
+assert.strictEqual(sDom.dirtySummaryBtn.classList.contains('hidden'), false, 'Dirty summary bar should appear');
+sBox.fillTunerSettings({ volume: 95, deemphasis_us: 50, fm_bandwidth_khz: 0, am_bandwidth_khz: 4, agc_index: 2, audio_mode: 0, squelch_threshold_db: -1 });
+assert.strictEqual(sDom.cardTuner.classList.contains('is-dirty'), false, 'Dirty clears after save/fill');
+
+// Verify toast shows on ok/err message.
+sBox.msg('tunerMsg', '调谐设置已保存。', 'ok');
+assert.strictEqual(sDom.settingsToast.textContent, '调谐设置已保存。');
+assert(sDom.settingsToast.className.includes('show') && sDom.settingsToast.className.includes('ok'));
+
+console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), settings UI interactions, AIR sweep, and audiophile MPX analyzer verified');
 """
     tmp_js = ROOT / "build" / "_tmp_main_inline.js"
+    tmp_settings_js = ROOT / "build" / "_tmp_settings_inline.js"
+    tmp_system_js = ROOT / "build" / "_tmp_system_inline.js"
     tmp_js.parent.mkdir(parents=True, exist_ok=True)
     try:
         tmp_js.write_text(main_js, encoding="utf-8")
+        tmp_settings_js.write_text(settings_js, encoding="utf-8")
+        tmp_system_js.write_text(system_js, encoding="utf-8")
         res = subprocess.run(
-            ["node", "-e", node_script, str(HTML_DIR / "common.js"), str(tmp_js), json.dumps(html_keys)],
+            [
+                "node", "-e", node_script,
+                str(HTML_DIR / "common.js"), str(tmp_js), json.dumps(html_keys),
+                str(tmp_settings_js), str(tmp_system_js),
+            ],
             capture_output=True, text=True, check=False,
         )
         if res.returncode != 0:
@@ -317,8 +526,9 @@ console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), AIR sweep, an
             sys.exit(res.returncode)
         print(res.stdout.strip())
     finally:
-        if tmp_js.exists():
-            tmp_js.unlink()
+        for p in (tmp_js, tmp_settings_js, tmp_system_js):
+            if p.exists():
+                p.unlink()
 
 
 def test_backend_air_sweep_wiring():
