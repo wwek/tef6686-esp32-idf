@@ -789,8 +789,8 @@ static void ext_decode_set_stream_state(xdr_ext_ctx_t *e, cw_decoder_mode_t mode
         s_ext_decoder_owner_session = c->session_id;
         xSemaphoreGive(s_state_mutex);
     }
-    // Pre-handshake @DECODER only controls the decoder task; future XDR
-    // sessions must explicitly request @DECODER before receiving @DEC frames.
+    // Pre-handshake @OPT,decoder only controls the decoder task; future XDR
+    // sessions must explicitly request @OPT,decoder before receiving @OPT,decoder_text frames.
 }
 
 void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out)
@@ -1128,13 +1128,77 @@ static void ext_handle_bw(xdr_ext_ctx_t *e, const char *arg)
     ext_printf(e, "@BW,%" PRIu32 "\n", effective_hz);
 }
 
+static void ext_handle_decoder(xdr_ext_ctx_t *e, char **tokens, int count)
+{
+    if (count < 2) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    cw_decoder_mode_t mode;
+    if (!ext_mode_from_atom(tokens[1], &mode)) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    if (mode == CW_DECODER_MODE_OFF) {
+        esp_err_t err = tuner_controller_set_decoder(CW_DECODER_MODE_OFF, 0, false, 700);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_decode_set_stream_state(e, CW_DECODER_MODE_OFF);
+        ext_printf(e, "@OPT,decoder,off\n");
+        return;
+    }
+
+    tuner_ext_state_t ext_state;
+    tuner_controller_get_ext_state(&ext_state);
+    uint32_t rtty_mode = ext_state.decoder_rtty_mode;
+    uint32_t reverse = ext_state.decoder_reverse ? 1U : 0U;
+    uint32_t pitch_hz = ext_state.decoder_pitch_hz ? ext_state.decoder_pitch_hz : 700U;
+    if (count > 2) {
+        if (!ext_parse_u32(tokens[2], 2, &rtty_mode)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+    }
+    if (count > 3) {
+        if (!ext_parse_u32(tokens[3], 1, &reverse)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+    }
+    if (count > 4) {
+        if (!ext_parse_u32(tokens[4], 5000, &pitch_hz) || pitch_hz < 50) {
+            ext_send_error(e, "arg");
+            return;
+        }
+    }
+    esp_err_t err = tuner_controller_set_decoder(mode, (uint8_t)rtty_mode,
+                                                 reverse != 0, pitch_hz);
+    if (err != ESP_OK) {
+        ext_send_esp_error(e, err);
+        return;
+    }
+    ext_decode_set_stream_state(e, mode);
+    ext_printf(e, "@OPT,decoder,%s,%" PRIu32 ",%" PRIu32 ",%" PRIu32 "\n",
+               tuner_decoder_mode_name(mode), rtty_mode, reverse, pitch_hz);
+}
+
 static void ext_handle_opt(xdr_ext_ctx_t *e, char **tokens, int count)
 {
-    if (count < 2 || count > 3 || !tokens[1][0]) {
+    if (count < 2 || !tokens[1][0]) {
         ext_send_error(e, "arg");
         return;
     }
     const char *key = tokens[1];
+    if (strcasecmp(key, "decoder") == 0) {
+        ext_handle_decoder(e, tokens + 1, count - 1);
+        return;
+    }
+    if (count > 3) {
+        ext_send_error(e, "arg");
+        return;
+    }
     const char *val = (count == 3) ? tokens[2] : NULL;
 
     if (strcasecmp(key, "step") == 0) {
@@ -1260,62 +1324,6 @@ static void ext_handle_opt(xdr_ext_ctx_t *e, char **tokens, int count)
     } else {
         ext_send_error_detail(e, "unsupported", key);
     }
-}
-
-static void ext_handle_decoder(xdr_ext_ctx_t *e, char **tokens, int count)
-{
-    if (count < 2) {
-        ext_send_error(e, "arg");
-        return;
-    }
-    cw_decoder_mode_t mode;
-    if (!ext_mode_from_atom(tokens[1], &mode)) {
-        ext_send_error(e, "arg");
-        return;
-    }
-    if (mode == CW_DECODER_MODE_OFF) {
-        esp_err_t err = tuner_controller_set_decoder(CW_DECODER_MODE_OFF, 0, false, 700);
-        if (err != ESP_OK) {
-            ext_send_esp_error(e, err);
-            return;
-        }
-        ext_decode_set_stream_state(e, CW_DECODER_MODE_OFF);
-        ext_printf(e, "@DECODER,off\n");
-        return;
-    }
-
-    tuner_ext_state_t ext_state;
-    tuner_controller_get_ext_state(&ext_state);
-    uint32_t rtty_mode = ext_state.decoder_rtty_mode;
-    uint32_t reverse = ext_state.decoder_reverse ? 1U : 0U;
-    uint32_t pitch_hz = ext_state.decoder_pitch_hz ? ext_state.decoder_pitch_hz : 700U;
-    if (count > 2) {
-        if (!ext_parse_u32(tokens[2], 2, &rtty_mode)) {
-            ext_send_error(e, "arg");
-            return;
-        }
-    }
-    if (count > 3) {
-        if (!ext_parse_u32(tokens[3], 1, &reverse)) {
-            ext_send_error(e, "arg");
-            return;
-        }
-    }
-    if (count > 4) {
-        if (!ext_parse_u32(tokens[4], 5000, &pitch_hz) || pitch_hz < 50) {
-            ext_send_error(e, "arg");
-            return;
-        }
-    }
-    esp_err_t err = tuner_controller_set_decoder(mode, (uint8_t)rtty_mode,
-                                                 reverse != 0, pitch_hz);
-    if (err != ESP_OK) {
-        ext_send_esp_error(e, err);
-        return;
-    }
-    ext_decode_set_stream_state(e, mode);
-    ext_printf(e, "@DECODER,%s,%" PRIu32 ",%" PRIu32 ",%" PRIu32 "\n",
-               tuner_decoder_mode_name(mode), rtty_mode, reverse, pitch_hz);
 }
 
 static bool xdr_scan_is_active_any(void)
@@ -1637,8 +1645,6 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
         else ext_handle_bw(e, arg);
     } else if (strcasecmp(cmd, "@OPT") == 0) {
         ext_handle_opt(e, tokens, count);
-    } else if (strcasecmp(cmd, "@DECODER") == 0) {
-        ext_handle_decoder(e, tokens, count);
     } else {
         ext_send_error(e, "unknown");
     }
@@ -1693,8 +1699,8 @@ static void push_decoder_lines(xdr_client_t *c)
                                                 sizeof(line), &mode)) {
             break;
         }
-        char buf[CW_DECODER_LINE_MAX + 32];
-        int len = snprintf(buf, sizeof(buf), "@DEC,%s,%s\n",
+        char buf[CW_DECODER_LINE_MAX + 40];
+        int len = snprintf(buf, sizeof(buf), "@OPT,decoder_text,%s,%s\n",
                            tuner_decoder_mode_name(mode), line);
         if (len > 0 && len < (int)sizeof(buf)) {
             (void)xdr_client_tx_drop(c, buf, (size_t)len);
