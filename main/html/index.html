@@ -618,6 +618,238 @@ details.drawer.cockpit-drawer > summary{min-height:44px;padding:9px 11px}
 .cockpit-drawer .mpx-rds-grid{grid-template-columns:1fr}
 .cockpit-drawer .mpx-details-drawer > summary{min-height:44px}
 }
+
+/* Broadcast Radio View (default calm listener screen for FM / WFM) */
+.radio-stage{
+display:flex;
+flex-direction:column;
+justify-content:space-between;
+gap:18px;
+padding:28px 34px 24px;
+min-height:clamp(510px,67vh,603px);
+background:
+  radial-gradient(640px 260px at 50% 24%,rgba(56,189,248,.09) 0%,rgba(56,189,248,0) 70%),
+  linear-gradient(180deg,#0a111a 0%,#060a0f 100%);
+position:relative;
+}
+.radio-top-badges{
+display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;
+}
+.radio-chip{
+display:inline-flex;align-items:center;gap:5px;
+padding:3px 10px;border-radius:999px;
+font-family:var(--font-mono);font-size:.72rem;font-weight:650;letter-spacing:.04em;
+border:1px solid var(--inst-border);background:var(--inst-surface-alt);color:var(--inst-muted);
+}
+.radio-chip.band{color:var(--inst-accent);border-color:rgba(56,189,248,.55);background:rgba(56,189,248,.12)}
+.radio-chip.stereo{color:var(--inst-green);border-color:rgba(34,197,94,.55);background:rgba(34,197,94,.12)}
+.radio-chip.mono{color:var(--inst-muted)}
+.radio-hero{
+display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+text-align:center;flex:1 1 auto;padding:6px 0;
+}
+.radio-freq-btn{
+display:inline-flex;align-items:baseline;justify-content:center;gap:10px;
+background:transparent;border:0;box-shadow:none;padding:2px 12px;border-radius:10px;
+color:var(--inst-freq);cursor:text;
+}
+.radio-freq-btn:hover{background:rgba(56,189,248,.06);filter:none}
+.radio-freq-num{
+font-family:var(--font-mono);
+font-size:clamp(4.0rem,7.8vw,6.2rem);
+font-weight:750;
+line-height:1.0;
+letter-spacing:-.02em;
+font-variant-numeric:tabular-nums;
+text-shadow:0 0 36px rgba(56,189,248,.22);
+}
+.radio-freq-unit{
+font-family:var(--font-mono);
+font-size:clamp(1.25rem,2.1vw,1.7rem);
+font-weight:600;
+color:var(--inst-accent);
+letter-spacing:.02em;
+}
+.radio-rds{
+display:flex;flex-direction:column;align-items:center;gap:8px;max-width:680px;width:100%;
+margin-top:4px;
+}
+.radio-rds-ps{
+font-family:var(--font-mono);
+font-size:clamp(1.35rem,2.5vw,2.05rem);
+font-weight:700;
+letter-spacing:.1em;
+color:#f8fafc;
+line-height:1.15;
+min-height:1.2em;
+}
+.radio-rds-ps.empty{
+font-family:inherit;font-size:1.08rem;font-weight:500;letter-spacing:.04em;color:var(--inst-muted);
+}
+.radio-rds-rt{
+font-size:clamp(.9rem,1.35vw,1.04rem);
+line-height:1.45;
+color:#b8c7d9;
+text-align:center;
+max-width:620px;
+display:-webkit-box;
+-webkit-line-clamp:2;
+-webkit-box-orient:vertical;
+overflow:hidden;
+}
+.radio-rds-rt:empty{display:none}
+.radio-rds-meta{
+display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;
+}
+.radio-rds-meta:empty{display:none}
+.radio-meta-pill{
+font-family:var(--font-mono);font-size:.69rem;font-weight:600;
+padding:2px 8px;border-radius:999px;
+border:1px solid var(--inst-border-soft);background:rgba(21,31,45,.8);color:var(--inst-muted);
+}
+.radio-meta-pill.accent{color:var(--inst-accent);border-color:rgba(56,189,248,.4);background:rgba(56,189,248,.08)}
+
+/* Analog-style horizontal clickable/draggable tuning dial scale */
+.radio-dial-wrap{
+position:relative;
+padding:16px 18px 12px;
+border-radius:10px;
+border:1px solid var(--inst-border);
+background:linear-gradient(180deg,#0c141f 0%,#080d14 100%);
+box-shadow:inset 0 2px 10px rgba(0,0,0,.45);
+user-select:none;
+}
+.radio-dial-head{
+display:flex;align-items:center;justify-content:space-between;gap:8px;
+margin-bottom:8px;
+font-family:var(--font-mono);font-size:.68rem;color:var(--inst-muted);letter-spacing:.04em;
+}
+.radio-dial-track{
+position:relative;
+height:62px;
+cursor:ew-resize;
+touch-action:none;
+border-radius:6px;
+background:linear-gradient(180deg,rgba(255,255,255,.02) 0%,rgba(255,255,255,.0) 100%);
+}
+.radio-dial-rail{
+position:absolute;left:0;right:0;top:24px;height:1px;background:var(--inst-border);
+}
+.radio-dial-ticks{
+position:absolute;inset:0;pointer-events:none;
+}
+.radio-tick{
+position:absolute;top:14px;width:1px;transform:translateX(-0.5px);
+background:var(--inst-muted-2);
+}
+.radio-tick.minor{height:10px;top:19px;opacity:.55}
+.radio-tick.mid{height:16px;top:16px;background:var(--inst-muted);opacity:.78}
+.radio-tick.major{height:24px;top:12px;width:1.5px;background:#cbd5e1;opacity:.92}
+.radio-tick-lbl{
+position:absolute;top:41px;transform:translateX(-50%);
+font-family:var(--font-mono);font-size:.7rem;font-weight:600;color:#94a3b8;
+white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.radio-dial-needle{
+position:absolute;top:2px;bottom:14px;width:2px;transform:translateX(-1px);
+background:#ef4444;
+box-shadow:0 0 10px rgba(239,68,68,.9),0 0 22px rgba(239,68,68,.45);
+pointer-events:none;
+border-radius:2px;
+}
+.radio-dial-needle::before{
+content:"";
+position:absolute;top:-3px;left:50%;transform:translateX(-50%);
+border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #ef4444;
+filter:drop-shadow(0 0 4px rgba(239,68,68,.85));
+}
+.radio-dial-tip{
+position:absolute;top:-24px;transform:translateX(-50%);
+padding:2px 8px;border-radius:4px;
+background:#ef4444;color:#fff;
+font-family:var(--font-mono);font-size:.7rem;font-weight:700;white-space:nowrap;
+pointer-events:none;font-variant-numeric:tabular-nums;
+box-shadow:0 2px 8px rgba(0,0,0,.45);
+}
+
+/* Signal bar + prominent one-tap Scan Band action */
+.radio-bottom-bar{
+display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+padding-top:4px;
+}
+.radio-sig-box{
+flex:1 1 280px;display:flex;flex-direction:column;gap:6px;min-width:0;
+}
+.radio-sig-meta{
+display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+font-family:var(--font-mono);font-size:.78rem;color:var(--inst-muted);font-variant-numeric:tabular-nums;
+}
+.radio-sig-meta b{color:var(--inst-freq);font-weight:700}
+.radio-sig-track{
+height:8px;border-radius:999px;background:#101925;border:1px solid var(--inst-border-soft);overflow:hidden;
+}
+.radio-sig-fill{
+height:100%;width:0%;border-radius:999px;
+background:linear-gradient(90deg,#38bdf8 0%,#22c55e 75%,#f59e0b 100%);
+transition:width .22s ease;
+}
+.radio-scan-btn{
+display:inline-flex;align-items:center;justify-content:center;gap:8px;
+min-height:44px;padding:0 20px;border-radius:8px;
+background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.65);color:var(--inst-freq);
+font-size:.86rem;font-weight:650;box-shadow:none;white-space:nowrap;flex:0 0 auto;
+}
+.radio-scan-btn:hover{background:var(--inst-accent);color:#06111b;border-color:var(--inst-accent)}
+.radio-scan-btn svg{width:16px;height:16px;flex:0 0 auto}
+@media(max-width:768px){
+.radio-stage{padding:16px 12px 14px;gap:14px;min-height:401px}
+.radio-freq-num{font-size:clamp(3.05rem,13.6vw,4.1rem)}
+.radio-freq-unit{font-size:1.12rem}
+.radio-rds-ps{font-size:1.3rem;letter-spacing:.08em}
+.radio-rds-rt{font-size:.84rem;-webkit-line-clamp:2}
+.radio-dial-wrap{padding:10px 10px 8px}
+.radio-dial-track{height:58px}
+.radio-tick-lbl{font-size:.63rem}
+.radio-bottom-bar{flex-direction:column;align-items:stretch;gap:10px}
+.radio-sig-box{flex:none}
+.radio-scan-btn{width:100%;min-height:44px}
+}
+
+.radio-dial-regions{
+position:relative;
+height:18px;
+margin-bottom:4px;
+pointer-events:none;
+}
+.radio-region-bar{
+position:absolute;
+height:2.5px;
+border-radius:999px;
+opacity:.82;
+}
+.radio-region-bar.oirt{top:11px;background:#818cf8}
+.radio-region-bar.global{top:11px;background:#38bdf8}
+.radio-region-bar.jp{top:15px;background:#f59e0b}
+.radio-region-lbl{
+position:absolute;
+top:-1px;
+font-family:var(--font-mono);
+font-size:.62rem;
+font-weight:600;
+letter-spacing:.02em;
+white-space:nowrap;
+line-height:1;
+transform:translateX(-50%);
+}
+.radio-region-lbl.oirt{color:#a5b4fc}
+.radio-region-lbl.jp{color:#fcd34d}
+.radio-region-lbl.global{color:#7dd3fc}
+.radio-tick-lbl.edge-l{transform:translateX(0)}
+.radio-tick-lbl.edge-r{transform:translateX(-100%)}
+@media(max-width:768px){
+.radio-dial-regions{height:17px;margin-bottom:3px}
+.radio-region-lbl{font-size:.57rem}
+}
 </style>
 </head>
 <body>
@@ -681,10 +913,11 @@ details.drawer.cockpit-drawer > summary{min-height:44px;padding:9px 11px}
 <main class="grid cockpit-grid">
 <section class="card cockpit-analyzer" id="spectrumCard">
 <div class="spec-toolbar-row">
-<div class="spec-tabs" role="tablist" aria-label="Spectrum analyzer mode">
-<button class="mode-btn pill-btn active" id="specTabMpx" type="button" role="tab" data-i18n="spec_tab_mpx">FM MPX</button>
+<div class="spec-tabs" role="tablist" aria-label="Receiver view mode">
+<button class="mode-btn pill-btn active" id="specTabRadio" type="button" role="tab">Radio</button>
 <button class="mode-btn pill-btn" id="specTabLive" type="button" role="tab">Live IQ</button>
 <button class="mode-btn pill-btn" id="specTabSweep" type="button" role="tab" data-i18n="spec_tab_sweep">Band Sweep</button>
+<button class="mode-btn pill-btn" id="specTabMpx" type="button" role="tab" data-i18n="spec_tab_mpx">FM MPX</button>
 </div>
 <div class="spec-toolbar-right">
 <div class="spec-controls" id="specMpxControls">
@@ -736,6 +969,51 @@ details.drawer.cockpit-drawer > summary{min-height:44px;padding:9px 11px}
 </div>
 </div>
 <div class="spec-stack" id="specStack">
+<div class="radio-stage" id="radioStage">
+<div class="radio-top-badges">
+<span class="radio-chip band" id="radioBandChip">FM</span>
+<span class="radio-chip mono" id="radioStereoChip">MONO</span>
+<span class="radio-chip" id="radioBwChip">BW --</span>
+<span class="radio-chip band hidden" id="radioExtChip">EXT</span>
+</div>
+<div class="radio-hero">
+<button class="radio-freq-btn" id="radioFreqBtn" type="button" title="Click to enter frequency">
+<span class="radio-freq-num" id="radioFreqNum">--</span>
+<span class="radio-freq-unit" id="radioFreqUnit">MHz</span>
+</button>
+<div class="radio-rds">
+<div class="radio-rds-ps empty" id="radioRdsPs">FM Broadcast</div>
+<div class="radio-rds-rt" id="radioRdsRt"></div>
+<div class="radio-rds-meta" id="radioRdsMeta"></div>
+</div>
+</div>
+<div class="radio-dial-wrap">
+<div class="radio-dial-head">
+<span id="radioDialBandLbl">FM 64.0 – 108.0 MHz</span>
+<span id="radioDialHint">Drag or tap scale to tune</span>
+</div>
+<div class="radio-dial-regions hidden" id="radioDialRegions" aria-hidden="true"></div>
+<div class="radio-dial-track" id="radioDialTrack" role="slider" aria-label="Tuning dial scale" tabindex="0">
+<div class="radio-dial-rail"></div>
+<div class="radio-dial-ticks" id="radioDialTicks"></div>
+<div class="radio-dial-needle" id="radioDialNeedle" style="left:50%"></div>
+<div class="radio-dial-tip hidden" id="radioDialTip">--</div>
+</div>
+</div>
+<div class="radio-bottom-bar">
+<div class="radio-sig-box">
+<div class="radio-sig-meta">
+<span><span id="radioSigLbl">Signal</span> <b id="radioSigVal">--.- dBf</b> · SNR <b id="radioSnrVal">-- dB</b></span>
+<span id="radioSigQuality">--</span>
+</div>
+<div class="radio-sig-track"><div class="radio-sig-fill" id="radioSigFill"></div></div>
+</div>
+<button class="radio-scan-btn" id="radioScanBtn" type="button">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/></svg>
+<span id="radioScanBtnLbl">Scan Band</span>
+</button>
+</div>
+</div>
 <div class="spec-canvas-wrap" id="specCanvasWrap">
 <canvas class="spec-canvas" id="specCanvas" width="960" height="280"></canvas>
 <div class="live-iq-empty hidden" id="liveIqEmptyState" role="status" aria-live="polite"></div>
@@ -1379,6 +1657,7 @@ if(num)num.textContent=shown;
 if(unit)unit.textContent=unitFor(currentBand);
 if(freqEl){freqEl.classList.toggle('empty',shown==='--');freqEl.classList.toggle('freq-compact',shown!=='--'&&shown.length>6);}
 if(typeof specUpdateTuneBar==='function')specUpdateTuneBar();
+if(typeof specMode!=='undefined'&&specMode==='radio'&&typeof updateRadioStage==='function')updateRadioStage();
 }
 function seekSupportedBand(band){return band==='FM'||band==='LW'||band==='MW'||band==='SW';}
 function updateSeekButtons(){
@@ -1437,7 +1716,7 @@ const showRds=(currentBand==='FM'||currentBand==='OIRT')&&lastV3RawMode==='off';
 const rdsBox=document.getElementById('rdsBox');
 if(rdsBox)rdsBox.classList.toggle('hidden',!showRds);
 const rdsMini=document.getElementById('rdsMiniBar');
-if(rdsMini)rdsMini.classList.toggle('hidden',!showRds);
+if(rdsMini)rdsMini.classList.toggle('hidden',!(showRds&&specMode!=='radio'));
 if(Number.isFinite(d.level))updateLevel(d.level);
 if(Number.isFinite(d.snr))updateSnr(d.snr);
 updateWorkBadge();
@@ -1578,6 +1857,7 @@ setMiniBar('devBar',0,'');
 }
 updateInstBar();
 if(typeof specRedrawCurrent==='function')specRedrawCurrent();
+if(typeof specMode!=='undefined'&&specMode==='radio'&&typeof updateRadioStage==='function')updateRadioStage();
 }
 function updateLevel(value){
 const p=pct(value,0,80),fill=document.getElementById('levelfill');
@@ -1664,6 +1944,7 @@ rtpBar.appendChild(sp);
 });
 }
 if(typeof specUpdateRdsDetail==='function')specUpdateRdsDetail(d);
+if(typeof specMode!=='undefined'&&specMode==='radio'&&typeof updateRadioStage==='function')updateRadioStage();
 }
 function updateWorkBadge(){
 const badge=document.getElementById('workModeBadge');
@@ -2685,7 +2966,7 @@ const showRds=(currentBand==='FM'||currentBand==='OIRT')&&raw==='off';
 const rdsBox=document.getElementById('rdsBox');
 if(rdsBox)rdsBox.classList.toggle('hidden',!showRds);
 const rdsMini=document.getElementById('rdsMiniBar');
-if(rdsMini)rdsMini.classList.toggle('hidden',!showRds);
+if(rdsMini)rdsMini.classList.toggle('hidden',!(showRds&&specMode!=='radio'));
 updateInstBar();
 updateWorkBadge();
 if(typeof specAutoSelectMode==='function')specAutoSelectMode(false);
@@ -3267,7 +3548,7 @@ const SW_METER_BANDS=[
 {m:'13m',lo:21450,hi:21850,am:false},{m:'12m',lo:24890,hi:24990,am:true},{m:'11m',lo:25670,hi:26100,am:false},
 {m:'CB',lo:26965,hi:27405,am:false},{m:'10m',lo:28000,hi:29700,am:true},{m:'160m',lo:1800,hi:2000,am:true}
 ];
-let specMode='mpx';
+let specMode='radio';
 let mpxRunning=false,mpxInFlight=false,mpxTimer=null,mpxResetNext=false;
 let liveRunning=false,liveInFlight=false,liveTimer=null,liveResetNext=false;
 let liveZoom=0,liveTheme=1,liveLastData=null,liveLastError='',livePendingSince=0,liveSwitchBusy=false;
@@ -3420,6 +3701,257 @@ return 'rgb('+r+','+g+','+bl+')';
 }
 return 'rgb(249,32,0)';
 }
+function radioDialRange(band,curHz){
+if(band==='OIRT'){
+let lo=65000000,hi=74000000;
+if(curHz>0){lo=Math.min(lo,Math.floor(curHz/1000000)*1000000);hi=Math.max(hi,Math.ceil(curHz/1000000)*1000000);}
+return {lo,hi,major:1000000,mid:500000,minor:200000,snap:30000,unit:'MHz',div:1000000,dec:0,lbl:'OIRT '+(lo/1e6).toFixed(1)+' – '+(hi/1e6).toFixed(1)+' MHz'};
+}
+if(band==='AIR'){
+let lo=118000000,hi=137000000;
+if(curHz>0&&(curHz<lo||curHz>hi)){lo=Math.min(lo,Math.floor(curHz/5000000)*5000000);hi=Math.max(hi,Math.ceil(curHz/5000000)*5000000);}
+return {lo,hi,major:2000000,mid:1000000,minor:500000,snap:25000,unit:'MHz',div:1000000,dec:0,lbl:'AIR '+(lo/1e6).toFixed(1)+' – '+(hi/1e6).toFixed(1)+' MHz'};
+}
+if(band==='LW'){
+return {lo:144000,hi:288000,major:20000,mid:10000,minor:5000,snap:9000,unit:'kHz',div:1000,dec:0,lbl:'LW 144 – 288 kHz'};
+}
+if(band==='MW'){
+return {lo:522000,hi:1710000,major:200000,mid:100000,minor:50000,snap:9000,unit:'kHz',div:1000,dec:0,lbl:'MW 522 – 1710 kHz'};
+}
+if(band==='SW'){
+const cKhz=(curHz>0?curHz/1000:9500);
+let lo=Math.max(1710000,Math.floor((cKhz-600)/100)*100*1000);
+let hi=Math.min(30000000,lo+1200000);
+lo=Math.max(1710000,hi-1200000);
+return {lo,hi,major:200000,mid:100000,minor:20000,snap:5000,unit:'kHz',div:1000,dec:0,lbl:'SW '+(lo/1000).toFixed(0)+' – '+(hi/1000).toFixed(0)+' kHz'};
+}
+let lo=64000000,hi=108000000;
+if(curHz>0&&curHz<lo)lo=Math.max(46000000,Math.floor(curHz/4000000)*4000000);
+if(curHz>0&&curHz>hi)hi=Math.min(327100000,Math.ceil(curHz/4000000)*4000000);
+const span=hi-lo;
+const major=span>120000000?20000000:(span>60000000?10000000:4000000);
+const mid=major/2,minor=(major===4000000?500000:major/4);
+return {lo,hi,major,mid,minor,snap:100000,unit:'MHz',div:1000000,dec:0,lbl:'FM '+(lo/1e6).toFixed(1)+' – '+(hi/1e6).toFixed(1)+' MHz'};
+}
+let radioDialSig='',radioDialDragging=false,radioDialCurRange=null;
+function radioRenderDialTicks(range,isNarrow){
+const ticksEl=document.getElementById('radioDialTicks');
+if(!ticksEl)return;
+const sig=[currentBand,range.lo,range.hi,range.major,isNarrow?1:0].join('|');
+if(sig===radioDialSig)return;
+radioDialSig=sig;
+ticksEl.textContent='';
+const span=range.hi-range.lo;
+if(!(span>0))return;
+const startMinor=Math.ceil(range.lo/range.minor)*range.minor;
+for(let f=startMinor;f<=range.hi;f+=range.minor){
+const pctPos=((f-range.lo)/span)*100;
+const isMajor=(f%range.major===0);
+const isMid=!isMajor&&(f%range.mid===0);
+const tk=document.createElement('i');
+tk.className='radio-tick '+(isMajor?'major':(isMid?'mid':'minor'));
+tk.style.left=pctPos.toFixed(3)+'%';
+ticksEl.appendChild(tk);
+if(isMajor){
+if(isNarrow&&range.unit==='MHz'&&range.major===4000000){
+const mhz=Math.round(f/1e6);
+if(mhz!==64&&mhz!==72&&mhz!==80&&mhz!==88&&mhz!==96&&mhz!==108)continue;
+}
+if(isNarrow&&range.unit==='MHz'&&range.major===2000000&&Math.round(f/1e6)%4!==0)continue;
+if(isNarrow&&range.unit==='kHz'&&range.major===200000&&Math.round(f/1000)%400!==0&&range.hi-range.lo>1000000)continue;
+const lbl=document.createElement('span');
+lbl.className='radio-tick-lbl'+(pctPos<=1.5?' edge-l':(pctPos>=98.5?' edge-r':''));
+lbl.style.left=pctPos.toFixed(3)+'%';
+lbl.textContent=(f/range.div).toFixed(range.dec);
+ticksEl.appendChild(lbl);
+}
+}
+const regEl=document.getElementById('radioDialRegions');
+if(regEl){
+const isGlobalFm=(currentBand==='FM'&&range.lo<=65000000&&range.hi>=108000000);
+regEl.classList.toggle('hidden',!isGlobalFm);
+regEl.textContent='';
+if(isGlobalFm){
+const regs=[
+{cls:'oirt',a:65000000,b:74000000,lbl:isNarrow?'OIRT':'OIRT 65–74'},
+{cls:'jp',a:76000000,b:95000000,lbl:isNarrow?'JP':'JP 76–95'},
+{cls:'global',a:87500000,b:108000000,lbl:isNarrow?'87.5–108':'Global 87.5–108'}
+];
+regs.forEach(rg=>{
+const lPct=Math.max(0,Math.min(100,((rg.a-range.lo)/span)*100));
+const rPct=Math.max(0,Math.min(100,((rg.b-range.lo)/span)*100));
+const bar=document.createElement('i');
+bar.className='radio-region-bar '+rg.cls;
+bar.style.left=lPct.toFixed(3)+'%';
+bar.style.width=Math.max(0.5,rPct-lPct).toFixed(3)+'%';
+regEl.appendChild(bar);
+const rl=document.createElement('span');
+rl.className='radio-region-lbl '+rg.cls;
+rl.style.left=((lPct+rPct)/2).toFixed(3)+'%';
+rl.textContent=rg.lbl;
+regEl.appendChild(rl);
+});
+}
+}
+}
+function updateRadioStage(){
+const stage=document.getElementById('radioStage');
+if(!stage)return;
+const hz=effectiveFreqHz();
+const zh=liveIqZh();
+const fStr=fmtFreq(hz,currentBand,currentDemod);
+text('radioFreqNum',fStr);
+text('radioFreqUnit',unitFor(currentBand));
+text('radioBandChip',currentBand||'FM');
+const stEl=document.getElementById('radioStereoChip');
+if(stEl){
+const isSt=!!(currentStatus&&currentStatus.stereo&&currentDemod==='wfm'&&lastV3RawMode==='off');
+stEl.textContent=isSt?(zh?'立体声':'STEREO'):(zh?'单声道':'MONO');
+stEl.className='radio-chip '+(isSt?'stereo':'mono');
+}
+const bw=currentQuality&&currentQuality.bw?currentQuality.bw:0;
+text('radioBwChip',bw?('BW '+bw+' kHz'):'BW --');
+const extChip=document.getElementById('radioExtChip');
+const extHint=extSubbandHint(currentBand,hz);
+if(extChip){
+extChip.classList.toggle('hidden',!extHint);
+if(extHint){extChip.textContent='EXT · '+extHint.label;extChip.title=extHint.detail;}
+}
+const rds=currentRdsData;
+const isFmLike=(currentBand==='FM'||currentBand==='OIRT')&&lastV3RawMode==='off';
+const lps=(isFmLike&&rds&&rds.long_ps&&rds.long_ps.trim())?rds.long_ps.trim():'';
+const psRaw=(isFmLike&&rds&&rds.ps&&rds.ps.trim())?rds.ps.trim():'';
+const shownPs=lps||psRaw;
+const psEl=document.getElementById('radioRdsPs');
+if(psEl){
+if(shownPs){psEl.textContent=shownPs;psEl.className='radio-rds-ps';}
+else{
+psEl.textContent=isFmLike?(zh?(currentBand==='OIRT'?'OIRT 广播':'FM 广播'):(currentBand==='OIRT'?'OIRT Broadcast':'FM Broadcast')):(currentBand+(zh?' 电台':' Radio'));
+psEl.className='radio-rds-ps empty';
+}
+}
+text('radioRdsRt',(isFmLike&&rds&&rds.rt&&rds.rt.trim())?rds.rt.trim():'');
+const metaEl=document.getElementById('radioRdsMeta');
+if(metaEl){
+metaEl.textContent='';
+if(isFmLike&&rds){
+if(rds.pi){
+const sp=document.createElement('span');
+sp.className='radio-meta-pill accent';
+sp.textContent='PI:'+rds.pi;
+metaEl.appendChild(sp);
+}
+if(Number.isFinite(rds.pty)&&rds.pty>0&&rds.pty<RDS_PTY_NAMES.length){
+const sp=document.createElement('span');
+sp.className='radio-meta-pill';
+sp.textContent=RDS_PTY_NAMES[rds.pty];
+metaEl.appendChild(sp);
+}
+if(rds.af_count>0){
+const sp=document.createElement('span');
+sp.className='radio-meta-pill';
+sp.textContent='AF '+rds.af_count;
+metaEl.appendChild(sp);
+}
+}
+}
+const lvl=(currentQuality&&Number.isFinite(currentQuality.level))?currentQuality.level:(currentStatus&&Number.isFinite(currentStatus.level)?currentStatus.level:NaN);
+const snr=(currentQuality&&Number.isFinite(currentQuality.snr))?currentQuality.snr:(currentStatus&&Number.isFinite(currentStatus.snr)?currentStatus.snr:NaN);
+text('radioSigLbl',zh?'信号':'Signal');
+text('radioSigVal',Number.isFinite(lvl)?(lvl.toFixed(1)+' dBf'):'--.- dBf');
+text('radioSnrVal',Number.isFinite(snr)?(snr+' dB'):'-- dB');
+const qEl=document.getElementById('radioSigQuality');
+if(qEl){
+if(!Number.isFinite(lvl))qEl.textContent='--';
+else if(lvl>=50)qEl.textContent=zh?'信号极佳':'Strong';
+else if(lvl>=32)qEl.textContent=zh?'信号良好':'Good';
+else if(lvl>=18)qEl.textContent=zh?'信号一般':'Fair';
+else qEl.textContent=zh?'弱信号':'Weak';
+}
+const fill=document.getElementById('radioSigFill');
+if(fill)fill.style.width=pct(lvl,0,75)+'%';
+text('radioScanBtnLbl',zh?'快速扫台':'Scan Band');
+text('radioDialHint',zh?'拖动或点击刻度尺调谐':'Drag or tap scale to tune');
+const range=radioDialRange(currentBand,hz);
+radioDialCurRange=range;
+text('radioDialBandLbl',range.lbl);
+const track=document.getElementById('radioDialTrack');
+const isNarrow=(track?track.clientWidth:window.innerWidth)<520;
+radioRenderDialTicks(range,isNarrow);
+if(!radioDialDragging){
+const needle=document.getElementById('radioDialNeedle');
+if(needle&&hz>0){
+const frac=Math.max(0,Math.min(1,(hz-range.lo)/(range.hi-range.lo)));
+needle.style.left=(frac*100).toFixed(3)+'%';
+}
+}
+}
+function radioDialFreqFromClientX(clientX){
+const track=document.getElementById('radioDialTrack');
+const range=radioDialCurRange||radioDialRange(currentBand,effectiveFreqHz());
+if(!track||!range)return null;
+const r=track.getBoundingClientRect();
+if(r.width<=10)return null;
+const frac=Math.max(0,Math.min(1,(clientX-r.left)/r.width));
+const rawHz=range.lo+frac*(range.hi-range.lo);
+const snap=range.snap||100000;
+let hz=Math.round(rawHz/snap)*snap;
+hz=Math.max(range.lo,Math.min(range.hi,hz));
+const snappedFrac=Math.max(0,Math.min(1,(hz-range.lo)/(range.hi-range.lo)));
+return {hz,frac:snappedFrac,label:fmtFreq(hz,currentBand,currentDemod)+' '+unitFor(currentBand)};
+}
+function initRadioDialEvents(){
+const track=document.getElementById('radioDialTrack');
+const needle=document.getElementById('radioDialNeedle');
+const tip=document.getElementById('radioDialTip');
+if(!track)return;
+const showPreview=info=>{
+if(!info)return;
+if(needle)needle.style.left=(info.frac*100).toFixed(3)+'%';
+if(tip){
+tip.textContent=info.label;
+tip.style.left=(Math.max(8,Math.min(92,info.frac*100))).toFixed(2)+'%';
+tip.classList.remove('hidden');
+}
+};
+const hidePreview=()=>{if(tip)tip.classList.add('hidden');};
+track.addEventListener('pointerdown',e=>{
+if(e.button&&e.button!==0)return;
+radioDialDragging=true;
+try{track.setPointerCapture(e.pointerId);}catch(_e){}
+showPreview(radioDialFreqFromClientX(e.clientX));
+});
+track.addEventListener('pointermove',e=>{
+const info=radioDialFreqFromClientX(e.clientX);
+if(radioDialDragging){
+showPreview(info);
+}else if(e.pointerType==='mouse'&&info){
+if(tip){tip.textContent=info.label;tip.style.left=(Math.max(8,Math.min(92,info.frac*100))).toFixed(2)+'%';tip.classList.remove('hidden');}
+}
+});
+track.addEventListener('pointerup',e=>{
+if(!radioDialDragging)return;
+radioDialDragging=false;
+try{track.releasePointerCapture(e.pointerId);}catch(_e){}
+const info=radioDialFreqFromClientX(e.clientX);
+hidePreview();
+if(info&&info.hz>0){
+currentFreqHz=info.hz;
+currentFreqKhz=Math.round(info.hz/1000);
+if(!freqEditing)updateFreqDisplay();
+scheduleTuneHz(info.hz,true);
+}
+});
+track.addEventListener('pointercancel',()=>{radioDialDragging=false;hidePreview();updateRadioStage();});
+track.addEventListener('pointerleave',()=>{if(!radioDialDragging)hidePreview();});
+const freqBtn=document.getElementById('radioFreqBtn');
+if(freqBtn)freqBtn.addEventListener('click',()=>beginFreqEdit());
+const scanBtn=document.getElementById('radioScanBtn');
+if(scanBtn)scanBtn.addEventListener('click',()=>{
+specSwitchTab('sweep');
+specStartSweep(false);
+});
+}
 function specUpdateBadge(){
 const b=document.getElementById('specBadge');
 const qb=document.getElementById('quickScanBadge');
@@ -3429,7 +3961,11 @@ qb.textContent=tr(run?'spec_sweeping':'spec_idle');
 qb.className='pill '+(run?'warn':'info');
 }
 if(!b)return;
-if(specMode==='mpx'){
+if(specMode==='radio'){
+const isSt=!!(currentStatus&&currentStatus.stereo&&currentDemod==='wfm'&&lastV3RawMode==='off');
+b.textContent=isSt?(liveIqZh()?'立体声':'STEREO'):(currentBand||'FM');
+b.className='pill '+(isSt?'good':'info');
+}else if(specMode==='mpx'){
 b.textContent=tr(mpxRunning?'spec_live':'spec_idle');
 b.className='pill '+(mpxRunning?'good':'info');
 }else if(specMode==='live'){
@@ -3445,9 +3981,14 @@ b.className='pill '+(run?'warn':'info');
 }
 }
 function specUpdateButtons(){
+const tRadio=document.getElementById('specTabRadio');
 const tMpx=document.getElementById('specTabMpx');
 const tLive=document.getElementById('specTabLive');
 const tSwp=document.getElementById('specTabSweep');
+if(tRadio){
+tRadio.textContent=liveIqZh()?'电台':'Radio';
+tRadio.classList.toggle('active',specMode==='radio');
+}
 if(tMpx)tMpx.classList.toggle('active',specMode==='mpx');
 if(tLive){
 const liveSupported=!(capabilities&&capabilities.live_iq===false);
@@ -3456,6 +3997,9 @@ tLive.classList.toggle('hidden',!liveSupported);
 tLive.classList.toggle('active',specMode==='live');
 }
 if(tSwp)tSwp.classList.toggle('active',specMode==='sweep');
+const isRadio=(specMode==='radio');
+showEl('radioStage',isRadio);
+showEl('specCanvasWrap',!isRadio);
 showEl('specMpxControls',specMode==='mpx');
 showEl('specMpxDetails',specMode==='mpx');
 showEl('specLiveControls',specMode==='live');
@@ -3465,6 +4009,12 @@ const liveEmptyKind=(specMode==='live'&&typeof liveIqStateKind==='function')?liv
 const liveShowWf=(specMode==='live')&&(liveIqIsModeSupported()||!!liveLastData)&&liveEmptyKind!=='unsupported';
 showEl('specWfWrap',(specMode==='mpx'&&mpxWaterfallOn)||liveShowWf);
 showEl('specSweepControls',specMode==='sweep');
+const rdsMiniEl=document.getElementById('rdsMiniBar');
+if(rdsMiniEl){
+const showMini=(currentBand==='FM'||currentBand==='OIRT')&&lastV3RawMode==='off'&&!isRadio;
+rdsMiniEl.classList.toggle('hidden',!showMini);
+}
+if(isRadio&&typeof updateRadioStage==='function')updateRadioStage();
 const liveTog=document.getElementById('specLiveToggle');
 if(liveTog){liveTog.textContent=tr(liveRunning?'spec_stop':'spec_start');liveTog.className=liveRunning?'danger compact':'compact';}
 const liveZm=document.getElementById('specLiveZoom');
@@ -3503,7 +4053,8 @@ const swHold=document.getElementById('specSweepHoldBtn');
 if(swHold)swHold.classList.toggle('active',sweepPeakHold);
 const hint=document.getElementById('specHint');
 if(hint){
-if(specMode==='mpx')hint.textContent=tr('spec_mpx_hint');
+if(specMode==='radio')hint.textContent=liveIqZh()?'点击顶部「波段扫频」或「快速扫台」浏览整段电台；「FM MPX」仅供发烧友基带分析。':'Tap Scan Band to sweep stations; FM MPX is optional baseband telemetry.';
+else if(specMode==='mpx')hint.textContent=tr('spec_mpx_hint');
 else if(specMode==='live'){
 const zh=liveIqZh();
 const expTag=(liveLastData&&liveLastData.experimental)||(capabilities&&capabilities.live_iq_experimental)?(zh?' [V205 实验性 / 实机待验证]':' [V205 exp. / unverified on silicon]'):'';
@@ -4095,7 +4646,8 @@ text('specCursor',tr('spec_sweep_hover',{freq:specFormatFreq(data.band,rawF),lev
 }
 }
 function specRedrawCurrent(){
-if(specMode==='mpx')specDrawMpx();
+if(specMode==='radio')updateRadioStage();
+else if(specMode==='mpx')specDrawMpx();
 else if(specMode==='live')specDrawLive();
 else specDrawSweep();
 }
@@ -4366,8 +4918,8 @@ if(typeof syncLiveIqAvailability==='function')syncLiveIqAvailability();
 return;
 }
 if(grp==='iq'&&!(capabilities&&capabilities.live_iq===false)){
-const wantTab=(specUserTabByGroup.iq==='sweep')?'sweep':'live';
-if((force||grpChanged||specMode==='mpx')&&specMode!==wantTab){
+const wantTab=(specUserTabByGroup.iq==='sweep'||specUserTabByGroup.iq==='radio')?specUserTabByGroup.iq:'live';
+if((force||grpChanged||specMode==='mpx'||specMode==='radio')&&specMode!==wantTab){
 if(mpxRunning)specSetMpxRunning(false);
 specMode=wantTab;
 liveLastError='';
@@ -4384,22 +4936,26 @@ specRedrawCurrent();
 return;
 }
 if(grp==='wfm'){
-const wantTab=(specUserTabByGroup.wfm==='sweep')?'sweep':'mpx';
+const wantTab=(specUserTabByGroup.wfm==='sweep'||specUserTabByGroup.wfm==='mpx')?specUserTabByGroup.wfm:'radio';
 if(liveRunning)specSetLiveRunning(false,true);
 if((force||grpChanged)&&specMode!==wantTab){
+if(specMode==='mpx'&&mpxRunning)specSetMpxRunning(false);
 specMode=wantTab;
 liveLastData=null;
 liveLastError='';
 specWfClear();
 specUpdateButtons();
 specRedrawCurrent();
+}else if(specMode==='radio'&&mpxRunning){
+specSetMpxRunning(false);
 }
 if(specMode==='mpx'&&!mpxUserPaused&&!mpxRunning&&!document.hidden){
 mpxWaterfallOn=true;
 specSetMpxRunning(true);
-}else if(force||grpChanged){
+}else if(force||grpChanged||specMode==='radio'){
 specUpdateButtons();
-specRedrawCurrent();
+if(specMode==='radio')updateRadioStage();
+else specRedrawCurrent();
 }
 return;
 }
@@ -5281,6 +5837,11 @@ setMsgKey('specMsg','',null,'');
 liveMsgDirty=false;
 if(mode!=='mpx'&&mpxRunning)specSetMpxRunning(false);
 if(mode!=='live'&&liveRunning)specSetLiveRunning(false,true);
+if(mode==='radio'){
+specUpdateButtons();
+updateRadioStage();
+return;
+}
 if(mode==='sweep'){
 specSweepPoll();
 }else if(mode==='live'){
@@ -5450,9 +6011,11 @@ ctxUserToggled=true;
 ctxManualOpen=collapsed;
 syncMobileCtxCollapse();
 });
+bind('specTabRadio','click',()=>specSwitchTab('radio'));
 bind('specTabMpx','click',()=>specSwitchTab('mpx'));
 bind('specTabLive','click',()=>specSwitchTab('live'));
 bind('specTabSweep','click',()=>specSwitchTab('sweep'));
+initRadioDialEvents();
 bind('demodSelect','change',e=>{if(e.target&&e.target.value)onModeClick(e.target.value);});
 bind('specLiveToggle','click',()=>{liveUserPaused=liveRunning;specSetLiveRunning(!liveRunning,true);});
 bind('specLiveZoom','click',()=>{liveZoom=(liveZoom+1)%4;specWfClear();specUpdateButtons();specDrawLive();});
