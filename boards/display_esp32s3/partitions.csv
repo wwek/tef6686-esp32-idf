@@ -1,0 +1,13 @@
+# Name,     Type, SubType, Offset,   Size,      Flags
+# 16MB flash layout for display_esp32s3 (ESP32-S3 N16R8):
+# - Dual 4 MiB OTA slots for safe wireless/USB upgrades
+# - nvs / otadata / phy_init / ota_0 / ota_1 / coredump offsets match headless_esp32s3
+# - 1 MiB LittleFS 'storage' partition for EiBi broadcast schedule + DX Logbook
+# Remaining flash above 0x930000 (~6.8 MiB) is left unallocated for future growth.
+nvs,        data, nvs,     0x9000,   0x6000,
+otadata,    data, ota,     0xf000,   0x2000,
+phy_init,   data, phy,     0x11000,  0x1000,
+ota_0,      app,  ota_0,   0x20000,  0x400000,
+ota_1,      app,  ota_1,   0x420000, 0x400000,
+coredump,   data, coredump,0x820000, 0x10000,
+storage,    data, spiffs,  0x830000, 0x100000,

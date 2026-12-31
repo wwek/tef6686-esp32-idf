@@ -3,7 +3,7 @@
 **English** | [简体中文](DIY_ANALOG_ADC.zh.md)
 
 > **When do you need this guide?**
-> Most `headless_esp32s3` setups connect directly to the **NXP TEF6686** native digital I2S pins (`tef-digital-i2s`, default). Use this guide **only** if you are building with a bare TEF6686 breakout module that exposes **analog L/R audio only** (no digital I2S pins broken out) and want to feed audio into ESP32-S3 USB UAC / network streaming via an external **PCM1808** I2S ADC board.
+> Most `headless_esp32s3` and `display_esp32s3` setups connect directly to the **NXP TEF6686** native digital I2S pins (`tef-digital-i2s`, default). Use this guide **only** if you are building with a bare TEF6686 breakout module that exposes **analog L/R audio only** (no digital I2S pins broken out) and want to feed audio into ESP32-S3 USB UAC / network streaming via an external **PCM1808** I2S ADC board. Both `headless_esp32s3` and `display_esp32s3` share the exact same I2S/I2C GPIO mapping (`WS=4`, `BCLK=5`, `DATA=6`, `MCLK=7`, `SDA=8`, `SCL=9`).
 
 ---
 

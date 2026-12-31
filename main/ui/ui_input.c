@@ -376,7 +376,7 @@ void ui_input_hw_sample_battery(ui_battery_status_t *out)
     out->low_battery = s_bat_filter.low_battery;
 }
 
-#if !defined(CONFIG_TEF_BOARD_DP666) && !defined(CONFIG_TEF_BOARD_ATTAKY)
+#if !defined(CONFIG_TEF_BOARD_DP666) && !defined(CONFIG_TEF_BOARD_ATTAKY) && !defined(CONFIG_TEF_BOARD_DISPLAY_ESP32S3)
 static void pe5pvb_poll_actions(ui_input_context_t ctx, ui_action_batch_t *out)
 {
     if (out == NULL) {

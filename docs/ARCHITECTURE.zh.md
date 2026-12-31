@@ -68,7 +68,7 @@
 | --- | --- |
 | 板级构建与参数矩阵 | `boards/<board_id>/{board.cmake, sdkconfig.defaults, partitions-*.csv}`、顶层 `CMakeLists.txt`（`-DBOARD=<id>`）、`scripts/build_board.sh` |
 | 能力门控与引脚映射 | `main/board_config.h`（`BOARD_HAS_USB_OTG`、`BOARD_HAS_I2S_AUDIO`、`BOARD_HAS_UI`、`BOARD_HAS_BLE`、外设 GPIO 宏）+ `main/Kconfig.projbuild` |
-| 屏幕面板驱动 | 原生 `esp_lcd` SPI/I2C 驱动（已落地 `main/ui/ui_display_ili9341.*`；后续可扩展 `ST7789`、`SSD1306/SH1106` OLED），内置 `on_color_trans_done` 信号量同步与乒乓双缓冲 |
+| 屏幕面板驱动 | 原生 `esp_lcd` SPI/I2C 驱动（已落地 `main/ui/ui_display_ili9341.c` 与 `main/ui/ui_display_st7789.c`；后续可扩展 `SSD1306/SH1106` OLED），内置 `on_color_trans_done` 信号量同步与乒乓双缓冲 |
 | 输入硬件 -> 逻辑事件映射 | 旋转编码器（`IRAM_ATTR` 中断 + `gpio_ll_get_level` 寄存器直读 + `DRAM_ATTR` 格雷码查表）、独立 GPIO 按键，以及后续 I2C 键盘/触摸屏，统一归一化为逻辑事件（`UI_EVT_TUNE_DELTA`、`UI_EVT_NAV_DELTA`、`UI_EVT_CONFIRM`、`UI_EVT_BACK`、`UI_EVT_BAND`、`UI_EVT_BW`、`UI_EVT_MODE`、`UI_EVT_MUTE`、`UI_EVT_SEEK`） |
 | 电源与辅助外设 | 电池分压 ADC（`esp_adc/adc_oneshot` + 校准）、背光 LEDC PWM、硬件功放静音/待机 GPIO |
 
@@ -95,7 +95,7 @@
 
 | 分辨率模板 | 尺寸与色彩 | 典型板级 | 布局策略 |
 | --- | --- | --- | --- |
-| `SCREEN_PROFILE_320x240_RGB565` | 320×240 横屏彩屏 | `pe5pvb_esp32_ili9341`、`dp666_esp32_ili9341`、`attaky_esp32s3_st7789` | 完整精密仪器布局：顶部状态栏、大号 7 段频率+DSP 标志、24 段 S-Meter + WAM/USN/DEV 行、完整 RDS 卡片（PI/PS/PTY/TP/TA/MS/AF/RT 滚动）、8 行记忆/菜单列表、300 px 实时频谱 |
+| `SCREEN_PROFILE_320x240_RGB565` | 320×240 横屏彩屏 | `display_esp32s3`、`pe5pvb_esp32_ili9341`、`dp666`、`attaky` | 完整精密仪器布局：顶部状态栏、大号 7 段频率+DSP 标志、24 段 S-Meter + WAM/USN/DEV 行、完整 RDS 卡片（PI/PS/PTY/TP/TA/MS/AF/RT 滚动）、8 行记忆/菜单列表、300 px 实时频谱 |
 | `SCREEN_PROFILE_240x240_RGB565` *（规划中）* | 240×240 方屏彩屏 | 紧凑 ST7789 便携机 | 精简双行仪表 + 紧凑 RDS 滚动条；6 行菜单/记忆列表 |
 | `SCREEN_PROFILE_128x64_MONO` *（规划中）* | 128×64 单色 OLED | 极简 SSD1306/SH1106 桌面调谐器 | 高对比主频率 + PS/PI + 紧凑条形 S-Meter；单列 4 行菜单 |
 
@@ -106,13 +106,13 @@
 
 ## 3. 当前代码解耦现状与演进路线（诚实对照）
 
-当前代码已在 `headless_esp32s3`、`pe5pvb_esp32_ili9341` 与 `dp666` 三块板级上完整落地 4 层解耦结构；所有板级目前均处于 **早期开发与实验验证阶段（Early Preview / Experimental）**，等待更多真机实板验证反馈：
+当前代码已在 `headless_esp32s3`、`display_esp32s3`、`pe5pvb_esp32_ili9341`、`dp666` 与 `attaky` 五块板级上完整落地 4 层解耦结构；所有板级目前均处于 **早期开发与实验验证阶段（Early Preview / Experimental）**，等待更多真机实板验证反馈：
 
 | 层级 | 当前状态 | 已落地的解耦事实 | 后续演进方向 |
 | --- | --- | --- | --- |
 | **Layer 1：Radio Core** | **已完全解耦（100%）** | 零 UI 头文件引用、`headless_esp32s3` 编入 `0` 个 UI 目标文件、`tuner_controller` 线程安全、提供共享 I2C 总线互斥原语（`tef6686_i2c_*`）、`xdr_tcp` 无 PSRAM 自动回退、无 I2S 板级 HTTP 501 门控与 `@CAP`（`i2s=0\|1`）能力透出 | 持续由多板级构建与 `test_nvs_guard.py` / `test_xdr_compat.py` 守护 |
-| **Layer 2：Board BSP & HAL** | **已落地 3 块板级（`headless_esp32s3`、`pe5pvb_esp32_ili9341`、`dp666`）** | `boards/<id>/`、`board_config.h`、`board_rtc.*` + 纯 C `board_rtc_codec.*`（共享 I2C 自动探测 `PCF8563@0x51`/`DS3231@0x68`/`RX8010SJ@0x32` 与 SNTP/RDS-CT 双向校时）、`scripts/build_board.sh`、面板无关 `ui_display_ops_t`（`ui_display.h`）+ ILI9341 乒乓双缓冲 DMA/休眠唤醒/反色、语义化 `ui_action_t`/`ui_input_ops_t`（`ui_action.h`）、IRAM 安全编码器 ISR + 按键 + 电池 ADC + DP-666 PCA9555 I2C 数字键盘 | 新增 `ui_display_st7789.c`、`ui_display_ssd1306.c` 及 `dp666` 可选 XPT2046 触摸适配 |
-| **Layer 3：Common UI Logic** | **已完全解耦（100% 纯 C，全 Host 单测）** | `ui_presenter.*`、`ui_input_logic.*`、`ui_gfx.*`、`ui_storage.*` 零 ESP-IDF/面板依赖，`pe5pvb_esp32_ili9341` 与 `dp666` 100% 共享同一套逻辑（音量快捷模式、自动息屏防误触唤醒、直接数字键频率解析、收藏台、频谱、设置菜单） | 后续新增 DX 工具（AF 列表、RDS2/RT+）直接在 Layer 3 沉淀，所有带屏板级同步受益 |
+| **Layer 2：Board BSP & HAL** | **已落地 5 块板级（`headless_esp32s3`、`display_esp32s3`、`pe5pvb_esp32_ili9341`、`dp666`、`attaky`）** | `boards/<id>/`、`board_config.h`、`board_rtc.*` + 纯 C `board_rtc_codec.*`（共享 I2C 自动探测 `PCF8563@0x51`/`DS3231@0x68`/`RX8010SJ@0x32` 与 SNTP/RDS-CT 双向校时）、`scripts/build_board.sh`、面板无关 `ui_display_ops_t`（`ui_display.h`）+ ILI9341 与 ST7789 乒乓双缓冲 DMA/休眠唤醒/反色/功放静音、语义化 `ui_action_t`/`ui_input_ops_t`（`ui_action.h`）、IRAM 安全编码器 ISR + 实体按键（含 `display_esp32s3` 6 按键+EC11）+ 电池 ADC + DP-666 PCA9555 I2C 数字键盘 + Attaky AW9523/FT6636 | 新增 `ui_display_ssd1306.c` 及 `dp666` 可选 XPT2046 触摸适配 |
+| **Layer 3：Common UI Logic** | **已完全解耦（100% 纯 C，全 Host 单测）** | `ui_presenter.*`、`ui_input_logic.*`、`ui_gfx.*`、`ui_storage.*` 零 ESP-IDF/面板依赖，`display_esp32s3`、`pe5pvb_esp32_ili9341`、`dp666` 与 `attaky` 100% 共享同一套逻辑（音量快捷模式、自动息屏防误触唤醒、直接数字键频率解析、收藏台、频谱、设置菜单） | 后续新增 DX 工具（AF 列表、RDS2/RT+）直接在 Layer 3 沉淀，所有带屏板级同步受益 |
 | **Layer 4：Screen Profile** | **已完全解耦（`320×240` 独立模板）** | `ui_layout.h` + `ui_layout_320x240.c` 收敛全部 320×240 像素坐标与配色；`ui_app.c` 为轻量面板无关 FreeRTOS 胶水任务 | 后续按 `CONFIG_TEF_UI_LAYOUT_*` 扩展 `ui_layout_240x240.c` / `ui_layout_128x64.c` |
 
 ---
@@ -163,7 +163,7 @@ python3 scripts/render_ui_preview.py --out-dir /tmp/dp666_ui_preview
 `components/tef6686/tef6686_audio_route.{h,c}` 定义了 `DISC`、`lowif12`、`IQ`（`stereo_offset` / `zero_if`）及正常 `AF` 模式的单源音频路由策略：
 
 - **双路并发输出**：在 TEF6686 硅片上（NXP 官方手册 Rev 1.6 Sections 3.33–3.35），模拟 L/R DAC（`AUDIO_SET_OUTPUT_SRC(signal=128, source=224)`）与数字 `IIS_SD_1` 输出（`AUDIO_SET_OUTPUT_SRC(signal=33, source=224)` + `AUDIO_SET_DIG_IO(signal=33, mode=2, format=16, operation=256, rate)`）共享同一上游 DSP 音频处理器总线（V102 为 `X[0751]/X[0752]`，V205 为 `X[18FC]/X[18FD]`）。进入 `DISC` / `lowif12` / `IQ` 时两路均保持开启且取消 TEF 芯片内部静音（0 dB），绝不互斥关断另一路。
-- **无 I2S 板级安全保护**：在 `BOARD_HAS_I2S_AUDIO=0` 的板级（`dp666`、`pe5pvb_esp32_ili9341`、`attaky`）上 `s_i2s_output_rate` 为 `0`，且已将 `AUDIO_SET_DIG_IO` 移出无条件执行的 `s_init_tab`；因此不会发送任何 `signal=33` 的 `AUDIO_SET_OUTPUT_SRC` 或 `AUDIO_SET_DIG_IO`，绝不驱动不存在的 I2S 引脚，同时保留模拟 DAC（`signal=128`）直通。在 `headless_esp32s3`（`BOARD_HAS_I2S_AUDIO=1`）上 48 kHz 立体声 I2S 采集与模拟 DAC 同步运行。
+- **无 I2S 板级安全保护**：在 `BOARD_HAS_I2S_AUDIO=0` 的板级（`dp666`、`pe5pvb_esp32_ili9341`、`attaky`）上 `s_i2s_output_rate` 为 `0`，且已将 `AUDIO_SET_DIG_IO` 移出无条件执行的 `s_init_tab`；因此不会发送任何 `signal=33` 的 `AUDIO_SET_OUTPUT_SRC` 或 `AUDIO_SET_DIG_IO`，绝不驱动不存在的 I2S 引脚，同时保留模拟 DAC（`signal=128`）直通。在 `headless_esp32s3` 与 `display_esp32s3`（`BOARD_HAS_I2S_AUDIO=1`）上 48 kHz 立体声 I2S 采集与模拟 DAC 同步运行。
 - **立体声 I/Q 保护**：`TEF_ROUTE_MODE_IQ_STEREO` 模式下跳过 `tef6686_set_mono(true)`，避免误将 I/Q 双声道混为单声道。
 - **干净恢复**：退出 `DISC` / `IQ` 回到 `AF` 时，同步恢复 `AUDIO_SET_OUTPUT_SRC(128, 224)`、已配置板级的 `AUDIO_SET_OUTPUT_SRC(33, 224)` 与 `AUDIO_SET_DIG_IO`，以及原音量、specials 和静音状态。
 - **3.5mm 模拟孔注意事项**：固件明确区分 TEF6686 内部静音与板级 `BOARD_UI_MUTE_PIN`——`DISC` / `IQ` 期间不会置位 `AUDIO_SET_MUTE=1`，也不会盲目拉低可能与耳放共用的板级功放使能脚。从 3.5mm 耳机孔直取信号时：12 kHz Low-IF 需避开 D 类喇叭功放以防啸叫，40 kHz 立体声 I/Q 需接入立体声 Line-In 并建议在客户端做 I/Q 幅度/相位校准。

@@ -253,6 +253,7 @@ int main(void) {
 '''
     targets = [
         ("headless_esp32s3", ["-DCONFIG_TEF_BOARD_HEADLESS_ESP32S3=1"], "1", "/audio", "/ws/audio", "8554", "1"),
+        ("display_esp32s3", ["-DCONFIG_TEF_BOARD_DISPLAY_ESP32S3=1", "-DCONFIG_TEF_UI_ENABLED=1"], "1", "/audio", "/ws/audio", "8554", "1"),
         ("dp666", ["-DCONFIG_TEF_BOARD_DP666=1"], "0", "", "", "0", "0"),
         ("pe5pvb_esp32_ili9341", ["-DCONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341=1"], "0", "", "", "0", "0"),
     ]

@@ -85,7 +85,8 @@ static uint32_t get_flash_size_bytes(void)
 
 static const char *board_profile_name(uint32_t flash_size, uint32_t psram_size)
 {
-#if defined(CONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341) || defined(CONFIG_TEF_BOARD_DP666)
+#if defined(CONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341) || defined(CONFIG_TEF_BOARD_DP666) \
+    || defined(CONFIG_TEF_BOARD_ATTAKY) || defined(CONFIG_TEF_BOARD_DISPLAY_ESP32S3)
     (void)flash_size;
     (void)psram_size;
     return BOARD_ID_STR;
