@@ -315,6 +315,7 @@
 <div class="spec-controls" id="specMpxControls">
 <button id="specMpxToggle" type="button" class="compact" data-i18n="spec_start">Start</button>
 <button id="specMpxHold" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
+<button id="specMpxSmooth" type="button" class="secondary compact" data-i18n="spec_smooth_fast">Smooth: Fast</button>
 <button id="specMpxWaterfall" type="button" class="secondary compact active" data-i18n="spec_wf_toggle">Waterfall</button>
 <button id="specMpxWfClear" type="button" class="secondary compact" data-i18n="spec_wf_clear">Clear WF</button>
 <button id="specMpxReset" type="button" class="secondary compact" data-i18n="spec_reset">Reset</button>
@@ -399,6 +400,11 @@
 </div>
 <div class="mpx-kv">
 <div class="mpx-kv-row"><span class="k" data-i18n="spec_mpx_peaks_lbl">Parabolic Peaks (est.)</span><span class="v" id="mpxParabolicPeaks">--</span></div>
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_mpx_harm_lbl">19k Harmonics (38k/57k/76k)</span><span class="v" id="mpxHarmonicsVal">--</span></div>
+</div>
+<div>
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_mpx_snr_lbl">Subcarrier SNR (vs Floor)</span></div>
+<div class="mpx-chips" id="mpxSubSnrChips"><span class="mpx-empty">--</span></div>
 </div>
 </div>
 <div class="mpx-subcard">
@@ -416,6 +422,8 @@
 <div class="mpx-kv">
 <div class="mpx-kv-row"><span class="k">PS / Long PS</span><span class="v" id="mpxRdsPs">--</span></div>
 <div class="mpx-kv-row"><span class="k">PI / PTY / ECC / CT</span><span class="v" id="mpxRdsMeta">--</span></div>
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_rds_geo">PI Country / Coverage</span><span class="v" id="mpxRdsGeo">--</span></div>
+<div class="mpx-kv-row hidden" id="mpxRdsPinRow"><span class="k" data-i18n="spec_rds_pin">PIN (1A)</span><span class="v" id="mpxRdsPin">--</span></div>
 <div class="mpx-kv-row"><span class="k">RT</span><span class="v" id="mpxRdsRt">--</span></div>
 <div class="mpx-kv-row hidden" id="mpxRdsRawRtRow"><span class="k" data-i18n="spec_rds_raw_rt">Raw RT</span><span class="v" id="mpxRdsRawRt">--</span></div>
 <div class="mpx-kv-row"><span class="k" data-i18n="spec_rds_rtplus">RT+ (11A)</span><span class="v" id="mpxRdsRtPlus">--</span></div>
@@ -456,7 +464,12 @@
 <div class="mpx-chips" id="mpxRdsGroups"><span class="mpx-empty">--</span></div>
 </div>
 <div>
-<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_frames">Raw Frames (A B C D)</span></div>
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_frames">Raw Frames (A B C D)</span>
+<span class="mpx-frame-tools">
+<select id="mpxRdsFrameFilter" aria-label="Filter RDS group"><option value="ALL" data-i18n="spec_rds_filter_all">All</option></select>
+<button id="mpxRdsFrameClear" type="button" class="secondary compact" data-i18n="spec_rds_frames_clear">Clear</button>
+</span>
+</div>
 <pre class="mpx-frames" id="mpxRdsFrames">--</pre>
 </div>
 </div>
@@ -2143,8 +2156,9 @@ const SW_METER_BANDS=[
 let specMode='mpx';
 let mpxRunning=false,mpxInFlight=false,mpxTimer=null,mpxResetNext=false;
 let mpxPeakHold=false,mpxPeakBins=null,mpxLastData=null,mpxLastRange=60,mpxMaxDevKhz10=0,mpxLastFreqHz=0;
-let mpxWaterfallOn=true,mpxAvgDbBins=null;
+let mpxWaterfallOn=true,mpxAvgDbBins=null,mpxSmoothMode=0,mpxSmoothBins=null;
 let mpxDevHist=[0,0,0,0,0],mpxDevHistN=0;
+let rdsFrameRing=[],rdsLastSigByGrp={},rdsLastPiFreq='';
 let sweepAuto=false,sweepPollTimer=null,sweepAutoTimer=null,sweepInFlight=false;
 let sweepAutoScale=true,sweepPeakHold=false,sweepPeakLevels=null,sweepLastData=null,sweepLastGen=0;
 let specHoverX=-1,pendingSweepAction=null;
@@ -2273,6 +2287,12 @@ const mpxH=document.getElementById('specMpxHold');
 if(mpxH)mpxH.classList.toggle('active',mpxPeakHold);
 const mpxWfBtn=document.getElementById('specMpxWaterfall');
 if(mpxWfBtn)mpxWfBtn.classList.toggle('active',mpxWaterfallOn);
+const mpxSmBtn=document.getElementById('specMpxSmooth');
+if(mpxSmBtn){
+const sk=['spec_smooth_fast','spec_smooth_avg','spec_smooth_slow'][mpxSmoothMode]||'spec_smooth_fast';
+mpxSmBtn.textContent=tr(sk);
+mpxSmBtn.classList.toggle('active',mpxSmoothMode>0);
+}
 const swRun=!!(sweepLastData&&sweepLastData.running);
 const swStop=document.getElementById('specSweepStopBtn');
 if(swStop)swStop.disabled=!swRun&&!sweepAuto;
@@ -2478,8 +2498,23 @@ const usn=quality&&Number.isFinite(quality.usn)?quality.usn:0;
 let multipath='ok';
 if(wam>=35||usn>=35||slopeDbPer10k>=5.5)multipath='high';
 else if(wam>=18||usn>=18||slopeDbPer10k>=2.5)multipath='mild';
+// 7) 19 kHz harmonic ratios (38k/19k carrier suppression, 57k/19k RDS ratio, 76k 4th harmonic)
+//    and SNR per subcarrier relative to 10th-percentile floor.
+const snrOf=db=>Math.max(0,db-floorDb);
+const subSnr={
+lpr:snrOf(base.lprPeakDb),
+pilot:snrOf(base.pilotPeakDb),
+lmr:snrOf(base.lmrPeakDb),
+rds:snrOf(base.rdsPeakDb),
+sca:snrOf(Math.max(base.scaPeakDb,hiProm>0?d.hi_sub_db:-r))
+};
+const pilotRefDb=base.pilotPeakDb;
+const c38Vs19Db=(!polarScale&&subSnr.pilot>=6.0)?(base.c38PeakDb-pilotRefDb):null;
+const rdsVs19Db=(!polarScale&&subSnr.pilot>=6.0&&subSnr.rds>=4.0)?(base.rdsPeakDb-pilotRefDb):null;
+const h76Vs19Db=(!polarScale&&subSnr.pilot>=6.0&&hiKhz>=74.5&&hiProm>=6.0)?(d.hi_sub_db-pilotRefDb):null;
 return {
 polarScale,
+floorDb,
 instBs412Dbr,
 rmsDevKhz,
 crestDb,
@@ -2491,6 +2526,12 @@ pilotKhz:pPilot?pPilot.freqKhz:null,
 c38Khz:p38?p38.freqKhz:null,
 rdsKhz:pRds?pRds.freqKhz:null
 },
+harmonics:{
+c38Vs19Db,
+rdsVs19Db,
+h76Vs19Db
+},
+subSnr,
 cutoff,
 cutoffKhz,
 hiddenSub:{
@@ -2505,6 +2546,21 @@ multipath,
 wam,
 usn
 };
+}
+// IEC 62106 Annex D PI + ECC global country lookup & coverage area decoder (pure function).
+const RDS_ECC_COUNTRIES={"1A2":"Anguilla","1A3":"Bolivia","1A4":"Guatemala","1D0":"Cameroon","1D1":"Namibia","1D2":"S. Leone","1E0":"Germany","1E1":"Greece","1E2":"Morocco","1E3":"Monteneg.","1E4":"Moldova","1F0":"Aus. ACT","1F1":"Kiribati","1F2":"Kuwait","1F3":"Laos","2A2":"Antigua","2A3":"Colombia","2A4":"Honduras","2D0":"Centr. Af.","2D1":"Liberia","2D2":"Zimbabwe","2E0":"Algeria","2E1":"Cyprus","2E2":"Czech R.","2E3":"Ireland","2E4":"Estonia","2F0":"Aus. NSW","2F1":"Bhutan","2F2":"Qatar","2F3":"Thailand","3A2":"EC/BR","3A3":"Jamaica","3A4":"Aruba","3D0":"Djibouti","3D1":"Ghana","3D2":"Mozambiq.","3D3":"W. Sahara","3E0":"Andorra","3E1":"San Marino","3E2":"Poland","3E3":"Turkey","3E4":"Macedonia","3E5":"Kyrgyzstan","3F0":"Aus. VIC","3F1":"Bangladesh","3F2":"Cambodia","3F3":"Tonga","4A2":"Falkland","4A3":"Martinique","4D0":"Madagas.","4D1":"Mauritania","4D2":"Uganda","4D3":"Cabinda","4E0":"Israel","4E1":"Switzerl.","4E2":"Vatican","4F0":"Aus. QLD","4F1":"Pakistan","4F2":"Samoa","5A2":"Barbados","5A4":"Montserrat","5D0":"Mali","5D1":"Sao Tome","5D2":"Swaziland","5D3":"Rwanda","5E0":"Italy","5E1":"Jordan","5E2":"Slovakia","5E3":"Tajikistan","5F0":"Aus. SA","5F1":"Fiji","5F2":"India","6A2":"Belize","6A3":"Paraguay","6A4":"T & T","6D0":"Angola","6D1":"Cape Ver.","6D2":"Kenya","6D3":"Lesotho","6E0":"Belgium","6E1":"Finland","6E2":"Syria","6E4":"Ukraine","6F0":"Aus. WA","6F1":"Oman","6F2":"Macao","7A2":"Cayman I.","7A3":"Nicaragua","7A4":"Peru","7D0":"E. Guinea","7D1":"Senegal","7D2":"Somalia","7E0":"Russia","7E1":"Luxemb.","7E2":"Tunisia","7E4":"Kosovo","7F0":"Aus. TAS","7F1":"Nauru","7F2":"Vietnam","8A2":"Costa R.","8A4":"Suriname","8D0":"Gabon","8D1":"Gambia","8D2":"Niger","8D3":"Seychel.","8E0":"Palestine","8E1":"Bulgaria","8E2":"Madeira","8E3":"Netherl.","8E4":"Portugal","8F0":"Aus. NT","8F1":"Iran","8F2":"Philippin.","8F3":"China","9A2":"Cuba","9A3":"Panama","9A4":"Uruguay","9D0":"Guinea","9D1":"Burundi","9D2":"Chad","9E0":"Albania","9E1":"Denmark","9E2":"Liechtst.","9E3":"Latvia","9E4":"Slovenia","9F0":"Saudi Ara.","9F1":"N.Zealand","9F2":"Japan","9F3":"Papua N.G","9F4":"China","AA2":"Argentina","AA3":"Dominica","AA4":"St. Kitts","AD0":"S. Africa","AD1":"Ascn. Isl.","AD2":"Guinea-B.","AD3":"Mauritius","AD4":"S. Sudan","AE0":"Austria","AE1":"Gibraltar","AE2":"Iceland","AE3":"Lebanon","AE4":"Armenia","AF0":"Afghanist.","AF1":"Solomon I.","AF2":"Singapore","BA1":"Canada","BA2":"Brazil","BA3":"Domini. R","BA4":"St. Lucia","BA5":"Mexico","BD0":"Burkina F.","BD1":"Botswana","BD2":"D. Congo","BE0":"Hungary","BE1":"Iraq","BE2":"Monaco","BE3":"Azerbaijan","BE4":"Uzbekistan","BF0":"Myanmar","BF1":"Brunei D.","BF2":"Maldives","BF3":"Yemen","BF4":"Marshall I","CA1":"Canada","CA2":"BM/BR","CA3":"Chile","CA4":"El Salvad.","CA5":"St.Vincent","CD0":"Congo","CD1":"Comoros","CD2":"Cote d'Iv.","CD3":"Sudan","CE0":"Malta","CE1":"U.K.","CE2":"Lithuania","CE3":"Croatia","CE4":"Georgia","CF0":"China","CF1":"Sri Lanka","CF2":"Indonesia","DA1":"Canada","DA2":"AN/BR","DA3":"Grenada","DA4":"Haiti","DA5":"Mexico","DD0":"Togo","DD1":"Tanzania","DE0":"Germany","DE1":"Libya","DE2":"Serbia","DE3":"Kazakh.","DF0":"N. Korea","DF1":"Taiwan","DF2":"U.A.E.","EA1":"Canada","EA2":"Guadeloupe","EA3":"Turks & C.","EA4":"Venezuela","EA5":"Mexico","ED0":"Benin","ED1":"Ethiopia","ED2":"Zambia","EE0":"Canaries","EE1":"Romania","EE2":"Spain","EE3":"Sweden","EE4":"Turkmenis.","EF0":"Bahrain","EF1":"S. Korea","EF2":"Nepal","EF3":"Micronesia","FA1":"Greenland","FA2":"Bahamas","FA3":"Guyana","FA4":"Virgin UK","FA5":"Mexico","FA6":"St. P.& M.","FD0":"Malawi","FD1":"Nigeria","FD2":"Eritrea","FE0":"Egypt","FE1":"France","FE2":"Norway","FE3":"Belarus","FE4":"Bosnia H.","FF0":"Malaysia","FF1":"Hong Kong","FF2":"Vanuatu","FF3":"Mongolia"};
+const RDS_COV_NAMES=['Local','International','National','Supra-reg.','Reg. 1','Reg. 2','Reg. 3','Reg. 4','Reg. 5','Reg. 6','Reg. 7','Reg. 8','Reg. 9','Reg. 10','Reg. 11','Reg. 12'];
+function rdsParsePiEcc(piHex,eccHex){
+const pi=String(piHex||'').trim().toUpperCase();
+if(!/^[0-9A-F]{4}$/.test(pi))return null;
+const ecc=String(eccHex||'').trim().toUpperCase();
+const cNib=pi[0],aNib=parseInt(pi[1],16),progRef=pi.slice(2);
+let country='';
+if(/^[0-9A-F]{2}$/.test(ecc)){
+if(ecc==='A0'&&cNib!=='0'&&cNib!=='F')country='USA/VI/PR';
+else country=RDS_ECC_COUNTRIES[cNib+ecc]||'';
+}
+return {country,coverage:RDS_COV_NAMES[aNib]||'',coverageCode:aNib,progRef,countryNib:cNib};
 }
 function mpxIsOirtPolar(d){
 return !!((d&&(d.polar||d.oirt))||(typeof currentBand!=='undefined'&&currentBand==='OIRT'));
@@ -2645,7 +2701,23 @@ ctx.fillStyle='#8092a8';
 ctx.textAlign='left';ctx.textBaseline='top';ctx.fillText('0',padL,padT+ph+5);
 ctx.textAlign='right';ctx.fillText('73 kHz',padL+pw,padT+ph+5);
 if(!mpxLastData||!Array.isArray(mpxLastData.bins)||!mpxLastData.bins.length)return;
-const bins=mpxLastData.bins,n=bins.length;
+const bins=(mpxSmoothMode>0&&mpxSmoothBins&&mpxSmoothBins.length===mpxLastData.bins.length)?mpxSmoothBins:mpxLastData.bins,n=bins.length;
+// Draw 10th-percentile noise floor horizontal reference overlay.
+const floorInfo=mpxAnalyzeBins(bins,rangeDb,polar);
+if(floorInfo&&Number.isFinite(floorInfo.floorDb)){
+const fNorm=Math.max(0,Math.min(1,1+(floorInfo.floorDb/Math.max(1,rangeDb))));
+const fy=padT+ph-fNorm*ph;
+ctx.save();
+ctx.setLineDash([4,4]);
+ctx.strokeStyle='rgba(58,210,159,0.55)';
+ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(padL,fy);ctx.lineTo(padL+pw,fy);ctx.stroke();
+ctx.font='10px SFMono-Regular,Consolas,monospace';
+ctx.fillStyle='rgba(58,210,159,0.85)';
+ctx.textAlign='right';ctx.textBaseline='bottom';
+ctx.fillText('Floor '+floorInfo.floorDb.toFixed(0)+' dB',padL+pw-4,Math.max(padT+12,fy-2));
+ctx.restore();
+}
 const grad=ctx.createLinearGradient(0,padT,0,padT+ph);
 grad.addColorStop(0,'rgba(56,189,248,0.68)');
 grad.addColorStop(1,'rgba(34,197,94,0.1)');
@@ -2949,6 +3021,39 @@ pkParts.push('38k:'+(aud.peaks.c38Khz!==null?aud.peaks.c38Khz.toFixed(2)+'k':'--
 }
 pkParts.push('57k:'+(aud.peaks.rdsKhz!==null?aud.peaks.rdsKhz.toFixed(2)+'k':'--'));
 text('mpxParabolicPeaks',pkParts.join(' · '));
+const hParts=[];
+if(!polarScale){
+if(aud.harmonics.c38Vs19Db!==null){
+const s38=(aud.harmonics.c38Vs19Db>=0?'+':'')+aud.harmonics.c38Vs19Db.toFixed(1)+' dBc';
+hParts.push('38k/19k '+s38);
+}
+if(aud.harmonics.rdsVs19Db!==null){
+const s57=(aud.harmonics.rdsVs19Db>=0?'+':'')+aud.harmonics.rdsVs19Db.toFixed(1)+' dBc';
+hParts.push('57k/19k '+s57);
+}
+if(aud.harmonics.h76Vs19Db!==null){
+const s76=(aud.harmonics.h76Vs19Db>=0?'+':'')+aud.harmonics.h76Vs19Db.toFixed(1)+' dBc';
+hParts.push('76k/19k '+s76);
+}
+}
+text('mpxHarmonicsVal',hParts.length?hParts.join(' · '):'--');
+const snrBox=document.getElementById('mpxSubSnrChips');
+if(snrBox){
+snrBox.textContent='';
+const snrItems=[
+{k:'L+R',v:aud.subSnr.lpr},
+{k:polarScale?'31.25k':'19k',v:aud.subSnr.pilot},
+{k:'L-R',v:aud.subSnr.lmr},
+{k:'57k',v:aud.subSnr.rds},
+{k:'>60k',v:aud.subSnr.sca}
+];
+snrItems.forEach(it=>{
+const sp=document.createElement('span');
+sp.className='mpx-chip '+(it.v>=18?'ok':it.v>=8?'grp':'di-off');
+sp.textContent=it.k+' +'+it.v.toFixed(0)+'dB';
+snrBox.appendChild(sp);
+});
+}
 text('mpxHiCeilingTag','≤'+aud.hiddenSub.ceilingKhz.toFixed(1)+'k');
 const cutEl=document.getElementById('mpxCutoffVal');
 if(cutEl){
@@ -2989,6 +3094,22 @@ if(d.ms!==undefined)meta.push(d.ms?'MUS':'SPC');
 if(d.ptyn)meta.push('PTYN:'+d.ptyn);
 if(d.ct)meta.push('CT:'+d.ct.replace('T',' ').slice(0,16));
 text('mpxRdsMeta',meta.length?meta.join(' · '):'--');
+const geo=rdsParsePiEcc(d.pi,d.ecc);
+if(geo){
+const gParts=[];
+if(geo.country)gParts.push(geo.country);
+if(geo.coverage)gParts.push(geo.coverage);
+gParts.push('Ref '+geo.progRef);
+text('mpxRdsGeo',gParts.join(' · '));
+}else{
+text('mpxRdsGeo','--');
+}
+const pinRow=document.getElementById('mpxRdsPinRow');
+if(pinRow){
+const hasPin=!!(d.pin&&String(d.pin).trim());
+pinRow.classList.toggle('hidden',!hasPin);
+if(hasPin)text('mpxRdsPin',String(d.pin));
+}
 text('mpxRdsRt',(d.rt&&d.rt.trim())?d.rt.trim():'--');
 const rawRow=document.getElementById('mpxRdsRawRtRow');
 if(rawRow){
@@ -3051,6 +3172,7 @@ odaBox.appendChild(sp);
 }
 const afWrap=document.getElementById('mpxRdsAf');
 const afList=Array.isArray(d.af_list)?d.af_list:[];
+const afRegSet=new Set(Array.isArray(d.af_regional)?d.af_regional:[]);
 text('mpxRdsAfMeta',(d.af_count||afList.length)+(afList.length?(d.af_method_b?' · Method B':' · Method A'):''));
 if(afWrap){
 afWrap.textContent='';
@@ -3060,7 +3182,7 @@ const sp=document.createElement('span');sp.className='mpx-empty';sp.textContent=
 afList.forEach(khz=>{
 const btn=document.createElement('button');
 btn.type='button';btn.className='mpx-chip af-btn';
-btn.textContent=(khz/1000).toFixed(khz%100===0?1:2)+' MHz';
+btn.textContent=(khz/1000).toFixed(khz%100===0?1:2)+' MHz'+(afRegSet.has(khz)?' [REG]':'');
 btn.addEventListener('click',()=>scheduleTuneHz(khz*1000,true));
 afWrap.appendChild(btn);
 });
@@ -3074,9 +3196,12 @@ const box=document.getElementById('mpxRdsEon');
 if(box){
 box.textContent='';
 eonList.forEach(e=>{
-const sp=document.createElement('span');sp.className='mpx-chip';
+const sp=document.createElement('span');
+const isTaHit=!!(d.eon_ta_active&&e.ta);
+sp.className='mpx-chip'+(isTaHit?' alert':'');
 const fTxt=e.freq>0?(' '+(e.freq/1000).toFixed(2)+'M'):'';
-sp.textContent=(e.pi||'----')+(e.ps?(' '+e.ps):'')+fTxt+(e.ta?' [TA]':e.tp?' [TP]':'');
+const ptyTxt=(Number.isFinite(e.pty)&&e.pty>0&&e.pty<RDS_PTY_NAMES.length)?(' '+RDS_PTY_NAMES[e.pty]):'';
+sp.textContent=(e.pi||'----')+(e.ps?(' '+e.ps):'')+fTxt+ptyTxt+(e.ta?' [TA]':e.tp?' [TP]':'');
 box.appendChild(sp);
 });
 }
@@ -3111,18 +3236,51 @@ grpBox.appendChild(sp);
 });
 }
 }
-const frmEl=document.getElementById('mpxRdsFrames');
-if(frmEl){
+const keyNow=(currentFreqKhz||0)+':'+(d.pi||'');
+if(rdsLastPiFreq&&rdsLastPiFreq!==keyNow){rdsFrameRing=[];rdsLastSigByGrp={};}
+rdsLastPiFreq=keyNow;
 const frms=Array.isArray(st.frames)?st.frames:[];
-frmEl.textContent=frms.length?frms.map(f=>String(f.g).padEnd(3,' ')+' '+f.hex+'  E:'+(f.err?'0x'+Number(f.err).toString(16).toUpperCase():'0')).join('\n'):'--';
+const nowT=new Date();
+const ts=String(nowT.getHours()).padStart(2,'0')+':'+String(nowT.getMinutes()).padStart(2,'0')+':'+String(nowT.getSeconds()).padStart(2,'0');
+frms.forEach(f=>{
+const sig=f.hex+'|'+f.err;
+if(rdsLastSigByGrp[f.g]!==sig){
+rdsLastSigByGrp[f.g]=sig;
+rdsFrameRing.unshift({ts,g:String(f.g||''),hex:String(f.hex||''),err:Number(f.err||0)});
+if(rdsFrameRing.length>64)rdsFrameRing.length=64;
 }
+});
+rdsRenderFrameHistory();
 }else{
 if(blerEl){blerEl.textContent='--';blerEl.className='mono';}
 ['rdsBlerA','rdsBlerB','rdsBlerC','rdsBlerD'].forEach(id=>text(id,'--'));
 text('mpxRdsTotalGrp','0');
 const grpBox=document.getElementById('mpxRdsGroups');
 if(grpBox){grpBox.textContent='';const sp=document.createElement('span');sp.className='mpx-empty';sp.textContent=tr('spec_rds_none');grpBox.appendChild(sp);}
-text('mpxRdsFrames','--');
+rdsRenderFrameHistory();
+}
+}
+function rdsRenderFrameHistory(){
+const sel=document.getElementById('mpxRdsFrameFilter');
+const frmEl=document.getElementById('mpxRdsFrames');
+if(sel){
+const cur=sel.value||'ALL';
+const seenGrps=[];
+rdsFrameRing.forEach(f=>{if(f.g&&seenGrps.indexOf(f.g)<0)seenGrps.push(f.g);});
+seenGrps.sort();
+const existing=Array.from(sel.options).map(o=>o.value);
+const want=['ALL'].concat(seenGrps);
+if(existing.join(',')!==want.join(',')){
+sel.textContent='';
+const o0=document.createElement('option');o0.value='ALL';o0.textContent=tr('spec_rds_filter_all');sel.appendChild(o0);
+seenGrps.forEach(g=>{const o=document.createElement('option');o.value=g;o.textContent=g;sel.appendChild(o);});
+sel.value=want.indexOf(cur)>=0?cur:'ALL';
+}
+}
+if(frmEl){
+const flt=sel?sel.value:'ALL';
+const rows=flt==='ALL'?rdsFrameRing:rdsFrameRing.filter(f=>f.g===flt);
+frmEl.textContent=rows.length?rows.map(f=>f.ts+' '+f.g.padEnd(3,' ')+' '+f.hex+'  E:'+(f.err?'0x'+f.err.toString(16).toUpperCase():'0')).join('\n'):'--';
 }
 }
 async function specMpxTick(){
@@ -3148,6 +3306,12 @@ mpxLastRange=d.range_db||60;
 if(Array.isArray(d.bins)){
 if(!mpxPeakBins||mpxPeakBins.length!==d.bins.length)mpxPeakBins=d.bins.slice();
 else for(let i=0;i<d.bins.length;i++)if(d.bins[i]>mpxPeakBins[i])mpxPeakBins[i]=d.bins[i];
+const alpha=mpxSmoothMode===2?0.15:mpxSmoothMode===1?0.35:1.0;
+if(!mpxSmoothBins||mpxSmoothBins.length!==d.bins.length||alpha>=0.99){
+mpxSmoothBins=d.bins.slice();
+}else{
+for(let i=0;i<d.bins.length;i++)mpxSmoothBins[i]=mpxSmoothBins[i]*(1-alpha)+d.bins[i]*alpha;
+}
 }
 specUpdateMpxMetrics(d);
 specDrawMpx();
@@ -3291,9 +3455,12 @@ bind('specTabMpx','click',()=>specSwitchTab('mpx'));
 bind('specTabSweep','click',()=>specSwitchTab('sweep'));
 bind('specMpxToggle','click',()=>specSetMpxRunning(!mpxRunning));
 bind('specMpxHold','click',()=>{mpxPeakHold=!mpxPeakHold;if(mpxPeakHold&&mpxLastData&&Array.isArray(mpxLastData.bins))mpxPeakBins=mpxLastData.bins.slice();specUpdateButtons();specDrawMpx();});
+bind('specMpxSmooth','click',()=>{mpxSmoothMode=(mpxSmoothMode+1)%3;mpxSmoothBins=null;specUpdateButtons();specDrawMpx();});
 bind('specMpxWaterfall','click',()=>{mpxWaterfallOn=!mpxWaterfallOn;specUpdateButtons();if(mpxWaterfallOn&&mpxLastData)specWfPush(mpxLastData);});
 bind('specMpxWfClear','click',()=>specWfClear());
-bind('specMpxReset','click',()=>{mpxPeakBins=null;mpxMaxDevKhz10=0;mpxResetNext=true;mpxResetHistAndAvg();specWfClear();text('mpxMaxDev','--');text('mpxMaxSub','--');if(mpxRunning)specMpxTick();else specDrawMpx();});
+bind('specMpxReset','click',()=>{mpxPeakBins=null;mpxSmoothBins=null;mpxMaxDevKhz10=0;mpxResetNext=true;mpxResetHistAndAvg();specWfClear();text('mpxMaxDev','--');text('mpxMaxSub','--');if(mpxRunning)specMpxTick();else specDrawMpx();});
+bind('mpxRdsFrameFilter','change',()=>rdsRenderFrameHistory());
+bind('mpxRdsFrameClear','click',()=>{rdsFrameRing=[];rdsLastSigByGrp={};rdsRenderFrameHistory();});
 bind('specSweepBand','change',()=>specUpdateButtons());
 bind('specSweepBtn','click',()=>specStartSweep(false));
 bind('specSweepAutoBtn','click',()=>{if(sweepAuto){specStopSweep();}else{sweepAuto=true;specUpdateButtons();specStartSweep(true);}});

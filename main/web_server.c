@@ -904,6 +904,12 @@ static void add_rds_state(cJSON *root)
         snprintf(ecc_hex, sizeof(ecc_hex), "%02X", (unsigned)rds->ecc);
         cJSON_AddStringToObject(root, "ecc", ecc_hex);
     }
+    if (rds->has_pin) {
+        char pin_buf[12];
+        snprintf(pin_buf, sizeof(pin_buf), "%02u %02u:%02u",
+                 (unsigned)rds->pin_day, (unsigned)rds->pin_hour, (unsigned)rds->pin_min);
+        cJSON_AddStringToObject(root, "pin", pin_buf);
+    }
     if (rds->has_ms) {
         cJSON_AddBoolToObject(root, "ms", rds->ms);
     }
@@ -914,13 +920,26 @@ static void add_rds_state(cJSON *root)
     cJSON_AddBoolToObject(root, "af_method_b", rds->af_method_b);
     if (rds->af_count > 0U) {
         cJSON *af_arr = cJSON_CreateArray();
+        cJSON *af_reg = rds->af_method_b ? cJSON_CreateArray() : NULL;
+        bool any_reg = false;
         if (af_arr != NULL) {
             uint8_t lim = rds->af_count;
             if (lim > TUNER_RDS_AF_MAX) lim = TUNER_RDS_AF_MAX;
             for (uint8_t i = 0; i < lim; i++) {
                 cJSON_AddItemToArray(af_arr, cJSON_CreateNumber((double)rds->af_list_khz[i]));
+                if (af_reg != NULL && rds->af_is_regional[i]) {
+                    cJSON_AddItemToArray(af_reg, cJSON_CreateNumber((double)rds->af_list_khz[i]));
+                    any_reg = true;
+                }
             }
             cJSON_AddItemToObject(root, "af_list", af_arr);
+        }
+        if (af_reg != NULL) {
+            if (any_reg) {
+                cJSON_AddItemToObject(root, "af_regional", af_reg);
+            } else {
+                cJSON_Delete(af_reg);
+            }
         }
     }
     if (rds->eon_count > 0U) {
@@ -934,12 +953,19 @@ static void add_rds_state(cJSON *root)
                 cJSON_AddStringToObject(item, "pi", rds->eon[i].pi_hex);
                 cJSON_AddStringToObject(item, "ps", rds->eon[i].ps);
                 cJSON_AddNumberToObject(item, "freq", (double)rds->eon[i].mapped_freq_khz);
+                if (rds->eon[i].has_pty) {
+                    cJSON_AddNumberToObject(item, "pty", rds->eon[i].pty);
+                }
                 cJSON_AddBoolToObject(item, "tp", rds->eon[i].tp);
                 cJSON_AddBoolToObject(item, "ta", rds->eon[i].ta);
                 cJSON_AddItemToArray(eon_arr, item);
             }
             cJSON_AddItemToObject(root, "eon", eon_arr);
         }
+    }
+    if (rds->eon_ta_active) {
+        cJSON_AddBoolToObject(root, "eon_ta_active", true);
+        cJSON_AddNumberToObject(root, "eon_ta_freq", (double)rds->eon_ta_freq_khz);
     }
     cJSON_AddBoolToObject(root, "pi_sure", rds->pi_sure);
     cJSON_AddBoolToObject(root, "tp", rds->has_tp && rds->tp);
@@ -1062,7 +1088,7 @@ static void add_rds_state(cJSON *root)
                         cJSON_AddItemToArray(grp_arr, gi);
                     }
                 }
-                if (frm_arr != NULL && st->last_frame[g].valid && frm_count < 8) {
+                if (frm_arr != NULL && st->last_frame[g].valid && frm_count < 16) {
                     cJSON *fi = cJSON_CreateObject();
                     if (fi != NULL) {
                         char hex[24];

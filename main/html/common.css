@@ -533,7 +533,10 @@ main.grid{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);grid
 .mpx-bler-cell{background:#080c12;border:1px solid var(--line-soft);border-radius:4px;padding:3px 5px;text-align:center}
 .mpx-bler-cell span{display:block;color:var(--muted);font-size:.64rem}
 .mpx-bler-cell b{color:var(--text);font-weight:600}
-.mpx-frames{margin:0;padding:5px 7px;background:#080c12;border:1px solid var(--line-soft);border-radius:4px;font-family:var(--font-mono);font-size:.7rem;line-height:1.45;color:#cbd5e1;max-height:108px;overflow:auto;white-space:pre}
+.mpx-frames{margin:0;padding:5px 7px;background:#080c12;border:1px solid var(--line-soft);border-radius:4px;font-family:var(--font-mono);font-size:.7rem;line-height:1.45;color:#cbd5e1;max-height:124px;overflow:auto;white-space:pre}
+.mpx-frame-tools{display:flex;align-items:center;gap:5px}
+.mpx-frame-tools select{width:auto;min-width:68px;min-height:24px;padding:2px 20px 2px 6px;font-size:.69rem;font-family:var(--font-mono)}
+.mpx-frame-tools button{min-height:24px;padding:2px 7px;font-size:.69rem}
 .mpx-empty{color:var(--muted-2);font-size:.73rem;font-family:var(--font-mono)}
 .spec-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:5px;color:var(--muted);font-size:.73rem}
 @media(min-width:960px){

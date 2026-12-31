@@ -116,6 +116,11 @@ typedef struct {
     bool eon_ta_active;
     uint32_t eon_ta_freq_khz;
     uint16_t eon_ta_pi;
+    // Group 1A Program Item Number (PIN: day 1..31, hour 0..23, minute 0..59)
+    bool has_pin;
+    uint8_t pin_day;
+    uint8_t pin_hour;
+    uint8_t pin_min;
     // Group 0A/0B Decoder Identification (DI) flags
     uint8_t di_flags;
     uint8_t di_seen_mask;

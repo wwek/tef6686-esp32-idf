@@ -1130,7 +1130,8 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
         break;
     }
     case 2: {
-        // Group 1A Slow Labeling Codes: variant 0 = ECC, variant 1 = TMC ID.
+        // Group 1A Slow Labeling Codes: variant 0 = ECC, variant 1 = TMC ID;
+        // Block D carries Program Item Number (PIN: day 1..31, hour 0..23, min 0..59).
         if (c_ok) {
             uint8_t variant = (uint8_t)((raw->block_c >> 12) & 0x07U);
             if (variant == 0U) {
@@ -1141,6 +1142,17 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
                 }
             } else if (variant == 1U) {
                 decoder->state.has_tmc = true;
+            }
+        }
+        if (d_ok) {
+            uint8_t day = (uint8_t)((raw->block_d >> 11) & 0x1FU);
+            uint8_t hour = (uint8_t)((raw->block_d >> 6) & 0x1FU);
+            uint8_t min = (uint8_t)(raw->block_d & 0x3FU);
+            if (day >= 1U && day <= 31U && hour <= 23U && min <= 59U) {
+                decoder->state.pin_day = day;
+                decoder->state.pin_hour = hour;
+                decoder->state.pin_min = min;
+                decoder->state.has_pin = true;
             }
         }
         break;

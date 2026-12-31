@@ -97,6 +97,8 @@ def test_html_css_structure():
           "Audiophile MPX waterfall canvas, BS.412/Crest/Pilot ruler audit cards present")
     check('id="mpxRdsRtPlus"' in index_html and 'id="mpxRdsDi"' in index_html and 'id="mpxRdsOda"' in index_html and 'id="mpxRdsTmc"' in index_html,
           "RDS application layer UI (RT+/DI/ODA/TMC) present")
+    check('id="specMpxSmooth"' in index_html and 'id="mpxHarmonicsVal"' in index_html and 'id="mpxSubSnrChips"' in index_html and 'id="mpxRdsGeo"' in index_html and 'id="mpxRdsFrameFilter"' in index_html,
+          "Extreme MPX harmonics/SNR/smooth and RDS PI+ECC geo + raw frame filter present")
     check('0-15k L+R' in index_html and '23-53k L-R (38k)' in index_html and '57k RDS' in index_html and '>60k SCA/RDS2' in index_html,
           "FM MPX canvas sub-band zone labels present")
 
@@ -259,6 +261,18 @@ assert.strictEqual(aud1.cutoff, '15k', 'Expected ~15 kHz standard audio cutoff, 
 assert.strictEqual(aud1.hiddenSub.alert, true, 'Expected 67 kHz SCA alert');
 assert(Math.abs(aud1.hiddenSub.freqKhz - 67.0) < 0.2, '67 kHz SCA peak freq');
 assert.strictEqual(aud1.multipath, 'ok', 'Clean signal should report ok multipath');
+assert(aud1.harmonics && aud1.harmonics.c38Vs19Db !== null && aud1.harmonics.rdsVs19Db !== null, '19k harmonic ratios computed');
+assert(aud1.subSnr && aud1.subSnr.pilot > 20 && aud1.subSnr.rds > 15 && aud1.subSnr.sca > 20, 'Subcarrier SNR computed');
+
+// 6. Test IEC 62106 PI + ECC country & coverage area decoder.
+const gDe = mpxBox.rdsParsePiEcc('D310', 'E0');
+assert(gDe && gDe.country === 'Germany' && gDe.coverage === 'Supra-reg.' && gDe.progRef === '10', 'Germany PI+ECC');
+const gCn = mpxBox.rdsParsePiEcc('C201', 'F0');
+assert(gCn && gCn.country === 'China' && gCn.coverage === 'National' && gCn.progRef === '01', 'China PI+ECC');
+const gUs = mpxBox.rdsParsePiEcc('5123', 'A0');
+assert(gUs && gUs.country === 'USA/VI/PR' && gUs.coverage === 'International', 'USA PI+ECC');
+const gNoEcc = mpxBox.rdsParsePiEcc('8042', '');
+assert(gNoEcc && gNoEcc.country === '' && gNoEcc.coverage === 'Local' && gNoEcc.progRef === '42', 'PI coverage without ECC');
 
 // 12 kHz cutoff test
 const cut12Bins = new Array(292).fill(11);

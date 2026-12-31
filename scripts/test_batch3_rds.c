@@ -602,12 +602,14 @@ static int test_rds_di_oda_rtplus_tmc(void)
     tuner_rds_decoder_snapshot(&dec, &st);
     CHECK(!st.has_tmc && st.tmc_group_count == 0U);
 
-    // 6) Group 1A variant 1 sets has_tmc flag cleanly.
+    // 6) Group 1A variant 1 sets has_tmc flag and Block D decodes PIN (day=15, hour=21, min=30).
     tuner_rds_decoder_reset(&dec);
-    tef_rds_raw_t g1a_tmc = make_rds(0xD312U, (uint16_t)(1U << 12), (uint16_t)(1U << 12), 0x0000U, 0U);
+    uint16_t pin_d = (uint16_t)((15U << 11) | (21U << 6) | 30U);
+    tef_rds_raw_t g1a_tmc = make_rds(0xD312U, (uint16_t)(1U << 12), (uint16_t)(1U << 12), pin_d, 0U);
     tuner_rds_decoder_process(&dec, &g1a_tmc);
     tuner_rds_decoder_snapshot(&dec, &st);
     CHECK(st.has_tmc);
+    CHECK(st.has_pin && st.pin_day == 15U && st.pin_hour == 21U && st.pin_min == 30U);
 
     s_tests_passed++;
     return 0;
