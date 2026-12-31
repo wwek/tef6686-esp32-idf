@@ -1254,7 +1254,7 @@ static bool tef_set_audio_ptrs(uint16_t left, uint16_t right)
 
 bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
 {
-    if (!s_st.initialized || s_st.iq_active) {
+    if (!s_st.initialized) {
         return false;
     }
     if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
@@ -1277,6 +1277,12 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     uint32_t f_khz = s_st.freq_hz / 1000UL;
     if (f_khz < 144UL || f_khz > 27000UL) {
         return false;
+    }
+
+    /* Allow hot-switching IQ sub-mode or bandwidth when already in IQ mode. */
+    if (s_st.iq_active) {
+        s_st.iq_active = false;
+        (void)tef_set_audio_ptrs(CELL_AUD_L_DEF, CELL_AUD_R_DEF);
     }
 
     const bool mirrored = ((uint64_t)f_khz * 1000ULL >= (uint64_t)TEF_RF_SPLIT_HZ);

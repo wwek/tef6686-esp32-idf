@@ -4,10 +4,10 @@
 的 XDR 协议对齐工作:核对 `.ino` 缺失/偏离的命令、纠正语义错位、并在当前固件补齐
 长期缺失的 RSSI level offset 调用。
 
-> 注:原有多个 Arduino Nano 参考目录后续已统一收敛至
-> `other/firmware-arduino-nano/tef6686-nano-xdr/`(通过 `config.h` 中的 `TEF_G_CMD_MODE=1`
-> 启用本文所述的 `G<eq><ims>` 与 `Z` 天线占位模式,并修复了 `GTK102-pro` 的晶振/带宽/越界/`x` 回包缺陷;
-> 旧 `TEF6686GTK102` 目录保留在 Git 历史中)。
+> 注:原有多个 Arduino Nano 参考目录曾收敛至 `other/firmware-arduino-nano/tef6686-nano-xdr/`,
+> 现已归档于 Git 历史中;`other/` 现统一收拢为唯一一套 STM32F072C8T6 + TEF6686 独立固件
+> `other/firmware-tef6686-stm32/`(默认采用本文所述的现代 `fm-dx-webserver` / `TEFDeck` 协议语义:
+> `G<eq><ims>` 与 `Z0..Z3` 单 SMA 天线占位回显)。
 
 权威基线为 `.local/FM-DX-Tuner`(协议作者 Konrad Kosmatka 的原始实现),客户端兼容目标
 以 `fm-dx-webserver` 为主。

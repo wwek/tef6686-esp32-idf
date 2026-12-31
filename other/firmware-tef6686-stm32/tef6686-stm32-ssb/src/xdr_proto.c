@@ -101,15 +101,23 @@ static void handle_ext_cap(void)
 {
     usb_cdc_puts("@CAP,chip=V");
     usb_cdc_put_u32(TEF_CHIP_VERSION);
-    usb_cdc_puts(",fw=3.0.0-stm32,demods=wfm,am,usb,lsb,cw,sam,nfm,air=");
+    usb_cdc_puts(",fw=3.0.0-stm32,bands=fm,oirt,lw,mw,sw");
+#if TEF_ENABLE_AIR
+    usb_cdc_puts(",air");
+#endif
+    usb_cdc_puts(",demods=wfm,am,usb,lsb,cw,sam,nfm");
+#if TEF_ENABLE_IQ
+    usb_cdc_puts(",iq");
+#endif
+    usb_cdc_puts(",air=");
     usb_cdc_putc(TEF_ENABLE_AIR ? '1' : '0');
     usb_cdc_puts(",am_filters=");
     usb_cdc_put_u32(TEF_ENABLE_AM_FILTERS ? TEF_AM_FILTER_COUNT : 4U);
 #if TEF_ENABLE_IQ
 #if TEF_CHIP_V205
-    usb_cdc_puts(",iq=lowif12|offset|iq0,iq_stereo_draft=1");
+    usb_cdc_puts(",iq=lowif12|offset|iq0,iq_bw=12|17,iq_stereo_draft=1");
 #else
-    usb_cdc_puts(",iq=lowif12,iq_stereo_draft=0");
+    usb_cdc_puts(",iq=lowif12,iq_bw=12|17,iq_stereo_draft=0");
 #endif
 #else
     usb_cdc_puts(",iq=none");
@@ -212,46 +220,64 @@ static void handle_ext_diag(void)
 }
 
 #if TEF_ENABLE_IQ
-static void handle_ext_iq(char **tok, uint8_t n)
+/* Parse IQ sub-mode and optional offset/bandwidth tokens.
+ * Accepts:
+ *   @IQ,off | @IQ,lowif12[,12|17] | @IQ,iq0[,12|17] | @IQ,offset[,6000|8000|12000][,12|17]
+ *   @MODE,iq | @MODE,iq,12|17 | @MODE,iq,lowif12[,12|17] | @MODE,iq,iq0[,12|17]
+ *   @MODE,iq,offset[,6000|8000|12000][,12|17] | @MODE,iq,off
+ */
+static void handle_iq_args(char **args, uint8_t argc, bool mode_reply)
 {
-    if (n < 2U) {
-        ext_err("arg");
+    const tef_state_t *st = tef_get_state();
+    if (!st->initialized) {
+        ext_err("state");
         return;
     }
-    if (str_ieq(tok[1], "off")) {
+
+    if (argc >= 1U && str_ieq(args[0], "off")) {
         if (!tef_iq_exit()) {
             ext_err("hw");
             return;
         }
-        usb_cdc_puts("@IQ,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n");
+        if (mode_reply) {
+            usb_cdc_puts("@MODE,");
+            usb_cdc_puts(tef_demod_name(tef_get_state()->demod));
+            usb_cdc_putc('\n');
+        } else {
+            usb_cdc_puts("@IQ,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n");
+        }
         return;
     }
 
-    tef_iq_mode_t mode;
-    int32_t offset = 0;
+    tef_iq_mode_t mode = TEF_IQ_LOWIF12;
+    int32_t offset = 12000L;
     uint32_t bw_khz = 12U;
 
-    if (str_ieq(tok[1], "lowif12") || str_ieq(tok[1], "if12")) {
+    if (argc == 0U) {
+        /* @MODE,iq defaults to lowif12 / 12 kHz */
+    } else if (str_ieq(args[0], "12") || str_ieq(args[0], "17")) {
+        (void)parse_u32(args[0], &bw_khz);
+    } else if (str_ieq(args[0], "lowif12") || str_ieq(args[0], "if12")) {
         mode = TEF_IQ_LOWIF12;
         offset = 12000L;
-        if (n >= 3U && (!parse_u32(tok[2], &bw_khz) || (bw_khz != 12U && bw_khz != 17U))) {
+        if (argc >= 2U && (!parse_u32(args[1], &bw_khz) || (bw_khz != 12U && bw_khz != 17U))) {
             ext_err("range");
             return;
         }
-    } else if (str_ieq(tok[1], "iq0") || str_ieq(tok[1], "zero_if")) {
+    } else if (str_ieq(args[0], "iq0") || str_ieq(args[0], "zero_if")) {
         mode = TEF_IQ_ZERO_IF;
         offset = 0L;
-        if (n >= 3U && (!parse_u32(tok[2], &bw_khz) || (bw_khz != 12U && bw_khz != 17U))) {
+        if (argc >= 2U && (!parse_u32(args[1], &bw_khz) || (bw_khz != 12U && bw_khz != 17U))) {
             ext_err("range");
             return;
         }
-    } else if (str_ieq(tok[1], "offset") || str_ieq(tok[1], "stereo_offset")) {
+    } else if (str_ieq(args[0], "offset") || str_ieq(args[0], "stereo_offset")) {
         uint32_t off_u = 8000UL;
-        if (n >= 3U && !parse_u32(tok[2], &off_u)) {
+        if (argc >= 2U && !parse_u32(args[1], &off_u)) {
             ext_err("range");
             return;
         }
-        if (n >= 4U && (!parse_u32(tok[3], &bw_khz) || (bw_khz != 12U && bw_khz != 17U))) {
+        if (argc >= 3U && (!parse_u32(args[2], &bw_khz) || (bw_khz != 12U && bw_khz != 17U))) {
             ext_err("range");
             return;
         }
@@ -262,13 +288,39 @@ static void handle_ext_iq(char **tok, uint8_t n)
         return;
     }
 
-    if (!tef_iq_enter(mode, offset, (uint8_t)bw_khz)) {
-        ext_err("state");
+#if TEF_CHIP_V102
+    if (mode != TEF_IQ_LOWIF12) {
+        ext_err("unsupported");
         return;
     }
-    const tef_state_t *st = tef_get_state();
-    usb_cdc_puts("@IQ,");
-    usb_cdc_puts(tef_iq_mode_name(st->iq_mode));
+#endif
+
+    uint32_t f_khz = st->freq_hz / 1000UL;
+    if (f_khz < 144UL || f_khz > 27000UL) {
+        ext_err("iq_am_band_only");
+        return;
+    }
+
+    if (mode == TEF_IQ_STEREO_OFFSET &&
+        offset != 6000L && offset != 8000L && offset != 12000L) {
+        ext_err("range");
+        return;
+    }
+
+    if (!tef_iq_enter(mode, offset, (uint8_t)bw_khz)) {
+        ext_err("hw");
+        return;
+    }
+    st = tef_get_state();
+    if (mode_reply) {
+        usb_cdc_puts("@MODE,iq,");
+        usb_cdc_put_u32(st->iq_bw_khz ? st->iq_bw_khz : 12U);
+        usb_cdc_puts(",mode=");
+        usb_cdc_puts(tef_iq_mode_name(st->iq_mode));
+    } else {
+        usb_cdc_puts("@IQ,");
+        usb_cdc_puts(tef_iq_mode_name(st->iq_mode));
+    }
     usb_cdc_puts(",fmt=");
     usb_cdc_puts((st->iq_mode == TEF_IQ_LOWIF12) ? "real_if" : "complex_iq");
     usb_cdc_puts(",fs=48000,center=");
@@ -279,7 +331,98 @@ static void handle_ext_iq(char **tok, uint8_t n)
     usb_cdc_putc(st->iq_draft ? '1' : '0');
     usb_cdc_putc('\n');
 }
+
+static void handle_ext_iq(char **tok, uint8_t n)
+{
+    if (n < 2U) {
+        ext_err("arg");
+        return;
+    }
+    handle_iq_args(tok + 1, (uint8_t)(n - 1U), false);
+}
 #endif
+
+static void handle_ext_band(char **tok, uint8_t n)
+{
+    if (n < 2U) {
+        ext_err("arg");
+        return;
+    }
+    const tef_state_t *st = tef_get_state();
+    if (!st->initialized) {
+        ext_err("state");
+        return;
+    }
+
+    const uint32_t min_fm = (TEF_CHIP_VERSION == 205U) ? 64000000UL : 65000000UL;
+    const char *band_name = NULL;
+    uint32_t f_min = 0;
+    uint32_t f_max = 0;
+    uint32_t f_def = 0;
+    bool is_fm = false;
+
+    if (str_ieq(tok[1], "FM")) {
+        band_name = "FM";
+        f_min = 87500000UL;
+        f_max = 108000000UL;
+        f_def = 87500000UL;
+        is_fm = true;
+    } else if (str_ieq(tok[1], "OIRT")) {
+        band_name = "OIRT";
+        f_min = min_fm;
+        f_max = 74000000UL;
+        f_def = 65900000UL;
+        is_fm = true;
+    } else if (str_ieq(tok[1], "LW")) {
+        band_name = "LW";
+        f_min = 144000UL;
+        f_max = 519000UL;
+        f_def = 198000UL;
+    } else if (str_ieq(tok[1], "MW") || str_ieq(tok[1], "AM")) {
+        band_name = "MW";
+        f_min = 520000UL;
+        f_max = 1710000UL;
+        f_def = 999000UL;
+    } else if (str_ieq(tok[1], "SW")) {
+        band_name = "SW";
+        f_min = 1711000UL;
+        f_max = 27000000UL;
+        f_def = 7050000UL;
+    } else if (str_ieq(tok[1], "AIR")) {
+#if TEF_ENABLE_AIR
+        band_name = "AIR";
+        f_min = 108000000UL;
+        f_max = 138000000UL;
+        f_def = 118000000UL;
+#else
+        ext_err("unsupported");
+        return;
+#endif
+    } else {
+        ext_err("band");
+        return;
+    }
+
+    if (st->iq_active) {
+        (void)tef_iq_exit();
+        st = tef_get_state();
+    }
+
+    uint32_t target_hz = (st->freq_hz >= f_min && st->freq_hz <= f_max) ? st->freq_hz : f_def;
+    tef_demod_t target_demod = is_fm ? TEF_DEMOD_WFM
+                                     : (st->demod == TEF_DEMOD_WFM ? TEF_DEMOD_AM : st->demod);
+
+    if (!tef_tune_hz(target_hz, target_demod)) {
+        ext_err("hw");
+        return;
+    }
+    tef_reset_rds();
+    usb_cdc_puts("@BAND,");
+    usb_cdc_puts(band_name);
+    usb_cdc_putc(',');
+    usb_cdc_put_u32(tef_get_state()->freq_hz);
+    usb_cdc_putc('\n');
+}
 
 static void handle_ext_line(char *line)
 {
@@ -317,7 +460,19 @@ static void handle_ext_line(char *line)
         return;
     }
 #endif
+    if (str_ieq(tok[0], "@BAND")) {
+        handle_ext_band(tok, n);
+        return;
+    }
     if (str_ieq(tok[0], "@MODE") && n >= 2U) {
+        if (str_ieq(tok[1], "iq")) {
+#if TEF_ENABLE_IQ
+            handle_iq_args(tok + 2, (uint8_t)(n - 2U), true);
+#else
+            ext_err("unsupported");
+#endif
+            return;
+        }
         tef_demod_t d;
         if (!parse_demod_atom(tok[1], &d)) {
             ext_err("mode");
@@ -439,6 +594,9 @@ static void handle_xdr_line(char *line)
 
         case 'M':
             if (parse_u32(arg, &u) && u <= 1U) {
+                if (tef_get_state()->iq_active) {
+                    (void)tef_iq_exit();
+                }
                 tef_demod_t target = (u == 0U) ? TEF_DEMOD_WFM : TEF_DEMOD_AM;
                 if (tef_set_demod(target)) {
                     usb_cdc_putc('M');
@@ -450,6 +608,9 @@ static void handle_xdr_line(char *line)
 
         case 'T':
             if (parse_u32(arg, &u)) {
+                if (tef_get_state()->iq_active) {
+                    (void)tef_iq_exit();
+                }
                 tef_demod_t d = tef_get_state()->demod;
                 if (u >= 64000UL && u <= 108000UL) {
                     d = TEF_DEMOD_WFM;
@@ -557,6 +718,15 @@ static void handle_xdr_line(char *line)
                 (void)tef_set_ims_eq(arg[0] == '1', arg[1] == '1');
                 usb_cdc_putc('G');
                 usb_cdc_puts(arg);
+                usb_cdc_putc('\n');
+            }
+            break;
+
+        case 'Z':
+            /* Single-SMA fm-dx-webserver antenna selector placeholder (echo Z0..Z3). */
+            if (parse_u32(arg, &u) && u <= 3U) {
+                usb_cdc_putc('Z');
+                usb_cdc_put_u32(u);
                 usb_cdc_putc('\n');
             }
             break;

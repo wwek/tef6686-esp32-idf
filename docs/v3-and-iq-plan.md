@@ -69,7 +69,7 @@
 ├── host/                          # tef_control.py / RTP 音频测试工具
 ├── docs/                          # 设计、XDR 兼容矩阵、音频流设计、接线与模组参考图
 ├── .github/workflows/             # CI & Release workflows
-└── other/firmware-arduino-nano/   # 参考 Arduino Nano 固件
+└── other/firmware-tef6686-stm32/  # STM32F072C8T6 + TEF6686 v3.0.0 SSB/IQ 独立固件
 ```
 
 ### 1.2 git log 最近 15 条（HEAD `c137895`）
