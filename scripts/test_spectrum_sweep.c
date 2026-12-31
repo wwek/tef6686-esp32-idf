@@ -72,6 +72,7 @@ typedef struct {
 
 typedef struct {
     uint32_t frequency;
+    bool stereo;
 } tef_status_t;
 
 typedef struct {
@@ -227,10 +228,76 @@ static void test_existing_bands_regression(void)
           plan.step_khz == 5U && plan.total_points == 201U);
 }
 
+static void test_mpx_parabolic_and_high_subcarrier(void)
+{
+    // Simulate 236 raw FFT bins at Fs = 168750 Hz -> bin_hz = 329.58984375 Hz (covers up to 77.45 kHz).
+    const float bin_hz = 168750.0f / 512.0f;
+    float power[MPX_MAX_BINS];
+    for (int k = 0; k < MPX_MAX_BINS; k++) {
+        power[k] = 1e-6f; // -60 dB flat noise floor
+    }
+
+    // Inject a 19.000 kHz pilot tone split across bins 57 (18.787 kHz) & 58 (19.116 kHz).
+    // Gaussian-like log-power shape centered at 19.000 kHz -> bin index = 57.6474.
+    const float f_pilot = 19000.0f;
+    for (int k = 55; k <= 60; k++) {
+        float df = ((float)k * bin_hz - f_pilot) / bin_hz;
+        power[k] += powf(10.0f, (-18.0f - 6.0f * df * df) / 10.0f);
+    }
+    float peak_db = -100.0f;
+    float est_khz = tuner_mpx_parabolic_peak_khz(power, MPX_MAX_BINS, bin_hz,
+                                                 18000.0f, 20000.0f, &peak_db);
+    CHECK(fabsf(est_khz - 19.00f) < 0.05f);
+    CHECK(peak_db > -22.0f && peak_db < -17.0f);
+
+    // Flat floor in 66.5..76 kHz should NOT trigger a hidden subcarrier frequency.
+    float hi_khz = -1.0f, hi_db = 0.0f, hi_prom = -1.0f, hi_max = 0.0f;
+    tuner_mpx_detect_high_subcarrier(power, MPX_MAX_BINS, bin_hz, -60.0f,
+                                     &hi_khz, &hi_db, &hi_prom, &hi_max);
+    CHECK(hi_khz == 0.0f);
+    CHECK(hi_prom < 1.0f);
+    CHECK(hi_max >= 76.0f && hi_max <= 76.6f);
+
+    // Inject a 76.000 kHz RDS2 Stream 3 / DARC spike at -32 dB (+28 dB above -60 dB floor).
+    const float f_darc = 76000.0f;
+    for (int k = 228; k <= 233; k++) {
+        float df = ((float)k * bin_hz - f_darc) / bin_hz;
+        power[k] += powf(10.0f, (-32.0f - 6.0f * df * df) / 10.0f);
+    }
+    tuner_mpx_detect_high_subcarrier(power, MPX_MAX_BINS, bin_hz, -60.0f,
+                                     &hi_khz, &hi_db, &hi_prom, &hi_max);
+    CHECK(fabsf(hi_khz - 76.00f) < 0.08f);
+    CHECK(hi_prom > 24.0f);
+    CHECK(hi_db > -36.0f);
+
+    // Also verify 162500 Hz sample rate ceiling (~74.58 kHz) and 67.0 kHz SCA detection.
+    const float bin_hz_162 = 162500.0f / 512.0f;
+    for (int k = 0; k < MPX_MAX_BINS; k++) {
+        power[k] = 1e-6f;
+    }
+    const float f_sca = 67000.0f;
+    for (int k = 208; k <= 214; k++) {
+        float df = ((float)k * bin_hz_162 - f_sca) / bin_hz_162;
+        power[k] += powf(10.0f, (-28.0f - 6.0f * df * df) / 10.0f);
+    }
+    tuner_mpx_detect_high_subcarrier(power, MPX_MAX_BINS, bin_hz_162, -60.0f,
+                                     &hi_khz, &hi_db, &hi_prom, &hi_max);
+    CHECK(fabsf(hi_khz - 67.00f) < 0.08f);
+    CHECK(hi_prom > 28.0f);
+    CHECK(hi_max > 74.0f && hi_max < 75.0f);
+
+    // Null / invalid bounds safety.
+    CHECK(tuner_mpx_parabolic_peak_khz(NULL, 10, bin_hz, 18000.0f, 20000.0f, NULL) == 0.0f);
+    CHECK(tuner_mpx_parabolic_peak_khz(power, 2, bin_hz, 18000.0f, 20000.0f, NULL) == 0.0f);
+    tuner_mpx_detect_high_subcarrier(NULL, 0, 0.0f, -60.0f, &hi_khz, &hi_db, &hi_prom, &hi_max);
+    CHECK(hi_khz == 0.0f && hi_max == 0.0f);
+}
+
 int main(void)
 {
     test_air_band_defaults_and_bounds();
     test_existing_bands_regression();
+    test_mpx_parabolic_and_high_subcarrier();
     printf("test_spectrum_sweep: %d passed, %d failed\n", s_passed, s_failed);
     return s_failed ? 1 : 0;
 }

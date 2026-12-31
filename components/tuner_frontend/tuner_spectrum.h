@@ -12,17 +12,30 @@
 typedef struct {
     bool valid;
     bool polar;
+    bool oirt;
     uint32_t freq_hz;
     uint32_t sample_rate_hz;
     uint16_t peak_dev_khz10;
     float pilot_khz;
     float rds_khz;
     float mpx_power_dbr;
+    float hi_sub_khz;      // Strongest spike in 66.5..hi_max_khz (0 if none above floor)
+    float hi_sub_db;       // Level relative to 75 kHz full deviation (dB)
+    float hi_sub_prom_db;  // Prominence above 10th-percentile floor (dB)
+    float hi_max_khz;      // Effective upper frequency covered by raw FFT bins (kHz)
     uint8_t range_db;
     // Normalized bin heights 1..201 covering 0..73 kHz at 250 Hz/bin
     // (0 dB = 75 kHz deviation, bottom = -range_db dB).
     uint8_t bins[TUNER_MPX_DISPLAY_BINS];
 } tuner_mpx_spectrum_t;
+
+// Pure host-testable MPX analysis helpers operating on raw linear power bins.
+float tuner_mpx_parabolic_peak_khz(const float *power, int bins, float bin_hz,
+                                   float from_hz, float to_hz, float *out_peak_db);
+void tuner_mpx_detect_high_subcarrier(const float *power, int bins, float bin_hz,
+                                      float floor_db, float *out_khz,
+                                      float *out_db, float *out_prom_db,
+                                      float *out_max_khz);
 
 typedef struct {
     bool running;

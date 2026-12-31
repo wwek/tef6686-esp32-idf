@@ -2410,9 +2410,9 @@ esp_err_t tef6686_mpx_capture(int8_t *samples, uint32_t *sample_rate_hz)
             (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
         };
         tef_i2c_lock();
-        err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), pdMS_TO_TICKS(100));
+        err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), 100);
         if (err == ESP_OK) {
-            err = i2c_master_receive(s_dev, (uint8_t *)(samples + i), 8, pdMS_TO_TICKS(100));
+            err = i2c_master_receive(s_dev, (uint8_t *)(samples + i), 8, 100);
         }
         tef_i2c_unlock();
         if (err != ESP_OK) {

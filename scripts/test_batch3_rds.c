@@ -474,6 +474,145 @@ static int test_eon_ta_cancel_on_band_switch_and_seek_contract(void)
     return 0;
 }
 
+static int test_rds_di_oda_rtplus_tmc(void)
+{
+    tuner_rds_decoder_t dec;
+    tuner_rds_state_t st;
+    tuner_rds_decoder_reset(&dec);
+
+    // 1) Group 0A Decoder Identification (DI) flags across offsets 0..3:
+    //    offset 0: Dynamic PTY = 1 (bit 2 = 1)
+    //    offset 1: Compressed  = 0 (bit 2 = 0)
+    //    offset 2: Artificial  = 1 (bit 2 = 1)
+    //    offset 3: Stereo      = 1 (bit 2 = 1)
+    tef_rds_raw_t di0 = make_rds(0xD310U, (uint16_t)(0x0000U | (1U << 2) | 0U), 0xE10CU, 0x4142U, 0U);
+    tef_rds_raw_t di1 = make_rds(0xD310U, (uint16_t)(0x0000U | (0U << 2) | 1U), 0xE10CU, 0x4344U, 0U);
+    tef_rds_raw_t di2 = make_rds(0xD310U, (uint16_t)(0x0000U | (1U << 2) | 2U), 0xE10CU, 0x4546U, 0U);
+    tef_rds_raw_t di3 = make_rds(0xD310U, (uint16_t)(0x0000U | (1U << 2) | 3U), 0xE10CU, 0x4748U, 0U);
+    tuner_rds_decoder_process(&dec, &di0);
+    tuner_rds_decoder_process(&dec, &di1);
+    tuner_rds_decoder_process(&dec, &di2);
+    tuner_rds_decoder_process(&dec, &di3);
+
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.di_seen_mask == 0x0FU);
+    CHECK((st.di_flags & TUNER_RDS_DI_STEREO) != 0U);
+    CHECK((st.di_flags & TUNER_RDS_DI_ARTIFICIAL_HEAD) != 0U);
+    CHECK((st.di_flags & TUNER_RDS_DI_COMPRESSED) == 0U);
+    CHECK((st.di_flags & TUNER_RDS_DI_DYNAMIC_PTY) != 0U);
+
+    // 2) Group 3A ODA announcements:
+    //    - AID 0x4BD7 (RT+) on Group 11A (agt = 22)
+    //    - AID 0xCD46 (TMC ALERT-C) on Group 8A (agt = 16)
+    //    - AID 0x0093 (DAB Cross-Ref) on Group 12A (agt = 24)
+    tef_rds_raw_t oda_rtp = make_rds(0xD310U, (uint16_t)((3U << 12) | 22U), 0x0000U, 0x4BD7U, 0U);
+    tef_rds_raw_t oda_tmc = make_rds(0xD310U, (uint16_t)((3U << 12) | 16U), 0x0001U, 0xCD46U, 0U);
+    tef_rds_raw_t oda_dab = make_rds(0xD310U, (uint16_t)((3U << 12) | 24U), 0x0000U, 0x0093U, 0U);
+    // Duplicate RT+ announcement must not create duplicate entry
+    tef_rds_raw_t oda_dup = make_rds(0xD310U, (uint16_t)((3U << 12) | 22U), 0x1000U, 0x4BD7U, 0U);
+    tuner_rds_decoder_process(&dec, &oda_rtp);
+    tuner_rds_decoder_process(&dec, &oda_tmc);
+    tuner_rds_decoder_process(&dec, &oda_dab);
+    tuner_rds_decoder_process(&dec, &oda_dup);
+
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.oda_count == 3U);
+    CHECK(st.oda[0].aid == 0x4BD7U && st.oda[0].group_idx == 22U);
+    CHECK(st.oda[1].aid == 0xCD46U && st.oda[1].group_idx == 16U);
+    CHECK(st.oda[2].aid == 0x0093U && st.oda[2].group_idx == 24U);
+    CHECK(strcmp(tuner_rds_oda_name(0x4BD7U), "RT+") == 0);
+    CHECK(strcmp(tuner_rds_oda_name(0xCD46U), "TMC (ALERT-C)") == 0);
+    CHECK(strcmp(tuner_rds_oda_name(0xFF7FU), "RFT Logo") == 0);
+    CHECK(strcmp(tuner_rds_oda_name(0x9999U), "ODA") == 0);
+    CHECK(st.has_rtplus && st.rtplus_group == 22U);
+    CHECK(st.has_tmc);
+
+    // 3) RT+ Group 11A arriving BEFORE RadioText 2A:
+    //    RT will be "Artist: Queen - Bohemian\r"
+    //    tag1 = 4 (Artist), start1 = 8, len1 = 4 ("Queen" -> 5 chars = len1+1)
+    //    tag2 = 1 (Title),  start2 = 16, len2 = 7 ("Bohemian" -> 8 chars = len2+1)
+    uint8_t tag1 = 4U, start1 = 8U, len1 = 4U;
+    uint8_t tag2 = 1U, start2 = 16U, len2 = 7U;
+    uint16_t b11 = (uint16_t)((11U << 12) | (1U << 4) | (1U << 3) | ((tag1 >> 3) & 0x07U));
+    uint16_t c11 = (uint16_t)(((tag1 & 0x07U) << 13) | ((start1 & 0x3FU) << 7) |
+                              ((len1 & 0x3FU) << 1) | ((tag2 >> 5) & 0x01U));
+    uint16_t d11 = (uint16_t)(((tag2 & 0x1FU) << 11) | ((start2 & 0x3FU) << 5) |
+                              (len2 & 0x1FU));
+    tef_rds_raw_t rtp_11a = make_rds(0xD310U, b11, c11, d11, 0U);
+    tuner_rds_decoder_process(&dec, &rtp_11a);
+
+    // Now feed Group 2A RadioText: "Artist: Queen - Bohemian\r" (25 bytes -> 7 segments)
+    const char *rt_msg = "Artist: Queen - Bohemian\r   ";
+    for (uint8_t seg = 0; seg < 7; seg++) {
+        uint16_t b = (uint16_t)((2U << 12) | seg); // A/B = 0
+        uint16_t c = (uint16_t)(((uint16_t)(uint8_t)rt_msg[seg * 4] << 8) | (uint8_t)rt_msg[seg * 4 + 1]);
+        uint16_t d = (uint16_t)(((uint16_t)(uint8_t)rt_msg[seg * 4 + 2] << 8) | (uint8_t)rt_msg[seg * 4 + 3]);
+        tef_rds_raw_t r2a = make_rds(0xD310U, b, c, d, 0U);
+        tuner_rds_decoder_process(&dec, &r2a);
+    }
+
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_rt && strcmp(st.rt, "Artist: Queen - Bohemian") == 0);
+    CHECK(st.rtplus_running && st.rtplus_toggle);
+    CHECK(st.rtplus_tag1 == 4U && strcmp(tuner_rds_rtplus_class_name(st.rtplus_tag1), "Artist") == 0);
+    CHECK(strcmp(st.rtplus_text1, "Queen") == 0);
+    CHECK(st.rtplus_tag2 == 1U && strcmp(tuner_rds_rtplus_class_name(st.rtplus_tag2), "Title") == 0);
+    CHECK(strcmp(st.rtplus_text2, "Bohemian") == 0);
+
+    // A/B flag flip on Group 2A must clear stale RT+ texts to prevent cross-song leakage.
+    tef_rds_raw_t rt_flip = make_rds(0xD310U, (uint16_t)((2U << 12) | (1U << 4) | 0U), 0x4E65U, 0x7720U, 0U);
+    tuner_rds_decoder_process(&dec, &rt_flip);
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(!st.has_rt);
+    CHECK(st.rtplus_text1[0] == '\0' && st.rtplus_text2[0] == '\0');
+
+    // Out-of-bounds RT+ start/length must never crash or read past rt_buffer.
+    uint16_t b_oob = (uint16_t)((11U << 12) | (1U << 3) | ((1U >> 3) & 0x07U));
+    uint16_t c_oob = (uint16_t)(((1U & 0x07U) << 13) | (63U << 7) | (63U << 1));
+    uint16_t d_oob = (uint16_t)((4U << 11) | (63U << 5) | 31U);
+    tef_rds_raw_t rtp_oob = make_rds(0xD310U, b_oob, c_oob, d_oob, 0U);
+    tuner_rds_decoder_process(&dec, &rtp_oob);
+
+    // 4) Group 8A TMC: single-group ALERT-C user message (T=0, F=1)
+    //    direction=1, extent=3, event=101 (0x065), location=12345 (0x3039)
+    uint16_t b8 = (uint16_t)((8U << 12) | (1U << 3) | 2U); // T=0, F=1, dp=2
+    uint16_t c8 = (uint16_t)((1U << 14) | (3U << 11) | 101U);
+    uint16_t d8 = 12345U;
+    tef_rds_raw_t tmc1 = make_rds(0xD310U, b8, c8, d8, 0U);
+    // Tuning info 8A (T=1) increments count without overwriting last user message
+    tef_rds_raw_t tmc2 = make_rds(0xD310U, (uint16_t)((8U << 12) | (1U << 4)), 0x1234U, 0x5678U, 0U);
+    tuner_rds_decoder_process(&dec, &tmc1);
+    tuner_rds_decoder_process(&dec, &tmc2);
+
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_tmc);
+    CHECK(st.tmc_group_count == 2U);
+    CHECK(st.tmc_has_msg);
+    CHECK(st.tmc_last_event == 101U);
+    CHECK(st.tmc_last_location == 12345U);
+    CHECK(st.tmc_last_extent == 3U);
+    CHECK(st.tmc_last_direction == true);
+
+    // 5) Non-TMC ODA claiming Group 8A must prevent false TMC detection.
+    tuner_rds_decoder_reset(&dec);
+    tef_rds_raw_t oda_other = make_rds(0xD311U, (uint16_t)((3U << 12) | 16U), 0x0000U, 0x4BD7U, 0U);
+    tef_rds_raw_t grp8_non_tmc = make_rds(0xD311U, b8, c8, d8, 0U);
+    tuner_rds_decoder_process(&dec, &oda_other);
+    tuner_rds_decoder_process(&dec, &grp8_non_tmc);
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(!st.has_tmc && st.tmc_group_count == 0U);
+
+    // 6) Group 1A variant 1 sets has_tmc flag cleanly.
+    tuner_rds_decoder_reset(&dec);
+    tef_rds_raw_t g1a_tmc = make_rds(0xD312U, (uint16_t)(1U << 12), (uint16_t)(1U << 12), 0x0000U, 0U);
+    tuner_rds_decoder_process(&dec, &g1a_tmc);
+    tuner_rds_decoder_snapshot(&dec, &st);
+    CHECK(st.has_tmc);
+
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_long_ps_group_15a() != 0) return 1;
@@ -483,6 +622,7 @@ int main(void)
     if (test_rds_stats_and_raw_cache() != 0) return 1;
     if (test_long_ps_utf8_truncation_and_out_of_order() != 0) return 1;
     if (test_eon_ta_cancel_on_band_switch_and_seek_contract() != 0) return 1;
+    if (test_rds_di_oda_rtplus_tmc() != 0) return 1;
 
     printf("Batch 3 RDS protocol stack tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;

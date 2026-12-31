@@ -93,6 +93,10 @@ def test_html_css_structure():
           "FM MPX baseband sub-band analyzer telemetry cards present")
     check('id="mpxRdsDetail"' in index_html and 'id="mpxRdsBler"' in index_html and 'id="mpxRdsGroups"' in index_html and 'id="mpxRdsFrames"' in index_html and 'id="mpxRdsAf"' in index_html,
           "FM MPX deep RDS decoder panel (PS/Long PS/AF/EON/BLER/groups/frames) present")
+    check('id="specWfCanvas"' in index_html and 'id="specMpxWaterfall"' in index_html and 'id="mpxAuditGrid"' in index_html and 'id="mpxPilotRulerTrack"' in index_html and 'id="mpxDevDistBar"' in index_html,
+          "Audiophile MPX waterfall canvas, BS.412/Crest/Pilot ruler audit cards present")
+    check('id="mpxRdsRtPlus"' in index_html and 'id="mpxRdsDi"' in index_html and 'id="mpxRdsOda"' in index_html and 'id="mpxRdsTmc"' in index_html,
+          "RDS application layer UI (RT+/DI/ODA/TMC) present")
     check('0-15k L+R' in index_html and '23-53k L-R (38k)' in index_html and '57k RDS' in index_html and '>60k SCA/RDS2' in index_html,
           "FM MPX canvas sub-band zone labels present")
 
@@ -226,7 +230,62 @@ bins[4 * 67] = 111;  // 67 kHz SCA carrier = -27 dB (+30 dB above floor)
 const a2 = mpxBox.mpxAnalyzeBins(bins, 60, false);
 assert.strictEqual(a2.scaActive, true, 'SCA should trigger active above floor');
 
-console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), AIR sweep, and MPX analyzer verified');
+// 5. Test audiophile MPX analyzer (BS.412, Crest Factor, Pilot ruler, parabolic peaks, cutoff, SCA/RDS2, slope, OIRT).
+// Build realistic 15 kHz cutoff FM spectrum with 19 kHz pilot, 38 kHz L-R, 57 kHz RDS, 67 kHz SCA.
+const audBins = new Array(292).fill(11); // -57 dB floor
+for (let i = 2; i <= 58; i++) audBins[i] = 141; // 0.5..14.5 kHz audio = -18 dB
+for (let i = 59; i <= 60; i++) audBins[i] = 101; // 15 kHz roll-off
+// 19 kHz pilot with slight offset to 19.05 kHz
+audBins[75] = 121; audBins[76] = 145; audBins[77] = 127;
+// 38 kHz subcarrier
+audBins[151] = 111; audBins[152] = 135; audBins[153] = 111;
+// 57 kHz RDS
+audBins[227] = 85; audBins[228] = 108; audBins[229] = 85;
+// 67 kHz SCA spike (+30 dB above floor)
+audBins[267] = 75; audBins[268] = 111; audBins[269] = 75;
+
+const aud1 = mpxBox.mpxAnalyzeAudiophile({
+  bins: audBins, range_db: 60, rate_hz: 162500, polar: false, oirt: false,
+  peak_dev_khz10: 720, pilot_khz: 6.75, rds_khz: 2.1, mpx_power_dbr: 0.0,
+  hi_sub_khz: 67.0, hi_sub_db: -27.0, hi_sub_prom_db: 30.0, hi_max_khz: 74.6
+}, { wam: 8, usn: 5 }, null, false);
+assert(aud1 && aud1.polarScale === false, 'Standard FM mode');
+assert(Math.abs(aud1.pilotPct - 9.0) < 0.05 && aud1.pilotStatus === 'ok', '9% pilot must be in ITU 8-10% spec');
+assert(aud1.crestDb !== null && aud1.crestDb > 13 && aud1.crestDb < 16, 'Crest factor in expected range: ' + aud1.crestDb);
+assert(aud1.peaks.pilotKhz !== null && Math.abs(aud1.peaks.pilotKhz - 19.0) < 0.15, '19k parabolic peak');
+assert(aud1.peaks.c38Khz !== null && Math.abs(aud1.peaks.c38Khz - 38.0) < 0.15, '38k parabolic peak');
+assert(aud1.peaks.rdsKhz !== null && Math.abs(aud1.peaks.rdsKhz - 57.0) < 0.15, '57k parabolic peak');
+assert.strictEqual(aud1.cutoff, '15k', 'Expected ~15 kHz standard audio cutoff, got ' + aud1.cutoff);
+assert.strictEqual(aud1.hiddenSub.alert, true, 'Expected 67 kHz SCA alert');
+assert(Math.abs(aud1.hiddenSub.freqKhz - 67.0) < 0.2, '67 kHz SCA peak freq');
+assert.strictEqual(aud1.multipath, 'ok', 'Clean signal should report ok multipath');
+
+// 12 kHz cutoff test
+const cut12Bins = new Array(292).fill(11);
+for (let i = 2; i <= 46; i++) cut12Bins[i] = 141; // 0.5..11.5 kHz active, >12 kHz at floor
+const aud12 = mpxBox.mpxAnalyzeAudiophile({
+  bins: cut12Bins, range_db: 60, rate_hz: 162500, polar: false, oirt: false,
+  peak_dev_khz10: 500, pilot_khz: 5.0, rds_khz: 0.0, mpx_power_dbr: -1.0
+}, { wam: 42, usn: 12 }, null, false);
+assert.strictEqual(aud12.cutoff, '12k', 'Expected 12k cutoff, got ' + aud12.cutoff);
+assert.strictEqual(aud12.pilotStatus, 'low', '5.0 kHz pilot (<8%) should be low');
+assert.strictEqual(aud12.multipath, 'high', 'WAM=42 should trigger high multipath');
+
+// OIRT band auto-switch to 31.25 kHz polar ruler + 76 kHz RDS2/DARC backend spike test
+const oirtBins = new Array(292).fill(11);
+oirtBins[124] = 115; oirtBins[125] = 145; oirtBins[126] = 115; // 31.25 kHz polar subcarrier
+const audOirt = mpxBox.mpxAnalyzeAudiophile({
+  bins: oirtBins, range_db: 60, rate_hz: 168750, polar: false, oirt: true,
+  peak_dev_khz10: 500, pilot_khz: 4.5, rds_khz: 0.0, mpx_power_dbr: -2.0,
+  hi_sub_khz: 76.0, hi_sub_db: -31.0, hi_sub_prom_db: 26.0, hi_max_khz: 76.0
+}, { wam: 5, usn: 5 }, null, false);
+assert.strictEqual(audOirt.polarScale, true, 'OIRT band must auto-switch to 31.25 kHz polar scale');
+assert(audOirt.peaks.pilotKhz !== null && Math.abs(audOirt.peaks.pilotKhz - 31.25) < 0.15, '31.25k polar peak');
+assert.strictEqual(audOirt.peaks.c38Khz, null, 'OIRT polar hides 38k subcarrier');
+assert.strictEqual(audOirt.hiddenSub.alert, true, '76 kHz RDS2/DARC spike should alert');
+assert.strictEqual(audOirt.hiddenSub.tag, '76k RDS2/DARC', '76 kHz spike should be labeled 76k RDS2/DARC');
+
+console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), AIR sweep, and audiophile MPX analyzer verified');
 """
     tmp_js = ROOT / "build" / "_tmp_main_inline.js"
     tmp_js.parent.mkdir(parents=True, exist_ok=True)
@@ -253,6 +312,10 @@ def test_backend_air_sweep_wiring():
           "web_server.c parse_spectrum_band accepts AIR")
     check("tuner_controller_get_rds_stats" in web_c and '"block_bler"' in web_c and '"af_list"' in web_c and '"frames"' in web_c,
           "web_server.c exposes read-only RDS stats/BLER/AF/EON/raw frames")
+    check('"rtplus"' in web_c and '"oda"' in web_c and '"tmc"' in web_c and '"di"' in web_c,
+          "web_server.c exposes read-only RDS RT+/DI/ODA/TMC fields")
+    check('\\"hi_sub_khz\\"' in web_c and '\\"oirt\\"' in web_c,
+          "web_server.c exposes MPX OIRT flag and high-subcarrier spike metadata")
     check("case TEF_BAND_AIR:" in spec_c, "tuner_spectrum.c handles TEF_BAND_AIR")
     check("is_air ? tef6686_tune_hz(" in spec_c, "sweep_task tunes AIR via tef6686_tune_hz")
 
@@ -274,7 +337,8 @@ def test_backend_air_sweep_wiring():
         bin_path = td_path / "test_spectrum_sweep"
         cc = subprocess.run(
             [
-                "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
+                "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
                 f"-I{td_path}",
                 str(ROOT / "scripts" / "test_spectrum_sweep.c"),
                 "-lm", "-o", str(bin_path),

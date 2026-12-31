@@ -48,6 +48,88 @@ const char *tuner_rds_group_name(uint8_t group_idx)
     return s_rds_group_names[group_idx];
 }
 
+const char *tuner_rds_oda_name(uint16_t aid)
+{
+    switch (aid) {
+    case 0x0093U: return "DAB Cross-Ref";
+    case 0x0C24U: return "TMC (iTMC)";
+    case 0x0CC1U: return "Wireless Info";
+    case 0x0D45U: return "TMC (ALERT-C)";
+    case 0x0D8BU: return "RASANT";
+    case 0x1BDAU: return "RFT";
+    case 0x1DC2U: return "Enhanced TMC";
+    case 0x4400U: return "RDS-Light";
+    case 0x4AA1U: return "RASANT";
+    case 0x4AB7U: return "RT+ (Legacy)";
+    case 0x4BD7U: return "RT+";
+    case 0x4BD8U: return "RT+ for eRT";
+    case 0x4C59U: return "Citizen Emergency";
+    case 0x4D87U: return "RCS";
+    case 0x4D95U: return "EWS";
+    case 0x4D9AU: return "EWS (Geo)";
+    case 0x5757U: return "Personal Radio";
+    case 0x6363U: return "HybRadio";
+    case 0x6365U: return "RDS2 6365";
+    case 0x6552U: return "eRT";
+    case 0x6A7AU: return "Warning";
+    case 0xA911U: return "Data FM";
+    case 0xC350U: return "NRSC Song/Artist";
+    case 0xC3A1U: return "Personal Radio";
+    case 0xC3B0U: return "iTunes Tagging";
+    case 0xC3C3U: return "NAVTEQ Traffic";
+    case 0xC4D4U: return "eRT+";
+    case 0xC549U: return "SmartGrid";
+    case 0xC563U: return "ID Logic";
+    case 0xC6A7U: return "Veil";
+    case 0xC737U: return "UMC";
+    case 0xCB73U: return "HD Radio";
+    case 0xCB97U: return "Alert-Plus";
+    case 0xCC21U: return "CIT";
+    case 0xCD46U: return "TMC (ALERT-C)";
+    case 0xCD47U: return "TMC (Encrypted)";
+    case 0xCD9EU: return "EWS";
+    case 0xE123U: return "APS Gateway";
+    case 0xE1C1U: return "Action Code";
+    case 0xE319U: return "TMC";
+    case 0xE411U: return "Beacon";
+    case 0xE440U: return "eRT";
+    case 0xE4A6U: return "Traffic";
+    case 0xE5D7U: return "TMC";
+    case 0xE911U: return "EAS";
+    case 0xFF70U: return "Internet Conn";
+    case 0xFF7FU: return "RFT Logo";
+    case 0xFF80U: return "RFT Journaline";
+    case 0xFF81U: return "RFT Slideshow";
+    default:      return "ODA";
+    }
+}
+
+const char *tuner_rds_rtplus_class_name(uint8_t content_type)
+{
+    static const char *const k_rtplus_names[64] = {
+        "Dummy",          "Title",          "Album",          "Track",
+        "Artist",         "Composition",    "Movement",       "Conductor",
+        "Composer",       "Band",           "Comment",        "Genre",
+        "News",           "Local News",     "Stockmarket",    "Sport",
+        "Lottery",        "Horoscope",      "Daily Div.",     "Health",
+        "Event",          "Scene",          "Cinema",         "TV",
+        "Date/Time",      "Weather",        "Traffic",        "Alarm",
+        "Ad",             "URL",            "Other",          "Station Short",
+        "Station Long",   "Program Now",    "Program Next",   "Part",
+        "Host",           "Editorial",      "Freq",           "Homepage",
+        "Subchannel",     "Hotline",        "Studio Phone",   "Phone Other",
+        "SMS Studio",     "SMS Other",      "Email Hotline",  "Email Studio",
+        "Email Other",    "MMS Other",      "Chat",           "Chat Centre",
+        "Vote Question",  "Vote Centre",    "Reserved 54",    "Reserved 55",
+        "Private 56",     "Private 57",     "Private 58",     "Place",
+        "Appointment",    "Identifier",     "Purchase",       "Get Data"
+    };
+    if (content_type >= 64U) {
+        return "Unknown";
+    }
+    return k_rtplus_names[content_type];
+}
+
 static uint8_t block_error(uint16_t dec_error, unsigned shift)
 {
     return (uint8_t)((dec_error >> shift) & 0x03U);
@@ -281,6 +363,55 @@ static void reset_lps_buffer(tuner_rds_decoder_t *decoder)
     decoder->lps_segments = 0U;
 }
 
+static void clear_rtplus_texts(tuner_rds_decoder_t *decoder)
+{
+    decoder->state.rtplus_tag1 = 0U;
+    decoder->state.rtplus_tag2 = 0U;
+    decoder->state.rtplus_text1[0] = '\0';
+    decoder->state.rtplus_text2[0] = '\0';
+    decoder->rtplus_markers_valid = false;
+}
+
+static void apply_rtplus_slice(tuner_rds_decoder_t *decoder)
+{
+    if (!decoder->rtplus_markers_valid || !decoder->state.has_rt) {
+        return;
+    }
+    const size_t rt_cap = decoder->rt_is_2b ? 32U : 64U;
+
+    decoder->state.rtplus_tag1 = 0U;
+    decoder->state.rtplus_text1[0] = '\0';
+    if (decoder->rtplus_m_tag1 != 0U && decoder->rtplus_m_start1 < rt_cap) {
+        size_t len = (size_t)decoder->rtplus_m_len1 + 1U;
+        if ((size_t)decoder->rtplus_m_start1 + len > rt_cap) {
+            len = rt_cap - (size_t)decoder->rtplus_m_start1;
+        }
+        char out[65] = { 0 };
+        copy_clean_text(out, sizeof(out), &decoder->rt_buffer[decoder->rtplus_m_start1], len);
+        if (out[0] != '\0') {
+            decoder->state.rtplus_tag1 = decoder->rtplus_m_tag1;
+            strncpy(decoder->state.rtplus_text1, out, sizeof(decoder->state.rtplus_text1) - 1U);
+            decoder->state.rtplus_text1[sizeof(decoder->state.rtplus_text1) - 1U] = '\0';
+        }
+    }
+
+    decoder->state.rtplus_tag2 = 0U;
+    decoder->state.rtplus_text2[0] = '\0';
+    if (decoder->rtplus_m_tag2 != 0U && decoder->rtplus_m_start2 < rt_cap) {
+        size_t len = (size_t)decoder->rtplus_m_len2 + 1U;
+        if ((size_t)decoder->rtplus_m_start2 + len > rt_cap) {
+            len = rt_cap - (size_t)decoder->rtplus_m_start2;
+        }
+        char out[65] = { 0 };
+        copy_clean_text(out, sizeof(out), &decoder->rt_buffer[decoder->rtplus_m_start2], len);
+        if (out[0] != '\0') {
+            decoder->state.rtplus_tag2 = decoder->rtplus_m_tag2;
+            strncpy(decoder->state.rtplus_text2, out, sizeof(decoder->state.rtplus_text2) - 1U);
+            decoder->state.rtplus_text2[sizeof(decoder->state.rtplus_text2) - 1U] = '\0';
+        }
+    }
+}
+
 static void sync_rt_context(tuner_rds_decoder_t *decoder, bool ab, bool is_2b)
 {
     if (!decoder->rt_ab_valid) {
@@ -292,6 +423,7 @@ static void sync_rt_context(tuner_rds_decoder_t *decoder, bool ab, bool is_2b)
         decoder->state.rt[0] = '\0';
         decoder->state.rt_raw[0] = '\0';
         decoder->state.has_rt = false;
+        clear_rtplus_texts(decoder);
     }
 
     if (!decoder->rt_group_valid) {
@@ -303,6 +435,7 @@ static void sync_rt_context(tuner_rds_decoder_t *decoder, bool ab, bool is_2b)
         decoder->state.rt[0] = '\0';
         decoder->state.rt_raw[0] = '\0';
         decoder->state.has_rt = false;
+        clear_rtplus_texts(decoder);
     }
 }
 
@@ -666,6 +799,108 @@ static void rds_raw_free(rds_raw_t *ctx)
 #endif
 }
 
+static void decode_oda_3a(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw,
+                          bool c_ok, bool d_ok)
+{
+    if (!d_ok || raw->block_d == 0U) {
+        return;
+    }
+    const uint16_t aid = raw->block_d;
+    const uint8_t agt = (uint8_t)(raw->block_b & 0x1FU);
+    // Group code 0x00 (not carried in an ODA group) or 0x1F (temporary/reserved).
+    const uint8_t group_idx = (agt == 0U || agt == 0x1FU) ? 0xFFU : agt;
+    const uint16_t msg_bits = c_ok ? raw->block_c : 0U;
+
+    int found = -1;
+    for (uint8_t i = 0U; i < decoder->state.oda_count; i++) {
+        if (decoder->state.oda[i].aid == aid) {
+            found = (int)i;
+            break;
+        }
+    }
+    if (found >= 0) {
+        if (group_idx != 0xFFU) {
+            decoder->state.oda[found].group_idx = group_idx;
+        }
+        if (c_ok) {
+            decoder->state.oda[found].msg_bits = msg_bits;
+        }
+    } else if (decoder->state.oda_count < TUNER_RDS_ODA_MAX) {
+        uint8_t idx = decoder->state.oda_count++;
+        decoder->state.oda[idx].aid = aid;
+        decoder->state.oda[idx].group_idx = group_idx;
+        decoder->state.oda[idx].msg_bits = msg_bits;
+    }
+
+    if (aid == TUNER_RDS_AID_RTPLUS) {
+        decoder->state.has_rtplus = true;
+        if (group_idx != 0xFFU && (group_idx & 1U) == 0U) {
+            decoder->rtplus_carrier_group = group_idx;
+            decoder->state.rtplus_group = group_idx;
+        }
+    } else if (aid == TUNER_RDS_AID_TMC) {
+        decoder->state.has_tmc = true;
+        if (group_idx != 0xFFU && (group_idx & 1U) == 0U) {
+            decoder->tmc_carrier_group = group_idx;
+        }
+    }
+}
+
+static void decode_rtplus_group(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw,
+                                bool c_ok, bool d_ok)
+{
+    if (!c_ok || !d_ok) {
+        return;
+    }
+    const bool toggle = (raw->block_b & (1U << 4)) != 0U;
+    const bool running = (raw->block_b & (1U << 3)) != 0U;
+    const uint8_t tag1 = (uint8_t)(((raw->block_b & 0x07U) << 3) | ((raw->block_c >> 13) & 0x07U));
+    const uint8_t start1 = (uint8_t)((raw->block_c >> 7) & 0x3FU);
+    const uint8_t len1 = (uint8_t)((raw->block_c >> 1) & 0x3FU);
+    const uint8_t tag2 = (uint8_t)(((raw->block_c & 0x01U) << 5) | ((raw->block_d >> 11) & 0x1FU));
+    const uint8_t start2 = (uint8_t)((raw->block_d >> 5) & 0x3FU);
+    const uint8_t len2 = (uint8_t)(raw->block_d & 0x1FU);
+
+    decoder->state.has_rtplus = true;
+    decoder->state.rtplus_running = running;
+    decoder->state.rtplus_toggle = toggle;
+    decoder->rtplus_m_tag1 = tag1;
+    decoder->rtplus_m_start1 = start1;
+    decoder->rtplus_m_len1 = len1;
+    decoder->rtplus_m_tag2 = tag2;
+    decoder->rtplus_m_start2 = start2;
+    decoder->rtplus_m_len2 = len2;
+    decoder->rtplus_markers_valid = true;
+
+    apply_rtplus_slice(decoder);
+}
+
+static void decode_tmc_group(tuner_rds_decoder_t *decoder, const tef_rds_raw_t *raw,
+                             bool c_ok, bool d_ok)
+{
+    decoder->state.has_tmc = true;
+    decoder->state.tmc_group_count++;
+
+    if (!c_ok || !d_ok) {
+        return;
+    }
+    const bool tuning_info = (raw->block_b & (1U << 4)) != 0U;
+    const bool single_group = (raw->block_b & (1U << 3)) != 0U;
+    const bool clean = (raw->dec_error & 0xFF00U) == 0U;
+    // ALERT-C single-group user message (T=0, F=1) carries 11-bit event & 16-bit location.
+    if (!tuning_info && single_group && clean) {
+        const uint16_t event = (uint16_t)(raw->block_c & 0x07FFU);
+        const uint16_t location = raw->block_d;
+        if (event != 0U && location != 0U) {
+            decoder->state.tmc_last_event = event;
+            decoder->state.tmc_last_location = location;
+            decoder->state.tmc_last_extent = (uint8_t)((raw->block_c >> 11) & 0x07U);
+            decoder->state.tmc_last_direction = (raw->block_c & (1U << 14)) != 0U;
+            decoder->state.tmc_has_msg = true;
+        }
+    }
+}
+
 static void reset_decoded_fields_only(tuner_rds_decoder_t *decoder)
 {
     bool initialized = (decoder->magic == RDS_DECODER_MAGIC);
@@ -678,6 +913,8 @@ static void reset_decoded_fields_only(tuner_rds_decoder_t *decoder)
     decoder->raw_ctx = saved_raw;
     decoder->tuned_freq_khz = saved_freq;
     decoder->state.mode = (uint8_t)saved_mode;
+    decoder->rtplus_carrier_group = 0xFFU;
+    decoder->tmc_carrier_group = 16U; // Default Group 8A
     reset_rt_buffer(decoder);
     reset_lps_buffer(decoder);
 }
@@ -838,6 +1075,19 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
         decoder->state.tp = (raw->block_b & (1U << 10)) != 0;
         decoder->state.has_tp = true;
 
+        // Group 0A/0B Decoder Identification (DI) bit in block B bit 2, muxed by offset 0..3:
+        // offset 0 -> Dynamic PTY (d3), 1 -> Compressed (d2), 2 -> Artificial Head (d1), 3 -> Stereo (d0).
+        {
+            uint8_t di_off = (uint8_t)(raw->block_b & 0x03U);
+            uint8_t di_bit = (uint8_t)(1U << (3U - di_off));
+            decoder->state.di_seen_mask |= di_bit;
+            if ((raw->block_b & (1U << 2)) != 0U) {
+                decoder->state.di_flags |= di_bit;
+            } else {
+                decoder->state.di_flags &= (uint8_t)~di_bit;
+            }
+        }
+
         // Group 0A (group == 0) carries two AF codes in block C (Method A or Method B).
         if (group == 0 && c_ok) {
             decode_af_pair(decoder, (uint8_t)(raw->block_c >> 8), (uint8_t)(raw->block_c & 0xFFU));
@@ -880,12 +1130,17 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
         break;
     }
     case 2: {
-        // Group 1A (version A) Slow Labeling Code variant 0 carries Extended Country Code (ECC).
-        if (c_ok && (((raw->block_c >> 12) & 0x07U) == 0U)) {
-            uint8_t ecc = (uint8_t)(raw->block_c & 0xFFU);
-            if (ecc != 0x00U) {
-                decoder->state.ecc = ecc;
-                decoder->state.has_ecc = true;
+        // Group 1A Slow Labeling Codes: variant 0 = ECC, variant 1 = TMC ID.
+        if (c_ok) {
+            uint8_t variant = (uint8_t)((raw->block_c >> 12) & 0x07U);
+            if (variant == 0U) {
+                uint8_t ecc = (uint8_t)(raw->block_c & 0xFFU);
+                if (ecc != 0x00U) {
+                    decoder->state.ecc = ecc;
+                    decoder->state.has_ecc = true;
+                }
+            } else if (variant == 1U) {
+                decoder->state.has_tmc = true;
             }
         }
         break;
@@ -910,6 +1165,9 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
                 copy_clean_text(decoder->state.rt, sizeof(decoder->state.rt), decoder->rt_buffer, 64);
                 copy_raw_rt_text(decoder->state.rt_raw, sizeof(decoder->state.rt_raw), decoder->rt_buffer, 64);
                 decoder->state.has_rt = decoder->state.rt[0] != '\0';
+                if (decoder->state.has_rt) {
+                    apply_rtplus_slice(decoder);
+                }
             }
         }
         break;
@@ -933,13 +1191,49 @@ void tuner_rds_decoder_process(tuner_rds_decoder_t *decoder, const tef_rds_raw_t
                 copy_clean_text(decoder->state.rt, sizeof(decoder->state.rt), decoder->rt_buffer, 32);
                 copy_raw_rt_text(decoder->state.rt_raw, sizeof(decoder->state.rt_raw), decoder->rt_buffer, 32);
                 decoder->state.has_rt = decoder->state.rt[0] != '\0';
+                if (decoder->state.has_rt) {
+                    apply_rtplus_slice(decoder);
+                }
             }
         }
+        break;
+    }
+    case 6: {
+        // Group 3A: Open Data Applications (ODA) identification and group assignment.
+        decode_oda_3a(decoder, raw, c_ok, d_ok);
         break;
     }
     case 8: {
         if (c_ok && d_ok) {
             decode_clock_time(decoder, raw);
+        }
+        break;
+    }
+    case 10: // 5A
+    case 12: // 6A
+    case 14: // 7A
+    case 16: // 8A
+    case 18: // 9A
+    case 22: // 11A
+    case 24: // 12A
+    case 26: { // 13A
+        // ODA carrier A-groups: RT+ (Group 11A or 3A-assigned group) and TMC (Group 8A).
+        if (decoder->rtplus_carrier_group == group) {
+            decode_rtplus_group(decoder, raw, c_ok, d_ok);
+        }
+        if (group == decoder->tmc_carrier_group) {
+            // Avoid misclassifying 8A as TMC if 3A explicitly assigned 8A to another non-TMC ODA.
+            bool claimed_by_other = false;
+            for (uint8_t i = 0U; i < decoder->state.oda_count; i++) {
+                if (decoder->state.oda[i].group_idx == group &&
+                    decoder->state.oda[i].aid != TUNER_RDS_AID_TMC) {
+                    claimed_by_other = true;
+                    break;
+                }
+            }
+            if (!claimed_by_other) {
+                decode_tmc_group(decoder, raw, c_ok, d_ok);
+            }
         }
         break;
     }

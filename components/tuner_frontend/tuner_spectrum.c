@@ -180,6 +180,90 @@ static float mpx_band_deviation(const float *power, int bins, float bin_hz,
     return 75.0f * sqrtf(sum / 1.5f);
 }
 
+// Parabolic (3-point quadratic) peak frequency estimator in log-power (dB) domain.
+float tuner_mpx_parabolic_peak_khz(const float *power, int bins, float bin_hz,
+                                   float from_hz, float to_hz, float *out_peak_db)
+{
+    if (out_peak_db) {
+        *out_peak_db = -100.0f;
+    }
+    if (!power || bins < 3 || bin_hz <= 0.0f || to_hz <= from_hz) {
+        return 0.0f;
+    }
+    int start = (int)ceilf(from_hz / bin_hz);
+    int end = (int)floorf(to_hz / bin_hz);
+    if (start < 1) start = 1;
+    if (end > bins - 2) end = bins - 2;
+    if (start > end) {
+        return 0.0f;
+    }
+
+    int best = start;
+    float best_p = power[start];
+    for (int k = start + 1; k <= end; k++) {
+        if (power[k] > best_p) {
+            best_p = power[k];
+            best = k;
+        }
+    }
+    if (best_p <= 0.0f) {
+        return 0.0f;
+    }
+
+    const float y0 = 10.0f * log10f(power[best - 1] + 1e-12f);
+    const float y1 = 10.0f * log10f(power[best] + 1e-12f);
+    const float y2 = 10.0f * log10f(power[best + 1] + 1e-12f);
+    const float denom = y0 - 2.0f * y1 + y2;
+    float delta = 0.0f;
+    if (fabsf(denom) > 1e-6f) {
+        delta = 0.5f * (y0 - y2) / denom;
+        if (delta < -0.5f) delta = -0.5f;
+        if (delta > 0.5f) delta = 0.5f;
+    }
+    if (out_peak_db) {
+        *out_peak_db = y1;
+    }
+    return ((float)best + delta) * bin_hz / 1000.0f;
+}
+
+// Detect hidden SCA (67 kHz) / RDS2 (66.5/71.25/76 kHz) / DARC (76 kHz) spikes
+// across raw FFT bins up to the real Nyquist/table ceiling (74.6..76 kHz).
+void tuner_mpx_detect_high_subcarrier(const float *power, int bins, float bin_hz,
+                                      float floor_db, float *out_khz,
+                                      float *out_db, float *out_prom_db,
+                                      float *out_max_khz)
+{
+    if (out_khz) *out_khz = 0.0f;
+    if (out_db) *out_db = floor_db;
+    if (out_prom_db) *out_prom_db = 0.0f;
+    if (out_max_khz) *out_max_khz = 0.0f;
+    if (!power || bins < 4 || bin_hz <= 0.0f) {
+        return;
+    }
+
+    float max_hz = (float)(bins - 1) * bin_hz;
+    if (max_hz > 76500.0f) {
+        max_hz = 76500.0f;
+    }
+    if (out_max_khz) {
+        *out_max_khz = max_hz / 1000.0f;
+    }
+    if (max_hz < 67000.0f) {
+        return;
+    }
+
+    float peak_db = floor_db;
+    float peak_khz = tuner_mpx_parabolic_peak_khz(
+        power, bins, bin_hz, 66500.0f, max_hz, &peak_db);
+    float prom = peak_db - floor_db;
+    if (prom < 0.0f) {
+        prom = 0.0f;
+    }
+    if (out_khz) *out_khz = (prom >= 6.0f) ? peak_khz : 0.0f;
+    if (out_db) *out_db = peak_db;
+    if (out_prom_db) *out_prom_db = prom;
+}
+
 esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out)
 {
     if (!out) {
@@ -322,6 +406,7 @@ esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out)
     }
 
     // Dynamic range follows the 10th-percentile noise floor with 3 dB headroom.
+    float floor_db = -(float)w->range_db;
     int last = (int)(73000.0f * (float)n / rate);
     if (last > bins) last = bins;
     if (last > 12) {
@@ -332,7 +417,7 @@ esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out)
         qsort(w->sorted, (size_t)count, sizeof(float), compare_float_asc);
         int idx = last / 10;
         if (idx >= count) idx = count - 1;
-        float floor_db = 10.0f * log10f(w->sorted[idx] + 1e-9f) - 3.0f;
+        floor_db = 10.0f * log10f(w->sorted[idx] + 1e-9f) - 3.0f;
         int candidate = ((int)(-floor_db + 3.0f) / 4) * 4;
         if (candidate < 20) candidate = 20;
         if (candidate > 80) candidate = 80;
@@ -348,12 +433,22 @@ esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out)
     }
 
     const bool polar_locked = tef6686_is_polar_locked();
+    const bool is_oirt = (state.active_band == TEF_BAND_OIRT);
+    const bool use_polar_pilot = polar_locked || (is_oirt && !state.status.stereo);
     const float bin_hz = rate / (float)n;
-    const float pilot_center = polar_locked ? 31250.0f : 19000.0f;
+    const float pilot_center = use_polar_pilot ? 31250.0f : 19000.0f;
     const float pilot_khz = mpx_band_deviation(
         w->power, bins, bin_hz,
         pilot_center - 2.5f * bin_hz, pilot_center + 2.5f * bin_hz);
     const float rds_khz = mpx_band_deviation(w->power, bins, bin_hz, 54600.0f, 59400.0f);
+
+    float hi_sub_khz = 0.0f;
+    float hi_sub_db = floor_db;
+    float hi_sub_prom_db = 0.0f;
+    float hi_max_khz = 0.0f;
+    tuner_mpx_detect_high_subcarrier(w->power, bins, bin_hz, floor_db + 3.0f,
+                                     &hi_sub_khz, &hi_sub_db,
+                                     &hi_sub_prom_db, &hi_max_khz);
 
     // Map FFT bins onto 292 display columns at 250 Hz/column (0..73 kHz).
     const float range_f = (float)w->range_db;
@@ -385,12 +480,17 @@ esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out)
 
     out->valid = true;
     out->polar = polar_locked;
+    out->oirt = is_oirt;
     out->freq_hz = freq_hz;
     out->sample_rate_hz = rate_hz;
     out->peak_dev_khz10 = peak_dev_khz10;
     out->pilot_khz = pilot_khz;
     out->rds_khz = rds_khz;
     out->mpx_power_dbr = mpx_power_dbr;
+    out->hi_sub_khz = hi_sub_khz;
+    out->hi_sub_db = hi_sub_db;
+    out->hi_sub_prom_db = hi_sub_prom_db;
+    out->hi_max_khz = hi_max_khz;
     out->range_db = w->range_db;
 
     xSemaphoreGive(s_mpx_mutex);

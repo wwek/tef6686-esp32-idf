@@ -19,8 +19,29 @@ typedef struct {
 
 #define TUNER_RDS_AF_MAX               50U
 #define TUNER_RDS_EON_MAX              12U
+#define TUNER_RDS_ODA_MAX              8U
 #define TUNER_RDS_GROUP_SLOTS          32U
 #define TUNER_EON_TA_RETURN_TIMEOUT_MS 10000U
+
+// Group 0A/0B Decoder Identification (DI) bitmask (IEC 62106 Section 3.2.1.5)
+#define TUNER_RDS_DI_STEREO            (1U << 0) // offset 3: d0
+#define TUNER_RDS_DI_ARTIFICIAL_HEAD   (1U << 1) // offset 2: d1
+#define TUNER_RDS_DI_COMPRESSED        (1U << 2) // offset 1: d2
+#define TUNER_RDS_DI_DYNAMIC_PTY       (1U << 3) // offset 0: d3
+
+// Well-known Open Data Application (Group 3A) AIDs
+#define TUNER_RDS_AID_DAB_XREF         0x0093U
+#define TUNER_RDS_AID_RTPLUS           0x4BD7U
+#define TUNER_RDS_AID_RTPLUS_ERT       0x4BD8U
+#define TUNER_RDS_AID_ERT              0x6552U
+#define TUNER_RDS_AID_TMC              0xCD46U
+#define TUNER_RDS_AID_RFT_LOGO         0xFF7FU
+
+typedef struct {
+    uint16_t aid;
+    uint16_t msg_bits;
+    uint8_t group_idx; // 0..31 (0A..15B), 0xFF when unbound (e.g. 0x00/0x1F)
+} tuner_rds_oda_entry_t;
 
 typedef enum {
     TUNER_RDS_MODE_STANDARD = 0,
@@ -95,6 +116,29 @@ typedef struct {
     bool eon_ta_active;
     uint32_t eon_ta_freq_khz;
     uint16_t eon_ta_pi;
+    // Group 0A/0B Decoder Identification (DI) flags
+    uint8_t di_flags;
+    uint8_t di_seen_mask;
+    // Group 3A Open Data Applications (ODA)
+    uint8_t oda_count;
+    tuner_rds_oda_entry_t oda[TUNER_RDS_ODA_MAX];
+    // RadioText Plus (RT+, Group 11A or ODA-assigned A-group)
+    bool has_rtplus;
+    bool rtplus_running;
+    bool rtplus_toggle;
+    uint8_t rtplus_group;
+    uint8_t rtplus_tag1;
+    uint8_t rtplus_tag2;
+    char rtplus_text1[65];
+    char rtplus_text2[65];
+    // Group 8A Traffic Message Channel (TMC) basic detection & counters
+    bool has_tmc;
+    bool tmc_has_msg;
+    uint32_t tmc_group_count;
+    uint16_t tmc_last_event;
+    uint16_t tmc_last_location;
+    uint8_t tmc_last_extent;
+    bool tmc_last_direction;
 } tuner_rds_state_t;
 
 typedef enum {
@@ -146,6 +190,15 @@ typedef struct {
     uint8_t af_codes[TUNER_RDS_AF_MAX];
     bool af_lf_mf_next;
     char eon_ps_buf[TUNER_RDS_EON_MAX][9];
+    uint8_t rtplus_carrier_group; // 0xFF until Group 3A AID 0x4BD7 assigns an A-group
+    uint8_t tmc_carrier_group;    // Default 16 (8A), updated by Group 3A AID 0xCD46
+    bool rtplus_markers_valid;
+    uint8_t rtplus_m_tag1;
+    uint8_t rtplus_m_start1;
+    uint8_t rtplus_m_len1;
+    uint8_t rtplus_m_tag2;
+    uint8_t rtplus_m_start2;
+    uint8_t rtplus_m_len2;
     uint32_t magic;
     tuner_rds_mode_t mode;
     rds_raw_t *raw_ctx;
@@ -161,6 +214,8 @@ bool tuner_rds_decoder_process_raw_bits(tuner_rds_decoder_t *decoder, uint16_t s
 void tuner_rds_decoder_snapshot(const tuner_rds_decoder_t *decoder, tuner_rds_state_t *state);
 void tuner_rds_decoder_get_stats(const tuner_rds_decoder_t *decoder, tuner_rds_stats_t *stats);
 const char *tuner_rds_group_name(uint8_t group_idx);
+const char *tuner_rds_oda_name(uint16_t aid);
+const char *tuner_rds_rtplus_class_name(uint8_t content_type);
 
 // Pure-C, 32-bit tick wrap-safe EON TA auto-switch & 10 s return state machine.
 void tuner_eon_ta_init(tuner_eon_ta_tracker_t *tr);

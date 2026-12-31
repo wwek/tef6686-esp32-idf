@@ -300,6 +300,7 @@
 </div>
 </div>
 <div class="rds-rt" id="rdsrt" data-placeholder="—"></div>
+<div class="rds-rtplus-row hidden" id="rdsRtPlusBar"></div>
 </div>
 </section>
 <section class="card" id="spectrumCard">
@@ -314,7 +315,10 @@
 <div class="spec-controls" id="specMpxControls">
 <button id="specMpxToggle" type="button" class="compact" data-i18n="spec_start">Start</button>
 <button id="specMpxHold" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
+<button id="specMpxWaterfall" type="button" class="secondary compact active" data-i18n="spec_wf_toggle">Waterfall</button>
+<button id="specMpxWfClear" type="button" class="secondary compact" data-i18n="spec_wf_clear">Clear WF</button>
 <button id="specMpxReset" type="button" class="secondary compact" data-i18n="spec_reset">Reset</button>
+<span class="spec-est-note" id="specMpxEstNote" data-i18n="spec_mpx_approx_note">Approx. · ~317.4 Hz FFT bin</span>
 </div>
 <div class="spec-controls hidden" id="specSweepControls">
 <label class="field"><span data-i18n="spec_band">Band</span>
@@ -348,6 +352,9 @@
 <div class="spec-canvas-wrap">
 <canvas class="spec-canvas" id="specCanvas" width="880" height="192"></canvas>
 </div>
+<div class="spec-wf-wrap" id="specWfWrap">
+<canvas class="spec-wf-canvas" id="specWfCanvas" width="880" height="112"></canvas>
+</div>
 <div id="specMpxDetails">
 <div class="spec-metrics" id="specMpxMetrics">
 <div class="stat"><div class="label" data-i18n="spec_mpx_peak">Peak Dev</div><div class="value mono" id="mpxPeakDev">--</div><div class="spec-sub-val" id="mpxPeakSub">±75 kHz ref</div></div>
@@ -361,6 +368,48 @@
 <div class="stat"><div class="label" data-i18n="spec_mpx_sca">&gt;60k SCA/RDS2</div><div class="value mono" id="mpxScaVal">--</div><div class="spec-sub-val" id="mpxScaState">--</div></div>
 <div class="stat"><div class="label" data-i18n="spec_mpx_baseband">Baseband</div><div class="value mono" id="mpxStereoMode">--</div><div class="spec-sub-val" id="mpxRateVal">--</div></div>
 </div>
+<div class="mpx-audit-grid" id="mpxAuditGrid">
+<div class="mpx-subcard">
+<div class="mpx-subhead"><span data-i18n="spec_mpx_audit_mod">Modulation &amp; BS.412 (Approx.)</span><span class="mono" id="mpxDevHistN">N=0</span></div>
+<div class="mpx-kv">
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_mpx_bs412_lbl">BS.412 (60s / Inst)</span><span class="v" id="mpxBs412Detail">--</span></div>
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_mpx_crest_lbl">Crest Factor (Approx.)</span><span class="v" id="mpxCrestVal">--</span></div>
+</div>
+<div>
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_mpx_dev_hist">Deviation History</span><span class="mono" id="mpxOverPct">&gt;75k: 0%</span></div>
+<div class="mpx-dist-bar" id="mpxDevDistBar">
+<div class="mpx-dist-seg b0" id="mpxDistB0" style="width:0%"></div>
+<div class="mpx-dist-seg b1" id="mpxDistB1" style="width:0%"></div>
+<div class="mpx-dist-seg b2" id="mpxDistB2" style="width:0%"></div>
+<div class="mpx-dist-seg b3" id="mpxDistB3" style="width:0%"></div>
+<div class="mpx-dist-seg b4" id="mpxDistB4" style="width:0%"></div>
+</div>
+<div class="mpx-dist-legend" id="mpxDevDistLegend"><span>&lt;25k 0%</span><span>25-50k 0%</span><span>50-65k 0%</span><span>65-75k 0%</span><span>&gt;75k 0%</span></div>
+</div>
+</div>
+<div class="mpx-subcard">
+<div class="mpx-subhead"><span id="mpxPilotAuditTitle" data-i18n="spec_mpx_audit_pilot">19k Pilot Ruler &amp; Peaks</span><span class="mono" id="mpxPilotPctTag">--</span></div>
+<div class="mpx-ruler-wrap">
+<div class="mpx-ruler-track" id="mpxPilotRulerTrack">
+<div class="mpx-ruler-zone" id="mpxPilotZone" style="left:53.3%;width:13.4%"></div>
+<div class="mpx-ruler-fill" id="mpxPilotFill" style="width:0%"></div>
+<div class="mpx-ruler-pin" id="mpxPilotPin" style="left:0%"></div>
+</div>
+<div class="mpx-ruler-scale" id="mpxPilotScale"><span>0%</span><span>5%</span><span id="mpxPilotStdSpan" data-i18n="spec_mpx_pilot_std">ITU 8-10% (±6.0-7.5 kHz)</span><span>15%</span></div>
+</div>
+<div class="mpx-kv">
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_mpx_peaks_lbl">Parabolic Peaks (est.)</span><span class="v" id="mpxParabolicPeaks">--</span></div>
+</div>
+</div>
+<div class="mpx-subcard">
+<div class="mpx-subhead"><span data-i18n="spec_mpx_audit_health">Cutoff / SCA / Multipath</span><span class="mono" id="mpxHiCeilingTag">≤73k</span></div>
+<div class="mpx-kv">
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_mpx_cutoff_lbl">0-15k Audio Cutoff</span><span class="v" id="mpxCutoffVal">--</span></div>
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_mpx_sca_lbl">67k SCA / 66.5-76k RDS2</span><span class="v" id="mpxScaAlertVal">--</span></div>
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_mpx_slope_lbl">23-53k Slope / Multipath</span><span class="v" id="mpxSlopeVal">--</span></div>
+</div>
+</div>
+</div>
 <div class="mpx-rds-grid" id="mpxRdsDetail">
 <div class="mpx-subcard">
 <div class="mpx-subhead"><span data-i18n="spec_rds_detail">RDS Baseband Decoder</span><span class="mono" id="mpxRdsModeTag">--</span></div>
@@ -369,6 +418,21 @@
 <div class="mpx-kv-row"><span class="k">PI / PTY / ECC / CT</span><span class="v" id="mpxRdsMeta">--</span></div>
 <div class="mpx-kv-row"><span class="k">RT</span><span class="v" id="mpxRdsRt">--</span></div>
 <div class="mpx-kv-row hidden" id="mpxRdsRawRtRow"><span class="k" data-i18n="spec_rds_raw_rt">Raw RT</span><span class="v" id="mpxRdsRawRt">--</span></div>
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_rds_rtplus">RT+ (11A)</span><span class="v" id="mpxRdsRtPlus">--</span></div>
+<div class="mpx-kv-row"><span class="k" data-i18n="spec_rds_tmc">TMC (8A)</span><span class="v" id="mpxRdsTmc">--</span></div>
+</div>
+<div>
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_di">DI Flags</span><span class="mono" id="mpxRdsDiMask">--</span></div>
+<div class="mpx-chips" id="mpxRdsDi">
+<span class="mpx-chip di-unk" id="rdsDiStereo" data-i18n="spec_rds_di_st">Stereo</span>
+<span class="mpx-chip di-unk" id="rdsDiArtHead" data-i18n="spec_rds_di_ah">Art.Head</span>
+<span class="mpx-chip di-unk" id="rdsDiComp" data-i18n="spec_rds_di_cmp">Compr.</span>
+<span class="mpx-chip di-unk" id="rdsDiDynPty" data-i18n="spec_rds_di_dpty">DynPTY</span>
+</div>
+</div>
+<div>
+<div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_oda">ODA (3A)</span><span class="mono" id="mpxRdsOdaCount">0</span></div>
+<div class="mpx-chips" id="mpxRdsOda"><span class="mpx-empty">--</span></div>
 </div>
 <div>
 <div class="mpx-subhead" style="margin-bottom:4px"><span data-i18n="spec_rds_af">AF List</span><span class="mono" id="mpxRdsAfMeta">0</span></div>
@@ -832,6 +896,21 @@ if(ct){ct.hidden=!d.ct;if(d.ct)ct.textContent='CT:'+d.ct.replace('T',' ').slice(
 const tp=document.getElementById('rdstp'),ta=document.getElementById('rdsta');
 if(tp){tp.className=d.tp?'on-accent':'';tp.style.opacity=d.tp?1:.4;}
 if(ta){ta.className=d.ta?'on-red':'';ta.style.opacity=d.ta?1:.4;}
+const rtpBar=document.getElementById('rdsRtPlusBar');
+if(rtpBar){
+rtpBar.textContent='';
+const rtp=d.rtplus||null;
+const items=[];
+if(rtp&&rtp.text1)items.push((rtp.tag1_name||('T'+rtp.tag1))+': '+rtp.text1);
+if(rtp&&rtp.text2)items.push((rtp.tag2_name||('T'+rtp.tag2))+': '+rtp.text2);
+rtpBar.classList.toggle('hidden',!items.length);
+items.forEach(txt=>{
+const sp=document.createElement('span');
+sp.className='mpx-chip ok';
+sp.textContent=txt;
+rtpBar.appendChild(sp);
+});
+}
 if(typeof specUpdateRdsDetail==='function')specUpdateRdsDetail(d);
 }
 function updateWorkBadge(){
@@ -2064,6 +2143,8 @@ const SW_METER_BANDS=[
 let specMode='mpx';
 let mpxRunning=false,mpxInFlight=false,mpxTimer=null,mpxResetNext=false;
 let mpxPeakHold=false,mpxPeakBins=null,mpxLastData=null,mpxLastRange=60,mpxMaxDevKhz10=0,mpxLastFreqHz=0;
+let mpxWaterfallOn=true,mpxAvgDbBins=null;
+let mpxDevHist=[0,0,0,0,0],mpxDevHistN=0;
 let sweepAuto=false,sweepPollTimer=null,sweepAutoTimer=null,sweepInFlight=false;
 let sweepAutoScale=true,sweepPeakHold=false,sweepPeakLevels=null,sweepLastData=null,sweepLastGen=0;
 let specHoverX=-1,pendingSweepAction=null;
@@ -2182,6 +2263,7 @@ if(tMpx)tMpx.classList.toggle('active',specMode==='mpx');
 if(tSwp)tSwp.classList.toggle('active',specMode==='sweep');
 showEl('specMpxControls',specMode==='mpx');
 showEl('specMpxDetails',specMode==='mpx');
+showEl('specWfWrap',specMode==='mpx'&&mpxWaterfallOn);
 showEl('specSweepControls',specMode==='sweep');
 const swField=document.getElementById('specSwBandField');
 if(swField)swField.classList.toggle('hidden',specResolveSweepBand()!=='SW');
@@ -2189,6 +2271,8 @@ const mpxTog=document.getElementById('specMpxToggle');
 if(mpxTog){mpxTog.textContent=tr(mpxRunning?'spec_stop':'spec_start');mpxTog.className=mpxRunning?'danger compact':'compact';}
 const mpxH=document.getElementById('specMpxHold');
 if(mpxH)mpxH.classList.toggle('active',mpxPeakHold);
+const mpxWfBtn=document.getElementById('specMpxWaterfall');
+if(mpxWfBtn)mpxWfBtn.classList.toggle('active',mpxWaterfallOn);
 const swRun=!!(sweepLastData&&sweepLastData.running);
 const swStop=document.getElementById('specSweepStopBtn');
 if(swStop)swStop.disabled=!swRun&&!sweepAuto;
@@ -2228,6 +2312,28 @@ return {ctx,w:cw,h:ch};
 function mpxBinToDb(binVal,rangeDb){
 return -((201-Math.max(1,Math.min(201,binVal)))/200)*(rangeDb||60);
 }
+function mpxParabolicPeakKhz(bins,rangeDb,loKhz,hiKhz,minPeakDb){
+if(!Array.isArray(bins)||bins.length<8)return null;
+const r=rangeDb||60;
+const i0=Math.max(1,Math.round(loKhz*4));
+const i1=Math.min(bins.length-2,Math.round(hiKhz*4));
+if(i0>i1)return null;
+let best=i0,bestDb=mpxBinToDb(bins[i0],r);
+for(let i=i0+1;i<=i1;i++){
+const db=mpxBinToDb(bins[i],r);
+if(db>bestDb){bestDb=db;best=i;}
+}
+if(Number.isFinite(minPeakDb)&&bestDb<minPeakDb)return null;
+const y0=mpxBinToDb(bins[best-1],r),y1=bestDb,y2=mpxBinToDb(bins[best+1],r);
+const denom=y0-2*y1+y2;
+let delta=0;
+if(Math.abs(denom)>1e-6){
+delta=0.5*(y0-y2)/denom;
+if(delta<-0.5)delta=-0.5;
+if(delta>0.5)delta=0.5;
+}
+return {freqKhz:(best+delta)*0.25,peakDb:bestDb};
+}
 function mpxAnalyzeBins(bins,rangeDb,polar){
 if(!Array.isArray(bins)||bins.length<240)return null;
 const r=rangeDb||60;
@@ -2250,7 +2356,6 @@ const lmr=polar?bandStats(20,42):bandStats(23,53);
 const c38=polar?bandStats(30.75,31.75):bandStats(37.5,38.5);
 const rds=bandStats(55,59);
 const sca=bandStats(60,72.75);
-// Estimate noise floor from quietest 10th percentile across 0.5..72.75 kHz.
 const vals=[];
 for(let i=2;i<bins.length;i++)vals.push(mpxBinToDb(bins[i],r));
 vals.sort((a,b)=>a-b);
@@ -2265,6 +2370,204 @@ scaPeakDb:sca.peakDb,scaActive:(sca.peakDb-floorDb)>=8.0,
 floorDb
 };
 }
+function mpxAnalyzeAudiophile(d,quality,avgDbBins,forcePolar){
+if(!d||!Array.isArray(d.bins)||d.bins.length<240)return null;
+const bins=d.bins,r=d.range_db||60;
+const polarScale=!!(forcePolar||d.polar||d.oirt);
+const base=mpxAnalyzeBins(bins,r,polarScale);
+if(!base)return null;
+const floorDb=base.floorDb;
+const dbAt=i=>(avgDbBins&&avgDbBins.length===bins.length)?avgDbBins[i]:mpxBinToDb(bins[i],r);
+// 1) Approximate instantaneous ITU-R BS.412 power (dBr relative to 19 kHz sine)
+//    Convert 250 Hz display columns back to approximate raw FFT bin spacing (~317.4/329.6 Hz).
+const binScale=(Number.isFinite(d.rate_hz)&&d.rate_hz>100000)?(250/(d.rate_hz/512)):(250/317.38);
+let linTotal=0;
+for(let i=1;i<bins.length;i++){
+linTotal+=Math.pow(10,mpxBinToDb(bins[i],r)/10)*binScale;
+}
+const instBs412Dbr=10*Math.log10(((75*75*linTotal)/(1.5*19*19))+1e-9);
+// 2) Crest Factor (Peak deviation / RMS deviation in dB, approximate).
+const peakDevKhz=Number.isFinite(d.peak_dev_khz10)?(d.peak_dev_khz10/10):null;
+const bs412Ref=(d.mpx_power_dbr!==null&&Number.isFinite(d.mpx_power_dbr))?d.mpx_power_dbr:instBs412Dbr;
+const rmsDevKhz=(19/Math.SQRT2)*Math.pow(10,bs412Ref/20);
+let crestDb=null,crestClass='bal';
+if(peakDevKhz!==null&&peakDevKhz>1.0&&rmsDevKhz>0.5){
+crestDb=20*Math.log10(peakDevKhz/rmsDevKhz);
+if(crestDb<11.0)crestClass='tight';
+else if(crestDb>15.5)crestClass='dyn';
+else crestClass='bal';
+}
+// 3) 19 kHz Pilot (or OIRT 31.25 kHz Polar) percentage ruler + parabolic peak frequency estimates.
+const pilotKhz=Number.isFinite(d.pilot_khz)?d.pilot_khz:0;
+const pilotPct=(pilotKhz/75)*100;
+let pilotStatus='low';
+if(polarScale){
+pilotStatus=pilotKhz>=2.0?'ok':'low';
+}else{
+if(pilotPct>=8.0&&pilotPct<=10.0)pilotStatus='ok';
+else if(pilotPct>10.0)pilotStatus='high';
+else pilotStatus='low';
+}
+const pkMin=floorDb+6.0;
+const pPilot=polarScale
+?mpxParabolicPeakKhz(bins,r,30.0,32.5,pkMin)
+:mpxParabolicPeakKhz(bins,r,18.0,20.0,pkMin);
+const p38=polarScale?null:mpxParabolicPeakKhz(bins,r,37.0,39.0,pkMin);
+const pRds=mpxParabolicPeakKhz(bins,r,55.5,58.5,pkMin);
+// 4) 0-15 kHz audio high-frequency cutoff detection (12k / 15k / 16k).
+const segAvgDb=(lo,hi)=>{
+const a=Math.max(1,Math.round(lo*4)),b=Math.min(bins.length-1,Math.round(hi*4));
+let s=0,c=0;
+for(let i=a;i<=b;i++){s+=dbAt(i);c++;}
+return c>0?s/c:-r;
+};
+const eMid=segAvgDb(4.0,10.0);
+const e12=segAvgDb(12.25,14.5);
+const e15=segAvgDb(15.25,16.5);
+const e17=segAvgDb(16.75,17.75);
+let cutoff='quiet',cutoffKhz=0;
+if(eMid-floorDb>=10.0){
+if((eMid-e12)>=9.0&&(e12-floorDb)<7.0){
+cutoff='12k';cutoffKhz=12;
+}else if((e15-floorDb)>=8.0&&(e15-e17)>=5.0){
+cutoff='16k';cutoffKhz=16;
+}else{
+cutoff='15k';cutoffKhz=15;
+}
+}
+// 5) 67 kHz SCA / 66.5-76 kHz RDS2 / DARC hidden subcarrier spike alert.
+const dispSpike=mpxParabolicPeakKhz(bins,r,60.5,72.5,floorDb+8.0);
+const dispProm=dispSpike?(dispSpike.peakDb-floorDb):0;
+const hiProm=(Number.isFinite(d.hi_sub_prom_db)&&d.hi_sub_khz>0)?d.hi_sub_prom_db:0;
+const hiKhz=(Number.isFinite(d.hi_sub_khz)&&d.hi_sub_khz>0)?d.hi_sub_khz:0;
+const ceilingKhz=(Number.isFinite(d.hi_max_khz)&&d.hi_max_khz>70)?d.hi_max_khz:73.0;
+let alertFreq=0,alertProm=0,alertTag='';
+if(hiProm>=8.0&&hiProm>=dispProm){
+alertFreq=hiKhz;alertProm=hiProm;
+}else if(dispSpike&&dispProm>=8.0){
+alertFreq=dispSpike.freqKhz;alertProm=dispProm;
+}
+if(alertFreq>0){
+if(Math.abs(alertFreq-67.0)<=1.0)alertTag='67k SCA/66.5k RDS2';
+else if(Math.abs(alertFreq-71.25)<=1.0)alertTag='71.25k RDS2';
+else if(alertFreq>=74.5)alertTag='76k RDS2/DARC';
+else alertTag='SCA/Sub';
+}
+// 6) 23-53 kHz high-frequency noise floor slope (dB / 10 kHz) + multipath hint.
+const winCenters=[24,28,32,42,46,50];
+const pts=[];
+for(let w=0;w<winCenters.length;w++){
+const fc=winCenters[w];
+const i0=Math.max(1,Math.round((fc-1.5)*4));
+const i1=Math.min(bins.length-1,Math.round((fc+1.5)*4));
+const arr=[];
+for(let i=i0;i<=i1;i++)arr.push(dbAt(i));
+arr.sort((a,b)=>a-b);
+const q25=arr[Math.floor(arr.length*0.25)];
+if(Number.isFinite(q25))pts.push([fc,q25]);
+}
+let slopeDbPer10k=0;
+if(pts.length>=3){
+let sx=0,sy=0,sxx=0,sxy=0;
+for(let i=0;i<pts.length;i++){sx+=pts[i][0];sy+=pts[i][1];sxx+=pts[i][0]*pts[i][0];sxy+=pts[i][0]*pts[i][1];}
+const nPts=pts.length,den=nPts*sxx-sx*sx;
+if(Math.abs(den)>1e-6)slopeDbPer10k=((nPts*sxy-sx*sy)/den)*10;
+}
+const wam=quality&&Number.isFinite(quality.wam)?quality.wam:0;
+const usn=quality&&Number.isFinite(quality.usn)?quality.usn:0;
+let multipath='ok';
+if(wam>=35||usn>=35||slopeDbPer10k>=5.5)multipath='high';
+else if(wam>=18||usn>=18||slopeDbPer10k>=2.5)multipath='mild';
+return {
+polarScale,
+instBs412Dbr,
+rmsDevKhz,
+crestDb,
+crestClass,
+pilotPct,
+pilotStatus,
+peaks:{
+pilotKhz:pPilot?pPilot.freqKhz:null,
+c38Khz:p38?p38.freqKhz:null,
+rdsKhz:pRds?pRds.freqKhz:null
+},
+cutoff,
+cutoffKhz,
+hiddenSub:{
+alert:alertFreq>0,
+freqKhz:alertFreq,
+promDb:alertProm,
+tag:alertTag,
+ceilingKhz
+},
+slopeDbPer10k,
+multipath,
+wam,
+usn
+};
+}
+function mpxIsOirtPolar(d){
+return !!((d&&(d.polar||d.oirt))||(typeof currentBand!=='undefined'&&currentBand==='OIRT'));
+}
+function specWfColor(norm){
+const v=Math.max(0,Math.min(1,norm));
+const stops=[[6,10,20],[14,42,115],[14,132,212],[34,197,94],[245,208,24],[249,115,22],[239,68,68]];
+const pos=v*(stops.length-1);
+const idx=Math.min(stops.length-2,Math.floor(pos));
+const f=pos-idx;
+const a=stops[idx],b=stops[idx+1];
+return [
+Math.round(a[0]+(b[0]-a[0])*f),
+Math.round(a[1]+(b[1]-a[1])*f),
+Math.round(a[2]+(b[2]-a[2])*f)
+];
+}
+function specWfClear(){
+const c=document.getElementById('specWfCanvas');
+if(!c)return;
+const ctx=c.getContext('2d');
+if(!ctx)return;
+ctx.fillStyle='#05080d';
+ctx.fillRect(0,0,c.width,c.height);
+}
+function specWfPush(d){
+if(!mpxWaterfallOn||specMode!=='mpx'||!d||!Array.isArray(d.bins)||!d.bins.length)return;
+const canvas=document.getElementById('specWfCanvas');
+if(!canvas)return;
+const cw=Math.max(300,Math.floor(canvas.clientWidth||880));
+const ch=Math.max(72,Math.floor(canvas.clientHeight||112));
+if(canvas.width!==cw||canvas.height!==ch){
+canvas.width=cw;canvas.height=ch;
+const c0=canvas.getContext('2d');
+if(c0){c0.fillStyle='#05080d';c0.fillRect(0,0,cw,ch);}
+}
+const ctx=canvas.getContext('2d');
+if(!ctx)return;
+const padL=40,padR=10,pw=Math.max(10,cw-padL-padR);
+const rowH=2;
+ctx.drawImage(canvas,0,0,cw,ch-rowH,0,rowH,cw,ch-rowH);
+ctx.fillStyle='#05080d';
+ctx.fillRect(0,0,cw,rowH);
+const img=ctx.createImageData(pw,rowH);
+const data=img.data,bins=d.bins,n=bins.length;
+for(let x=0;x<pw;x++){
+const bi=Math.min(n-1,Math.floor((x/(pw-1))*(n-1)));
+const norm=Math.max(0,Math.min(1,(bins[bi]-1)/200));
+const rgb=specWfColor(norm);
+for(let y=0;y<rowH;y++){
+const off=(y*pw+x)*4;
+data[off]=rgb[0];data[off+1]=rgb[1];data[off+2]=rgb[2];data[off+3]=255;
+}
+}
+ctx.putImageData(img,padL,0);
+const polar=mpxIsOirtPolar(d);
+const mk=polar?[31.25,57]:[19,38,57];
+ctx.fillStyle='rgba(255,255,255,0.28)';
+for(let i=0;i<mk.length;i++){
+const mx=Math.round(padL+(mk[i]/73)*pw);
+ctx.fillRect(mx,0,1,1);
+}
+}
 function specDrawMpx(){
 const g=specPrepCanvas();
 if(!g)return;
@@ -2274,7 +2577,7 @@ const pw=w-padL-padR,ph=h-padT-padB;
 ctx.fillStyle='#080c12';
 ctx.fillRect(0,0,w,h);
 const rangeDb=(mpxLastData&&mpxLastData.range_db)||mpxLastRange||60;
-const polar=!!(mpxLastData&&mpxLastData.polar);
+const polar=mpxIsOirtPolar(mpxLastData);
 const xAt=f=>padL+(f/73)*pw;
 // Sub-band shaded zones (0-15k L+R, 23-53k L-R, 55-59k RDS, >60k SCA/RDS2/DARC).
 const zones=polar?[
@@ -2513,9 +2816,22 @@ text('specCursor',tr('spec_sweep_hover',{freq:specFormatFreq(data.band,rawF),lev
 function specRedrawCurrent(){
 if(specMode==='mpx')specDrawMpx();else specDrawSweep();
 }
+function mpxResetHistAndAvg(){
+mpxDevHist=[0,0,0,0,0];mpxDevHistN=0;mpxAvgDbBins=null;
+text('mpxDevHistN','N=0');
+text('mpxOverPct','>75k: 0%');
+for(let i=0;i<5;i++){const el=document.getElementById('mpxDistB'+i);if(el)el.style.width='0%';}
+const leg=document.getElementById('mpxDevDistLegend');
+if(leg)leg.innerHTML='<span>&lt;25k 0%</span><span>25-50k 0%</span><span>50-65k 0%</span><span>65-75k 0%</span><span>&gt;75k 0%</span>';
+}
 function specUpdateMpxMetrics(d){
 if(!d)return;
-if(d.freq_hz&&d.freq_hz!==mpxLastFreqHz){mpxLastFreqHz=d.freq_hz;mpxMaxDevKhz10=0;}
+if(d.freq_hz&&d.freq_hz!==mpxLastFreqHz){
+mpxLastFreqHz=d.freq_hz;mpxMaxDevKhz10=0;
+mpxResetHistAndAvg();
+specWfClear();
+}
+const polarScale=mpxIsOirtPolar(d);
 const pkEl=document.getElementById('mpxPeakDev');
 const mxEl=document.getElementById('mpxMaxDev');
 if(Number.isFinite(d.peak_dev_khz10)){
@@ -2531,32 +2847,62 @@ mxEl.textContent=maxDev.toFixed(1)+' kHz';
 mxEl.className='value mono'+(maxDev>75?' bad-text':maxDev>68?' warn-text':'');
 }
 text('mpxMaxSub',maxDev>75?(tr('spec_mpx_over')+' +'+(maxDev-75).toFixed(1)+'k'):'≤75 kHz OK');
+const bIdx=curDev<25?0:curDev<50?1:curDev<65?2:curDev<=75?3:4;
+mpxDevHist[bIdx]++;mpxDevHistN++;
+const pcts=mpxDevHist.map(v=>Math.round((v*100)/Math.max(1,mpxDevHistN)));
+text('mpxDevHistN','N='+mpxDevHistN);
+const overEl=document.getElementById('mpxOverPct');
+if(overEl){
+overEl.textContent='>75k: '+pcts[4]+'%';
+overEl.className='mono'+(pcts[4]>5?' bad-text':pcts[4]>0?' warn-text':'');
+}
+for(let i=0;i<5;i++){
+const seg=document.getElementById('mpxDistB'+i);
+if(seg)seg.style.width=((mpxDevHist[i]*100)/Math.max(1,mpxDevHistN)).toFixed(1)+'%';
+}
+const leg=document.getElementById('mpxDevDistLegend');
+if(leg){
+leg.innerHTML='<span>&lt;25k '+pcts[0]+'%</span><span>25-50k '+pcts[1]+'%</span><span>50-65k '+pcts[2]+'%</span><span>65-75k '+pcts[3]+'%</span><span>&gt;75k '+pcts[4]+'%</span>';
+}
 }else{
 text('mpxPeakDev','--');text('mpxMaxDev','--');
 }
 const pl=document.getElementById('mpxPilotLabel');
-if(pl)pl.textContent=tr(d.polar?'spec_mpx_polar':'spec_mpx_pilot');
+if(pl)pl.textContent=tr(polarScale?'spec_mpx_polar':'spec_mpx_pilot');
 text('mpxPilotVal',Number.isFinite(d.pilot_khz)?(d.pilot_khz.toFixed(2)+' kHz'):'--');
 text('mpxRdsVal',Number.isFinite(d.rds_khz)?(d.rds_khz.toFixed(2)+' kHz'):'--');
 const pwrEl=document.getElementById('mpxPowerVal');
-if(pwrEl){
 const validPwr=d.mpx_power_dbr!==null&&Number.isFinite(d.mpx_power_dbr);
+if(pwrEl){
 pwrEl.textContent=validPwr?((d.mpx_power_dbr>=0?'+':'')+d.mpx_power_dbr.toFixed(1)+' dBr'):'--';
 pwrEl.className='value mono'+(validPwr&&d.mpx_power_dbr>0?' warn-text':'');
 }
 text('mpxRangeVal','-'+((d.range_db)||60)+' dB');
 const rateKhz=Number.isFinite(d.rate_hz)&&d.rate_hz>0?((d.rate_hz/1000).toFixed(1)+' kHz'):'--';
 text('mpxRateVal','Fs '+rateKhz);
+const binHzTxt=Number.isFinite(d.rate_hz)&&d.rate_hz>0?(d.rate_hz/512).toFixed(1):'317.4';
+text('specMpxEstNote',(window.I18N&&I18N.lang()==='zh')?('近似估算 · ~'+binHzTxt+' Hz FFT bin'):('Approx. · ~'+binHzTxt+' Hz FFT bin'));
 const stereoActive=!!(currentStatus&&currentStatus.stereo);
-text('mpxStereoMode',d.polar?'OIRT Polar':(stereoActive?tr('status_stereo'):tr('status_mono')));
-const info=mpxAnalyzeBins(d.bins,d.range_db||60,!!d.polar);
+text('mpxStereoMode',d.polar?'OIRT Polar':(polarScale?'OIRT 31.25k':(stereoActive?tr('status_stereo'):tr('status_mono'))));
+if(Array.isArray(d.bins)&&d.bins.length>=240){
+const rDb=d.range_db||60;
+if(!mpxAvgDbBins||mpxAvgDbBins.length!==d.bins.length){
+mpxAvgDbBins=d.bins.map(v=>mpxBinToDb(v,rDb));
+}else{
+for(let i=0;i<d.bins.length;i++){
+const curDb=mpxBinToDb(d.bins[i],rDb);
+mpxAvgDbBins[i]=mpxAvgDbBins[i]*0.82+curDb*0.18;
+}
+}
+}
+const info=mpxAnalyzeBins(d.bins,d.range_db||60,polarScale);
 if(info){
 text('mpxPilotDb',info.pilotPeakDb.toFixed(1)+' dB');
 text('mpxRdsDb',info.rdsPeakDb.toFixed(1)+' dB');
 text('mpxLprVal',info.lprPeakDb.toFixed(1)+' dB');
 text('mpxLprAvg','avg '+info.lprPwrDb.toFixed(1)+' dB');
 text('mpxLmrVal',info.lmrPeakDb.toFixed(1)+' dB');
-text('mpx38kVal',(d.polar?'31.25k ':'38k ')+info.c38PeakDb.toFixed(1)+' dB');
+text('mpx38kVal',(polarScale?'31.25k ':'38k ')+info.c38PeakDb.toFixed(1)+' dB');
 text('mpxDiffVal',(info.diffDb>=0?'+':'')+info.diffDb.toFixed(1)+' dB');
 text('mpxDiffSub','floor '+info.floorDb.toFixed(0)+' dB');
 const scaEl=document.getElementById('mpxScaVal');
@@ -2565,6 +2911,66 @@ scaEl.textContent=info.scaPeakDb.toFixed(1)+' dB';
 scaEl.className='value mono'+(info.scaActive?' warn-text':'');
 }
 text('mpxScaState',tr(info.scaActive?'spec_mpx_sca_act':'spec_mpx_sca_floor'));
+}
+const aud=mpxAnalyzeAudiophile(d,currentQuality,mpxAvgDbBins,polarScale);
+if(aud){
+const p60=validPwr?((d.mpx_power_dbr>=0?'+':'')+d.mpx_power_dbr.toFixed(1)+' dBr'):'--';
+const pInst=(aud.instBs412Dbr>=0?'+':'')+aud.instBs412Dbr.toFixed(1)+' dBr';
+text('mpxBs412Detail',p60+' / '+pInst);
+const crEl=document.getElementById('mpxCrestVal');
+if(crEl){
+if(aud.crestDb!==null){
+crEl.textContent=aud.crestDb.toFixed(1)+' dB · '+tr('spec_mpx_crest_'+aud.crestClass);
+crEl.className='v'+(aud.crestClass==='tight'?' warn-text':aud.crestClass==='dyn'?' ok-text':'');
+}else{crEl.textContent='--';crEl.className='v';}
+}
+text('mpxPilotAuditTitle',tr(polarScale?'spec_mpx_audit_polar':'spec_mpx_audit_pilot'));
+text('mpxPilotStdSpan',tr(polarScale?'spec_mpx_polar_std':'spec_mpx_pilot_std'));
+const zone=document.getElementById('mpxPilotZone');
+if(zone){
+if(polarScale){zone.style.left='20%';zone.style.width='26%';}
+else{zone.style.left='53.3%';zone.style.width='13.4%';}
+}
+const pctClamped=Math.max(0,Math.min(100,(aud.pilotPct/15)*100));
+const pf=document.getElementById('mpxPilotFill'),pp=document.getElementById('mpxPilotPin');
+if(pf)pf.style.width=pctClamped.toFixed(1)+'%';
+if(pp)pp.style.left='calc('+pctClamped.toFixed(1)+'% - 1px)';
+const pctTag=document.getElementById('mpxPilotPctTag');
+if(pctTag){
+pctTag.textContent=aud.pilotPct.toFixed(1)+'% ('+tr('spec_mpx_pilot_'+aud.pilotStatus)+')';
+pctTag.className='mono'+(aud.pilotStatus==='ok'?' ok-text':aud.pilotStatus==='high'?' bad-text':' warn-text');
+}
+const pkParts=[];
+if(polarScale){
+pkParts.push('31.25k:'+(aud.peaks.pilotKhz!==null?aud.peaks.pilotKhz.toFixed(2)+'k':'--'));
+}else{
+pkParts.push('19k:'+(aud.peaks.pilotKhz!==null?aud.peaks.pilotKhz.toFixed(2)+'k':'--'));
+pkParts.push('38k:'+(aud.peaks.c38Khz!==null?aud.peaks.c38Khz.toFixed(2)+'k':'--'));
+}
+pkParts.push('57k:'+(aud.peaks.rdsKhz!==null?aud.peaks.rdsKhz.toFixed(2)+'k':'--'));
+text('mpxParabolicPeaks',pkParts.join(' · '));
+text('mpxHiCeilingTag','≤'+aud.hiddenSub.ceilingKhz.toFixed(1)+'k');
+const cutEl=document.getElementById('mpxCutoffVal');
+if(cutEl){
+cutEl.textContent=tr('spec_mpx_cutoff_'+aud.cutoff);
+cutEl.className='v'+(aud.cutoff==='12k'?' warn-text':aud.cutoff==='15k'?' ok-text':'');
+}
+const scaAlertEl=document.getElementById('mpxScaAlertVal');
+if(scaAlertEl){
+if(aud.hiddenSub.alert){
+scaAlertEl.textContent=tr('spec_mpx_sca_alert')+': '+aud.hiddenSub.freqKhz.toFixed(2)+'k ('+aud.hiddenSub.tag+', +'+aud.hiddenSub.promDb.toFixed(0)+' dB)';
+scaAlertEl.className='v bad-text';
+}else{
+scaAlertEl.textContent=tr('spec_mpx_sca_clean');
+scaAlertEl.className='v';
+}
+}
+const slEl=document.getElementById('mpxSlopeVal');
+if(slEl){
+const sStr=(aud.slopeDbPer10k>=0?'+':'')+aud.slopeDbPer10k.toFixed(1)+' dB/10k';
+slEl.textContent=sStr+' · '+tr('spec_mpx_mp_'+aud.multipath);
+slEl.className='v'+(aud.multipath==='high'?' bad-text':aud.multipath==='mild'?' warn-text':' ok-text');
+}
 }
 }
 function specUpdateRdsDetail(d){
@@ -2589,6 +2995,59 @@ if(rawRow){
 const hasRaw=!!(d.rt_raw&&d.rt_raw.trim()&&d.rt_raw!==d.rt);
 rawRow.classList.toggle('hidden',!hasRaw);
 if(hasRaw)text('mpxRdsRawRt',d.rt_raw);
+}
+// RT+ (Group 11A / ODA-assigned group)
+const rtp=d.rtplus||null;
+const rtpParts=[];
+if(rtp&&rtp.text1)rtpParts.push((rtp.tag1_name||('T'+rtp.tag1))+': '+rtp.text1);
+if(rtp&&rtp.text2)rtpParts.push((rtp.tag2_name||('T'+rtp.tag2))+': '+rtp.text2);
+if(rtpParts.length){
+text('mpxRdsRtPlus',rtpParts.join(' · ')+(rtp.running?' ●':''));
+}else if(rtp&&rtp.active){
+text('mpxRdsRtPlus',(rtp.group||'11A')+' active'+(rtp.running?' · RUN':''));
+}else{
+text('mpxRdsRtPlus','--');
+}
+// TMC (Group 8A)
+const tmc=d.tmc||null;
+if(tmc&&tmc.active){
+let tStr='8A ×'+Number(tmc.count||0);
+if(tmc.has_msg)tStr+=' · Evt '+tmc.event+' Loc '+tmc.location+(tmc.direction?' (-)':' (+)')+' Ext '+tmc.extent;
+text('mpxRdsTmc',tStr);
+}else{
+text('mpxRdsTmc',tr('spec_rds_tmc_idle'));
+}
+// DI Flags (Group 0A/0B)
+const di=d.di||null;
+const seen=di?Number(di.seen||0):0;
+text('mpxRdsDiMask',seen?('0x'+seen.toString(16).toUpperCase()):'--');
+const setDi=(id,bit,val)=>{
+const el=document.getElementById(id);
+if(!el)return;
+el.className='mpx-chip '+((seen&bit)?(val?'di-on':'di-off'):'di-unk');
+};
+setDi('rdsDiStereo',1,di&&di.stereo);
+setDi('rdsDiArtHead',2,di&&di.artificial_head);
+setDi('rdsDiComp',4,di&&di.compressed);
+setDi('rdsDiDynPty',8,di&&di.dynamic_pty);
+// ODA (Group 3A)
+const odaList=Array.isArray(d.oda)?d.oda:[];
+text('mpxRdsOdaCount',String(odaList.length));
+const odaBox=document.getElementById('mpxRdsOda');
+if(odaBox){
+odaBox.textContent='';
+if(!odaList.length){
+const sp=document.createElement('span');sp.className='mpx-empty';sp.textContent='--';odaBox.appendChild(sp);
+}else{
+odaList.forEach(o=>{
+const sp=document.createElement('span');
+sp.className='mpx-chip grp';
+const b=document.createElement('b');b.textContent=String(o.aid||'----');
+sp.appendChild(b);
+sp.appendChild(document.createTextNode(' '+(o.name||'ODA')+(o.group&&o.group!=='--'?(' ('+o.group+')'):'')));
+odaBox.appendChild(sp);
+});
+}
 }
 const afWrap=document.getElementById('mpxRdsAf');
 const afList=Array.isArray(d.af_list)?d.af_list:[];
@@ -2692,6 +3151,7 @@ else for(let i=0;i<d.bins.length;i++)if(d.bins[i]>mpxPeakBins[i])mpxPeakBins[i]=
 }
 specUpdateMpxMetrics(d);
 specDrawMpx();
+specWfPush(d);
 setMsgKey('specMsg','',null,'');
 }
 }catch(e){
@@ -2831,7 +3291,9 @@ bind('specTabMpx','click',()=>specSwitchTab('mpx'));
 bind('specTabSweep','click',()=>specSwitchTab('sweep'));
 bind('specMpxToggle','click',()=>specSetMpxRunning(!mpxRunning));
 bind('specMpxHold','click',()=>{mpxPeakHold=!mpxPeakHold;if(mpxPeakHold&&mpxLastData&&Array.isArray(mpxLastData.bins))mpxPeakBins=mpxLastData.bins.slice();specUpdateButtons();specDrawMpx();});
-bind('specMpxReset','click',()=>{mpxPeakBins=null;mpxMaxDevKhz10=0;mpxResetNext=true;text('mpxMaxDev','--');text('mpxMaxSub','--');if(mpxRunning)specMpxTick();else specDrawMpx();});
+bind('specMpxWaterfall','click',()=>{mpxWaterfallOn=!mpxWaterfallOn;specUpdateButtons();if(mpxWaterfallOn&&mpxLastData)specWfPush(mpxLastData);});
+bind('specMpxWfClear','click',()=>specWfClear());
+bind('specMpxReset','click',()=>{mpxPeakBins=null;mpxMaxDevKhz10=0;mpxResetNext=true;mpxResetHistAndAvg();specWfClear();text('mpxMaxDev','--');text('mpxMaxSub','--');if(mpxRunning)specMpxTick();else specDrawMpx();});
 bind('specSweepBand','change',()=>specUpdateButtons());
 bind('specSweepBtn','click',()=>specStartSweep(false));
 bind('specSweepAutoBtn','click',()=>{if(sweepAuto){specStopSweep();}else{sweepAuto=true;specUpdateButtons();specStartSweep(true);}});

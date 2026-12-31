@@ -944,6 +944,76 @@ static void add_rds_state(cJSON *root)
     cJSON_AddBoolToObject(root, "pi_sure", rds->pi_sure);
     cJSON_AddBoolToObject(root, "tp", rds->has_tp && rds->tp);
     cJSON_AddBoolToObject(root, "ta", rds->has_ta && rds->ta);
+
+    // Group 0A/0B Decoder Identification (DI) flags
+    cJSON *di_obj = cJSON_CreateObject();
+    if (di_obj != NULL) {
+        cJSON_AddNumberToObject(di_obj, "seen", rds->di_seen_mask);
+        cJSON_AddBoolToObject(di_obj, "stereo", (rds->di_flags & TUNER_RDS_DI_STEREO) != 0U);
+        cJSON_AddBoolToObject(di_obj, "artificial_head",
+                              (rds->di_flags & TUNER_RDS_DI_ARTIFICIAL_HEAD) != 0U);
+        cJSON_AddBoolToObject(di_obj, "compressed",
+                              (rds->di_flags & TUNER_RDS_DI_COMPRESSED) != 0U);
+        cJSON_AddBoolToObject(di_obj, "dynamic_pty",
+                              (rds->di_flags & TUNER_RDS_DI_DYNAMIC_PTY) != 0U);
+        cJSON_AddItemToObject(root, "di", di_obj);
+    }
+
+    // Group 3A Open Data Applications (ODA)
+    cJSON *oda_arr = cJSON_CreateArray();
+    if (oda_arr != NULL) {
+        uint8_t lim = rds->oda_count;
+        if (lim > TUNER_RDS_ODA_MAX) lim = TUNER_RDS_ODA_MAX;
+        for (uint8_t i = 0U; i < lim; i++) {
+            cJSON *item = cJSON_CreateObject();
+            if (!item) continue;
+            char aid_hex[6];
+            snprintf(aid_hex, sizeof(aid_hex), "%04X", (unsigned)rds->oda[i].aid);
+            cJSON_AddStringToObject(item, "aid", aid_hex);
+            cJSON_AddStringToObject(item, "group",
+                                    rds->oda[i].group_idx < TUNER_RDS_GROUP_SLOTS
+                                        ? tuner_rds_group_name(rds->oda[i].group_idx)
+                                        : "--");
+            cJSON_AddStringToObject(item, "name", tuner_rds_oda_name(rds->oda[i].aid));
+            cJSON_AddItemToArray(oda_arr, item);
+        }
+        cJSON_AddItemToObject(root, "oda", oda_arr);
+    }
+
+    // RadioText Plus (RT+, Group 11A or ODA-assigned group)
+    cJSON *rtp_obj = cJSON_CreateObject();
+    if (rtp_obj != NULL) {
+        cJSON_AddBoolToObject(rtp_obj, "active", rds->has_rtplus);
+        cJSON_AddBoolToObject(rtp_obj, "running", rds->rtplus_running);
+        cJSON_AddStringToObject(rtp_obj, "group",
+                                rds->has_rtplus && rds->rtplus_group < TUNER_RDS_GROUP_SLOTS
+                                    ? tuner_rds_group_name(rds->rtplus_group)
+                                    : "");
+        cJSON_AddNumberToObject(rtp_obj, "tag1", rds->rtplus_tag1);
+        cJSON_AddStringToObject(rtp_obj, "tag1_name",
+                                rds->rtplus_tag1 ? tuner_rds_rtplus_class_name(rds->rtplus_tag1) : "");
+        cJSON_AddStringToObject(rtp_obj, "text1", rds->rtplus_text1);
+        cJSON_AddNumberToObject(rtp_obj, "tag2", rds->rtplus_tag2);
+        cJSON_AddStringToObject(rtp_obj, "tag2_name",
+                                rds->rtplus_tag2 ? tuner_rds_rtplus_class_name(rds->rtplus_tag2) : "");
+        cJSON_AddStringToObject(rtp_obj, "text2", rds->rtplus_text2);
+        cJSON_AddItemToObject(root, "rtplus", rtp_obj);
+    }
+
+    // Group 8A Traffic Message Channel (TMC) basic recognition & counters
+    cJSON *tmc_obj = cJSON_CreateObject();
+    if (tmc_obj != NULL) {
+        cJSON_AddBoolToObject(tmc_obj, "active", rds->has_tmc);
+        cJSON_AddNumberToObject(tmc_obj, "count", (double)rds->tmc_group_count);
+        cJSON_AddBoolToObject(tmc_obj, "has_msg", rds->tmc_has_msg);
+        if (rds->tmc_has_msg) {
+            cJSON_AddNumberToObject(tmc_obj, "event", rds->tmc_last_event);
+            cJSON_AddNumberToObject(tmc_obj, "location", rds->tmc_last_location);
+            cJSON_AddNumberToObject(tmc_obj, "extent", rds->tmc_last_extent);
+            cJSON_AddBoolToObject(tmc_obj, "direction", rds->tmc_last_direction);
+        }
+        cJSON_AddItemToObject(root, "tmc", tmc_obj);
+    }
     free(rds);
 
     tuner_rds_stats_t *st = (tuner_rds_stats_t *)heap_caps_calloc(
@@ -3173,7 +3243,7 @@ static esp_err_t h_get_spectrum_mpx(httpd_req_t *req)
         return send_json_error(req, "500 Internal Server Error", esp_err_to_name(cap_err));
     }
 
-    const size_t buf_cap = 2048U;
+    const size_t buf_cap = 2304U;
     char *buf = (char *)heap_caps_malloc(buf_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) {
         buf = (char *)malloc(buf_cap);
@@ -3192,16 +3262,22 @@ static esp_err_t h_get_spectrum_mpx(httpd_req_t *req)
 
     int pos = snprintf(
         buf, buf_cap,
-        "{\"ok\":true,\"polar\":%s,\"freq_hz\":%" PRIu32 ",\"rate_hz\":%" PRIu32 ","
+        "{\"ok\":true,\"polar\":%s,\"oirt\":%s,\"freq_hz\":%" PRIu32 ",\"rate_hz\":%" PRIu32 ","
         "\"peak_dev_khz10\":%u,\"pilot_khz\":%.2f,\"rds_khz\":%.2f,"
-        "\"mpx_power_dbr\":%s,\"range_db\":%u,\"bins\":[",
+        "\"mpx_power_dbr\":%s,\"hi_sub_khz\":%.2f,\"hi_sub_db\":%.1f,"
+        "\"hi_sub_prom_db\":%.1f,\"hi_max_khz\":%.1f,\"range_db\":%u,\"bins\":[",
         spec->polar ? "true" : "false",
+        spec->oirt ? "true" : "false",
         spec->freq_hz,
         spec->sample_rate_hz,
         (unsigned)spec->peak_dev_khz10,
         spec->pilot_khz,
         spec->rds_khz,
         mpx_pwr_buf,
+        spec->hi_sub_khz,
+        spec->hi_sub_db,
+        spec->hi_sub_prom_db,
+        spec->hi_max_khz,
         (unsigned)spec->range_db);
 
     for (uint32_t i = 0; i < TUNER_MPX_DISPLAY_BINS && pos > 0 && (size_t)pos + 8U < buf_cap; i++) {
