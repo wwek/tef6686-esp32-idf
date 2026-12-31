@@ -1,6 +1,7 @@
 #include "app_settings.h"
 
 #include "audio.h"
+#include "tuner_rules.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs.h"
@@ -283,19 +284,22 @@ static void app_tuner_settings_normalize(app_tuner_settings_t *settings)
     if (settings->deemphasis_us != 0 && settings->deemphasis_us != 50 && settings->deemphasis_us != 75) {
         settings->deemphasis_us = 50;
     }
-    if (settings->am_bandwidth_khz == 0) {
+    if (!tuner_rule_fm_bw_khz_valid(settings->fm_bandwidth_khz)) {
+        settings->fm_bandwidth_khz = 0;
+    }
+    if (!tuner_rule_am_bw_khz_valid(settings->am_bandwidth_khz)) {
         settings->am_bandwidth_khz = DEFAULT_AM_BANDWIDTH_KHZ;
     }
-    if (settings->fm_freq_khz == 0) {
+    if (!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, settings->fm_freq_khz)) {
         settings->fm_freq_khz = DEFAULT_FM_FREQ_KHZ;
     }
-    if (settings->lw_freq_khz == 0) {
+    if (!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_LW, settings->lw_freq_khz)) {
         settings->lw_freq_khz = DEFAULT_LW_FREQ_KHZ;
     }
-    if (settings->mw_freq_khz == 0) {
+    if (!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_MW, settings->mw_freq_khz)) {
         settings->mw_freq_khz = DEFAULT_MW_FREQ_KHZ;
     }
-    if (settings->sw_freq_khz == 0) {
+    if (!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_SW, settings->sw_freq_khz)) {
         settings->sw_freq_khz = DEFAULT_SW_FREQ_KHZ;
     }
 }

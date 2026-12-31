@@ -31,6 +31,7 @@ idf_component_register(
         "rds_decoder.c"
         "rds_raw.c"
         "tuner_controller.c"
+        "tuner_rules.c"
         "tuner_spectrum.c"
     INCLUDE_DIRS
         "."

@@ -1,4 +1,5 @@
 #include "tuner_controller.h"
+#include "tuner_rules.h"
 #include "tuner_spectrum.h"
 
 #include "audio.h"
@@ -17,20 +18,20 @@
 #include <string.h>
 #include <strings.h>
 
-#define FM_MIN_FREQ_KHZ          64000U
-#define FM_MAX_FREQ_KHZ         108000U
+#define FM_MIN_FREQ_KHZ          TUNER_RULE_FM_MIN_KHZ
+#define FM_MAX_FREQ_KHZ          TUNER_RULE_FM_MAX_KHZ
 #define FM_STEP_KHZ               100U
 #define FM_DEFAULT_FREQ_KHZ     87500U
-#define LW_MIN_FREQ_KHZ           144U
-#define LW_MAX_FREQ_KHZ           519U
+#define LW_MIN_FREQ_KHZ          TUNER_RULE_LW_MIN_KHZ
+#define LW_MAX_FREQ_KHZ          TUNER_RULE_LW_MAX_KHZ
 #define LW_STEP_KHZ                 9U
 #define LW_DEFAULT_FREQ_KHZ       153U
-#define MW_MIN_FREQ_KHZ           520U
-#define MW_MAX_FREQ_KHZ          1710U
+#define MW_MIN_FREQ_KHZ          TUNER_RULE_MW_MIN_KHZ
+#define MW_MAX_FREQ_KHZ          TUNER_RULE_MW_MAX_KHZ
 #define MW_STEP_KHZ                 9U
 #define MW_DEFAULT_FREQ_KHZ       999U
-#define SW_MIN_FREQ_KHZ          1711U
-#define SW_MAX_FREQ_KHZ         27000U
+#define SW_MIN_FREQ_KHZ          TUNER_RULE_SW_MIN_KHZ
+#define SW_MAX_FREQ_KHZ          TUNER_RULE_SW_MAX_KHZ
 #define SW_STEP_KHZ                 5U
 #define SW_DEFAULT_FREQ_KHZ      6000U
 #define AM_DEFAULT_BANDWIDTH_KHZ    4U
@@ -43,12 +44,12 @@
 #define SEEK_QUALITY_SAMPLE_GAP_MS 10U
 #define VOLUME_PERCENT_MAX        100U
 
-#define EXT_AM_MIN_HZ             5000U
-#define EXT_AM_MAX_HZ             32766000U
-#define EXT_FM_MIN_HZ             46000000U
-#define EXT_FM_MAX_HZ             327100000U
-#define EXT_AIR_MIN_HZ            108000000U
-#define EXT_AIR_MAX_HZ            327100000U
+#define EXT_AM_MIN_HZ             TUNER_RULE_AM_MIN_HZ
+#define EXT_AM_MAX_HZ             TUNER_RULE_AM_MAX_HZ
+#define EXT_FM_MIN_HZ             TUNER_RULE_FM_MIN_HZ
+#define EXT_FM_MAX_HZ             TUNER_RULE_FM_MAX_HZ
+#define EXT_AIR_MIN_HZ            TUNER_RULE_AIR_MIN_HZ
+#define EXT_AIR_MAX_HZ            TUNER_RULE_AIR_MAX_HZ
 #define EXT_AIR_CIVIL_MIN_HZ      108100000U
 #define EXT_AIR_CIVIL_MAX_HZ      137000000U
 #define EXT_AIR_CHANNEL_STEP_HZ   25000U
@@ -889,25 +890,7 @@ bool tuner_controller_decoder_get_stats(cw_decoder_stats_t *out)
 
 static bool ext_freq_in_range(uint32_t freq_hz, tef_demod_t demod)
 {
-    switch (demod) {
-    case TEF_DEMOD_WFM:
-        return freq_hz >= EXT_FM_MIN_HZ && freq_hz <= EXT_FM_MAX_HZ;
-    case TEF_DEMOD_AM:
-    case TEF_DEMOD_SAM:
-        return (freq_hz >= EXT_AM_MIN_HZ && freq_hz <= EXT_AM_MAX_HZ) ||
-               (freq_hz >= EXT_AIR_MIN_HZ && freq_hz <= EXT_AIR_MAX_HZ);
-    case TEF_DEMOD_NFM:
-        return (freq_hz >= EXT_AM_MIN_HZ && freq_hz <= EXT_AM_MAX_HZ) ||
-               (freq_hz >= EXT_AIR_MIN_HZ && freq_hz <= EXT_AIR_MAX_HZ);
-    case TEF_DEMOD_USB:
-    case TEF_DEMOD_LSB:
-    case TEF_DEMOD_CW:
-    case TEF_DEMOD_RTTY:
-    case TEF_DEMOD_PSK:
-        return freq_hz >= EXT_AM_MIN_HZ && freq_hz <= EXT_AM_MAX_HZ;
-    default:
-        return false;
-    }
+    return tuner_rule_ext_freq_in_range(freq_hz, (int)demod);
 }
 
 static bool ext_demod_is_ssb_family(tef_demod_t demod)
@@ -1066,23 +1049,24 @@ static void ext_reapply_filters_after_tune(void)
     }
     if (demod == TEF_DEMOD_WFM) {
         if (fm_slot >= 0) {
-            if (fm_custom > 0) {
-                esp_err_t err = tef6686_set_fm_filter_custom(fm_custom);
+            tuner_fm_bw_plan_t plan = tuner_rule_plan_fm_bw_restore(fm_custom, legacy_fm_bw);
+            if (plan.action == TUNER_FM_BW_ACTION_CUSTOM) {
+                esp_err_t err = tef6686_set_fm_filter_custom(plan.bw_khz);
                 if (err != ESP_OK) {
                     ESP_LOGW(TAG, "reapply FM filter %u kHz failed: %s",
-                             (unsigned)fm_custom, esp_err_to_name(err));
+                             (unsigned)plan.bw_khz, esp_err_to_name(err));
                 }
-            } else if (legacy_fm_bw == 0) {
+            } else if (plan.action == TUNER_FM_BW_ACTION_FIXED) {
+                esp_err_t err = tef6686_set_bandwidth_fm(plan.bw_khz);
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "reapply legacy FM bandwidth %u failed: %s",
+                             (unsigned)plan.bw_khz, esp_err_to_name(err));
+                }
+            } else {
                 esp_err_t err = tef6686_set_bandwidth_fm_auto();
                 if (err != ESP_OK) {
                     ESP_LOGW(TAG, "reapply legacy FM auto failed: %s",
                              esp_err_to_name(err));
-                }
-            } else {
-                esp_err_t err = tef6686_set_bandwidth_fm(legacy_fm_bw);
-                if (err != ESP_OK) {
-                    ESP_LOGW(TAG, "reapply legacy FM bandwidth %u failed: %s",
-                             (unsigned)legacy_fm_bw, esp_err_to_name(err));
                 }
             }
         } else if (fm_custom > 0) {
@@ -1838,6 +1822,9 @@ bool tuner_controller_abort_seek(void)
 
 esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
 {
+    if (!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, freq_khz)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (tuner_spectrum_is_sweeping()) {
         tuner_spectrum_sweep_abort_for_tune();
     }
@@ -1890,6 +1877,9 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
 
 esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
 {
+    if (!tuner_rule_am_freq_khz_valid(freq_khz)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (tuner_spectrum_is_sweeping()) {
         tuner_spectrum_sweep_abort_for_tune();
     }
@@ -2058,6 +2048,9 @@ esp_err_t tuner_controller_set_bandwidth_fm(uint16_t bandwidth_khz)
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (!tuner_rule_fm_bw_khz_valid(bandwidth_khz)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     esp_err_t err;
 
     if (bandwidth_khz == 0) {
@@ -2070,7 +2063,9 @@ esp_err_t tuner_controller_set_bandwidth_fm(uint16_t bandwidth_khz)
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_xdr_settings.fm_bandwidth_khz = bandwidth_khz;
         s_ext_settings.fm_custom_bw_khz = 0;
-        bw_mem_record_fm_locked(s_active_band, s_ext_settings.demod, 0);
+        for (unsigned i = 0; i < BW_MEM_FM_SLOTS; i++) {
+            s_fm_bw_mem[i] = 0;
+        }
         xSemaphoreGive(s_state_mutex);
     }
     return err;
@@ -2081,7 +2076,7 @@ esp_err_t tuner_controller_set_bandwidth_am(uint16_t bandwidth_khz)
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (bandwidth_khz == 0) {
+    if (!tuner_rule_am_bw_khz_valid(bandwidth_khz)) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -2575,20 +2570,7 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod,
         return ESP_ERR_TIMEOUT;
     }
 
-    tef_band_t target_band;
-    if (demod == TEF_DEMOD_WFM) {
-        if (freq_hz >= 65000000U && freq_hz <= 74000000U) {
-            target_band = TEF_BAND_OIRT;
-        } else if (freq_hz > EXT_AIR_MIN_HZ) {
-            target_band = TEF_BAND_AIR;
-        } else {
-            target_band = TEF_BAND_FM;
-        }
-    } else if (freq_hz >= EXT_AIR_MIN_HZ) {
-        target_band = TEF_BAND_AIR;
-    } else {
-        target_band = infer_am_band_from_freq(freq_hz / 1000U);
-    }
+    tef_band_t target_band = (tef_band_t)tuner_rule_infer_band(freq_hz, (int)demod);
 
     bool air_follow_step_update = false;
     uint32_t air_follow_step_hz = 0;
@@ -2693,54 +2675,6 @@ static uint32_t align_hz_1k(uint32_t hz, uint32_t min_hz, uint32_t max_hz)
     return aligned;
 }
 
-static uint32_t default_freq_for_demod(tef_demod_t demod, uint32_t current_hz,
-                                       tef_band_t current_band)
-{
-    switch (demod) {
-    case TEF_DEMOD_WFM:
-        if (current_hz >= EXT_FM_MIN_HZ && current_hz <= EXT_FM_MAX_HZ) {
-            return align_hz_1k(current_hz, EXT_FM_MIN_HZ, EXT_FM_MAX_HZ);
-        }
-        return current_band == TEF_BAND_OIRT ? EXT_OIRT_DEFAULT_HZ : EXT_FM_DEFAULT_HZ;
-    case TEF_DEMOD_AM:
-        if (current_hz >= EXT_AM_MIN_HZ && current_hz <= EXT_AM_MAX_HZ) {
-            return align_hz_1k(current_hz, EXT_AM_MIN_HZ, EXT_AM_MAX_HZ);
-        }
-        if (current_band == TEF_BAND_AIR &&
-            current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ) {
-            return current_hz;
-        }
-        return EXT_DEFAULT_HZ;
-    case TEF_DEMOD_SAM:
-        if (current_hz >= EXT_AM_MIN_HZ && current_hz <= EXT_AM_MAX_HZ) {
-            return (current_hz / 10U) * 10U;
-        }
-        if (current_band == TEF_BAND_AIR &&
-            current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ) {
-            return (current_hz / 10U) * 10U;
-        }
-        return EXT_DEFAULT_HZ;
-    case TEF_DEMOD_NFM:
-        if ((current_hz >= EXT_AM_MIN_HZ && current_hz <= EXT_AM_MAX_HZ) ||
-            (current_band == TEF_BAND_AIR &&
-             current_hz >= EXT_AIR_MIN_HZ && current_hz <= EXT_AIR_MAX_HZ)) {
-            return (current_hz / 10U) * 10U;
-        }
-        return EXT_AIR_DEFAULT_HZ;
-    case TEF_DEMOD_USB:
-    case TEF_DEMOD_LSB:
-    case TEF_DEMOD_CW:
-    case TEF_DEMOD_RTTY:
-    case TEF_DEMOD_PSK:
-        if (current_hz >= EXT_AM_MIN_HZ && current_hz <= EXT_AM_MAX_HZ) {
-            return (current_hz / 10U) * 10U;
-        }
-        return EXT_DEFAULT_HZ;
-    default:
-        return EXT_DEFAULT_HZ;
-    }
-}
-
 esp_err_t tuner_controller_set_demod(tef_demod_t demod)
 {
     if (demod < TEF_DEMOD_WFM || demod > TEF_DEMOD_NFM) {
@@ -2748,11 +2682,18 @@ esp_err_t tuner_controller_set_demod(tef_demod_t demod)
     }
     uint32_t current_hz;
     tef_band_t current_band;
+    uint32_t saved_bands[TUNER_RULE_BAND_COUNT];
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     current_hz = s_ext_freq_hz;
     current_band = s_active_band;
+    memcpy(saved_bands, s_band_freq_hz, sizeof(saved_bands));
     xSemaphoreGive(s_state_mutex);
-    uint32_t target_hz = default_freq_for_demod(demod, current_hz, current_band);
+
+    uint32_t target_hz = 0;
+    if (!tuner_rule_resolve_demod_switch((int)current_band, current_hz, (int)demod,
+                                         saved_bands, &target_hz)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     return tune_ext_hz_internal(target_hz, demod, true, true);
 }
 
@@ -2939,8 +2880,7 @@ esp_err_t tuner_controller_set_fm_custom_bw(uint16_t bw_khz)
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (bw_khz != 0 && bw_khz != 28 && bw_khz != 32 && bw_khz != 36 &&
-        bw_khz != 42 && bw_khz != 48) {
+    if (!tuner_rule_fm_custom_bw_khz_valid(bw_khz)) {
         return ESP_ERR_INVALID_ARG;
     }
     esp_err_t err;
@@ -2949,10 +2889,11 @@ esp_err_t tuner_controller_set_fm_custom_bw(uint16_t bw_khz)
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         legacy_bw = s_xdr_settings.fm_bandwidth_khz;
         xSemaphoreGive(s_state_mutex);
-        if (legacy_bw == 0) {
-            err = tef6686_set_bandwidth_fm_auto();
+        tuner_fm_bw_plan_t plan = tuner_rule_plan_fm_bw_restore(0U, legacy_bw);
+        if (plan.action == TUNER_FM_BW_ACTION_FIXED) {
+            err = tef6686_set_bandwidth_fm(plan.bw_khz);
         } else {
-            err = tef6686_set_bandwidth_fm(legacy_bw);
+            err = tef6686_set_bandwidth_fm_auto();
         }
     } else {
         err = tef6686_set_fm_filter_custom(bw_khz);
