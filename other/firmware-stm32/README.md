@@ -18,7 +18,7 @@ Matches `docs/stm32-tef6686-接线参考.md`:
 
 | Bus | STM32F072C8T6 | TEF6686 | Notes |
 |---|---|---|---|
-| I2C1 | `PB6` (SCL), `PB7` (SDA) | SCL, SDA | AF1 Open-Drain, 400 kHz default (`TEF_I2C_CLOCK_HZ`) |
+| I2C1 | `PB6` (SCL), `PB7` (SDA) | SCL, SDA | AF1 Open-Drain, 100 kHz default (`TEF_I2C_CLOCK_HZ`, verified stable on perfboard) |
 | I2S1 | `PA4` (WS), `PA5` (BCLK), `PA7` (SDATA) | WS, BCLK, SDATA | AF0, STM32 Slave RX, 16-bit Philips 48 kHz (TEF Master) |
 | USB | `PA11` (D-), `PA12` (D+) | Host PC | On-board USB connector (CDC + UAC2 composite) |
 | Clock | 8 MHz HSE (default) | 9.216 MHz XTAL | Set `STM32_USE_INTERNAL_CLOCK=1` for crystal-less boards |
@@ -100,7 +100,7 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-stm32/build/v205-full/tef6686-stm3
 
 - **Legacy XDR-GTK**: `x`, `X`, `M0/M1`, `T<khz>` (auto-switches WFM/AM/Airband), `D<0..2>`, `A<0..3>`, `V<att>`, `W<hz>`, `Y<0..100>`, `Q<val>`, `B<0..2>`, `G<eq><ims>`, `G?`, `G?i`, `G?s`. Note: spectrum scan (`S`) is intentionally omitted in this build.
 - **Extended `@` commands (aligned with main ESP-IDF firmware)**:
-  - `@CAP`, `@INFO`
+  - `@CAP`, `@INFO`, `@DIAG` (I2C clock/error/ISR, PB6/PB7 line levels, bus scan, init stage, TEF state and raw ID)
   - `@MODE,<wfm|am|usb|lsb|cw|sam|nfm>`
   - `@TUNE,<freq_hz>` (10 Hz resolution in SSB/CW/SAM/NFM)
   - `@BW,<hz>`, `@FILTER,am:<1..14>`

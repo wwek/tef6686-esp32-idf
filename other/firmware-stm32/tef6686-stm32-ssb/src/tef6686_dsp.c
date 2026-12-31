@@ -579,42 +579,82 @@ void tef_setup(void)
 
 bool tef_start(void)
 {
-    delay(5);
+    s_st.initialized = false;
+    s_st.chip_version = 0U;
+    s_st.device_id = 0U;
+    s_st.raw_id[0] = 0U;
+    s_st.raw_id[1] = 0U;
+    s_st.raw_id[2] = 0U;
+    s_st.last_op_state = 0xFFFFU;
+    s_st.init_stage = 1U;
 
+    /* Allow TEF6686 cold power-on reset to settle before first I2C access. */
+    delay(50);
+
+    bool probed = false;
+    for (uint8_t attempt = 0; attempt < 3U; attempt++) {
+        if (stm32_i2c_probe(TEF_I2C_ADDR7)) {
+            probed = true;
+            break;
+        }
+        stm32_i2c_recover();
+        delay(20);
+    }
+    if (!probed) {
+        return false;
+    }
+
+    s_st.init_stage = 2U;
     uint16_t state = read_op_state();
+    s_st.last_op_state = state;
     if (state == 0xFFFFU) {
         return false;
     }
     if (state == 0U) {
+        /* Complete LITHIO_START sequence: exit patch control (0x1C 00 00) then START (0x14 00 01). */
+        s_st.init_stage = 3U;
+        static const uint8_t ctrl_idle[3] = {0x1C, 0x00, 0x00};
         static const uint8_t start_cmd[3] = {0x14, 0x00, 0x01};
+        if (!tef_write_raw(ctrl_idle, sizeof(ctrl_idle))) {
+            return false;
+        }
+        delay(5);
         if (!tef_write_raw(start_cmd, sizeof(start_cmd))) {
             return false;
         }
         delay(50);
+        s_st.last_op_state = read_op_state();
     }
 
+    s_st.init_stage = 4U;
     uint16_t id[3] = {0};
     if (!tef_cmd_read(MOD_APPL, APPL_GET_ID, 3U, id)) {
         return false;
     }
+    s_st.raw_id[0] = id[0];
+    s_st.raw_id[1] = id[1];
+    s_st.raw_id[2] = id[2];
     s_st.device_id = id[0];
     uint8_t type = (uint8_t)(id[0] >> 8U);
     uint8_t var = (uint8_t)(id[0] & 0xFFU);
     uint8_t hw = (uint8_t)(id[1] >> 8U);
     uint8_t sw = (uint8_t)(id[2] >> 8U);
-    s_st.chip_version = (type == 9U) ? (uint16_t)(100U * hw + sw) : 0U;
+    s_st.chip_version = (type == 9U || type == 7U) ? (uint16_t)(100U * hw + sw) : 0U;
     s_st.fmsi = (type == 9U && (var == 1U || var == 3U));
 
     /* Fail fast if detected chip does not match the compiled single-chip patch. */
+    s_st.init_stage = 5U;
     if (s_st.chip_version != TEF_CHIP_VERSION) {
         return false;
     }
 
-    s_st.initialized = false;
+    s_st.init_stage = 6U;
     if (!tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false)) {
         return false;
     }
 
+    s_st.last_op_state = read_op_state();
+    s_st.init_stage = 7U;
     s_st.initialized = true;
     s_st.iq_active = false;
     s_st.iq_mode = TEF_IQ_OFF;

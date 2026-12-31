@@ -134,6 +134,58 @@ static void handle_ext_info(void)
     usb_cdc_puts(st->ssb_agc_fast ? "fast" : "slow");
     usb_cdc_puts(",iq=");
     usb_cdc_puts(tef_iq_mode_name(st->iq_mode));
+    usb_cdc_puts(",stage=");
+    usb_cdc_put_u32(st->init_stage);
+    usb_cdc_puts(",i2c_err=");
+    usb_cdc_puts(stm32_i2c_err_name(stm32_i2c_last_err()));
+    usb_cdc_putc('\n');
+}
+
+static void handle_ext_diag(void)
+{
+    const tef_state_t *st = tef_get_state();
+    /* Snapshot error/ISR from previous radio op before probing the bus. */
+    const stm32_i2c_err_t prev_err = stm32_i2c_last_err();
+    const uint32_t prev_isr = stm32_i2c_last_isr();
+
+    usb_cdc_puts("@DIAG,i2c_clk=");
+    usb_cdc_put_u32(stm32_i2c_clock_hz());
+    usb_cdc_puts(",i2c_err=");
+    usb_cdc_puts(stm32_i2c_err_name(prev_err));
+    usb_cdc_putc(':');
+    usb_cdc_put_hex16((uint16_t)prev_isr);
+    usb_cdc_puts(",scl=");
+    usb_cdc_putc(stm32_i2c_read_scl() ? '1' : '0');
+    usb_cdc_puts(",sda=");
+    usb_cdc_putc(stm32_i2c_read_sda() ? '1' : '0');
+    usb_cdc_puts(",scan=");
+    bool found = false;
+    for (uint8_t a = 3U; a < 0x78U; a++) {
+        if (stm32_i2c_probe(a)) {
+            if (found) {
+                usb_cdc_putc('/');
+            }
+            usb_cdc_put_hex8(a);
+            found = true;
+        }
+    }
+    if (!found) {
+        usb_cdc_puts("none");
+    }
+    usb_cdc_puts(",stage=");
+    usb_cdc_put_u32(st->init_stage);
+    usb_cdc_puts(",tef_state=");
+    usb_cdc_put_hex16(st->last_op_state);
+    usb_cdc_puts(",tef_raw=");
+    usb_cdc_put_hex16(st->raw_id[0]);
+    usb_cdc_putc(':');
+    usb_cdc_put_hex16(st->raw_id[1]);
+    usb_cdc_putc(':');
+    usb_cdc_put_hex16(st->raw_id[2]);
+    usb_cdc_puts(",det=V");
+    usb_cdc_put_u32(st->chip_version);
+    usb_cdc_puts(",exp=V");
+    usb_cdc_put_u32(TEF_CHIP_VERSION);
     usb_cdc_putc('\n');
 }
 
@@ -219,6 +271,10 @@ static void handle_ext_line(char *line)
     }
     if (str_ieq(tok[0], "@INFO")) {
         handle_ext_info();
+        return;
+    }
+    if (str_ieq(tok[0], "@DIAG")) {
+        handle_ext_diag();
         return;
     }
 #if TEF_ENABLE_IQ
@@ -528,6 +584,8 @@ void xdr_proto_await_startup(void)
         }
         if (s_line[0] == '@') {
             handle_ext_line(s_line);
+        } else if (s_line[0] == 'G' && s_line[1] == '?') {
+            handle_xdr_line(s_line);
         }
     }
 }
