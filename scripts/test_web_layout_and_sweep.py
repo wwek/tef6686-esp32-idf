@@ -53,7 +53,11 @@ def test_html_css_structure():
         "setMuted", "setSoftFm", "setSoftAm", "setIms", "setEq", "setAutoSq",
         "saveSettingsBtn", "tunerMsg",
         "audioEnhancerToggle", "audioEnhancerState", "audioEnhancerPreset", "audioProcessingMsg",
-        "setAntenna", "setDigitalAudioGain", "saveDeviceSettingsBtn", "usbDeviceMsg",
+        "setAntenna", "setDigitalAudioGain", "saveDigitalGainBtn", "usbDeviceMsg",
+        "i2sRuntimePill", "i2sTemplateBlock", "i2sPinPills", "i2sPendingDiff",
+        "i2sCustomPinsBox", "setI2sBclk", "setI2sWs", "setI2sDin", "setI2sMclk", "i2sCustomPinsHint",
+        "i2sProcessingBlock", "i2sScopeInfoBtn", "i2sScopeBadge", "i2sScopeDetail", "i2sInactiveNotice",
+        "hwBoardInfo", "hwI2cInfo", "hwI2sSummary",
         "netAudioToggle", "netAudioHost", "netAudioPort", "applyNetAudioBtn",
         "netAudioTestToneBtn", "netAudioToneState", "netAudioDiagRefreshBtn", "netAudioDiag",
         "rtspToggle", "rtspPort", "applyRtspBtn", "rtspDiag",
@@ -65,14 +69,26 @@ def test_html_css_structure():
         "tcpStatusPill", "rtpStatusPill", "rtspStatusPill", "controlMsg", "settingsToast",
     ]
     missing_settings_ids = [i for i in required_settings_ids if i not in settings_ids]
-    check(not missing_settings_ids, f"All {len(required_settings_ids)} settings.html DOM IDs preserved")
+    check(not missing_settings_ids, f"All {len(required_settings_ids)} settings.html DOM IDs preserved (missing={missing_settings_ids})")
     check('@media(min-width:960px)' in settings_html and 'grid-template-columns:repeat(2,minmax(0,1fr))' in settings_html,
           "settings.html enables 2-column card grid on PC wide >= 960px")
     check('@media(max-width:959px)' in settings_html and 'min-height:44px' in settings_html,
           "settings.html keeps single-column mobile < 960px with >= 44px touch targets")
     settings_cards = re.findall(r'<section class="card form" id="(card[^"]+)"', settings_html)
-    check(len(settings_cards) == 6,
-          f"settings.html pairs 6 balanced cards in 3x2 grid without orphans (got {settings_cards})")
+    check(settings_cards == ["cardWifi", "cardControlPorts", "cardI2sAudio", "cardNetAudio", "cardTuner", "cardHardware"],
+          f"settings.html pairs 6 balanced cards in 3x2 grid (got {settings_cards})")
+    check("settings_device_runtime" not in settings_html and "cardAudioDevice" not in settings_html,
+          "Legacy mixed Device & USB Audio section dissolved")
+    tuner_card_m = re.search(r'<section class="card form" id="cardTuner">(.*?)</section>', settings_html, re.S)
+    check(tuner_card_m is not None and 'id="setAntenna"' in tuner_card_m.group(1),
+          "Antenna 0/1 moved into Tuner & RF card")
+    i2s_card_m = re.search(r'<section class="card form" id="cardI2sAudio">(.*?)</section>', settings_html, re.S)
+    check(i2s_card_m is not None
+          and 'id="setInputProfile"' in i2s_card_m.group(1)
+          and 'id="setDigitalAudioGain"' in i2s_card_m.group(1)
+          and 'id="audioEnhancerToggle"' in i2s_card_m.group(1)
+          and 'id="i2sScopeInfoBtn"' in i2s_card_m.group(1),
+          "Dedicated I2S Digital Audio & Processing card consolidates template, pins, gain, DSP, and scope guard")
 
     # Verify required IDs exist and are unique.
     ids = re.findall(r'\bid="([^"]+)"', index_html)
@@ -241,6 +257,14 @@ for (const k of [
   'settings_tcp_badge_disabled', 'settings_tcp_badge_password_not_set',
   'settings_tcp_badge_wifi_not_ready', 'settings_tcp_badge_reboot_required',
   'settings_rtp_running', 'settings_rtp_idle', 'settings_rtsp_idle',
+  'settings_i2s_section', 'settings_i2s_template_title', 'settings_i2s_processing_title',
+  'settings_i2s_disabled', 'settings_tef_digital_i2s', 'settings_external_adc', 'settings_i2s_custom',
+  'settings_i2s_scope_badge', 'settings_i2s_scope_analog', 'settings_i2s_scope_digital',
+  'settings_i2s_inactive_notice', 'settings_i2s_no_hw_notice',
+  'api_err_i2s_pin_required', 'api_err_i2s_pin_out_of_range', 'api_err_i2s_pin_duplicate',
+  'api_err_i2s_pin_conflict_flash_psram', 'api_err_i2s_pin_conflict_usb',
+  'api_err_i2s_pin_conflict_uart', 'api_err_i2s_pin_conflict_i2c',
+  'api_err_i2s_pin_conflict_board', 'api_err_i2s_pin_input_only',
 ]) {
   assert(Object.prototype.hasOwnProperty.call(msgs.en, k), 'Missing en key: ' + k);
   assert(Object.prototype.hasOwnProperty.call(msgs.zh, k), 'Missing zh key: ' + k);
@@ -389,8 +413,8 @@ const mkEl = (id, props = {}) => {
   const listeners = {};
   const attrs = {};
   const cls = new Set((props.className || '').split(/\s+/).filter(Boolean));
-  return Object.assign({
-    id, value: '', checked: false, type: 'text', disabled: false, textContent: '', placeholder: '',
+  const node = Object.assign({
+    id, value: '', checked: false, type: 'text', disabled: false, textContent: '', innerHTML: '', placeholder: '', min: '', max: '',
     className: props.className || '',
     classList: {
       add: (c) => cls.add(c),
@@ -401,40 +425,46 @@ const mkEl = (id, props = {}) => {
     setAttribute: (k, v) => { attrs[k] = String(v); },
     getAttribute: (k) => attrs[k] || null,
     addEventListener: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
-    dispatch: (ev) => { (listeners[ev] || []).forEach(fn => fn({ target: this })); },
+    dispatch: (ev) => { (listeners[ev] || []).forEach(fn => fn({ target: node })); },
     focus: () => {},
     scrollIntoView: () => {},
   }, props);
+  return node;
 };
 const sDom = {};
 for (const id of [
   'adminSummary', 'defaultPwBanner', 'sessionState', 'dirtySummaryBtn', 'rebootLinkTop',
-  'cardWifi', 'cardControlPorts', 'cardNetAudio', 'cardHardware', 'cardTuner', 'cardAudioDevice',
+  'cardWifi', 'cardControlPorts', 'cardI2sAudio', 'cardNetAudio', 'cardTuner', 'cardHardware',
   'wifiState', 'wifiPowerState', 'applyWifiPowerBtn', 'wifiSsid', 'wifiPassword', 'wifiPasswordToggle',
   'saveWifiBtn', 'clearWifiBtn', 'wifiMsg',
   'tcpStatusPill', 'bleEnabledToggle', 'tcpEnabledToggle', 'tcpPassword', 'tcpPasswordToggle',
   'tcpPasswordHint', 'applyTcpPasswordBtn', 'tcpPort', 'applyTcpPortBtn', 'tcpDiag', 'controlMsg',
+  'i2sRuntimePill', 'i2sTemplateBlock', 'setInputProfile', 'saveProfileBtn', 'i2sPinPills', 'i2sPendingDiff',
+  'i2sCustomPinsBox', 'setI2sBclk', 'setI2sWs', 'setI2sDin', 'setI2sMclk', 'i2sCustomPinsHint', 'profileMsg',
+  'i2sProcessingBlock', 'i2sScopeInfoBtn', 'i2sScopeBadge', 'i2sScopeDetail', 'i2sInactiveNotice',
+  'setDigitalAudioGain', 'saveDigitalGainBtn', 'usbDeviceMsg',
+  'audioEnhancerToggle', 'audioEnhancerState', 'audioEnhancerPreset', 'audioProcessingMsg',
   'rtpStatusPill', 'netAudioToggle', 'netAudioHost', 'netAudioPort', 'applyNetAudioBtn',
   'netAudioTestToneBtn', 'netAudioToneState', 'netAudioDiagRefreshBtn', 'netAudioDiag',
   'rtspStatusPill', 'rtspToggle', 'rtspPort', 'applyRtspBtn', 'rtspDiag', 'deviceMsg',
-  'setInputProfile', 'saveProfileBtn', 'profileMsg', 'setTefXtal', 'saveTefConfigBtn', 'tefXtalState', 'tefConfigMsg',
-  'setVolume', 'setDeemphasis', 'setAudioMode', 'setFmBw', 'setAmBw', 'setAgc', 'setSquelch',
+  'setTefXtal', 'saveTefConfigBtn', 'tefXtalState', 'tefConfigMsg', 'hwBoardInfo', 'hwI2cInfo', 'hwI2sSummary',
+  'setVolume', 'setDeemphasis', 'setAudioMode', 'setAntenna', 'setFmBw', 'setAmBw', 'setAgc', 'setSquelch',
   'setMuted', 'setSoftFm', 'setSoftAm', 'setIms', 'setEq', 'setAutoSq', 'saveSettingsBtn', 'tunerMsg',
-  'audioEnhancerToggle', 'audioEnhancerState', 'audioEnhancerPreset', 'audioProcessingMsg',
-  'setAntenna', 'setDigitalAudioGain', 'saveDeviceSettingsBtn', 'usbDeviceMsg', 'settingsToast',
+  'settingsToast',
 ]) {
   sDom[id] = mkEl(id, {
     type: (id === 'wifiPassword' || id === 'tcpPassword') ? 'password'
         : (/Toggle$|^set(Muted|Soft|Ims|Eq|AutoSq)/.test(id) ? 'checkbox' : 'text'),
+    className: (id === 'i2sCustomPinsBox' || id === 'i2sScopeDetail' || id === 'i2sInactiveNotice' || id === 'i2sPendingDiff') ? 'hidden' : '',
   });
 }
 const dirtyPills = {
   cardWifi: [mkEl('dp1', { className: 'dirty-pill hidden' })],
   cardControlPorts: [mkEl('dp2', { className: 'dirty-pill hidden' })],
-  cardNetAudio: [mkEl('dp3', { className: 'dirty-pill hidden' })],
-  cardHardware: [mkEl('dp4', { className: 'dirty-pill hidden' })],
+  cardI2sAudio: [mkEl('dp3', { className: 'dirty-pill hidden' })],
+  cardNetAudio: [mkEl('dp4', { className: 'dirty-pill hidden' })],
   cardTuner: [mkEl('dp5', { className: 'dirty-pill hidden' })],
-  cardAudioDevice: [mkEl('dp6', { className: 'dirty-pill hidden' })],
+  cardHardware: [mkEl('dp6', { className: 'dirty-pill hidden' })],
 };
 const sBox = {
   window: {},
@@ -502,7 +532,63 @@ sBox.msg('tunerMsg', '调谐设置已保存。', 'ok');
 assert.strictEqual(sDom.settingsToast.textContent, '调谐设置已保存。');
 assert(sDom.settingsToast.className.includes('show') && sDom.settingsToast.className.includes('ok'));
 
-console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), settings UI interactions, AIR sweep, and audiophile MPX analyzer verified');
+// 8. Test I2S pin templates, custom GPIO unlock, scope disclosure (!), and inactive auto-disable.
+sBox.fillDeviceSettings({
+  antenna_index: 1,
+  digital_audio_gain_db: 4,
+  has_i2s_audio: true,
+  audio_i2s_active: true,
+  audio_profile: 'tef-analog-adc',
+  audio_profile_saved: 'tef-analog-adc',
+  audio_profile_reboot_required: false,
+  audio_i2s_pins: { bclk: 5, ws: 4, din: 6, mclk: 7 },
+  audio_i2s_saved_pins: { bclk: 5, ws: 4, din: 6, mclk: 7 },
+  audio_i2s_custom_pins: { bclk: 10, ws: 11, din: 12, mclk: -1 },
+  audio_i2s_templates: {
+    disabled: { bclk: -1, ws: -1, din: -1, mclk: -1, role: 'off', i2s_bits: 0, i2s_enabled: false },
+    'tef-digital-i2s': { bclk: 5, ws: 4, din: 6, mclk: -1, role: 'slave', i2s_bits: 16, i2s_enabled: true },
+    'tef-analog-adc': { bclk: 5, ws: 4, din: 6, mclk: 7, role: 'master', i2s_bits: 32, i2s_enabled: true },
+    custom: { bclk: 10, ws: 11, din: 12, mclk: -1, role: 'slave', i2s_bits: 16, i2s_enabled: true },
+  },
+  audio_i2s_gpio_range: { min: 0, max: 48 },
+  board_i2c_sda_pin: 8,
+  board_i2c_scl_pin: 9,
+});
+assert.strictEqual(sDom.setAntenna.value, '1', 'Antenna synced inside Tuner & RF');
+assert(sDom.i2sPinPills.innerHTML.includes('GPIO 7'), 'External ADC shows MCLK GPIO 7');
+assert.strictEqual(sDom.i2sCustomPinsBox.classList.contains('hidden'), true, 'Custom GPIO box hidden for preset');
+assert.strictEqual(sDom.i2sProcessingBlock.classList.contains('is-disabled'), false, 'Processing active when I2S active');
+
+// Switch to custom -> unlocks 4 inputs & previews custom pins.
+sDom.setInputProfile.value = 'custom';
+sDom.setInputProfile.dispatch('change');
+assert.strictEqual(sDom.i2sCustomPinsBox.classList.contains('hidden'), false, 'Custom GPIO box unlocked');
+assert.strictEqual(sDom.setI2sBclk.disabled, false, 'Custom BCLK input unlocked');
+assert(sDom.i2sPinPills.innerHTML.includes('GPIO 10'), 'Custom preview shows GPIO 10');
+
+// Scope (!) button toggles detail drawer.
+assert.strictEqual(sDom.i2sScopeDetail.classList.contains('hidden'), true);
+sDom.i2sScopeInfoBtn.dispatch('click');
+assert.strictEqual(sDom.i2sScopeDetail.classList.contains('hidden'), false, 'Scope detail opens on ! click');
+assert.strictEqual(sDom.i2sScopeInfoBtn.getAttribute('aria-expanded'), 'true');
+
+// Disabled I2S active state -> dims processing block and disables gain/DSP controls.
+sBox.fillDeviceSettings({
+  has_i2s_audio: true,
+  audio_i2s_active: false,
+  audio_profile: 'disabled',
+  audio_profile_saved: 'disabled',
+  audio_profile_reboot_required: false,
+  audio_i2s_pins: { bclk: -1, ws: -1, din: -1, mclk: -1 },
+  audio_i2s_saved_pins: { bclk: -1, ws: -1, din: -1, mclk: -1 },
+});
+assert.strictEqual(sDom.i2sProcessingBlock.classList.contains('is-disabled'), true, 'Processing dimmed when I2S disabled');
+assert.strictEqual(sDom.i2sInactiveNotice.classList.contains('hidden'), false, 'Inactive notice shown');
+assert.strictEqual(sDom.setDigitalAudioGain.disabled, true, 'Digital gain disabled when I2S off');
+assert.strictEqual(sDom.saveDigitalGainBtn.disabled, true, 'Save gain button disabled when I2S off');
+assert.strictEqual(sDom.audioEnhancerToggle.disabled, true, 'DSP toggle disabled when I2S off');
+
+console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), settings UI interactions, I2S pin templates/scope, AIR sweep, and audiophile MPX analyzer verified');
 """
     tmp_js = ROOT / "build" / "_tmp_main_inline.js"
     tmp_settings_js = ROOT / "build" / "_tmp_settings_inline.js"
@@ -540,6 +626,9 @@ def test_backend_air_sweep_wiring():
           "web_server.c exposes read-only RDS stats/BLER/AF/EON/raw frames")
     check('"rtplus"' in web_c and '"oda"' in web_c and '"tmc"' in web_c and '"di"' in web_c,
           "web_server.c exposes read-only RDS RT+/DI/ODA/TMC fields")
+    check('"audio_i2s_templates"' in web_c and '"audio_i2s_pins"' in web_c
+          and '"audio_i2s_saved_pins"' in web_c and '"audio_i2s_active"' in web_c,
+          "web_server.c exposes read-only I2S templates and active/saved GPIO pin tables")
     check('\\"hi_sub_khz\\"' in web_c and '\\"oirt\\"' in web_c,
           "web_server.c exposes MPX OIRT flag and high-subcarrier spike metadata")
     check("case TEF_BAND_AIR:" in spec_c, "tuner_spectrum.c handles TEF_BAND_AIR")

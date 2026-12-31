@@ -774,6 +774,256 @@ static void add_tcp_runtime_status(cJSON *root, const app_device_settings_t *set
     cJSON_AddStringToObject(root, "tcp_status_reason", reason);
 }
 
+static cJSON *create_i2s_pins_json(const i2s_pin_set_t *pins)
+{
+    cJSON *obj = cJSON_CreateObject();
+    if (obj == NULL || pins == NULL) {
+        cJSON_Delete(obj);
+        return NULL;
+    }
+    cJSON_AddNumberToObject(obj, "bclk", pins->bclk);
+    cJSON_AddNumberToObject(obj, "ws", pins->ws);
+    cJSON_AddNumberToObject(obj, "din", pins->din);
+    cJSON_AddNumberToObject(obj, "mclk", pins->mclk);
+    return obj;
+}
+
+static void add_i2s_template_entry(cJSON *templates,
+                                   const i2s_board_pin_policy_t *policy,
+                                   audio_input_profile_t profile,
+                                   const i2s_pin_set_t *custom_pins)
+{
+    if (templates == NULL) {
+        return;
+    }
+    i2s_pin_set_t pins = i2s_pin_resolve_for_profile(policy, profile, custom_pins);
+    bool enabled = i2s_profile_is_enabled(policy, profile);
+    bool master = enabled && i2s_profile_is_master(profile, &pins);
+    cJSON *entry = cJSON_CreateObject();
+    if (entry == NULL) {
+        return;
+    }
+    cJSON_AddNumberToObject(entry, "bclk", pins.bclk);
+    cJSON_AddNumberToObject(entry, "ws", pins.ws);
+    cJSON_AddNumberToObject(entry, "din", pins.din);
+    cJSON_AddNumberToObject(entry, "mclk", pins.mclk);
+    cJSON_AddStringToObject(entry, "role", !enabled ? "off" : (master ? "master" : "slave"));
+    cJSON_AddNumberToObject(entry, "i2s_bits", !enabled ? 0 : (master ? 32 : 16));
+    cJSON_AddBoolToObject(entry, "i2s_enabled", enabled);
+    cJSON_AddItemToObject(templates, i2s_profile_name(profile), entry);
+}
+
+static void add_i2s_config_state(cJSON *root)
+{
+    if (root == NULL) {
+        return;
+    }
+    const audio_profile_config_t *active = audio_profile_get_active();
+    const i2s_board_pin_policy_t *policy = audio_profile_get_board_policy();
+    audio_input_profile_t next_profile = audio_profile_get_next();
+    i2s_pin_set_t active_pins = audio_profile_get_active_pins();
+    i2s_pin_set_t saved_pins = audio_profile_get_saved_pins();
+    i2s_pin_set_t custom_pins = audio_profile_get_custom_pins();
+    bool has_i2s = (BOARD_HAS_I2S_AUDIO != 0);
+    bool i2s_active = has_i2s && active->i2s_enabled;
+    int gpio_min = 0;
+    int gpio_max = 48;
+    if (policy != NULL) {
+        i2s_pin_gpio_range(policy->chip_family, &gpio_min, &gpio_max);
+    }
+
+    cJSON_AddBoolToObject(root, "has_i2s_audio", has_i2s);
+    cJSON_AddBoolToObject(root, "audio_i2s_active", i2s_active);
+    cJSON_AddStringToObject(root, "audio_profile", active->name);
+    cJSON_AddStringToObject(root, "audio_profile_saved", i2s_profile_name(next_profile));
+    cJSON_AddBoolToObject(root, "audio_profile_reboot_required", audio_profile_reboot_required());
+    cJSON_AddStringToObject(root, "audio_i2s_role",
+                            !i2s_active ? "off" : (active->i2s_master ? "master" : "slave"));
+    cJSON_AddNumberToObject(root, "audio_mclk_pin", active->mclk_pin);
+
+    cJSON *j_active = create_i2s_pins_json(&active_pins);
+    if (j_active != NULL) {
+        cJSON_AddItemToObject(root, "audio_i2s_pins", j_active);
+    }
+    cJSON *j_saved = create_i2s_pins_json(&saved_pins);
+    if (j_saved != NULL) {
+        cJSON_AddItemToObject(root, "audio_i2s_saved_pins", j_saved);
+    }
+    cJSON *j_custom = create_i2s_pins_json(&custom_pins);
+    if (j_custom != NULL) {
+        cJSON_AddItemToObject(root, "audio_i2s_custom_pins", j_custom);
+    }
+
+    cJSON *templates = cJSON_CreateObject();
+    if (templates != NULL) {
+        add_i2s_template_entry(templates, policy, AUDIO_INPUT_PROFILE_DISABLED, NULL);
+        add_i2s_template_entry(templates, policy, AUDIO_INPUT_PROFILE_TEF6686_I2S, NULL);
+        add_i2s_template_entry(templates, policy, AUDIO_INPUT_PROFILE_EXTERNAL_I2S, NULL);
+        add_i2s_template_entry(templates, policy, AUDIO_INPUT_PROFILE_CUSTOM, &custom_pins);
+        cJSON_AddItemToObject(root, "audio_i2s_templates", templates);
+    }
+
+    cJSON *range = cJSON_CreateObject();
+    if (range != NULL) {
+        cJSON_AddNumberToObject(range, "min", gpio_min);
+        cJSON_AddNumberToObject(range, "max", gpio_max);
+        cJSON_AddItemToObject(root, "audio_i2s_gpio_range", range);
+    }
+    if (policy != NULL) {
+        cJSON_AddNumberToObject(root, "board_i2c_sda_pin", policy->i2c_sda_pin);
+        cJSON_AddNumberToObject(root, "board_i2c_scl_pin", policy->i2c_scl_pin);
+    }
+}
+
+static esp_err_t send_i2s_validation_error(httpd_req_t *req, const i2s_pin_validation_t *val)
+{
+    const char *code = (val != NULL) ? i2s_pin_err_code(val->err) : "invalid_arg";
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_json_error(req, "400 Bad Request", code);
+    }
+    cJSON_AddBoolToObject(root, "ok", false);
+    cJSON_AddStringToObject(root, "error", code);
+    if (val != NULL && val->field != NULL) {
+        cJSON_AddStringToObject(root, "field", val->field);
+    }
+    if (val != NULL && val->conflict_pin != I2S_PIN_UNUSED) {
+        cJSON_AddNumberToObject(root, "conflict_pin", val->conflict_pin);
+    }
+    httpd_resp_set_status(req, "400 Bad Request");
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t parse_i2s_pin_int(cJSON *obj,
+                                   const char *key1,
+                                   const char *key2,
+                                   bool required,
+                                   int8_t default_val,
+                                   const char *field_name,
+                                   int8_t *out_pin,
+                                   bool *out_present,
+                                   i2s_pin_validation_t *out_val)
+{
+    int v = 0;
+    bool present = false;
+    const char *used_key = key1;
+    if (key1 != NULL && cJSON_GetObjectItemCaseSensitive(obj, key1) != NULL) {
+        used_key = key1;
+    } else if (key2 != NULL && cJSON_GetObjectItemCaseSensitive(obj, key2) != NULL) {
+        used_key = key2;
+    }
+
+    esp_err_t err = (used_key != NULL) ? json_read_int(obj, used_key, &v, &present) : ESP_OK;
+    if (err != ESP_OK) {
+        if (out_val != NULL) {
+            out_val->err = I2S_PIN_ERR_OUT_OF_RANGE;
+            out_val->conflict_pin = I2S_PIN_UNUSED;
+            out_val->field = field_name;
+        }
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (out_present != NULL) {
+        *out_present = present;
+    }
+    if (!present) {
+        if (required) {
+            if (out_val != NULL) {
+                out_val->err = I2S_PIN_ERR_REQUIRED;
+                out_val->conflict_pin = I2S_PIN_UNUSED;
+                out_val->field = field_name;
+            }
+            return ESP_ERR_INVALID_ARG;
+        }
+        *out_pin = default_val;
+        return ESP_OK;
+    }
+    if (v < -1 || v > 127) {
+        if (out_val != NULL) {
+            out_val->err = I2S_PIN_ERR_OUT_OF_RANGE;
+            out_val->conflict_pin = (v >= -128 && v <= 127) ? (int8_t)v : I2S_PIN_UNUSED;
+            out_val->field = field_name;
+        }
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out_pin = (int8_t)v;
+    return ESP_OK;
+}
+
+static esp_err_t parse_i2s_pins_from_body(cJSON *body,
+                                          bool require_pins,
+                                          i2s_pin_set_t *out_pins,
+                                          bool *out_any_present,
+                                          i2s_pin_validation_t *out_val)
+{
+    i2s_pin_set_t fallback = audio_profile_get_custom_pins();
+    *out_pins = fallback;
+    if (out_any_present != NULL) {
+        *out_any_present = false;
+    }
+    if (body == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    cJSON *pins_obj = cJSON_GetObjectItemCaseSensitive(body, "pins");
+    if (pins_obj == NULL) {
+        pins_obj = cJSON_GetObjectItemCaseSensitive(body, "i2s_pins");
+    }
+    if (pins_obj != NULL) {
+        if (!cJSON_IsObject(pins_obj)) {
+            if (out_val != NULL) {
+                out_val->err = I2S_PIN_ERR_OUT_OF_RANGE;
+                out_val->conflict_pin = I2S_PIN_UNUSED;
+                out_val->field = "pins";
+            }
+            return ESP_ERR_INVALID_ARG;
+        }
+        bool pb = false, pw = false, pd = false, pm = false;
+        if (parse_i2s_pin_int(pins_obj, "bclk", NULL, require_pins, fallback.bclk, "bclk",
+                              &out_pins->bclk, &pb, out_val) != ESP_OK ||
+            parse_i2s_pin_int(pins_obj, "ws", NULL, require_pins, fallback.ws, "ws",
+                              &out_pins->ws, &pw, out_val) != ESP_OK ||
+            parse_i2s_pin_int(pins_obj, "din", "data", require_pins, fallback.din, "din",
+                              &out_pins->din, &pd, out_val) != ESP_OK ||
+            parse_i2s_pin_int(pins_obj, "mclk", NULL, false, I2S_PIN_UNUSED, "mclk",
+                              &out_pins->mclk, &pm, out_val) != ESP_OK) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (out_any_present != NULL) {
+            *out_any_present = true;
+        }
+        return ESP_OK;
+    }
+
+    bool pb = false, pw = false, pd = false, pm = false;
+    bool has_flat = (cJSON_GetObjectItemCaseSensitive(body, "i2s_bclk") != NULL ||
+                     cJSON_GetObjectItemCaseSensitive(body, "i2s_ws") != NULL ||
+                     cJSON_GetObjectItemCaseSensitive(body, "i2s_din") != NULL ||
+                     cJSON_GetObjectItemCaseSensitive(body, "i2s_mclk") != NULL ||
+                     cJSON_GetObjectItemCaseSensitive(body, "bclk") != NULL ||
+                     cJSON_GetObjectItemCaseSensitive(body, "ws") != NULL ||
+                     cJSON_GetObjectItemCaseSensitive(body, "din") != NULL ||
+                     cJSON_GetObjectItemCaseSensitive(body, "mclk") != NULL);
+    if (!has_flat && !require_pins) {
+        return ESP_OK;
+    }
+    if (parse_i2s_pin_int(body, "i2s_bclk", "bclk", require_pins, fallback.bclk, "bclk",
+                          &out_pins->bclk, &pb, out_val) != ESP_OK ||
+        parse_i2s_pin_int(body, "i2s_ws", "ws", require_pins, fallback.ws, "ws",
+                          &out_pins->ws, &pw, out_val) != ESP_OK ||
+        parse_i2s_pin_int(body, "i2s_din", "din", require_pins, fallback.din, "din",
+                          &out_pins->din, &pd, out_val) != ESP_OK ||
+        parse_i2s_pin_int(body, "i2s_mclk", "mclk", false, I2S_PIN_UNUSED, "mclk",
+                          &out_pins->mclk, &pm, out_val) != ESP_OK) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (out_any_present != NULL) {
+        *out_any_present = pb || pw || pd || pm;
+    }
+    return ESP_OK;
+}
+
 static void add_device_settings_state(cJSON *root, const app_device_settings_t *settings)
 {
     if (root == NULL || settings == NULL) {
@@ -795,6 +1045,7 @@ static void add_device_settings_state(cJSON *root, const app_device_settings_t *
     cJSON_AddBoolToObject(root, "rtsp_listening", rtsp_audio_is_listening());
     cJSON_AddBoolToObject(root, "rtsp_playing", rtsp_audio_is_playing());
     cJSON_AddNumberToObject(root, "digital_audio_gain_db", settings->digital_audio_gain_db);
+    add_i2s_config_state(root);
 }
 
 static void add_wifi_state(cJSON *root)
@@ -1181,7 +1432,7 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "cpu_cores", chip_info.cores);
     cJSON_AddNumberToObject(root, "flash_size_bytes", get_flash_size_bytes());
     cJSON_AddStringToObject(root, "board_id", BOARD_ID_STR);
-    cJSON_AddBoolToObject(root, "has_i2s_audio", BOARD_HAS_I2S_AUDIO != 0);
+    add_i2s_config_state(root);
     board_rtc_status_t rtc_st = {0};
     board_rtc_get_status(&rtc_st);
     cJSON_AddStringToObject(root, "rtc_chip", board_rtc_get_chip_name());
@@ -1199,14 +1450,11 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "internal_free_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(root, "psram_free_bytes", psram_enabled ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0);
     cJSON_AddNumberToObject(root, "uptime_seconds", esp_timer_get_time() / 1000000LL);
-    cJSON_AddStringToObject(root, "audio_profile", audio_profile->name);
     cJSON_AddNumberToObject(root, "audio_sample_rate", audio_profile->sample_rate);
     cJSON_AddNumberToObject(root, "audio_bits_per_sample", audio_profile->usb_bits_per_sample);
     cJSON_AddNumberToObject(root, "audio_i2s_bits_per_sample", audio_profile->i2s_bits_per_sample);
     cJSON_AddNumberToObject(root, "audio_usb_bits_per_sample", audio_profile->usb_bits_per_sample);
     cJSON_AddNumberToObject(root, "audio_digital_gain_db", audio_get_digital_gain_db());
-    cJSON_AddStringToObject(root, "audio_i2s_role", audio_profile->i2s_master ? "master" : "slave");
-    cJSON_AddNumberToObject(root, "audio_mclk_pin", audio_profile->mclk_pin);
     cJSON_AddBoolToObject(root, "audio_enhancer_enabled", audio_enhancer_enabled());
     cJSON_AddStringToObject(root, "audio_enhancer_preset", audio_enhancer_preset_name(audio_enhancer_get_preset()));
     cJSON_AddNumberToObject(root, "tef_xtal_type", active_xtal);
@@ -1546,8 +1794,91 @@ static esp_err_t h_post_device_settings(httpd_req_t *req)
         return send_json_error(req, "400 Bad Request", "invalid_json");
     }
 
-    err = apply_device_settings_from_json(body);
+    // Optional I2S profile + custom pins update via /api/device-settings.
+    // Validate completely before applying any settings to guarantee atomicity.
+    const char *profile_name = NULL;
+    bool profile_present = false;
+    err = json_read_string(body, "audio_profile", &profile_name, &profile_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_profile");
+    }
+    if (!profile_present) {
+        err = json_read_string(body, "profile", &profile_name, &profile_present);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_profile");
+        }
+    }
+
+    bool clear_profile = false;
+    bool clear_present = false;
+    err = json_read_bool(body, "clear_audio_profile", &clear_profile, &clear_present);
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
+
+    i2s_pin_set_t custom_pins = audio_profile_get_custom_pins();
+    bool pins_present = false;
+    i2s_pin_validation_t val = { .err = I2S_PIN_ERR_NONE, .conflict_pin = I2S_PIN_UNUSED, .field = NULL };
+    audio_input_profile_t target_profile = audio_profile_get_next();
+    bool update_i2s = false;
+
+    if (clear_profile) {
+        if (!audio_profile_get_board_policy()->has_i2s_audio) {
+            cJSON_Delete(body);
+            val.err = I2S_PIN_ERR_NOT_SUPPORTED;
+            return send_i2s_validation_error(req, &val);
+        }
+        update_i2s = true;
+    } else if (profile_present) {
+        if (!audio_profile_parse_name(profile_name, &target_profile)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_profile");
+        }
+        bool require_pins = (target_profile == AUDIO_INPUT_PROFILE_CUSTOM);
+        if (parse_i2s_pins_from_body(body, require_pins, &custom_pins, &pins_present, &val) != ESP_OK) {
+            cJSON_Delete(body);
+            return send_i2s_validation_error(req, &val);
+        }
+        if (target_profile == AUDIO_INPUT_PROFILE_CUSTOM) {
+            val = audio_profile_validate_custom_pins(&custom_pins);
+            if (val.err != I2S_PIN_ERR_NONE) {
+                cJSON_Delete(body);
+                return send_i2s_validation_error(req, &val);
+            }
+        } else if (!audio_profile_get_board_policy()->has_i2s_audio) {
+            val.err = I2S_PIN_ERR_NOT_SUPPORTED;
+            cJSON_Delete(body);
+            return send_i2s_validation_error(req, &val);
+        }
+        update_i2s = true;
+    } else {
+        if (parse_i2s_pins_from_body(body, false, &custom_pins, &pins_present, &val) != ESP_OK) {
+            cJSON_Delete(body);
+            return send_i2s_validation_error(req, &val);
+        }
+        if (pins_present) {
+            target_profile = AUDIO_INPUT_PROFILE_CUSTOM;
+            val = audio_profile_validate_custom_pins(&custom_pins);
+            if (val.err != I2S_PIN_ERR_NONE) {
+                cJSON_Delete(body);
+                return send_i2s_validation_error(req, &val);
+            }
+            update_i2s = true;
+        }
+    }
+
+    bool has_device_fields = (cJSON_GetObjectItemCaseSensitive(body, "antenna_index") != NULL ||
+                              cJSON_GetObjectItemCaseSensitive(body, "digital_audio_gain_db") != NULL);
+    if (has_device_fields || !update_i2s) {
+        err = apply_device_settings_from_json(body);
+    } else {
+        err = ESP_OK;
+    }
     cJSON_Delete(body);
+
     if (err == ESP_ERR_INVALID_ARG) {
         return send_json_error(req, "400 Bad Request", "invalid_arg");
     }
@@ -1558,10 +1889,29 @@ static esp_err_t h_post_device_settings(httpd_req_t *req)
         return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
     }
 
+    if (update_i2s) {
+        if (clear_profile) {
+            err = audio_profile_clear_saved();
+        } else {
+            err = audio_profile_save_with_pins(target_profile,
+                                               target_profile == AUDIO_INPUT_PROFILE_CUSTOM ? &custom_pins : NULL,
+                                               &val);
+        }
+        if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_NOT_SUPPORTED) {
+            return send_i2s_validation_error(req, &val);
+        }
+        if (err != ESP_OK) {
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    }
+
     app_device_settings_t settings = {0};
     app_settings_get_device(&settings);
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
+    if (update_i2s) {
+        cJSON_AddBoolToObject(root, "reboot_required", audio_profile_reboot_required());
+    }
     add_device_settings_state(root, &settings);
     err = send_json_response(req, root);
     cJSON_Delete(root);
@@ -1673,28 +2023,50 @@ static esp_err_t h_post_audio_profile(httpd_req_t *req)
     const char *profile_name = json_get_string(body, "profile");
     bool clear_saved = false;
     (void)json_get_bool(body, "clear", &clear_saved);
+    i2s_pin_validation_t val = { .err = I2S_PIN_ERR_NONE, .conflict_pin = I2S_PIN_UNUSED, .field = NULL };
+    const char *saved_label = "default";
 
-    if (clear_saved) {
+    if (clear_saved || (profile_name != NULL && strcmp(profile_name, "default") == 0)) {
+        if (!audio_profile_get_board_policy()->has_i2s_audio) {
+            cJSON_Delete(body);
+            val.err = I2S_PIN_ERR_NOT_SUPPORTED;
+            return send_i2s_validation_error(req, &val);
+        }
         err = audio_profile_clear_saved();
-        profile_name = "default";
+        saved_label = i2s_profile_name(audio_profile_get_next());
     } else {
         audio_input_profile_t profile;
         if (!audio_profile_parse_name(profile_name, &profile)) {
             cJSON_Delete(body);
             return send_json_error(req, "400 Bad Request", "invalid_profile");
         }
-        err = audio_profile_save(profile);
+        i2s_pin_set_t custom_pins = audio_profile_get_custom_pins();
+        bool pins_present = false;
+        if (profile == AUDIO_INPUT_PROFILE_CUSTOM) {
+            if (parse_i2s_pins_from_body(body, true, &custom_pins, &pins_present, &val) != ESP_OK) {
+                cJSON_Delete(body);
+                return send_i2s_validation_error(req, &val);
+            }
+        }
+        err = audio_profile_save_with_pins(profile,
+                                           profile == AUDIO_INPUT_PROFILE_CUSTOM ? &custom_pins : NULL,
+                                           &val);
+        saved_label = i2s_profile_name(profile);
     }
     cJSON_Delete(body);
 
+    if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_NOT_SUPPORTED) {
+        return send_i2s_validation_error(req, &val);
+    }
     if (err != ESP_OK) {
         return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
     }
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
-    cJSON_AddStringToObject(root, "profile", profile_name);
-    cJSON_AddBoolToObject(root, "reboot_required", true);
+    cJSON_AddStringToObject(root, "profile", saved_label);
+    cJSON_AddBoolToObject(root, "reboot_required", audio_profile_reboot_required());
+    add_i2s_config_state(root);
     err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;

@@ -148,6 +148,9 @@ void app_main(void)
         ESP_LOGW(TAG, "LittleFS storage init failed: %s", esp_err_to_name(fs_err));
     }
 
+    i2s_board_pin_policy_t i2s_policy = board_bsp_get_i2s_pin_policy();
+    audio_profile_set_board_policy(&i2s_policy);
+
     esp_err_t profile_err = audio_profile_init();
     if (profile_err != ESP_OK) {
         ESP_LOGW(TAG, "Audio profile storage unavailable, using default profile: %s", audio_profile_get_active()->name);
@@ -192,9 +195,13 @@ void app_main(void)
             ESP_LOGE(TAG, "TEF6686 volume setup failed: %s", esp_err_to_name(err));
         }
 #if AUDIO_PROFILE_TEF_I2S_OUTPUT
-        err = tef6686_set_i2s_output(AUDIO_PROFILE_TEF_I2S_OUTPUT_SAMPLE_RATE);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "TEF6686 I2S output setup failed: %s", esp_err_to_name(err));
+        if (audio_profile->i2s_enabled) {
+            err = tef6686_set_i2s_output(AUDIO_PROFILE_TEF_I2S_OUTPUT_SAMPLE_RATE);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "TEF6686 I2S output setup failed: %s", esp_err_to_name(err));
+            }
+        } else {
+            ESP_LOGI(TAG, "TEF6686 digital I2S output skipped (audio profile=%s)", audio_profile->name);
         }
 #else
         ESP_LOGI(TAG, "TEF6686 digital I2S output setup skipped");
@@ -261,26 +268,30 @@ void app_main(void)
 #endif
 
 #if BOARD_HAS_I2S_AUDIO
-    // Initialize audio pipeline (I2S audio input -> USB UAC)
-    audio_config_t audio_cfg = {
-        .i2s_port = CONFIG_AUDIO_I2S_PORT,
-        .clock_role = audio_profile->i2s_master ? AUDIO_CLOCK_ROLE_MASTER : AUDIO_CLOCK_ROLE_SLAVE,
-        .mclk_pin = audio_profile->mclk_pin,
-        .bclk_pin = CONFIG_AUDIO_BCLK_PIN,
-        .ws_pin = CONFIG_AUDIO_WS_PIN,
-        .data_pin = CONFIG_AUDIO_DATA_PIN,
-        .sample_rate = audio_profile->sample_rate,
-        .i2s_bits_per_sample = audio_profile->i2s_bits_per_sample,
-        .usb_bits_per_sample = audio_profile->usb_bits_per_sample,
-    };
-    err = audio_init(&audio_cfg);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Audio init failed: %s", esp_err_to_name(err));
-    } else {
-        err = audio_start();
+    if (audio_profile->i2s_enabled) {
+        // Initialize audio pipeline (I2S audio input -> USB UAC / fanout)
+        audio_config_t audio_cfg = {
+            .i2s_port = CONFIG_AUDIO_I2S_PORT,
+            .clock_role = audio_profile->i2s_master ? AUDIO_CLOCK_ROLE_MASTER : AUDIO_CLOCK_ROLE_SLAVE,
+            .mclk_pin = audio_profile->mclk_pin,
+            .bclk_pin = audio_profile->bclk_pin,
+            .ws_pin = audio_profile->ws_pin,
+            .data_pin = audio_profile->data_pin,
+            .sample_rate = audio_profile->sample_rate,
+            .i2s_bits_per_sample = audio_profile->i2s_bits_per_sample,
+            .usb_bits_per_sample = audio_profile->usb_bits_per_sample,
+        };
+        err = audio_init(&audio_cfg);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Audio start failed: %s", esp_err_to_name(err));
+            ESP_LOGE(TAG, "Audio init failed: %s", esp_err_to_name(err));
+        } else {
+            err = audio_start();
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "Audio start failed: %s", esp_err_to_name(err));
+            }
         }
+    } else {
+        ESP_LOGI(TAG, "I2S digital audio disabled by profile (%s); analog output only", audio_profile->name);
     }
 #endif
 
@@ -369,22 +380,24 @@ void app_main(void)
     }
 
 #if BOARD_HAS_I2S_AUDIO
-    if (device_cfg.net_audio_enabled && wifi_ready && device_cfg.net_audio_host[0] != '\0') {
-        err = net_audio_start(device_cfg.net_audio_host, device_cfg.net_audio_port);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Net audio start failed: %s", esp_err_to_name(err));
+    if (audio_profile->i2s_enabled) {
+        if (device_cfg.net_audio_enabled && wifi_ready && device_cfg.net_audio_host[0] != '\0') {
+            err = net_audio_start(device_cfg.net_audio_host, device_cfg.net_audio_port);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "Net audio start failed: %s", esp_err_to_name(err));
+            }
+        } else if (device_cfg.net_audio_enabled && device_cfg.net_audio_host[0] == '\0') {
+            ESP_LOGW(TAG, "Net audio enabled but no host set");
         }
-    } else if (device_cfg.net_audio_enabled && device_cfg.net_audio_host[0] == '\0') {
-        ESP_LOGW(TAG, "Net audio enabled but no host set");
-    }
 
-    if (device_cfg.rtsp_enabled && wifi_ready) {
-        err = rtsp_audio_start(device_cfg.rtsp_port);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "RTSP audio start failed: %s", esp_err_to_name(err));
+        if (device_cfg.rtsp_enabled && wifi_ready) {
+            err = rtsp_audio_start(device_cfg.rtsp_port);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "RTSP audio start failed: %s", esp_err_to_name(err));
+            }
+        } else if (device_cfg.rtsp_enabled) {
+            ESP_LOGW(TAG, "RTSP enabled but Wi-Fi not ready");
         }
-    } else if (device_cfg.rtsp_enabled) {
-        ESP_LOGW(TAG, "RTSP enabled but Wi-Fi not ready");
     }
 #endif
 

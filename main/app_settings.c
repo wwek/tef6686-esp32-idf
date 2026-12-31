@@ -64,6 +64,10 @@ typedef struct {
 // Legacy v1 blob layout (version + app_tuner_settings_t) is frozen.
 _Static_assert(sizeof(tuner_settings_blob_t) == 48,
                "legacy tuner_cfg/settings v1 blob size must stay 48 bytes");
+// Device settings v7 blob layout is preserved losslessly across upgrades;
+// custom I2S GPIO pins are stored separately in audio/i2s_pins (v1 blob).
+_Static_assert(DEVICE_SETTINGS_VERSION == 7U,
+               "device_cfg/routing v7 schema stays backward compatible");
 
 static SemaphoreHandle_t s_settings_mutex;
 static app_settings_t s_settings;

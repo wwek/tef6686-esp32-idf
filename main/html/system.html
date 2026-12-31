@@ -94,6 +94,7 @@ button{width:auto;margin-top:6px}
 <div class="kv"><span class="label" data-i18n="system_audio_profile">Input mode</span><span class="value" id="audio_profile">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_sample_rate">Sample rate</span><span class="value" id="audio_sample_rate">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_i2s_role">I2S role</span><span class="value" id="audio_i2s_role">--</span></div>
+<div class="kv"><span class="label" data-i18n="system_audio_i2s_pins">I2S GPIO pins</span><span class="value" id="audio_i2s_pins">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_enhancer">DSP enhancement</span><span class="value" id="audio_enhancer_state">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_enhancer_preset">DSP preset</span><span class="value" id="audio_enhancer_preset">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_audio_digital_gain">Digital gain</span><span class="value" id="audio_digital_gain">--</span></div>
@@ -380,6 +381,8 @@ startUptime();
 setText('audio_profile',data.audio_profile||'--');
 setText('audio_sample_rate',Number.isFinite(Number(data.audio_sample_rate))?data.audio_sample_rate+' Hz':'--');
 setText('audio_i2s_role',data.audio_i2s_role||'--');
+const p=data.audio_i2s_pins;
+setText('audio_i2s_pins',(p&&p.bclk>=0)?('BCLK '+p.bclk+' · WS '+p.ws+' · DIN '+p.din+' · MCLK '+(p.mclk>=0?p.mclk:'--')):'--');
 setText('audio_enhancer_state',data.audio_enhancer_enabled!==undefined?formatYesNo(data.audio_enhancer_enabled):'--');
 setText('audio_enhancer_preset',data.audio_enhancer_preset||'--');
 setText('audio_digital_gain',Number.isFinite(Number(data.audio_digital_gain_db))?data.audio_digital_gain_db+' dB':'--');

@@ -7,6 +7,7 @@
 #include "sdkconfig.h"
 #endif
 
+#include "i2s_pin_config.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -193,4 +194,83 @@ static inline board_bsp_info_t board_bsp_get_info(void)
         .has_rtc_autodetect = (BOARD_HAS_RTC_AUTODETECT != 0),
     };
     return info;
+}
+
+static inline void board_bsp_add_reserved_pin(i2s_board_pin_policy_t *p, int pin)
+{
+    if (p == NULL || pin < 0 || p->board_reserved_count >= I2S_BOARD_MAX_RESERVED_PINS) {
+        return;
+    }
+    for (size_t i = 0; i < p->board_reserved_count; i++) {
+        if (p->board_reserved_pins[i] == (int8_t)pin) {
+            return;
+        }
+    }
+    p->board_reserved_pins[p->board_reserved_count++] = (int8_t)pin;
+}
+
+static inline i2s_board_pin_policy_t board_bsp_get_i2s_pin_policy(void)
+{
+    i2s_board_pin_policy_t p = {0};
+#if defined(CONFIG_IDF_TARGET_ESP32)
+    p.chip_family = I2S_CHIP_FAMILY_ESP32;
+#else
+    p.chip_family = I2S_CHIP_FAMILY_ESP32S3;
+#endif
+    p.has_i2s_audio = (BOARD_HAS_I2S_AUDIO != 0);
+    p.has_usb_otg = (BOARD_HAS_USB_OTG != 0);
+#if defined(CONFIG_SPIRAM_MODE_OCT) && CONFIG_SPIRAM_MODE_OCT
+    p.has_octal_psram = true;
+#else
+    p.has_octal_psram = false;
+#endif
+#ifdef CONFIG_TEF_I2C_SDA_PIN
+    p.i2c_sda_pin = (int8_t)CONFIG_TEF_I2C_SDA_PIN;
+#else
+    p.i2c_sda_pin = 8;
+#endif
+#ifdef CONFIG_TEF_I2C_SCL_PIN
+    p.i2c_scl_pin = (int8_t)CONFIG_TEF_I2C_SCL_PIN;
+#else
+    p.i2c_scl_pin = 9;
+#endif
+#ifdef CONFIG_AUDIO_BCLK_PIN
+    p.default_bclk_pin = (int8_t)CONFIG_AUDIO_BCLK_PIN;
+#else
+    p.default_bclk_pin = I2S_DEFAULT_BCLK_PIN;
+#endif
+#ifdef CONFIG_AUDIO_WS_PIN
+    p.default_ws_pin = (int8_t)CONFIG_AUDIO_WS_PIN;
+#else
+    p.default_ws_pin = I2S_DEFAULT_WS_PIN;
+#endif
+#ifdef CONFIG_AUDIO_DATA_PIN
+    p.default_din_pin = (int8_t)CONFIG_AUDIO_DATA_PIN;
+#else
+    p.default_din_pin = I2S_DEFAULT_DIN_PIN;
+#endif
+#ifdef CONFIG_AUDIO_EXTERNAL_I2S_MCLK_PIN
+    p.default_ext_mclk_pin = (int8_t)CONFIG_AUDIO_EXTERNAL_I2S_MCLK_PIN;
+#else
+    p.default_ext_mclk_pin = I2S_DEFAULT_MCLK_PIN;
+#endif
+
+#if BOARD_HAS_UI
+    board_bsp_add_reserved_pin(&p, BOARD_UI_TFT_MOSI_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_TFT_SCLK_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_TFT_CS_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_TFT_DC_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_TFT_RST_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_TFT_BL_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_MUTE_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_ROT_A_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_ROT_B_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_ROT_SW_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_BAND_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_BW_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_MODE_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_BAT_ADC_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_EXT_IRQ_PIN);
+#endif
+    return p;
 }

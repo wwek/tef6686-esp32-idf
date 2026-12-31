@@ -20,6 +20,7 @@ idf_component_register(
         "audio_enhancer.c"
         "audio_fanout.c"
         "audio_profile.c"
+        "i2s_pin_config.c"
         "cw_decoder.c"
         "dx_logbook.c"
         "eibi_db.c"

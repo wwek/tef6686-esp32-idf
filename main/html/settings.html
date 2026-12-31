@@ -35,8 +35,10 @@ button.btn-dirty{
   color:#0b0f14!important;border-color:#f59e0b!important;font-weight:600;
   box-shadow:0 0 0 2px rgba(245,158,11,.22);
 }
-.sub-block{background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--radius-sm);padding:10px 11px;display:grid;gap:8px}
+.sub-block{background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--radius-sm);padding:10px 11px;display:grid;gap:8px;transition:opacity var(--ease),border-color var(--ease)}
+.sub-block.is-disabled{opacity:.62;border-style:dashed}
 .sub-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.sub-head-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .sub-title{color:var(--muted);font-size:.7rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border-bottom:1px solid var(--line-soft);padding-bottom:4px}
 .sub-head .sub-title{border-bottom:0;padding-bottom:0}
 .checks label{font-size:.78rem}
@@ -57,6 +59,48 @@ button.btn-dirty{
 .pw-toggle:hover{color:var(--text);background:var(--panel-3);border-color:#3d454d}
 .pw-toggle[aria-pressed="true"]{color:var(--accent);border-color:rgba(56,189,248,.55);background:var(--accent-soft)}
 .diag-text{font-size:.76rem;color:var(--muted);font-family:var(--font-mono);line-height:1.4;word-break:break-word}
+/* I2S GPIO 胶囊与自定义输入 */
+.pin-pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pin-pill{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:3px 9px;border-radius:var(--radius-pill);
+  background:rgba(13,17,24,.78);border:1px solid var(--line);
+  font-family:var(--font-mono);font-size:.73rem;color:var(--text);white-space:nowrap;
+}
+.pin-pill .pin-k{color:var(--muted);font-weight:600}
+.pin-pill .pin-v{color:var(--accent);font-weight:700}
+.pin-pill.muted{color:var(--muted);border-style:dashed}
+.pin-pill.muted .pin-v{color:var(--muted);font-weight:500}
+.pin-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.pin-pending{font-size:.72rem;color:var(--warn);font-family:var(--font-mono);line-height:1.35}
+/* I2S 三层作用域告知 */
+.scope-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.scope-badge{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:3px 9px;border-radius:var(--radius-pill);font-size:.71rem;font-weight:600;
+  color:#bae6fd;background:rgba(56,189,248,.11);border:1px solid rgba(56,189,248,.35);
+}
+.scope-info-btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:24px;height:24px;min-width:24px;min-height:24px;padding:0;border-radius:50%;
+  font-size:.76rem;font-weight:800;line-height:1;
+  background:rgba(56,189,248,.14);color:var(--accent);border:1px solid rgba(56,189,248,.45);
+  box-shadow:none;cursor:pointer;
+}
+.scope-info-btn:hover,.scope-info-btn[aria-expanded="true"]{background:rgba(56,189,248,.26);border-color:var(--accent)}
+.scope-detail{
+  background:rgba(13,17,24,.75);border:1px solid rgba(56,189,248,.32);border-radius:var(--radius-sm);
+  padding:8px 10px;display:grid;gap:4px;font-size:.74rem;line-height:1.42;color:var(--text);
+}
+.scope-detail .scope-line{display:flex;align-items:baseline;gap:6px;font-family:var(--font-mono)}
+.scope-detail .scope-dot{width:7px;height:7px;border-radius:50%;flex:none;margin-top:4px}
+.scope-detail .scope-dot.analog{background:var(--muted)}
+.scope-detail .scope-dot.digital{background:var(--accent)}
+.inactive-notice{
+  padding:7px 10px;border-radius:var(--radius-sm);font-size:.75rem;line-height:1.38;
+  color:#fde68a;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.42);
+}
+.hw-kv-list{display:grid;gap:6px}
 .toast{
   position:fixed;right:18px;bottom:18px;z-index:80;max-width:min(380px,calc(100vw - 28px));
   padding:9px 14px;border-radius:var(--radius);border:1px solid var(--line);
@@ -75,7 +119,9 @@ button.btn-dirty{
 @media(max-width:959px){
   .settings{grid-template-columns:1fr}
   .toggle-stack.two-col{grid-template-columns:1fr}
-  button,button.compact,input,select,.pw-toggle,.dirty-jump,.toggle-stack .toggle-label,details.drawer > summary{min-height:44px;touch-action:manipulation}
+  .pin-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  button,button.compact,input,select,.pw-toggle,.dirty-jump,.scope-info-btn,.toggle-stack .toggle-label,details.drawer > summary{min-height:44px;touch-action:manipulation}
+  .scope-info-btn{min-width:44px;width:44px;height:44px}
   .toast{left:14px;right:14px;bottom:14px;max-width:none;text-align:center}
 }
 @media(max-width:760px){
@@ -187,7 +233,80 @@ button.btn-dirty{
 <a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
 </section>
 
-<!-- Row 2 Left: Network Audio (RTP / RTSP) -->
+<!-- Row 2 Left: I2S Digital Audio & Processing -->
+<section class="card form" id="cardI2sAudio">
+<div class="section-head">
+<h2 data-i18n="settings_i2s_section">I2S Digital Audio &amp; Processing</h2>
+<div class="card-head-badges">
+<span class="status-badge" id="i2sRuntimePill">--</span>
+<span class="dirty-pill hidden" data-dirty-card="cardI2sAudio" data-i18n="settings_dirty_badge">Unsaved</span>
+</div>
+</div>
+
+<!-- Upper half: I2S Pin Template (Reboot required) -->
+<div class="sub-block" id="i2sTemplateBlock">
+<div class="sub-head">
+<div class="sub-title" data-i18n="settings_i2s_template_title">I2S Digital Audio (Pin Template)</div>
+<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
+</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_input_profile">Pin template</span>
+<select id="setInputProfile">
+<option value="disabled" data-i18n="settings_i2s_disabled">Disabled (Analog output only)</option>
+<option value="tef-digital-i2s" data-i18n="settings_tef_digital_i2s">Headless Default (TEF Digital I2S)</option>
+<option value="tef-analog-adc" data-i18n="settings_external_adc">External ADC</option>
+<option value="custom" data-i18n="settings_i2s_custom">Custom GPIO</option>
+</select>
+</label>
+<button class="secondary" id="saveProfileBtn" type="button" data-i18n="settings_save_profile">Save I2S config</button>
+</div>
+<div class="pin-pills" id="i2sPinPills" aria-live="polite"></div>
+<div class="pin-pending hidden" id="i2sPendingDiff"></div>
+<div class="hidden" id="i2sCustomPinsBox">
+<div class="pin-grid">
+<label class="field"><span data-i18n="settings_i2s_pin_bclk">BCLK GPIO</span><input id="setI2sBclk" type="number" inputmode="numeric" min="0" max="48"></label>
+<label class="field"><span data-i18n="settings_i2s_pin_ws">WS / LRCLK GPIO</span><input id="setI2sWs" type="number" inputmode="numeric" min="0" max="48"></label>
+<label class="field"><span data-i18n="settings_i2s_pin_din">DIN GPIO</span><input id="setI2sDin" type="number" inputmode="numeric" min="0" max="48"></label>
+<label class="field"><span data-i18n="settings_i2s_pin_mclk">MCLK GPIO (-1=off)</span><input id="setI2sMclk" type="number" inputmode="numeric" min="-1" max="48"></label>
+</div>
+<div class="field-hint" id="i2sCustomPinsHint"></div>
+</div>
+<div class="msg" id="profileMsg" aria-live="polite"></div>
+<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
+</div>
+
+<!-- Lower half: Digital Audio Gain + DSP Enhancement (Live, I2S stream only) -->
+<div class="sub-block" id="i2sProcessingBlock">
+<div class="sub-head">
+<div class="sub-head-left">
+<div class="sub-title" data-i18n="settings_i2s_processing_title">Digital Gain &amp; DSP Processing</div>
+<button class="scope-info-btn" id="i2sScopeInfoBtn" type="button" aria-expanded="false" aria-controls="i2sScopeDetail" data-i18n-title="settings_i2s_scope_btn_title">!</button>
+</div>
+<span class="pill good" data-i18n="settings_runtime_runtime">Live</span>
+</div>
+<div class="scope-row">
+<span class="scope-badge" id="i2sScopeBadge" data-i18n="settings_i2s_scope_badge">Applies to I2S digital stream only · Analog output unaffected</span>
+</div>
+<div class="scope-detail hidden" id="i2sScopeDetail">
+<div class="scope-line"><span class="scope-dot analog"></span><span data-i18n="settings_i2s_scope_analog">TEF Analog L/R direct out → bypasses this section</span></div>
+<div class="scope-line"><span class="scope-dot digital"></span><span data-i18n="settings_i2s_scope_digital">I2S Digital Stream → Digital Gain → DSP Enhancement → Web/RTP/RTSP/UAC</span></div>
+</div>
+<div class="inactive-notice hidden" id="i2sInactiveNotice" data-i18n="settings_i2s_inactive_notice">Enable I2S digital audio and reboot to activate.</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_digital_gain">Digital audio gain (0–10 dB)</span><input id="setDigitalAudioGain" type="number" inputmode="numeric" min="0" max="10"></label>
+<button class="secondary compact" id="saveDigitalGainBtn" type="button" data-i18n="settings_save_digital_gain">Save gain</button>
+</div>
+<div class="msg" id="usbDeviceMsg" aria-live="polite"></div>
+<div class="row">
+<label class="toggle-label"><input id="audioEnhancerToggle" type="checkbox" disabled> <span data-i18n="settings_audio_enhancer_toggle"></span></label>
+<div class="stat"><div class="label" data-i18n="settings_audio_enhancer">DSP enhancement</div><div class="value" id="audioEnhancerState">--</div></div>
+</div>
+<label class="field"><span data-i18n="settings_audio_enhancer_preset">DSP preset</span><select id="audioEnhancerPreset" disabled><option value="external_adc" data-i18n="settings_dsp_preset_external_adc"></option><option value="tef_digital_clean" data-i18n="settings_dsp_preset_tef_digital_clean"></option><option value="voice_clarity" data-i18n="settings_dsp_preset_voice_clarity">Voice clarity</option><option value="weak_signal_soft" data-i18n="settings_dsp_preset_weak_signal_soft">Weak signal soft</option></select></label>
+<div class="msg" id="audioProcessingMsg" aria-live="polite"></div>
+</div>
+</section>
+
+<!-- Row 2 Right: Network Audio (RTP / RTSP) -->
 <section class="card form" id="cardNetAudio">
 <div class="section-head">
 <h2 data-i18n="settings_net_audio_section">Network Audio (RTP / RTSP)</h2>
@@ -244,43 +363,10 @@ button.btn-dirty{
 <a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
 </section>
 
-<!-- Row 2 Right: Hardware Profile (I2S / Audio Input & TEF Module) -->
-<section class="card form" id="cardHardware">
-<div class="section-head">
-<h2 data-i18n="settings_hardware_profile">Hardware Profile</h2>
-<div class="card-head-badges">
-<span class="dirty-pill hidden" data-dirty-card="cardHardware" data-i18n="settings_dirty_badge">Unsaved</span>
-<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
-</div>
-</div>
-<div class="section-copy" data-i18n="settings_hardware_note"></div>
-
-<div class="sub-block">
-<div class="sub-title" data-i18n="settings_audio_input">Audio Input</div>
-<div class="setting-line">
-<label class="field"><span data-i18n="settings_input_profile">Input mode</span><select id="setInputProfile"><option value="default" data-i18n="settings_default">Default</option><option value="tef-digital-i2s" data-i18n="settings_tef_digital_i2s">TEF digital I2S</option><option value="tef-analog-adc" data-i18n="settings_external_adc">External ADC</option></select></label>
-<button class="secondary" id="saveProfileBtn" type="button" data-i18n="settings_save_profile">Save input</button>
-</div>
-<div class="msg" id="profileMsg" aria-live="polite"></div>
-<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
-</div>
-
-<div class="sub-block">
-<div class="sub-title" data-i18n="settings_tef_module">TEF Module</div>
-<div class="setting-line">
-<label class="field"><span data-i18n="settings_tef_xtal">Crystal</span><select id="setTefXtal"><option value="0">4 MHz</option><option value="1">9.216 MHz</option><option value="2">12 MHz</option><option value="3">55 MHz</option></select></label>
-<button class="secondary" id="saveTefConfigBtn" type="button" data-i18n="settings_save_tef_config">Save TEF config</button>
-</div>
-<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="tefXtalState">--</div></div>
-<div class="msg" id="tefConfigMsg" aria-live="polite"></div>
-<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
-</div>
-</section>
-
-<!-- Row 3 Left: Tuner & Audio Runtime -->
+<!-- Row 3 Left: Tuner & RF Runtime (includes Antenna 0/1) -->
 <section class="card form" id="cardTuner">
 <div class="section-head">
-<h2 data-i18n="settings_tuner_runtime">Tuner &amp; Audio</h2>
+<h2 data-i18n="settings_tuner_runtime">Tuner &amp; RF</h2>
 <div class="card-head-badges">
 <span class="dirty-pill hidden" data-dirty-card="cardTuner" data-i18n="settings_dirty_badge">Unsaved</span>
 <span class="pill good" data-i18n="settings_runtime_runtime">Live</span>
@@ -293,7 +379,7 @@ button.btn-dirty{
 </div>
 <div class="row">
 <label class="field"><span data-i18n="settings_audio_mode">Audio mode</span><select id="setAudioMode"><option value="0" data-i18n="settings_auto_stereo">Auto stereo</option><option value="1" data-i18n="settings_mono">Mono</option><option value="2" data-i18n="settings_mpx">MPX</option></select></label>
-<span></span>
+<label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
 </div>
 <details class="drawer" id="tunerAdv">
 <summary data-i18n="settings_advanced_tuner"></summary>
@@ -333,37 +419,34 @@ button.btn-dirty{
 <div class="msg" id="tunerMsg" aria-live="polite"></div>
 </section>
 
-<!-- Row 3 Right: Audio Processing (DSP) & Device / USB Audio -->
-<section class="card form" id="cardAudioDevice">
+<!-- Row 3 Right: TEF Module & Hardware -->
+<section class="card form" id="cardHardware">
 <div class="section-head">
-<h2 data-i18n="settings_audio_device_section">DSP &amp; Device Runtime</h2>
+<h2 data-i18n="settings_hardware_profile">TEF Module &amp; Hardware</h2>
 <div class="card-head-badges">
-<span class="dirty-pill hidden" data-dirty-card="cardAudioDevice" data-i18n="settings_dirty_badge">Unsaved</span>
-<span class="pill good" data-i18n="settings_runtime_runtime">Live</span>
+<span class="dirty-pill hidden" data-dirty-card="cardHardware" data-i18n="settings_dirty_badge">Unsaved</span>
+<span class="pill" data-i18n="settings_reboot_required">Reboot required</span>
 </div>
+</div>
+<div class="section-copy" data-i18n="settings_hardware_note"></div>
+
+<div class="sub-block">
+<div class="sub-title" data-i18n="settings_tef_module">TEF Module</div>
+<div class="setting-line">
+<label class="field"><span data-i18n="settings_tef_xtal">Crystal</span><select id="setTefXtal"><option value="0">4 MHz</option><option value="1">9.216 MHz</option><option value="2">12 MHz</option><option value="3">55 MHz</option></select></label>
+<button class="secondary" id="saveTefConfigBtn" type="button" data-i18n="settings_save_tef_config">Save TEF config</button>
+</div>
+<div class="stat"><div class="label" data-i18n="settings_current">Current</div><div class="value" id="tefXtalState">--</div></div>
+<div class="msg" id="tefConfigMsg" aria-live="polite"></div>
+<a class="reboot-link hidden" href="/system#maintenanceBox" data-i18n="settings_goto_reboot">Go to System to reboot →</a>
 </div>
 
 <div class="sub-block">
-<div class="sub-title" data-i18n="settings_audio_processing">Audio Processing</div>
-<div class="row">
-<label class="toggle-label"><input id="audioEnhancerToggle" type="checkbox" disabled> <span data-i18n="settings_audio_enhancer_toggle"></span></label>
-<div class="stat"><div class="label" data-i18n="settings_audio_enhancer">DSP enhancement</div><div class="value" id="audioEnhancerState">--</div></div>
+<div class="hw-kv-list">
+<div class="stat"><div class="label" data-i18n="settings_hardware_board">Board</div><div class="value" id="hwBoardInfo">--</div></div>
+<div class="stat"><div class="label" data-i18n="settings_hardware_i2c">I2C Bus</div><div class="value" id="hwI2cInfo">--</div></div>
+<div class="stat"><div class="label" data-i18n="settings_hardware_i2s_state">Active I2S</div><div class="value" id="hwI2sSummary">--</div></div>
 </div>
-<label class="field"><span data-i18n="settings_audio_enhancer_preset">DSP preset</span><select id="audioEnhancerPreset" disabled><option value="external_adc" data-i18n="settings_dsp_preset_external_adc"></option><option value="tef_digital_clean" data-i18n="settings_dsp_preset_tef_digital_clean"></option><option value="voice_clarity" data-i18n="settings_dsp_preset_voice_clarity">Voice clarity</option><option value="weak_signal_soft" data-i18n="settings_dsp_preset_weak_signal_soft">Weak signal soft</option></select></label>
-<div class="msg" id="audioProcessingMsg" aria-live="polite"></div>
-</div>
-
-<div class="sub-block">
-<div class="sub-title" data-i18n="settings_device_runtime">Device &amp; USB Audio</div>
-<div class="section-copy" style="margin:0" data-i18n="settings_device_note"></div>
-<div class="row">
-<label class="field"><span data-i18n="settings_antenna">Antenna</span><select id="setAntenna"><option value="0">0</option><option value="1">1</option></select></label>
-<label class="field"><span data-i18n="settings_uac_digital_gain"></span><input id="setDigitalAudioGain" type="number" inputmode="numeric" min="0" max="10"></label>
-</div>
-<div class="actions">
-<button id="saveDeviceSettingsBtn" type="button" data-i18n="settings_save_device"></button>
-</div>
-<div class="msg" id="usbDeviceMsg" aria-live="polite"></div>
 </div>
 </section>
 </section>
@@ -380,6 +463,25 @@ let currentAudioEnhancerEnabled=null;
 let currentAudioEnhancerPreset='external_adc';
 let audioEnhancerBusy=false;
 let currentSystemState=null;
+let currentI2sState={
+has_i2s_audio:true,
+audio_i2s_active:true,
+audio_profile:'tef-digital-i2s',
+audio_profile_saved:'tef-digital-i2s',
+audio_profile_reboot_required:false,
+audio_i2s_pins:{bclk:5,ws:4,din:6,mclk:-1},
+audio_i2s_saved_pins:{bclk:5,ws:4,din:6,mclk:-1},
+audio_i2s_custom_pins:{bclk:5,ws:4,din:6,mclk:-1},
+audio_i2s_templates:{
+disabled:{bclk:-1,ws:-1,din:-1,mclk:-1,role:'off',i2s_bits:0,i2s_enabled:false},
+'tef-digital-i2s':{bclk:5,ws:4,din:6,mclk:-1,role:'slave',i2s_bits:16,i2s_enabled:true},
+'tef-analog-adc':{bclk:5,ws:4,din:6,mclk:7,role:'master',i2s_bits:32,i2s_enabled:true},
+custom:{bclk:5,ws:4,din:6,mclk:-1,role:'slave',i2s_bits:16,i2s_enabled:true}
+},
+audio_i2s_gpio_range:{min:0,max:48},
+board_i2c_sda_pin:8,
+board_i2c_scl_pin:9
+};
 let currentTcpPasswordSet=false;
 let currentTcp={listening:false,connected:false,reason:'disabled',port:7373};
 let netAudioRunning=false;
@@ -393,6 +495,17 @@ const baselines={};
 function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
 function tr(key,vars){return window.I18N?I18N.t(key,vars):key}
 function apiErr(code){return window.formatApiError?window.formatApiError(code):String(code||'unknown')}
+function formatDetailedApiErr(e){
+let base=apiErr(e&&e.message?e.message:'unknown');
+const p=e&&e.payload;
+if(p&&(p.field||p.conflict_pin!==undefined)){
+const parts=[];
+if(p.field)parts.push(String(p.field).toUpperCase());
+if(p.conflict_pin!==undefined&&p.conflict_pin!==null&&Number(p.conflict_pin)>=0)parts.push('GPIO '+String(p.conflict_pin));
+if(parts.length)base+=' ('+parts.join(' = ')+')';
+}
+return base;
+}
 function showToast(value,kind){
 const el=document.getElementById('settingsToast');
 if(!el||!value)return;
@@ -440,7 +553,7 @@ if(el)el.classList.toggle('hidden',!show);
 function authToken(){return AuthBar.getToken()}
 function apiPost(path,data,auth){return AuthBar.apiPost(path,data,auth)}
 function handleAuthError(e,id){
-msg(id,apiErr(e.message),'err');
+msg(id,formatDetailedApiErr(e),'err');
 AuthBar.handleAuthError(e);
 }
 function readNumber(id,label){
@@ -452,19 +565,20 @@ if(!Number.isFinite(value))throw new Error(tr('settings_must_number',{label}));
 return value;
 }
 
-// 脏状态追踪：仅跟踪需要显式点击保存/应用按钮的表单字段
+// 脏状态追踪：跟踪显式点击保存/应用按钮的表单组
 const DIRTY_GROUPS={
 wifiPower:{cardId:'cardWifi',btnId:'applyWifiPowerBtn',fields:['wifiPowerState']},
 wifiCreds:{cardId:'cardWifi',btnId:'saveWifiBtn',fields:['wifiSsid','wifiPassword']},
 tcpPassword:{cardId:'cardControlPorts',btnId:'applyTcpPasswordBtn',fields:['tcpPassword']},
 tcpPort:{cardId:'cardControlPorts',btnId:'applyTcpPortBtn',fields:['tcpPort']},
+i2sProfile:{cardId:'cardI2sAudio',btnId:'saveProfileBtn',fields:['setInputProfile','setI2sBclk','setI2sWs','setI2sDin','setI2sMclk']},
+digitalGain:{cardId:'cardI2sAudio',btnId:'saveDigitalGainBtn',fields:['setDigitalAudioGain']},
 netAudio:{cardId:'cardNetAudio',btnId:'applyNetAudioBtn',fields:['netAudioHost','netAudioPort']},
 rtsp:{cardId:'cardNetAudio',btnId:'applyRtspBtn',fields:['rtspPort']},
-profile:{cardId:'cardHardware',btnId:'saveProfileBtn',fields:['setInputProfile']},
-tefXtal:{cardId:'cardHardware',btnId:'saveTefConfigBtn',fields:['setTefXtal']},
-tuner:{cardId:'cardTuner',btnId:'saveSettingsBtn',fields:['setVolume','setDeemphasis','setAudioMode','setFmBw','setAmBw','setAgc','setSquelch','setMuted','setSoftFm','setSoftAm','setIms','setEq','setAutoSq']},
-device:{cardId:'cardAudioDevice',btnId:'saveDeviceSettingsBtn',fields:['setAntenna','setDigitalAudioGain']}
+tuner:{cardId:'cardTuner',btnId:'saveSettingsBtn',fields:['setVolume','setDeemphasis','setAudioMode','setAntenna','setFmBw','setAmBw','setAgc','setSquelch','setMuted','setSoftFm','setSoftAm','setIms','setEq','setAutoSq']},
+tefXtal:{cardId:'cardHardware',btnId:'saveTefConfigBtn',fields:['setTefXtal']}
 };
+const ALL_CARD_IDS=['cardWifi','cardControlPorts','cardI2sAudio','cardNetAudio','cardTuner','cardHardware'];
 function readGroupState(groupKey){
 const g=DIRTY_GROUPS[groupKey];
 if(!g)return '';
@@ -488,7 +602,7 @@ const btn=document.getElementById(g.btnId);
 if(btn)btn.classList.toggle('btn-dirty',dirty);
 if(dirty)dirtyCards.add(g.cardId);
 });
-['cardWifi','cardControlPorts','cardNetAudio','cardHardware','cardTuner','cardAudioDevice'].forEach(cardId=>{
+ALL_CARD_IDS.forEach(cardId=>{
 const dirty=dirtyCards.has(cardId);
 const card=document.getElementById(cardId);
 if(card)card.classList.toggle('is-dirty',dirty);
@@ -546,6 +660,193 @@ if(input&&btn)updatePasswordToggleBtn(btn,input.type==='text');
 });
 }
 
+// I2S 模板、引脚胶囊、自定义输入与三层作用域告知
+function normalizeProfileValue(p){
+if(!p||p==='default')return 'tef-digital-i2s';
+if(p==='disabled'||p==='tef-digital-i2s'||p==='tef-analog-adc'||p==='custom')return p;
+return 'tef-digital-i2s';
+}
+function i2sProfileLabel(p){
+const map={
+disabled:'settings_i2s_disabled',
+'tef-digital-i2s':'settings_tef_digital_i2s',
+'tef-analog-adc':'settings_external_adc',
+custom:'settings_i2s_custom'
+};
+return tr(map[normalizeProfileValue(p)]||'settings_tef_digital_i2s');
+}
+function mergeI2sState(d){
+if(!d||typeof d!=='object')return;
+if(d.has_i2s_audio!==undefined)currentI2sState.has_i2s_audio=!!d.has_i2s_audio;
+if(d.audio_i2s_active!==undefined)currentI2sState.audio_i2s_active=!!d.audio_i2s_active;
+if(d.audio_profile)currentI2sState.audio_profile=normalizeProfileValue(d.audio_profile);
+if(d.audio_profile_saved)currentI2sState.audio_profile_saved=normalizeProfileValue(d.audio_profile_saved);
+if(d.audio_profile_reboot_required!==undefined)currentI2sState.audio_profile_reboot_required=!!d.audio_profile_reboot_required;
+if(d.audio_i2s_pins)currentI2sState.audio_i2s_pins=d.audio_i2s_pins;
+if(d.audio_i2s_saved_pins)currentI2sState.audio_i2s_saved_pins=d.audio_i2s_saved_pins;
+if(d.audio_i2s_custom_pins)currentI2sState.audio_i2s_custom_pins=d.audio_i2s_custom_pins;
+if(d.audio_i2s_templates)currentI2sState.audio_i2s_templates=d.audio_i2s_templates;
+if(d.audio_i2s_gpio_range)currentI2sState.audio_i2s_gpio_range=d.audio_i2s_gpio_range;
+if(d.board_i2c_sda_pin!==undefined)currentI2sState.board_i2c_sda_pin=d.board_i2c_sda_pin;
+if(d.board_i2c_scl_pin!==undefined)currentI2sState.board_i2c_scl_pin=d.board_i2c_scl_pin;
+}
+function getSelectedPinsPreview(){
+const sel=document.getElementById('setInputProfile');
+const prof=normalizeProfileValue(sel?sel.value:currentI2sState.audio_profile_saved);
+if(!currentI2sState.has_i2s_audio||prof==='disabled'){
+return {bclk:-1,ws:-1,din:-1,mclk:-1,disabled:true};
+}
+if(prof==='custom'){
+const readOr=(id,fb)=>{
+const el=document.getElementById(id);
+if(!el||el.value.trim()==='')return fb;
+const n=Number(el.value.trim());
+return Number.isFinite(n)?n:fb;
+};
+const fb=currentI2sState.audio_i2s_custom_pins||{bclk:5,ws:4,din:6,mclk:-1};
+return {
+bclk:readOr('setI2sBclk',fb.bclk),
+ws:readOr('setI2sWs',fb.ws),
+din:readOr('setI2sDin',fb.din),
+mclk:readOr('setI2sMclk',fb.mclk),
+disabled:false
+};
+}
+const tpl=currentI2sState.audio_i2s_templates&&currentI2sState.audio_i2s_templates[prof];
+if(tpl)return {bclk:tpl.bclk,ws:tpl.ws,din:tpl.din,mclk:tpl.mclk,disabled:!tpl.i2s_enabled};
+return {bclk:5,ws:4,din:6,mclk:prof==='tef-analog-adc'?7:-1,disabled:false};
+}
+function formatPinsBrief(prof,pins){
+const p=normalizeProfileValue(prof);
+if(p==='disabled'||!pins||pins.bclk<0)return i2sProfileLabel('disabled');
+const m=pins.mclk>=0?String(pins.mclk):tr('settings_i2s_pin_off');
+return i2sProfileLabel(p)+' ('+pins.bclk+'/'+pins.ws+'/'+pins.din+'/'+m+')';
+}
+function renderI2sPinPills(){
+const box=document.getElementById('i2sPinPills');
+if(!box)return;
+const hasHw=!!currentI2sState.has_i2s_audio;
+const p=getSelectedPinsPreview();
+if(!hasHw){
+box.innerHTML='<span class="pin-pill muted">'+tr('settings_i2s_no_hw_pill')+'</span>';
+return;
+}
+if(p.disabled){
+box.innerHTML='<span class="pin-pill muted">'+tr('settings_i2s_pins_disabled_pill')+'</span>';
+return;
+}
+const mk=(k,v)=>{
+const off=v===undefined||v===null||Number(v)<0;
+const valText=off?tr('settings_i2s_pin_off'):('GPIO '+String(v));
+return '<span class="pin-pill'+(off?' muted':'')+'"><span class="pin-k">'+k+'</span><span class="pin-v">'+valText+'</span></span>';
+};
+box.innerHTML=mk('BCLK',p.bclk)+mk('WS',p.ws)+mk('DIN',p.din)+mk('MCLK',p.mclk);
+}
+function renderI2sUI(syncInputs){
+const hasHw=!!currentI2sState.has_i2s_audio;
+const active=hasHw&&!!currentI2sState.audio_i2s_active;
+const sel=document.getElementById('setInputProfile');
+const saveBtn=document.getElementById('saveProfileBtn');
+const customBox=document.getElementById('i2sCustomPinsBox');
+const range=currentI2sState.audio_i2s_gpio_range||{min:0,max:48};
+
+if(syncInputs){
+if(sel)sel.value=hasHw?normalizeProfileValue(currentI2sState.audio_profile_saved||currentI2sState.audio_profile):'disabled';
+const cp=currentI2sState.audio_i2s_custom_pins||{bclk:5,ws:4,din:6,mclk:-1};
+['setI2sBclk','setI2sWs','setI2sDin','setI2sMclk'].forEach((id,idx)=>{
+const el=document.getElementById(id);
+if(!el)return;
+const vals=[cp.bclk,cp.ws,cp.din,cp.mclk];
+el.value=String(vals[idx]??(idx===3?-1:0));
+el.max=String(range.max??48);
+el.min=idx===3?'-1':String(range.min??0);
+});
+}
+
+if(sel)sel.disabled=!hasHw;
+if(saveBtn&&!busyButtons.saveProfileBtn)saveBtn.disabled=!hasHw;
+
+const selectedProf=normalizeProfileValue(sel?sel.value:currentI2sState.audio_profile_saved);
+const showCustom=hasHw&&selectedProf==='custom';
+if(customBox)customBox.classList.toggle('hidden',!showCustom);
+['setI2sBclk','setI2sWs','setI2sDin','setI2sMclk'].forEach(id=>{
+const el=document.getElementById(id);
+if(el)el.disabled=!showCustom;
+});
+text('i2sCustomPinsHint',tr('settings_i2s_custom_hint',{
+min:range.min??0,
+max:range.max??48,
+sda:currentI2sState.board_i2c_sda_pin??8,
+scl:currentI2sState.board_i2c_scl_pin??9
+}));
+
+// 运行态胶囊
+const pill=document.getElementById('i2sRuntimePill');
+if(pill){
+if(!hasHw){
+pill.textContent=tr('settings_i2s_badge_no_hw');
+pill.className='status-badge';
+}else if(active){
+pill.textContent=tr('settings_i2s_badge_active');
+pill.className='status-badge good';
+}else{
+pill.textContent=tr('settings_i2s_badge_off');
+pill.className='status-badge warn';
+}
+}
+
+// 待重启差异行
+const diffEl=document.getElementById('i2sPendingDiff');
+if(diffEl){
+const pending=hasHw&&!!currentI2sState.audio_profile_reboot_required;
+diffEl.classList.toggle('hidden',!pending);
+if(pending){
+diffEl.textContent=tr('settings_i2s_pending_reboot',{
+active:formatPinsBrief(currentI2sState.audio_profile,currentI2sState.audio_i2s_pins),
+saved:formatPinsBrief(currentI2sState.audio_profile_saved,currentI2sState.audio_i2s_saved_pins)
+});
+}
+}
+
+renderI2sPinPills();
+
+// 第三层作用域告知：无 I2S 硬件或 I2S 已关闭时自动置灰数字流处理区
+const procBlock=document.getElementById('i2sProcessingBlock');
+const noticeEl=document.getElementById('i2sInactiveNotice');
+if(procBlock)procBlock.classList.toggle('is-disabled',!active);
+if(noticeEl){
+noticeEl.classList.toggle('hidden',active);
+noticeEl.textContent=tr(hasHw?'settings_i2s_inactive_notice':'settings_i2s_no_hw_notice');
+}
+const gainInput=document.getElementById('setDigitalAudioGain');
+const gainBtn=document.getElementById('saveDigitalGainBtn');
+if(gainInput)gainInput.disabled=!active;
+if(gainBtn&&!busyButtons.saveDigitalGainBtn)gainBtn.disabled=!active;
+renderAudioEnhancer();
+renderHardwareSummary();
+}
+function renderHardwareSummary(){
+const sys=currentSystemState;
+const boardText=sys?((sys.board_id||sys.board||'--')+(sys.chip_model?' · '+sys.chip_model:'')):'--';
+text('hwBoardInfo',boardText);
+const sda=currentI2sState.board_i2c_sda_pin;
+const scl=currentI2sState.board_i2c_scl_pin;
+text('hwI2cInfo',(sda!==undefined&&scl!==undefined)?('SDA GPIO '+sda+' · SCL GPIO '+scl):'--');
+const hasHw=!!currentI2sState.has_i2s_audio;
+const i2sSum=!hasHw
+?tr('settings_i2s_no_hw_pill')
+:formatPinsBrief(currentI2sState.audio_profile,currentI2sState.audio_i2s_pins);
+text('hwI2sSummary',i2sSum);
+}
+function toggleI2sScopeDetail(){
+const btn=document.getElementById('i2sScopeInfoBtn');
+const detail=document.getElementById('i2sScopeDetail');
+if(!btn||!detail)return;
+const nextExpanded=detail.classList.contains('hidden');
+detail.classList.toggle('hidden',!nextExpanded);
+btn.setAttribute('aria-expanded',nextExpanded?'true':'false');
+}
+
 function onLogin(){
 clearMessages();
 loadSettings();
@@ -599,8 +900,12 @@ btn.disabled=!(authToken()&&toggle&&toggle.checked);
 }
 function fillDeviceSettings(d){
 document.getElementById('setAntenna').value=String(d.antenna_index??0);
+captureBaseline('tuner');
 document.getElementById('setDigitalAudioGain').value=String(d.digital_audio_gain_db??3);
-captureBaseline('device');
+captureBaseline('digitalGain');
+mergeI2sState(d);
+renderI2sUI(true);
+captureBaseline('i2sProfile');
 const bleToggle=document.getElementById('bleEnabledToggle');
 bleToggle.checked=!!d.ble_enabled;
 bleToggle.disabled=false;
@@ -722,14 +1027,19 @@ renderNetAudioDiag();
 }catch(_e){}
 }
 function renderAudioEnhancer(){
+const i2sActive=!!currentI2sState.has_i2s_audio&&!!currentI2sState.audio_i2s_active;
 const known=currentAudioEnhancerEnabled!==null;
 text('audioEnhancerState',known?tr(currentAudioEnhancerEnabled?'enabled':'disabled'):'--');
 const toggle=document.getElementById('audioEnhancerToggle');
+if(toggle){
 toggle.checked=!!currentAudioEnhancerEnabled;
-toggle.disabled=!known||audioEnhancerBusy;
+toggle.disabled=!i2sActive||!known||audioEnhancerBusy;
+}
 const preset=document.getElementById('audioEnhancerPreset');
+if(preset){
 preset.value=currentAudioEnhancerPreset||'external_adc';
-preset.disabled=!known||!currentAudioEnhancerEnabled||audioEnhancerBusy;
+preset.disabled=!i2sActive||!known||!currentAudioEnhancerEnabled||audioEnhancerBusy;
+}
 }
 function formatTefXtal(type,name,hz){
 const labels={0:'4 MHz',1:'9.216 MHz',2:'12 MHz',3:'55 MHz'};
@@ -758,8 +1068,9 @@ const s=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken()}
 if(s.ok){
 const sys=await s.json();
 currentSystemState=sys;
-if(sys.audio_profile)document.getElementById('setInputProfile').value=sys.audio_profile;
-captureBaseline('profile');
+mergeI2sState(sys);
+renderI2sUI(true);
+captureBaseline('i2sProfile');
 if(sys.audio_enhancer_enabled!==undefined){
 currentAudioEnhancerEnabled=!!sys.audio_enhancer_enabled;
 currentAudioEnhancerPreset=sys.audio_enhancer_preset||'external_adc';
@@ -769,6 +1080,7 @@ if(sys.wifi_sta_ssid&&!document.getElementById('wifiSsid').value)document.getEle
 captureBaseline('wifiCreds');
 renderTefConfig(true);
 captureBaseline('tefXtal');
+renderHardwareSummary();
 }
 }catch(_e){}
 }
@@ -858,7 +1170,7 @@ setBusy('clearWifiBtn',false);
 }
 }
 async function saveSettings(){
-let data;
+let data,antennaIndex;
 try{
 data={
 volume:readNumber('setVolume',tr('settings_volume')),
@@ -875,6 +1187,7 @@ ims_enabled:document.getElementById('setIms').checked,
 eq_enabled:document.getElementById('setEq').checked,
 auto_squelch_enabled:document.getElementById('setAutoSq').checked
 };
+antennaIndex=readNumber('setAntenna',tr('settings_antenna'));
 }catch(e){
 msg('tunerMsg',e.message,'err');
 return;
@@ -882,6 +1195,8 @@ return;
 setBusy('saveSettingsBtn',true,'settings_saving');
 try{
 const d=await apiPost('/api/tuner-settings',data,true);
+const dev=await apiPost('/api/device-settings',{antenna_index:antennaIndex},true);
+document.getElementById('setAntenna').value=String(dev.antenna_index??antennaIndex);
 fillTunerSettings(d);
 msg('tunerMsg',tr('settings_tuner_saved'),'ok');
 }catch(e){
@@ -890,42 +1205,57 @@ handleAuthError(e,'tunerMsg');
 setBusy('saveSettingsBtn',false);
 }
 }
-async function saveDeviceSettings(){
-let data;
+async function saveDigitalGain(){
+let gain;
 try{
-data={
-antenna_index:readNumber('setAntenna',tr('settings_antenna')),
-digital_audio_gain_db:readNumber('setDigitalAudioGain',tr('settings_uac_digital_gain'))
-};
-if(data.digital_audio_gain_db<0||data.digital_audio_gain_db>10)throw new Error(tr('settings_gain_range'));
+gain=readNumber('setDigitalAudioGain',tr('settings_digital_gain'));
+if(gain<0||gain>10)throw new Error(tr('settings_gain_range'));
 }catch(e){
 msg('usbDeviceMsg',e.message,'err');
 return;
 }
-setBusy('saveDeviceSettingsBtn',true,'settings_saving');
+setBusy('saveDigitalGainBtn',true,'settings_saving');
 try{
-const d=await apiPost('/api/device-settings',data,true);
-fillDeviceSettings(d);
-msg('usbDeviceMsg',tr('settings_device_saved'),'ok');
+const d=await apiPost('/api/device-settings',{digital_audio_gain_db:gain},true);
+document.getElementById('setDigitalAudioGain').value=String(d.digital_audio_gain_db??gain);
+captureBaseline('digitalGain');
+msg('usbDeviceMsg',tr('settings_digital_gain_saved'),'ok');
 }catch(e){
 handleAuthError(e,'usbDeviceMsg');
 }finally{
-setBusy('saveDeviceSettingsBtn',false);
+setBusy('saveDigitalGainBtn',false);
+renderI2sUI(false);
 }
 }
 async function saveProfile(){
 const profile=document.getElementById('setInputProfile').value;
-const data=profile==='default'?{clear:true}:{profile};
+const payload={profile};
+if(profile==='custom'){
+try{
+payload.pins={
+bclk:readNumber('setI2sBclk',tr('settings_i2s_pin_bclk')),
+ws:readNumber('setI2sWs',tr('settings_i2s_pin_ws')),
+din:readNumber('setI2sDin',tr('settings_i2s_pin_din')),
+mclk:readNumber('setI2sMclk',tr('settings_i2s_pin_mclk'))
+};
+}catch(e){
+msg('profileMsg',e.message,'err');
+return;
+}
+}
 setBusy('saveProfileBtn',true,'settings_saving');
 try{
-await apiPost('/api/audio-profile',data,true);
-captureBaseline('profile');
-msg('profileMsg',tr('settings_profile_saved'),'ok');
-showRebootLinks();
+const d=await apiPost('/api/audio-profile',payload,true);
+mergeI2sState(d);
+renderI2sUI(true);
+captureBaseline('i2sProfile');
+msg('profileMsg',tr(d.reboot_required?'settings_profile_saved':'settings_profile_saved_active'),'ok');
+if(d.reboot_required)showRebootLinks();
 }catch(e){
 handleAuthError(e,'profileMsg');
 }finally{
 setBusy('saveProfileBtn',false);
+renderI2sUI(false);
 }
 }
 async function saveTefConfig(){
@@ -1172,12 +1502,19 @@ handleAuthError(e,'deviceMsg');
 btn.disabled=false;
 }
 }
+
 document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
-document.getElementById('saveDeviceSettingsBtn').addEventListener('click',saveDeviceSettings);
+document.getElementById('saveDigitalGainBtn').addEventListener('click',saveDigitalGain);
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
+document.getElementById('setInputProfile').addEventListener('change',()=>renderI2sUI(false));
+['setI2sBclk','setI2sWs','setI2sDin','setI2sMclk'].forEach(id=>{
+const el=document.getElementById(id);
+if(el)el.addEventListener('input',renderI2sPinPills);
+});
+document.getElementById('i2sScopeInfoBtn').addEventListener('click',toggleI2sScopeDetail);
 document.getElementById('saveTefConfigBtn').addEventListener('click',saveTefConfig);
 document.getElementById('audioEnhancerToggle').addEventListener('change',e=>setAudioEnhancerEnabled(e.target.checked));
 document.getElementById('audioEnhancerPreset').addEventListener('change',e=>setAudioEnhancerPreset(e.target.value));
@@ -1198,31 +1535,31 @@ if(window.I18N){
 I18N.init('settings_title');
 updateTcpPasswordPlaceholder();
 renderTcpDiag();
-renderNetAudioDiag();
-renderRtspDiag();
-refreshPasswordToggles();
+renderI2sUI(false);
 document.addEventListener('i18nchange',()=>{
 renderLoginState();
 renderWifiState(false);
 renderAuthStatus();
-renderTefConfig(false);
 renderAudioEnhancer();
+renderTefConfig(false);
+renderI2sUI(false);
+renderBusyButtons();
+updateTcpPasswordPlaceholder();
+renderTcpDiag();
 renderNetAudioDiag();
 renderRtspDiag();
-renderTcpDiag();
-updateTcpPasswordPlaceholder();
-updateNetAudioTestToneBtn();
-renderBusyButtons();
 refreshPasswordToggles();
 refreshDirtyUI();
+updateNetAudioTestToneBtn();
 });
 }
-if(window.AuthBar)AuthBar.init({
+AuthBar.init({
 requiresAuth:true,
-onLogin,
-onLogout
+onLogin:onLogin,
+onLogout:onLogout
 });
 if(AuthBar.isLoggedIn())onLogin();
+else renderLoginState();
 </script>
 </body>
 </html>

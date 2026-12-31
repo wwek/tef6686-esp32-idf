@@ -107,12 +107,17 @@ static void handle_audio_domain(xdr_ext_tx_fn tx, void *ctx, const char *op, con
     if (strcasecmp(op, "get") == 0) {
         const audio_profile_config_t *active = audio_profile_get_active();
         sys_printf(tx, ctx,
-                   "@SYS,audio,profile=%s,sample_rate=%" PRIu32 ",i2s_bits=%d,usb_bits=%d,role=%s,mclk=%d\n",
+                   "@SYS,audio,profile=%s,enabled=%d,sample_rate=%" PRIu32
+                   ",i2s_bits=%d,usb_bits=%d,role=%s,bclk=%d,ws=%d,din=%d,mclk=%d\n",
                    active->name,
+                   active->i2s_enabled ? 1 : 0,
                    active->sample_rate,
                    active->i2s_bits_per_sample,
                    active->usb_bits_per_sample,
-                   active->i2s_master ? "master" : "slave",
+                   !active->i2s_enabled ? "off" : (active->i2s_master ? "master" : "slave"),
+                   active->bclk_pin,
+                   active->ws_pin,
+                   active->data_pin,
                    active->mclk_pin);
         return;
     }
@@ -140,7 +145,7 @@ static void handle_audio_domain(xdr_ext_tx_fn tx, void *ctx, const char *op, con
     }
     if (strcasecmp(op, "set") == 0) {
         if (rest == NULL) {
-            sys_err(tx, ctx, "arg", "usage=@SYS,audio,set,<tef-digital-i2s|tef-analog-adc|default>");
+            sys_err(tx, ctx, "arg", "usage=@SYS,audio,set,<disabled|tef-digital-i2s|tef-analog-adc|custom|default>");
             return;
         }
         if (rest[0] == '\0' || strcasecmp(rest, "default") == 0) {
@@ -154,7 +159,7 @@ static void handle_audio_domain(xdr_ext_tx_fn tx, void *ctx, const char *op, con
         }
         audio_input_profile_t profile;
         if (!audio_profile_parse_name(rest, &profile)) {
-            sys_err(tx, ctx, "arg", "allowed=tef-digital-i2s|tef-analog-adc|default");
+            sys_err(tx, ctx, "arg", "allowed=disabled|tef-digital-i2s|tef-analog-adc|custom|default");
             return;
         }
         esp_err_t err = audio_profile_save(profile);

@@ -827,7 +827,7 @@ void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out)
     out->am_filter_count = (uint8_t)caps.am_filter_count;
     out->fm_filter_custom_count = (uint8_t)caps.fm_filter_custom_count;
 
-    out->has_i2s = (BOARD_HAS_I2S_AUDIO != 0);
+    out->has_i2s = (BOARD_HAS_I2S_AUDIO != 0) && (audio_prof != NULL && audio_prof->i2s_enabled);
     out->sample_rate_hz = (audio_prof && audio_prof->sample_rate > 0U)
                           ? audio_prof->sample_rate : 48000U;
     out->iq_lowif12 = have_iq && iq.lowif12_supported;
