@@ -7,12 +7,12 @@
  *
  * Build & run for V205 and V102:
  *   cc -Wall -Wextra -Werror -O2 -DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 \
- *      -Iother/firmware-stm32/tef6686-stm32-ssb \
- *      -Iother/firmware-stm32/tef6686-stm32-ssb/src \
+ *      -Iother/firmware-tef6686-stm32/tef6686-stm32-ssb \
+ *      -Iother/firmware-tef6686-stm32/tef6686-stm32-ssb/src \
  *      -Icomponents/tef6686 \
- *      other/firmware-stm32/test_patch_stream_host.c \
- *      other/firmware-stm32/tef6686-stm32-ssb/src/tef6686_patch_data.c \
- *      other/firmware-stm32/tef6686-stm32-ssb/src/tef6686_patch_stream.c \
+ *      other/firmware-tef6686-stm32/test_patch_stream_host.c \
+ *      other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_patch_data.c \
+ *      other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_patch_stream.c \
  *      -o /tmp/test_stm32_patch_v205 && /tmp/test_stm32_patch_v205
  */
 

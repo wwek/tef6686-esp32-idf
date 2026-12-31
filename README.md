@@ -192,7 +192,7 @@ cc -Wall -Wextra -Werror -O2 -Imain \
 - `main/ui/` — 4-layer local UI stack (`ui_display.h`, `ui_display_ili9341.c`, `ui_display_st7789.c`, `ui_action.h`, `ui_input.*`, `ui_presenter.*`, `ui_layout_320x240.c`, `ui_app.c`; compiled only when `CONFIG_TEF_UI_ENABLED=y`)
 - `scripts/` — Multi-board build scripts (`build_board.sh`, `build_firmware.sh`), release note extractor, and automated verification suites
 - `host/` — Python CLI (`tef_control.py`) and RTP audio test utilities (`rtp-test.py`, `rtp-listen.sh`, `tef.sdp`)
-- `other/` — Unified Arduino Nano XDR-GTK reference firmware (`other/firmware-arduino-nano/tef6686-nano-xdr/`)
+- `other/` — Standalone STM32F072C8T6 + TEF6686 v3.0.0 SSB/CW/SAM/NFM/AIR/IQ USB CDC + UAC2 firmware ([`other/firmware-tef6686-stm32/`](other/firmware-tef6686-stm32/README.md))
 - `docs/` — 4-layer architecture docs, DIY analog ADC guide, protocol references, and module pinout images
 
 ---

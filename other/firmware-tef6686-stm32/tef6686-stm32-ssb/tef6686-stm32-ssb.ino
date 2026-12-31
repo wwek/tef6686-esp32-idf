@@ -40,7 +40,8 @@ void loop()
     } while (!ok);
 
 #if AUDIO_I2S_ENABLED
-    bool i2s_ok = stm32_i2s_start();
+    /* If WS is not ready immediately, stm32_i2s_start() arms deferred retries in stm32_i2s_loop(). */
+    (void)stm32_i2s_start();
 #endif
 
     xdr_proto_hello();
@@ -53,9 +54,7 @@ void loop()
     }
 
 #if AUDIO_I2S_ENABLED
-    if (i2s_ok) {
-        stm32_i2s_stop();
-    }
+    stm32_i2s_stop();
 #endif
 
     tef_shutdown();

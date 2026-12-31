@@ -39,11 +39,13 @@ static volatile bool s_ring_full = false;
 static bool s_started = false;
 static volatile bool s_recovery_pending = false;
 static uint32_t s_next_recovery_ms = 0;
+static volatile uint8_t s_uac_alt = 0;
 
 #if TEF_ENABLE_DIAG
 static volatile uint32_t s_dma_cb = 0;
 static volatile uint32_t s_usb_cb = 0;
 static volatile uint32_t s_ovr_err = 0;
+static volatile uint32_t s_ws_timeouts = 0;
 static volatile uint16_t s_last_peak = 0;
 #endif
 
@@ -137,7 +139,7 @@ static void ring_push(const uint16_t *half_buf)
     if (s_wr_idx == s_rd_idx) {
         s_ring_full = true;
     }
-    if (!s_ring_ready && s_wr_idx >= half) {
+    if (!s_ring_ready && ring_fill_locked() >= half) {
         s_ring_ready = true;
     }
     irq_restore(pm);
@@ -222,9 +224,16 @@ bool stm32_i2s_start(void)
 
     ring_clear();
 
-    /* STM32F072 Errata 2.13.4: wait for WS rising edge before enabling slave I2S. */
-    if (!wait_for_ws(false, 2000UL) || !wait_for_ws(true, 2000UL)) {
+    /* STM32F072 Errata 2.13.4: wait for WS rising edge before enabling slave I2S.
+     * Use a 10 ms window (~480 WS periods at 48 kHz); if WS is not present yet,
+     * arm deferred retry in stm32_i2s_loop() rather than failing permanently. */
+    if (!wait_for_ws(false, 10000UL) || !wait_for_ws(true, 10000UL)) {
+#if TEF_ENABLE_DIAG
+        s_ws_timeouts++;
+#endif
         i2s_cleanup();
+        s_recovery_pending = true;
+        s_next_recovery_ms = millis() + 250UL;
         return false;
     }
 
@@ -235,6 +244,8 @@ bool stm32_i2s_start(void)
     HAL_NVIC_EnableIRQ(SPI1_IRQn);
     __HAL_I2S_ENABLE_IT(&s_hi2s1, I2S_IT_ERR);
     s_started = true;
+    s_recovery_pending = false;
+    s_next_recovery_ms = 0;
     irq_restore(pm);
 
     return true;
@@ -242,6 +253,8 @@ bool stm32_i2s_start(void)
 
 void stm32_i2s_stop(void)
 {
+    s_recovery_pending = false;
+    s_next_recovery_ms = 0;
     if (!s_started) {
         return;
     }
@@ -250,6 +263,12 @@ void stm32_i2s_stop(void)
     ring_clear();
     HAL_I2S_DeInit(&s_hi2s1);
     i2s_cleanup();
+}
+
+void stm32_i2s_request_restart(void)
+{
+    s_recovery_pending = true;
+    s_next_recovery_ms = 0;
 }
 
 void stm32_i2s_loop(void)
@@ -261,13 +280,37 @@ void stm32_i2s_loop(void)
         return;
     }
     s_recovery_pending = false;
-    stm32_i2s_stop();
+    if (s_started) {
+        stm32_i2s_stop();
+    }
     if (stm32_i2s_start()) {
         s_next_recovery_ms = 0;
     } else {
         s_recovery_pending = true;
-        s_next_recovery_ms = millis() + 1000UL;
+        s_next_recovery_ms = millis() + 500UL;
     }
+}
+
+void stm32_i2s_get_diag(stm32_i2s_diag_t *out)
+{
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    uint32_t idr = GPIOA->IDR;
+    out->started = s_started;
+    out->uac_alt = s_uac_alt;
+    out->pins = (uint8_t)(((idr & I2S_PIN_WS) ? 1U : 0U) |
+                          ((idr & I2S_PIN_CK) ? 2U : 0U) |
+                          ((idr & I2S_PIN_SD) ? 4U : 0U));
+#if TEF_ENABLE_DIAG
+    out->last_peak = s_last_peak;
+    out->ws_timeouts = s_ws_timeouts;
+    out->dma_cnt = s_dma_cb;
+    out->uac_tx_cnt = s_usb_cb;
+    out->ovr_err = s_ovr_err;
+#endif
 }
 
 void stm32_i2s_print_diag(void)
@@ -339,10 +382,18 @@ extern "C" bool tud_audio_set_itf_cb(uint8_t rhport,
                                      tusb_control_request_t const *p_request)
 {
     (void)rhport;
-    uint8_t alt = (uint8_t)tu_u16_low(p_request->wValue);
-    if (alt == 1U) {
-        /* Prime first ISO frame with silence from PendSV to avoid racing USB_IRQn. */
-        tud_audio_write(s_silence, I2S_FRAME_BYTES);
-    }
+    /* Track host streaming alt-setting only; never write ep_in_ff from PendSV
+     * (prio 1) because TinyUSB already primed EP 0x81 and USB_IRQHandler (prio 0)
+     * owns ep_in_ff exclusively via tud_audio_tx_done_isr(). */
+    s_uac_alt = (uint8_t)tu_u16_low(p_request->wValue);
+    return true;
+}
+
+extern "C" bool tud_audio_set_itf_close_ep_cb(uint8_t rhport,
+                                              tusb_control_request_t const *p_request)
+{
+    (void)rhport;
+    (void)p_request;
+    s_uac_alt = 0;
     return true;
 }
