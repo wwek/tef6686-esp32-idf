@@ -17,6 +17,7 @@
 
   Based on upstream community work by Konrad Kosmatka (xdr-gtk / xdr-i2c),
   Eustake (marsel90), VoXiTPro, and PE5PVB.
+  Modified & consolidated by wwek (single-source V102/V205 + config.h + fixes above).
   Tested target: Arduino Nano V3.0 (ATmega328P, 5V, old bootloader).
 */
 
