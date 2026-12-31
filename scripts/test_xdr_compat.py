@@ -231,6 +231,10 @@ int main(void) {
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@OPT", true)) == XDR_PERM_TUNER_WRITE);
     MUST(xdr_ext_required_perm("@CFG", false) == 0U);
     MUST(xdr_ext_required_perm("@CFG", true) == 0U);
+    MUST(xdr_ext_required_perm("@DECODER", false) == 0U);
+    MUST(xdr_ext_required_perm("@DECODER", true) == 0U);
+    MUST(xdr_ext_required_perm("@DEC", false) == 0U);
+    MUST(xdr_ext_required_perm("@DEC", true) == 0U);
     MUST(xdr_ext_required_perm("@STEP", true) == 0U);
     MUST(xdr_ext_required_perm("@MUTE_TUNE", true) == 0U);
     MUST(xdr_ext_required_perm("@SSB_AGC", true) == 0U);
@@ -638,6 +642,8 @@ def static_checks(checker):
     checker.check(
         'strcasecmp(cmd, "@OPT") == 0' in core
         and 'strcasecmp(cmd, "@CFG")' not in core
+        and 'strcasecmp(cmd, "@DECODER")' not in core
+        and 'strcasecmp(cmd, "@DEC")' not in core
         and 'strcasecmp(cmd, "@STEP")' not in core
         and 'strcasecmp(cmd, "@MUTE_TUNE")' not in core
         and 'strcasecmp(cmd, "@SSB_AGC")' not in core
@@ -645,7 +651,7 @@ def static_checks(checker):
         and 'strcasecmp(cmd, "@POLAR")' not in core
         and 'strcasecmp(cmd, "@FMSI")' not in core
         and 'ext_send_error_detail(e, "unsupported", key)' in core,
-        "xdr_core: unified @OPT handler replaces retired @CFG/@STEP/@MUTE_TUNE/@SSB_AGC/@SAM_SIDE/@POLAR/@FMSI",
+        "xdr_core: unified @OPT handler replaces retired @CFG/@DECODER/@DEC/@STEP/@MUTE_TUNE/@SSB_AGC/@SAM_SIDE/@POLAR/@FMSI",
     )
     checker.check(
         'is_opt_fmsi_query' in core
@@ -655,10 +661,16 @@ def static_checks(checker):
         and '"@OPT,sam_side,' in core
         and '"@OPT,polar,' in core
         and '"@OPT,fmsi,' in core
+        and '"@OPT,decoder,off\\n"' in core
+        and '"@OPT,decoder,%s,' in core
+        and '"@OPT,decoder_text,%s,%s\\n"' in core
+        and '"@OPT,dec,' not in core
+        and '"@DECODER,' not in core
+        and '"@DEC,' not in core
         and 'app_settings_set_fmsi' in core
         and '"fmsi"' in web
         and 'app_settings_set_fmsi' in web,
-        "opt: @OPT keys (step/mute_tune/ssb_agc/sam_side/polar/fmsi) and raw-mode fmsi query guard present",
+        "opt: @OPT keys (step/mute_tune/ssb_agc/sam_side/polar/fmsi/decoder/decoder_text) and raw-mode fmsi query guard present",
     )
 
     return core_path, usb_path
@@ -850,10 +862,10 @@ def protocol_stream_checks(checker):
         "@SIG,iq,sub=zero_if,fmt=complex_iq,fs=48000,center=0,bw=12000,draft=1",
         "@SIG,disc,profile=fm28,fmt=real_disc,fs=48000,center=0,bw=28000,draft=0",
         "@ERR,denied,local_admin_only",
-        "@DEC,CW,CQ DE TEF",
-        "@DEC,RTTY,HELLO WORLD",
-        "@DEC,PSK31,CQ 73",
-        "@DECODER,on",
+        "@OPT,decoder_text,CW,CQ DE TEF",
+        "@OPT,decoder_text,RTTY,HELLO WORLD",
+        "@OPT,decoder_text,PSK31,CQ 73",
+        "@OPT,decoder,cw",
         "@MODE,cw",
         "@MODE,disc",
         "@MODE,iq",
@@ -870,7 +882,7 @@ def protocol_stream_checks(checker):
         "@ERR,range",
         "@T,DONE",
         "@ERR,unsupported_profile",
-        "@DEC,CW,00112233445566778899aabbccddeeff",
+        "@OPT,decoder_text,CW,00112233445566778899aabbccddeeff",
     ]
 
     legacy_ok = True
@@ -901,7 +913,7 @@ def protocol_stream_checks(checker):
             mixed.append(f"@CAP,sig,i2s={i % 2},fs=48000,paths=af|disc|if12,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_draft=none,iq_off=12000,iq_bw=12|17")
             mixed.append("@CAP,END")
             mixed.append("@SIG,if12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0")
-            mixed.append(f"@DEC,CW,CQ DE TEF {i}")
+            mixed.append(f"@OPT,decoder_text,CW,CQ DE TEF {i}")
             if i % 4 == 0:
                 mixed.append("@IQ,off")
             if i % 3 == 0:

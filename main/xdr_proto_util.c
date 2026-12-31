@@ -61,8 +61,7 @@ uint8_t xdr_ext_required_perm(const char *cmd, bool has_arg)
         strcasecmp(cmd, "@MODE") == 0 ||
         strcasecmp(cmd, "@BAND") == 0 ||
         strcasecmp(cmd, "@TUNE") == 0 ||
-        strcasecmp(cmd, "@BW") == 0 ||
-        strcasecmp(cmd, "@DECODER") == 0) {
+        strcasecmp(cmd, "@BW") == 0) {
         return XDR_PERM_TUNER_WRITE;
     }
     return 0U;
