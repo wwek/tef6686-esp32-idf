@@ -9,6 +9,7 @@
 #include "dx_logbook.h"
 #include "eibi_sync.h"
 #include "logbook_service.h"
+#include "presets_store.h"
 #include "storage_fs.h"
 #include "tuner_controller.h"
 #include "wifi_manager.h"
@@ -310,6 +311,11 @@ void app_main(void)
                  wifi_mode_name(wifi_manager_get_mode()),
                  CONFIG_TEF_I2C_SDA_PIN,
                  CONFIG_TEF_I2C_SCL_PIN);
+    }
+
+    err = presets_store_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Presets store init failed: %s", esp_err_to_name(err));
     }
 
     err = app_settings_init();

@@ -56,6 +56,8 @@ button{width:auto;margin-top:6px}
 <section class="card">
 <div class="section-head"><h2 data-i18n="system_firmware">Firmware</h2><span class="pill info" data-i18n="system_status_readonly">Status</span></div>
 <div class="section-copy" data-i18n="system_firmware_note"></div>
+<div class="kv"><span class="label">GitHub</span><span class="value"><a id="repoLink" href="https://github.com/wwek/tef6686-esp32-idf" target="_blank" rel="noopener noreferrer">github.com/wwek/tef6686-esp32-idf</a></span></div>
+<div class="kv"><span class="label">Board</span><span class="value" id="board">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_version">Version</span><span class="value" id="version">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_running">Running</span><span class="value" id="running">--</span></div>
 <div class="kv"><span class="label" data-i18n="system_boot">Boot</span><span class="value" id="boot">--</span></div>
@@ -348,6 +350,12 @@ setText('diag_ota_fail',fmtNum(d.diag_http_ota_recv_failures));
 }
 function renderSystem(data){
 currentSystemState=data;
+const repoLink=document.getElementById('repoLink');
+if(repoLink){
+if(data.repo_url)repoLink.href=data.repo_url;
+if(data.repo_short)repoLink.textContent=data.repo_short;
+}
+setText('board',data.board||'--');
 setText('version','v'+data.version+' ('+data.commit+'@'+data.branch+' '+data.date+')');
 setText('running',data.running_partition||'--');
 setText('boot',data.boot_partition||'--');
@@ -525,6 +533,8 @@ function buildDiagSummary(){
 const lines=[];
 if(currentSystemState){
 const s=currentSystemState;
+lines.push('GitHub: '+(s.repo_url||'https://github.com/wwek/tef6686-esp32-idf'));
+lines.push('Board: '+(s.board||'--'));
 lines.push('TEF6686 v'+s.version+' ('+s.commit+'@'+s.branch+' '+s.date+')');
 lines.push('Chip: '+(s.chip_model||'--')+' rev '+(s.chip_revision??'--')+' cores '+(s.cpu_cores??'--')+' flash '+formatBytes(s.flash_size_bytes));
 lines.push('Wi-Fi: '+(s.wifi_mode||'--')+' connected '+(s.wifi_connected?'yes':'no')+' ip '+(s.wifi_ip||'--')+' rssi '+(s.wifi_link_available&&Number.isFinite(Number(s.wifi_rssi_dbm))?s.wifi_rssi_dbm+' dBm':'--')+' ch '+(s.wifi_primary_channel||'--')+' disconnects '+(s.wifi_disconnect_count??'--'));

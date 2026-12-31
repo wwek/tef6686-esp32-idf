@@ -287,6 +287,7 @@ def main() -> int:
             str(repo_root / "main" / "ui" / "ui_audiocues.c"),
             str(repo_root / "main" / "ui" / "ui_games.c"),
             str(repo_root / "main" / "ui" / "ui_touch.c"),
+            str(repo_root / "main" / "presets_store.c"),
             str(repo_root / "main" / "ui" / "ui_storage.c"),
             str(repo_root / "main" / "ui" / "ui_presenter.c"),
             str(repo_root / "main" / "ui" / "ui_layout_320x240.c"),

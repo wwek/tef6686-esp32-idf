@@ -19,15 +19,17 @@ typedef int esp_err_t;
 #endif
 
 #include "ui_gfx.h"
+#include "presets_store.h"
 
 #define UI_STORAGE_VERSION_V1          1U
 #define UI_STORAGE_VERSION             2U
-#define UI_STORAGE_PRESETS_VERSION_V1  1U
-#define UI_STORAGE_PRESETS_VERSION     2U
+#define UI_STORAGE_PRESETS_VERSION_V1  PRESETS_STORE_VERSION_V1
+#define UI_STORAGE_PRESETS_VERSION_V2  PRESETS_STORE_VERSION_V2
+#define UI_STORAGE_PRESETS_VERSION     PRESETS_STORE_VERSION
 #define UI_STORAGE_CTHEME_VERSION      1U
-#define UI_PRESET_SLOTS                16U
-#define UI_PRESET_LABEL_MAX            12U
-#define UI_PRESET_PI_MAX               5U
+#define UI_PRESET_SLOTS                PRESETS_STORE_SLOTS
+#define UI_PRESET_LABEL_MAX            PRESETS_STORE_LABEL_MAX
+#define UI_PRESET_PI_MAX               PRESETS_STORE_PI_MAX
 #define UI_BACKLIGHT_MIN_PCT           10U
 #define UI_BACKLIGHT_MAX_PCT           100U
 #define UI_BACKLIGHT_DEFAULT_PCT       80U
@@ -74,35 +76,13 @@ typedef struct {
     int16_t tz_offset_min;     // UTC offset in minutes (-720..+840, step 30)
 } ui_display_cfg_t;
 
-// Legacy v1 preset slot & bank layout preserved for lossless NVS migration.
-typedef struct {
-    uint32_t freq_khz;       // 0 = empty slot
-    uint8_t band;            // tef_band_t value
-    uint8_t reserved[3];
-    char label[UI_PRESET_LABEL_MAX];
-} ui_preset_v1_t;
-
-typedef struct {
-    uint16_t version;
-    uint16_t reserved;
-    ui_preset_v1_t slots[UI_PRESET_SLOTS];
-} ui_preset_bank_v1_t;
-
-// v2 preset slot extends v1 with optional 4-hex RDS PI code for PI Squelch.
-typedef struct {
-    uint32_t freq_khz;       // 0 = empty slot
-    uint8_t band;            // tef_band_t value
-    uint8_t reserved[3];
-    char label[UI_PRESET_LABEL_MAX];
-    char pi[UI_PRESET_PI_MAX]; // "" or 4 uppercase hex digits + NUL
-    uint8_t pi_pad[3];
-} ui_preset_t;
-
-typedef struct {
-    uint16_t version;
-    uint16_t reserved;
-    ui_preset_t slots[UI_PRESET_SLOTS];
-} ui_preset_bank_t;
+// Reuse Layer 1 presets_store layouts so headless and display boards share one NVS bank.
+typedef preset_legacy_v1_slot_t ui_preset_v1_t;
+typedef preset_legacy_v1_bank_t ui_preset_bank_v1_t;
+typedef preset_legacy_v2_slot_t ui_preset_v2_t;
+typedef preset_legacy_v2_bank_t ui_preset_bank_v2_t;
+typedef preset_entry_t ui_preset_t;
+typedef preset_bank_t ui_preset_bank_t;
 
 void ui_storage_default_cfg(ui_display_cfg_t *cfg);
 void ui_storage_sanitize_cfg(ui_display_cfg_t *cfg);

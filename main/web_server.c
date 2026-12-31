@@ -7,6 +7,7 @@
 #include "dx_logbook.h"
 #include "eibi_sync.h"
 #include "logbook_service.h"
+#include "presets_store.h"
 #include "net_audio.h"
 #include "rtsp_audio.h"
 #include "storage_fs.h"
@@ -1166,6 +1167,9 @@ static void add_system_state(cJSON *root)
     audio_get_diagnostics(&audio_diag);
 
     cJSON_AddStringToObject(root, "version", FIRMWARE_VERSION);
+    cJSON_AddStringToObject(root, "board", BOARD_ID_STR);
+    cJSON_AddStringToObject(root, "repo_url", FIRMWARE_REPO_URL);
+    cJSON_AddStringToObject(root, "repo_short", FIRMWARE_REPO_SHORT);
     cJSON_AddStringToObject(root, "commit", FIRMWARE_COMMIT);
     cJSON_AddStringToObject(root, "branch", FIRMWARE_BRANCH);
     cJSON_AddStringToObject(root, "date", FIRMWARE_BUILD_DATE);
@@ -1371,6 +1375,9 @@ static esp_err_t h_get_version(httpd_req_t *req)
     cJSON_AddStringToObject(root, "commit", FIRMWARE_COMMIT);
     cJSON_AddStringToObject(root, "branch", FIRMWARE_BRANCH);
     cJSON_AddStringToObject(root, "date", FIRMWARE_BUILD_DATE);
+    cJSON_AddStringToObject(root, "board", BOARD_ID_STR);
+    cJSON_AddStringToObject(root, "repo_url", FIRMWARE_REPO_URL);
+    cJSON_AddStringToObject(root, "repo_short", FIRMWARE_REPO_SHORT);
     cJSON_AddNumberToObject(root, "uptime_seconds", esp_timer_get_time() / 1000000LL);
     esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);
@@ -4121,6 +4128,254 @@ static esp_err_t h_logbook_page(httpd_req_t *req)
     return httpd_resp_send(req, k_logbook_page_html, HTTPD_RESP_USE_STRLEN);
 }
 
+static cJSON *preset_entry_to_json(uint8_t slot_idx, const preset_entry_t *entry)
+{
+    cJSON *item = cJSON_CreateObject();
+    if (item == NULL || entry == NULL) {
+        cJSON_Delete(item);
+        return NULL;
+    }
+    cJSON_AddNumberToObject(item, "slot", slot_idx);
+    cJSON_AddStringToObject(item, "band", tef_band_name((tef_band_t)entry->band));
+    cJSON_AddNumberToObject(item, "freq_khz", entry->freq_khz);
+    cJSON_AddStringToObject(item, "demod",
+                            entry->demod <= PRESETS_STORE_DEMOD_MAX
+                                ? tuner_demod_name((tef_demod_t)entry->demod)
+                                : "");
+    cJSON_AddStringToObject(item, "label", entry->label);
+    cJSON_AddStringToObject(item, "pi", entry->pi);
+    return item;
+}
+
+static esp_err_t h_get_presets(httpd_req_t *req)
+{
+    preset_bank_t *bank = (preset_bank_t *)calloc(1U, sizeof(preset_bank_t));
+    if (bank == NULL) {
+        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
+    }
+    presets_store_get_all(bank);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *arr = cJSON_CreateArray();
+    if (root == NULL || arr == NULL) {
+        cJSON_Delete(root);
+        cJSON_Delete(arr);
+        free(bank);
+        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
+    }
+
+    uint8_t count = 0U;
+    for (uint8_t i = 0U; i < PRESETS_STORE_SLOTS; i++) {
+        if (!presets_store_entry_is_valid(&bank->slots[i])) {
+            continue;
+        }
+        cJSON *item = preset_entry_to_json(i, &bank->slots[i]);
+        if (item != NULL) {
+            cJSON_AddItemToArray(arr, item);
+            count++;
+        }
+    }
+    free(bank);
+
+    cJSON_AddNumberToObject(root, "max", PRESETS_STORE_SLOTS);
+    cJSON_AddNumberToObject(root, "count", count);
+    cJSON_AddItemToObject(root, "slots", arr);
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_presets(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    if (req->content_len > 0) {
+        err = read_json_body(req, &body);
+        if (err != ESP_OK) {
+            return send_json_error(req, "400 Bad Request", "invalid_json");
+        }
+    }
+
+    tuner_state_t state = tuner_controller_get_state();
+    tuner_ext_state_t ext = {0};
+    tuner_controller_get_ext_state(&ext);
+    tuner_rds_state_t rds = {0};
+    tuner_controller_get_rds_state(&rds);
+
+    bool has_slot = false;
+    int slot_arg = -1;
+    bool has_band = false;
+    const char *band_str = NULL;
+    bool has_freq = false;
+    int freq_arg = 0;
+    bool has_demod = false;
+    const char *demod_str = NULL;
+    bool has_label = false;
+    const char *label_str = NULL;
+    bool has_pi = false;
+    const char *pi_str = NULL;
+
+    if (body != NULL) {
+        if (json_read_int(body, "slot", &slot_arg, &has_slot) != ESP_OK ||
+            json_read_string(body, "band", &band_str, &has_band) != ESP_OK ||
+            json_read_int(body, "freq_khz", &freq_arg, &has_freq) != ESP_OK ||
+            json_read_string(body, "demod", &demod_str, &has_demod) != ESP_OK ||
+            json_read_string(body, "label", &label_str, &has_label) != ESP_OK ||
+            json_read_string(body, "pi", &pi_str, &has_pi) != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_field");
+        }
+    }
+
+    bool use_current = (!has_band && !has_freq);
+    tef_band_t target_band = state.active_band;
+    if (has_band) {
+        if (parse_ext_band_name(band_str, &target_band) != ESP_OK) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_band");
+        }
+    }
+
+    uint32_t target_freq_khz = has_freq ? (freq_arg > 0 ? (uint32_t)freq_arg : 0U)
+                                        : state.status.frequency;
+    if (target_freq_khz < 5U || target_freq_khz > 327100U) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_freq");
+    }
+
+    uint8_t target_demod = PRESETS_STORE_DEMOD_AUTO;
+    if (has_demod && demod_str != NULL && demod_str[0] != '\0') {
+        tef_demod_t parsed = TEF_DEMOD_WFM;
+        if (!tuner_demod_from_name(demod_str, &parsed)) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_demod");
+        }
+        target_demod = (uint8_t)parsed;
+    } else if (use_current && (uint8_t)ext.settings.demod <= PRESETS_STORE_DEMOD_MAX) {
+        target_demod = (uint8_t)ext.settings.demod;
+    }
+
+    const char *final_label = NULL;
+    if (has_label) {
+        final_label = label_str;
+    } else if (use_current && rds.has_ps && rds.ps[0] != '\0') {
+        final_label = rds.ps;
+    } else {
+        final_label = tef_band_name(target_band);
+    }
+
+    const char *final_pi = "";
+    if (has_pi) {
+        final_pi = pi_str;
+    } else if (use_current &&
+               (target_band == TEF_BAND_FM || target_band == TEF_BAND_OIRT) &&
+               rds.has_pi) {
+        final_pi = rds.pi;
+    }
+
+    int target_slot = -1;
+    if (has_slot) {
+        if (slot_arg < 0 || slot_arg >= (int)PRESETS_STORE_SLOTS) {
+            cJSON_Delete(body);
+            return send_json_error(req, "400 Bad Request", "invalid_slot");
+        }
+        target_slot = slot_arg;
+    } else {
+        preset_bank_t *bank = (preset_bank_t *)calloc(1U, sizeof(preset_bank_t));
+        if (bank == NULL) {
+            cJSON_Delete(body);
+            return send_json_error(req, "500 Internal Server Error", "out_of_memory");
+        }
+        presets_store_get_all(bank);
+        target_slot = presets_store_find(bank, (uint8_t)target_band, target_freq_khz);
+        if (target_slot < 0) {
+            target_slot = presets_store_find_empty(bank);
+        }
+        free(bank);
+        if (target_slot < 0) {
+            cJSON_Delete(body);
+            return send_json_error(req, "507 Insufficient Storage", "presets_full");
+        }
+    }
+
+    err = presets_store_save((uint8_t)target_slot, (uint8_t)target_band, target_demod,
+                             target_freq_khz, final_label, final_pi);
+    cJSON_Delete(body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", "preset_save_failed");
+    }
+
+    preset_entry_t saved = {0};
+    (void)presets_store_get_slot((uint8_t)target_slot, &saved);
+    preset_bank_t *bank = (preset_bank_t *)calloc(1U, sizeof(preset_bank_t));
+    uint8_t count = 0U;
+    if (bank != NULL) {
+        presets_store_get_all(bank);
+        count = presets_store_count(bank);
+        free(bank);
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddNumberToObject(root, "slot", target_slot);
+    cJSON_AddNumberToObject(root, "max", PRESETS_STORE_SLOTS);
+    cJSON_AddNumberToObject(root, "count", count);
+    cJSON *entry_json = preset_entry_to_json((uint8_t)target_slot, &saved);
+    if (entry_json != NULL) {
+        cJSON_AddItemToObject(root, "entry", entry_json);
+    }
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_delete_presets(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    char query[64] = {0};
+    char val[16] = {0};
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "slot", val, sizeof(val)) != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "missing_slot");
+    }
+
+    char *endptr = NULL;
+    long slot = strtol(val, &endptr, 10);
+    if (endptr == val || *endptr != '\0' || slot < 0 || slot >= (long)PRESETS_STORE_SLOTS) {
+        return send_json_error(req, "400 Bad Request", "invalid_slot");
+    }
+
+    err = presets_store_clear((uint8_t)slot);
+    if (err != ESP_OK) {
+        return send_json_error(req, "500 Internal Server Error", "preset_delete_failed");
+    }
+
+    preset_bank_t *bank = (preset_bank_t *)calloc(1U, sizeof(preset_bank_t));
+    uint8_t count = 0U;
+    if (bank != NULL) {
+        presets_store_get_all(bank);
+        count = presets_store_count(bank);
+        free(bank);
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddNumberToObject(root, "slot", (int)slot);
+    cJSON_AddNumberToObject(root, "max", PRESETS_STORE_SLOTS);
+    cJSON_AddNumberToObject(root, "count", count);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 static esp_err_t h_get_logbook(httpd_req_t *req)
 {
     dx_log_stats_t stats = {0};
@@ -4437,6 +4692,9 @@ static const uri_entry_t s_uris[] = {
     { "/api/wifi",      HTTP_POST, h_post_wifi     , false },
     { "/api/wifi/static-ip", HTTP_GET, h_get_wifi_static_ip, false },
     { "/api/wifi/static-ip", HTTP_POST, h_post_wifi_static_ip, false },
+    { "/api/presets",       HTTP_GET,  h_get_presets       , false },
+    { "/api/presets",       HTTP_POST, h_post_presets      , false },
+    { "/api/presets",       HTTP_DELETE, h_delete_presets  , false },
     { "/api/logbook",       HTTP_GET,  h_get_logbook       , false },
     { "/api/logbook.csv",   HTTP_GET,  h_get_logbook_csv   , false },
     { "/api/logbook/add",   HTTP_POST, h_post_logbook_add  , false },

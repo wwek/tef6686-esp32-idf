@@ -10,12 +10,10 @@
 
 #define UI_NVS_NAMESPACE    "board_ui"
 #define UI_NVS_KEY_CFG      "cfg"
-#define UI_NVS_KEY_PRESETS  "presets"
 #define UI_NVS_KEY_CTHEME   "ctheme"
 
 static const char *TAG = "ui_storage";
 static ui_display_cfg_t s_cfg;
-static ui_preset_bank_t s_presets;
 static ui_custom_themes_t s_cthemes;
 static bool s_initialized;
 #endif
@@ -151,102 +149,22 @@ bool ui_storage_decode_cfg_blob(const void *blob, size_t len, ui_display_cfg_t *
 
 void ui_storage_default_presets(ui_preset_bank_t *bank)
 {
-    if (bank == NULL) {
-        return;
-    }
-    memset(bank, 0, sizeof(*bank));
-    bank->version = UI_STORAGE_PRESETS_VERSION;
+    presets_store_default_bank(bank);
 }
 
 bool ui_storage_preset_is_valid(const ui_preset_t *slot)
 {
-    if (slot == NULL || slot->freq_khz == 0U) {
-        return false;
-    }
-    if (slot->band > 5U) {
-        return false;
-    }
-    if (slot->freq_khz < 5U || slot->freq_khz > 327100U) {
-        return false;
-    }
-    return true;
+    return presets_store_entry_is_valid(slot);
 }
 
 void ui_storage_sanitize_pi(const char *src, char out[UI_PRESET_PI_MAX])
 {
-    if (out == NULL) {
-        return;
-    }
-    memset(out, 0, UI_PRESET_PI_MAX);
-    if (src == NULL || src[0] == '\0') {
-        return;
-    }
-    char tmp[UI_PRESET_PI_MAX] = {0};
-    size_t n = 0U;
-    for (size_t i = 0U; src[i] != '\0' && n < 4U; i++) {
-        char c = src[i];
-        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) {
-            tmp[n++] = c;
-        } else if (c >= 'a' && c <= 'f') {
-            tmp[n++] = (char)(c - 'a' + 'A');
-        }
-    }
-    if (n == 4U) {
-        memcpy(out, tmp, UI_PRESET_PI_MAX);
-    }
+    presets_store_sanitize_pi(src, out);
 }
 
 bool ui_storage_decode_presets_blob(const void *blob, size_t len, ui_preset_bank_t *out)
 {
-    if (blob == NULL || out == NULL) {
-        return false;
-    }
-
-    if (len == sizeof(ui_preset_bank_t)) {
-        ui_preset_bank_t v2;
-        memcpy(&v2, blob, sizeof(v2));
-        if (v2.version != UI_STORAGE_PRESETS_VERSION) {
-            return false;
-        }
-        v2.reserved = 0U;
-        for (uint8_t i = 0U; i < UI_PRESET_SLOTS; i++) {
-            v2.slots[i].label[UI_PRESET_LABEL_MAX - 1U] = '\0';
-            v2.slots[i].pi[UI_PRESET_PI_MAX - 1U] = '\0';
-            char clean_pi[UI_PRESET_PI_MAX];
-            ui_storage_sanitize_pi(v2.slots[i].pi, clean_pi);
-            memcpy(v2.slots[i].pi, clean_pi, sizeof(v2.slots[i].pi));
-            memset(v2.slots[i].reserved, 0, sizeof(v2.slots[i].reserved));
-            memset(v2.slots[i].pi_pad, 0, sizeof(v2.slots[i].pi_pad));
-            if (!ui_storage_preset_is_valid(&v2.slots[i])) {
-                memset(&v2.slots[i], 0, sizeof(v2.slots[i]));
-            }
-        }
-        *out = v2;
-        return true;
-    }
-
-    if (len == sizeof(ui_preset_bank_v1_t)) {
-        ui_preset_bank_v1_t v1;
-        memcpy(&v1, blob, sizeof(v1));
-        if (v1.version != UI_STORAGE_PRESETS_VERSION_V1) {
-            return false;
-        }
-        ui_storage_default_presets(out);
-        for (uint8_t i = 0U; i < UI_PRESET_SLOTS; i++) {
-            ui_preset_t *dst = &out->slots[i];
-            dst->freq_khz = v1.slots[i].freq_khz;
-            dst->band = v1.slots[i].band;
-            memcpy(dst->label, v1.slots[i].label, UI_PRESET_LABEL_MAX);
-            dst->label[UI_PRESET_LABEL_MAX - 1U] = '\0';
-            memset(dst->pi, 0, sizeof(dst->pi));
-            if (!ui_storage_preset_is_valid(dst)) {
-                memset(dst, 0, sizeof(*dst));
-            }
-        }
-        return true;
-    }
-
-    return false;
+    return presets_store_decode_blob(blob, len, out);
 }
 
 void ui_storage_default_custom_themes(ui_custom_themes_t *themes)
@@ -306,7 +224,6 @@ static esp_err_t save_blob_if_changed(const char *key, const void *data, size_t 
 esp_err_t ui_storage_init(void)
 {
     ui_storage_default_cfg(&s_cfg);
-    ui_storage_default_presets(&s_presets);
     ui_storage_default_custom_themes(&s_cthemes);
     s_initialized = true;
 
@@ -337,27 +254,6 @@ esp_err_t ui_storage_init(void)
                 s_cfg = decoded_cfg;
                 if (read_len == sizeof(ui_display_cfg_v1_t)) {
                     ESP_LOGI(TAG, "migrated legacy v1 UI cfg to v2 (theme/bat/tz)");
-                }
-            }
-        }
-    }
-
-    size_t presets_len = 0U;
-    err = nvs_get_blob(handle, UI_NVS_KEY_PRESETS, NULL, &presets_len);
-    if (err == ESP_OK &&
-        (presets_len == sizeof(ui_preset_bank_t) || presets_len == sizeof(ui_preset_bank_v1_t))) {
-        union {
-            ui_preset_bank_t v2;
-            ui_preset_bank_v1_t v1;
-        } raw_presets;
-        memset(&raw_presets, 0, sizeof(raw_presets));
-        size_t read_len = presets_len;
-        if (nvs_get_blob(handle, UI_NVS_KEY_PRESETS, &raw_presets, &read_len) == ESP_OK) {
-            ui_preset_bank_t decoded;
-            if (ui_storage_decode_presets_blob(&raw_presets, read_len, &decoded)) {
-                s_presets = decoded;
-                if (read_len == sizeof(ui_preset_bank_v1_t)) {
-                    ESP_LOGI(TAG, "migrated legacy v1 presets to v2 (PI support)");
                 }
             }
         }
@@ -413,43 +309,13 @@ esp_err_t ui_storage_save_cfg(const ui_display_cfg_t *cfg)
 
 void ui_storage_get_presets(ui_preset_bank_t *out)
 {
-    if (out == NULL) {
-        return;
-    }
-    if (!s_initialized) {
-        ui_storage_default_presets(out);
-        return;
-    }
-    *out = s_presets;
+    presets_store_get_all(out);
 }
 
 esp_err_t ui_storage_save_preset_pi(uint8_t index, uint8_t band, uint32_t freq_khz,
                                     const char *label, const char *pi)
 {
-    if (index >= UI_PRESET_SLOTS) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    ui_preset_bank_t next = s_presets;
-    next.version = UI_STORAGE_PRESETS_VERSION;
-    ui_preset_t *slot = &next.slots[index];
-    memset(slot, 0, sizeof(*slot));
-    slot->freq_khz = freq_khz;
-    slot->band = band;
-    if (label != NULL) {
-        strncpy(slot->label, label, UI_PRESET_LABEL_MAX - 1U);
-        slot->label[UI_PRESET_LABEL_MAX - 1U] = '\0';
-    }
-    ui_storage_sanitize_pi(pi, slot->pi);
-    if (!ui_storage_preset_is_valid(slot)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    esp_err_t err = save_blob_if_changed(UI_NVS_KEY_PRESETS, &next, sizeof(next), &s_presets);
-    if (err == ESP_OK) {
-        s_presets = next;
-    }
-    return err;
+    return presets_store_save(index, band, PRESETS_STORE_DEMOD_AUTO, freq_khz, label, pi);
 }
 
 esp_err_t ui_storage_save_preset(uint8_t index, uint8_t band, uint32_t freq_khz, const char *label)
@@ -459,19 +325,7 @@ esp_err_t ui_storage_save_preset(uint8_t index, uint8_t band, uint32_t freq_khz,
 
 esp_err_t ui_storage_clear_preset(uint8_t index)
 {
-    if (index >= UI_PRESET_SLOTS) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    ui_preset_bank_t next = s_presets;
-    next.version = UI_STORAGE_PRESETS_VERSION;
-    memset(&next.slots[index], 0, sizeof(next.slots[index]));
-
-    esp_err_t err = save_blob_if_changed(UI_NVS_KEY_PRESETS, &next, sizeof(next), &s_presets);
-    if (err == ESP_OK) {
-        s_presets = next;
-    }
-    return err;
+    return presets_store_clear(index);
 }
 
 void ui_storage_get_custom_themes(ui_custom_themes_t *out)

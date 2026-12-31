@@ -71,12 +71,14 @@ def test_html_css_structure():
     # Verify CSS grid areas, instrument components, and dual-end breakpoints.
     check('grid-template-columns:minmax(0,1.18fr) minmax(0,1fr)' in common_css,
           "PC wide grid uses 1.18fr 1fr two-column instrument layout")
-    check('grid-template-areas:"hero signal" "audio audio" "spectrum spectrum"' in common_css,
-          "PC wide grid areas place hero+signal on top row and full-width audio/spectrum below")
+    check('grid-template-areas:"hero signal" "audio quickscan" "spectrum spectrum"' in common_css,
+          "PC wide grid areas place hero+signal on top, audio+quickscan middle, full-width spectrum below")
     check('@media(min-width:960px)' in common_css, "PC wide media query >= 960px present")
     check('@media(max-width:959px)' in common_css, "Narrow/mobile media query < 960px present")
-    check('grid-template-areas:"hero" "signal" "audio" "spectrum"' in common_css,
-          "Mobile < 960px prioritizes hero -> signal/RDS -> audio -> spectrum")
+    check('grid-template-areas:"hero" "signal" "audio" "quickscan" "spectrum"' in common_css,
+          "Mobile < 960px prioritizes hero -> signal/RDS -> audio -> quickscan -> spectrum")
+    check('id="quickScanCard"' in index_html and 'id="presetsBar"' in index_html and 'id="iqWfBox"' in index_html,
+          "Merged 64-slot presets bar, quickScanCard, and Web IQ waterfall box all present")
     check('touch-action:manipulation' in common_css,
           "Mobile touch-action:manipulation prevents double-tap zoom")
     check('min-height:44px' in common_css,

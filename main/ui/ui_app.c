@@ -9,6 +9,7 @@
 #include "dx_logbook.h"
 #include "eibi_sync.h"
 #include "logbook_service.h"
+#include "presets_store.h"
 #include "storage_fs.h"
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
@@ -446,9 +447,7 @@ static bool be_factory_reset(void *ctx)
     ui_display_cfg_t def_cfg;
     ui_storage_default_cfg(&def_cfg);
     (void)ui_storage_save_cfg(&def_cfg);
-    for (uint8_t i = 0U; i < UI_PRESET_SLOTS; i++) {
-        (void)ui_storage_clear_preset(i);
-    }
+    (void)presets_store_clear_all();
     return err == ESP_OK;
 }
 
@@ -837,6 +836,8 @@ static void snapshot_shared_state(ui_vm_t *vm)
         vm->about.fw_version[sizeof(vm->about.fw_version) - 1U] = '\0';
         strncpy(vm->about.fw_commit, FIRMWARE_COMMIT, sizeof(vm->about.fw_commit) - 1U);
         vm->about.fw_commit[sizeof(vm->about.fw_commit) - 1U] = '\0';
+        strncpy(vm->about.repo_short, FIRMWARE_REPO_SHORT, sizeof(vm->about.repo_short) - 1U);
+        vm->about.repo_short[sizeof(vm->about.repo_short) - 1U] = '\0';
         uint8_t xtal = tef6686_xtal_config_get_active();
         strncpy(vm->about.xtal_name, tef6686_xtal_type_name(xtal), sizeof(vm->about.xtal_name) - 1U);
         vm->about.xtal_name[sizeof(vm->about.xtal_name) - 1U] = '\0';
