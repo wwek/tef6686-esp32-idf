@@ -82,6 +82,25 @@
 <span class="pill info" id="stereoPill">--</span>
 <span class="pill" id="bwPill">BW --</span>
 <span class="pill warn hidden" id="seekPill" data-i18n="status_seeking">Seeking</span>
+<button class="preset-star-btn" id="presetStarBtn" type="button" title="Save / edit preset">☆ 收藏</button>
+</div>
+<div class="presets-bar" id="presetsBar">
+<div class="presets-head">
+<span class="presets-head-left"><span id="presetsTitle">收藏</span><span class="mono" id="presetsCount">0/64</span></span>
+<span class="presets-head-actions">
+<button class="secondary compact hidden" id="presetsExpandBtn" type="button">展开</button>
+<button class="secondary compact" id="presetsAddBtn" type="button">+ 当前台</button>
+</span>
+</div>
+<div class="presets-chips" id="presetsChips"><span class="presets-empty">暂无收藏，点击「☆ 收藏」保存当前电台。</span></div>
+<div class="preset-editor hidden" id="presetEditor">
+<label class="field"><span id="presetLabelCaption">名称</span><input id="presetLabelInput" maxlength="15" autocomplete="off" placeholder="台名 / 备注"></label>
+<label class="field"><span id="presetSlotCaption">槽位 (1-64)</span><input id="presetSlotInput" type="number" min="1" max="64" inputmode="numeric"></label>
+<button class="compact" id="presetSaveBtn" type="button">保存</button>
+<button class="danger compact hidden" id="presetDeleteBtn" type="button">删除</button>
+<button class="secondary compact" id="presetCancelBtn" type="button">取消</button>
+</div>
+<div class="msg" id="presetMsg" aria-live="polite"></div>
 </div>
 <div class="note" data-i18n="tune_hint"></div>
 <div class="msg" id="tuneMsg" aria-live="polite"></div>
@@ -256,6 +275,41 @@
 </details>
 <div class="msg" id="audioMsg" aria-live="polite"></div>
 </section>
+<section class="card" id="quickScanCard">
+<div class="section-head">
+<h2 data-i18n="spec_tab_sweep">Band Sweep</h2>
+<span class="pill info" id="quickScanBadge" data-i18n="spec_idle">Idle</span>
+</div>
+<div class="quick-scan-grid">
+<label class="field"><span data-i18n="spec_band">Band</span>
+<select id="specSweepBand">
+<option value="CUR" data-i18n="spec_band_cur">Current band</option>
+<option value="FM">FM</option>
+<option value="OIRT">OIRT</option>
+<option value="LW">LW</option>
+<option value="MW">MW</option>
+<option value="SW">SW</option>
+</select>
+</label>
+<label class="field"><span data-i18n="spec_zoom">Zoom</span>
+<select id="specSweepZoom">
+<option value="0" data-i18n="spec_zoom_full">Full band</option>
+<option value="1">×1</option>
+<option value="2">×2</option>
+<option value="3">×3</option>
+</select>
+</label>
+<label class="field hidden span-all" id="specSwBandField"><span data-i18n="spec_sw_band">SW meter band</span>
+<select id="specSwBand"></select>
+</label>
+</div>
+<div class="quick-scan-actions">
+<button id="specSweepBtn" type="button" class="compact" data-i18n="spec_sweep_once">Sweep</button>
+<button id="specSweepAutoBtn" type="button" class="secondary compact" data-i18n="spec_sweep_auto">Auto Sweep</button>
+<button id="specSweepStopBtn" type="button" class="secondary compact" data-i18n="spec_stop" disabled>Stop</button>
+</div>
+<div class="quick-scan-note" id="quickScanHint">一键扫频并自动切换下方全宽频谱图。</div>
+</section>
 <section class="card meters" id="signalCard">
 <div class="meter-block">
 <div class="meter-head"><span data-i18n="status_level">Level</span><span class="v" id="levelv">--.- dBf</span></div>
@@ -299,30 +353,6 @@
 <button id="specMpxReset" type="button" class="secondary compact" data-i18n="spec_reset">Reset</button>
 </div>
 <div class="spec-controls hidden" id="specSweepControls">
-<label class="field"><span data-i18n="spec_band">Band</span>
-<select id="specSweepBand">
-<option value="CUR" data-i18n="spec_band_cur">Current band</option>
-<option value="FM">FM</option>
-<option value="OIRT">OIRT</option>
-<option value="LW">LW</option>
-<option value="MW">MW</option>
-<option value="SW">SW</option>
-</select>
-</label>
-<label class="field hidden" id="specSwBandField"><span data-i18n="spec_sw_band">SW meter band</span>
-<select id="specSwBand"></select>
-</label>
-<label class="field"><span data-i18n="spec_zoom">Zoom</span>
-<select id="specSweepZoom">
-<option value="0" data-i18n="spec_zoom_full">Full band</option>
-<option value="1">×1</option>
-<option value="2">×2</option>
-<option value="3">×3</option>
-</select>
-</label>
-<button id="specSweepBtn" type="button" class="compact" data-i18n="spec_sweep_once">Sweep</button>
-<button id="specSweepAutoBtn" type="button" class="secondary compact" data-i18n="spec_sweep_auto">Auto Sweep</button>
-<button id="specSweepStopBtn" type="button" class="secondary compact" data-i18n="spec_stop" disabled>Stop</button>
 <button id="specSweepScaleBtn" type="button" class="secondary compact" data-i18n="spec_scale_auto">Auto scale</button>
 <button id="specSweepHoldBtn" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
 </div>
@@ -344,7 +374,7 @@
 </section>
 </main>
 <div class="footer">
-<span data-i18n="status_firmware">Firmware</span> <span id="fw">--</span> · <span id="commit">--</span> · <span id="builddate">--</span> · <span data-i18n="status_uptime">Uptime</span> <span id="uptime">--</span>
+<a id="repoLink" href="https://github.com/wwek/tef6686-esp32-idf" target="_blank" rel="noopener noreferrer">github.com/wwek/tef6686-esp32-idf</a> · <span id="boardId">--</span> · <span data-i18n="status_firmware">Firmware</span> <span id="fw">--</span> · <span id="commit">--</span> · <span id="builddate">--</span> · <span data-i18n="status_uptime">Uptime</span> <span id="uptime">--</span>
 </div>
 </div>
 <script id="tefWorkletSource" type="text/plain">
@@ -587,6 +617,7 @@ rdsBox.classList.toggle('hidden',!showRds);
 if(Number.isFinite(d.level))updateLevel(d.level);
 if(Number.isFinite(d.snr))updateSnr(d.snr);
 updateWorkBadge();
+if(typeof updatePresetHighlight==='function')updatePresetHighlight();
 }
 function updateQuality(d){
 if(!d)return;
@@ -2228,12 +2259,17 @@ return 'rgb(249,32,0)';
 }
 function specUpdateBadge(){
 const b=document.getElementById('specBadge');
+const qb=document.getElementById('quickScanBadge');
+const run=!!(sweepLastData&&sweepLastData.running);
+if(qb){
+qb.textContent=tr(run?'spec_sweeping':'spec_idle');
+qb.className='pill '+(run?'warn':'info');
+}
 if(!b)return;
 if(specMode==='mpx'){
 b.textContent=tr(mpxRunning?'spec_live':'spec_idle');
 b.className='pill '+(mpxRunning?'good':'info');
 }else{
-const run=!!(sweepLastData&&sweepLastData.running);
 b.textContent=tr(run?'spec_sweeping':'spec_idle');
 b.className='pill '+(run?'warn':'info');
 }
@@ -2565,6 +2601,7 @@ sweepInFlight=false;
 async function specStartSweep(keepAuto){
 if(!keepAuto)sweepAuto=false;
 if(sweepAutoTimer){clearTimeout(sweepAutoTimer);sweepAutoTimer=null;}
+if(specMode!=='sweep'){specMode='sweep';specUpdateButtons();specRedrawCurrent();}
 if(mpxRunning)specSetMpxRunning(false);
 if(!AuthBar.getToken()){
 pendingSweepAction=()=>specStartSweep(keepAuto);
@@ -2681,6 +2718,12 @@ bindDrawers();
 renderStepRuler(currentBand,currentDemod);
 updateV3UI();
 getJson('/api/version',d=>{
+const repoLink=document.getElementById('repoLink');
+if(repoLink){
+if(d.repo_url)repoLink.href=d.repo_url;
+if(d.repo_short)repoLink.textContent=d.repo_short;
+}
+text('boardId',d.board||'--');
 text('fw',d.version||'--');
 text('commit',d.commit||'--');
 text('builddate',d.date||'--');
@@ -2698,12 +2741,14 @@ refreshExt();
 if(pendingAudioPlay){pendingAudioPlay=false;startAudio();}
 if(pendingV3Action){const fn=pendingV3Action;pendingV3Action=null;fn();}
 if(pendingTuneAction){const fn=pendingTuneAction;pendingTuneAction=null;fn();}
+loadPresets();
+if(pendingPresetAction){const fn=pendingPresetAction;pendingPresetAction=null;fn();}
 if(pendingSweepAction){const fn=pendingSweepAction;pendingSweepAction=null;fn();}
 poll();
 },
 onCancel(){
 cancelPendingTune();
-pendingTuneAction=null;pendingV3Action=null;pendingAudioPlay=false;pendingSweepAction=null;
+pendingTuneAction=null;pendingV3Action=null;pendingAudioPlay=false;pendingSweepAction=null;pendingPresetAction=null;
 setMsgKey('tuneMsg','',null,'');
 setMsgKey('v3Msg','',null,'');
 if(audioMsgKey==='audio_no_auth'||audioMsgKey==='audio_closed_auth'||(!audioPlaying&&!audioConnecting))setAudioMsg('','');
@@ -2745,6 +2790,236 @@ updateWorkBadge();
 if(typeof specPopulateSwBands==='function'){specPopulateSwBands();specUpdateButtons();specRedrawCurrent();}
 });
 }
+let presetsMax=64,presetsList=[],presetsExpanded=false,pendingPresetAction=null,editingPresetSlot=-1;
+function presetLangZh(){return (document.documentElement.lang||'').toLowerCase().startsWith('zh')||(window.I18N&&I18N.getLang&&String(I18N.getLang()).startsWith('zh'));}
+function presetMsg(txt,kind){const el=document.getElementById('presetMsg');if(!el)return;el.textContent=txt||'';el.className='msg'+(kind?' '+kind:'');}
+function presetFmtFreq(band,freqKhz){
+if(!Number.isFinite(freqKhz)||freqKhz<=0)return '--';
+if(band==='FM'||band==='OIRT'||band==='AIR')return (freqKhz/1000).toFixed(2);
+return String(freqKhz);
+}
+function findCurrentPreset(){
+if(!currentFreqKhz)return null;
+for(let i=0;i<presetsList.length;i++){
+const p=presetsList[i];
+if(p.band===currentBand&&p.freq_khz===currentFreqKhz)return p;
+}
+return null;
+}
+function updatePresetHighlight(){
+const star=document.getElementById('presetStarBtn');
+const cur=findCurrentPreset();
+if(star){
+const zh=presetLangZh();
+if(cur){
+star.classList.add('active');
+star.textContent='★ #'+(cur.slot+1);
+star.title=zh?'已收藏，点击编辑或删除':'Saved preset, click to edit/delete';
+}else{
+star.classList.remove('active');
+star.textContent='☆ '+(zh?'收藏':'Save');
+star.title=zh?'收藏当前电台':'Save current station as preset';
+}
+}
+document.querySelectorAll('.preset-chip[data-slot]').forEach(btn=>{
+const s=Number(btn.getAttribute('data-slot'));
+btn.classList.toggle('active',!!(cur&&cur.slot===s));
+});
+}
+function renderPresets(){
+const cnt=document.getElementById('presetsCount');
+const wrap=document.getElementById('presetsChips');
+const expBtn=document.getElementById('presetsExpandBtn');
+const zh=presetLangZh();
+text('presetsTitle',zh?'收藏':'Presets');
+text('presetsAddBtn',zh?'+ 当前台':'+ Current');
+text('presetLabelCaption',zh?'名称':'Label');
+text('presetSlotCaption',zh?'槽位 (1-64)':'Slot (1-64)');
+text('presetSaveBtn',zh?'保存':'Save');
+text('presetDeleteBtn',zh?'删除':'Delete');
+text('presetCancelBtn',zh?'取消':'Cancel');
+text('quickScanHint',zh?'一键扫频并自动切换下方全宽频谱图。':'One-click sweep switches the full-width analyzer below.');
+const lblIn=document.getElementById('presetLabelInput');
+if(lblIn)lblIn.placeholder=zh?'台名 / 备注':'Station name';
+if(cnt)cnt.textContent=presetsList.length+'/'+presetsMax;
+if(expBtn){
+expBtn.classList.toggle('hidden',presetsList.length<=8);
+expBtn.textContent=presetsExpanded?(zh?'收起':'Less'):(zh?'展开':'All');
+}
+if(!wrap)return;
+wrap.classList.toggle('expanded',presetsExpanded);
+wrap.innerHTML='';
+if(!presetsList.length){
+const empty=document.createElement('span');
+empty.className='presets-empty';
+empty.textContent=zh?'暂无收藏，点击「☆ 收藏」保存当前电台。':'No presets yet. Click Save to bookmark this station.';
+wrap.appendChild(empty);
+updatePresetHighlight();
+return;
+}
+const cur=findCurrentPreset();
+presetsList.forEach(p=>{
+const chip=document.createElement('button');
+chip.type='button';
+chip.className='preset-chip'+(cur&&cur.slot===p.slot?' active':'');
+chip.setAttribute('data-slot',String(p.slot));
+chip.title=(p.band+' '+presetFmtFreq(p.band,p.freq_khz)+(p.demod?' '+p.demod.toUpperCase():'')+(p.label?' · '+p.label:'')+(p.pi?' ['+p.pi+']':''));
+const idx=document.createElement('span');
+idx.className='p-idx';
+idx.textContent='#'+(p.slot+1);
+const fq=document.createElement('span');
+fq.textContent=presetFmtFreq(p.band,p.freq_khz);
+chip.appendChild(idx);
+chip.appendChild(fq);
+if(p.label){
+const lbl=document.createElement('span');
+lbl.className='p-lbl';
+lbl.textContent=p.label;
+chip.appendChild(lbl);
+}
+const del=document.createElement('span');
+del.className='p-del';
+del.textContent='×';
+del.title=zh?'删除':'Delete';
+del.addEventListener('click',e=>{
+e.stopPropagation();
+deletePreset(p.slot);
+});
+chip.appendChild(del);
+chip.addEventListener('click',()=>recallPreset(p));
+wrap.appendChild(chip);
+});
+updatePresetHighlight();
+}
+function closePresetEditor(){
+editingPresetSlot=-1;
+const ed=document.getElementById('presetEditor');
+if(ed)ed.classList.add('hidden');
+}
+function findFirstEmptySlot(){
+const used=new Set(presetsList.map(p=>p.slot));
+for(let i=0;i<presetsMax;i++)if(!used.has(i))return i;
+return -1;
+}
+function openPresetEditor(existing){
+const ed=document.getElementById('presetEditor');
+const lblEl=document.getElementById('presetLabelInput');
+const slotEl=document.getElementById('presetSlotInput');
+const delBtn=document.getElementById('presetDeleteBtn');
+if(!ed||!lblEl||!slotEl)return;
+if(existing){
+editingPresetSlot=existing.slot;
+lblEl.value=existing.label||'';
+slotEl.value=String(existing.slot+1);
+if(delBtn)delBtn.classList.remove('hidden');
+}else{
+const nextSlot=findFirstEmptySlot();
+editingPresetSlot=-1;
+const rdsPs=document.getElementById('rdsps');
+const psTxt=(rdsPs&&rdsPs.textContent)?rdsPs.textContent.replace(/^-+$/,'').trim():'';
+lblEl.value=psTxt||currentBand;
+slotEl.value=String((nextSlot>=0?nextSlot:0)+1);
+if(delBtn)delBtn.classList.add('hidden');
+}
+ed.classList.remove('hidden');
+lblEl.focus();
+lblEl.select();
+}
+async function loadPresets(){
+try{
+const d=await AuthBar.apiGet('/api/presets',false);
+presetsMax=Number.isFinite(d.max)?d.max:64;
+presetsList=Array.isArray(d.slots)?d.slots:[];
+renderPresets();
+}catch(_e){}
+}
+async function recallPreset(p){
+if(!p)return;
+if(!AuthBar.getToken()){
+pendingPresetAction=()=>recallPreset(p);
+AuthBar.showLogin(window.location.href,tr('tune_login_required'));
+return;
+}
+const body={band:p.band,freq_hz:p.freq_khz*1000};
+if(p.demod)body.demod=p.demod;
+try{
+const d=await AuthBar.apiPost('/api/tuner-ext',body,true);
+applyExtState(d);
+updateBandButtons();
+updateV3UI();
+presetMsg(presetFmtFreq(p.band,p.freq_khz)+' '+(p.label||p.band),'ok');
+poll();
+}catch(e){
+if(AuthBar.handleAuthError(e))return;
+presetMsg((e&&e.message)||'tune failed','err');
+}
+}
+async function savePresetFromEditor(){
+if(!AuthBar.getToken()){
+pendingPresetAction=()=>savePresetFromEditor();
+AuthBar.showLogin(window.location.href,tr('tune_login_required'));
+return;
+}
+const lblEl=document.getElementById('presetLabelInput');
+const slotEl=document.getElementById('presetSlotInput');
+const slotNum=parseInt(slotEl&&slotEl.value,10);
+if(!Number.isFinite(slotNum)||slotNum<1||slotNum>presetsMax){
+presetMsg(presetLangZh()?'槽位范围 1-64':'Slot must be 1-64','err');
+return;
+}
+const label=(lblEl&&lblEl.value||'').trim();
+const body={slot:slotNum-1,label:label};
+if(editingPresetSlot>=0){
+const orig=presetsList.find(x=>x.slot===editingPresetSlot);
+if(orig){
+body.band=orig.band;
+body.freq_khz=orig.freq_khz;
+if(orig.demod)body.demod=orig.demod;
+if(orig.pi)body.pi=orig.pi;
+}
+}
+try{
+await AuthBar.apiPost('/api/presets',body,true);
+closePresetEditor();
+presetMsg((presetLangZh()?'已保存到 #':'Saved #')+slotNum,'ok');
+await loadPresets();
+}catch(e){
+if(AuthBar.handleAuthError(e))return;
+presetMsg((e&&e.message)||'save failed','err');
+}
+}
+async function deletePreset(slot){
+if(!AuthBar.getToken()){
+pendingPresetAction=()=>deletePreset(slot);
+AuthBar.showLogin(window.location.href,tr('tune_login_required'));
+return;
+}
+try{
+await AuthBar.apiDelete('/api/presets?slot='+encodeURIComponent(slot),true);
+if(editingPresetSlot===slot)closePresetEditor();
+presetMsg((presetLangZh()?'已删除 #':'Deleted #')+(slot+1),'ok');
+await loadPresets();
+}catch(e){
+if(AuthBar.handleAuthError(e))return;
+presetMsg((e&&e.message)||'delete failed','err');
+}
+}
+(function initPresetsUI(){
+const bind=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el.addEventListener(ev,fn);};
+bind('presetStarBtn','click',()=>{
+const cur=findCurrentPreset();
+openPresetEditor(cur||null);
+});
+bind('presetsAddBtn','click',()=>openPresetEditor(findCurrentPreset()||null));
+bind('presetsExpandBtn','click',()=>{presetsExpanded=!presetsExpanded;renderPresets();});
+bind('presetSaveBtn','click',()=>savePresetFromEditor());
+bind('presetCancelBtn','click',()=>closePresetEditor());
+bind('presetDeleteBtn','click',()=>{if(editingPresetSlot>=0)deletePreset(editingPresetSlot);});
+bind('presetLabelInput','keydown',e=>{if(e.key==='Enter'){e.preventDefault();savePresetFromEditor();}else if(e.key==='Escape')closePresetEditor();});
+bind('presetSlotInput','keydown',e=>{if(e.key==='Enter'){e.preventDefault();savePresetFromEditor();}else if(e.key==='Escape')closePresetEditor();});
+document.addEventListener('i18nchange',()=>renderPresets());
+loadPresets();
+})();
 startPoll();
 </script>
 </body>

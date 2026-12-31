@@ -1161,6 +1161,14 @@ const json=await r.json().catch(()=>({}));
 if(!r.ok)throw new Error(json.error||('http_'+r.status));
 return json;
 }
+async function apiDelete(path,useAuth){
+const headers={};
+if(useAuth)headers.Authorization='Bearer '+authToken;
+const r=await fetch(path,{method:'DELETE',headers});
+const json=await r.json().catch(()=>({}));
+if(!r.ok)throw new Error(json.error||('http_'+r.status));
+return json;
+}
 function handleAuthError(e){
 if(e&&(e.message==='auth_required'||e.message==='auth_invalid')){
 clearSession(tr('auth_login_again'));
@@ -1228,6 +1236,7 @@ isLoggedIn,
 getToken,
 apiPost,
 apiGet,
+apiDelete,
 handleAuthError,
 clearSession,
 logout,

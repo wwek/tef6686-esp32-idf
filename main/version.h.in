@@ -4,3 +4,5 @@
 #define FIRMWARE_COMMIT "@GIT_COMMIT_SHORT@"
 #define FIRMWARE_BRANCH "@GIT_BRANCH@"
 #define FIRMWARE_BUILD_DATE "@BUILD_DATE@"
+#define FIRMWARE_REPO_URL "https://github.com/wwek/tef6686-esp32-idf"
+#define FIRMWARE_REPO_SHORT "github.com/wwek/tef6686-esp32-idf"

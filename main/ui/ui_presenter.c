@@ -2868,9 +2868,12 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                 if (be != NULL && be->switch_band != NULL) {
                     (void)be->switch_band(be->ctx, slot->band);
                 }
-                uint8_t target_demod = ui_demod_is_allowed(slot->band, vm->radio.demod)
-                                       ? vm->radio.demod
-                                       : ui_demod_default_for_band(slot->band);
+                uint8_t target_demod = (slot->demod <= PRESETS_STORE_DEMOD_MAX &&
+                                        ui_demod_is_allowed(slot->band, slot->demod))
+                                       ? slot->demod
+                                       : (ui_demod_is_allowed(slot->band, vm->radio.demod)
+                                          ? vm->radio.demod
+                                          : ui_demod_default_for_band(slot->band));
                 (void)apply_tune_hz(vm, be, slot->band, target_demod, slot->freq_khz * 1000U);
                 if (vm->radio.pi_squelch_enabled) {
                     const char *pi_tgt = slot->pi[0] != '\0' ? slot->pi : "";

@@ -957,7 +957,14 @@ static void render_presets_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
 {
     ui_gfx_clear(g, UI_COL_BG);
     ui_gfx_fill_rect(g, 0, 0, UI_GFX_SCREEN_W, 24, UI_COL_CARD);
-    ui_gfx_draw_text(g, 8, 8, "MEMORY PRESETS (16)", UI_COL_ACCENT, 1);
+    uint8_t page_idx = (uint8_t)(vm->preset_cursor / 8U);
+    uint8_t page_total = (uint8_t)((UI_PRESET_SLOTS + 7U) / 8U);
+    char hdr[32];
+    snprintf(hdr, sizeof(hdr), "PRESETS (%u) %u/%u",
+             (unsigned)UI_PRESET_SLOTS,
+             (unsigned)(page_idx + 1U),
+             (unsigned)page_total);
+    ui_gfx_draw_text(g, 8, 8, hdr, UI_COL_ACCENT, 1);
 
     // PI Squelch status badge on top-right (x: 204..314)
     if (vm->radio.pi_squelch_enabled) {
@@ -1912,28 +1919,28 @@ static void render_about_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     const ui_about_info_t *ab = &vm->about;
     const char *chip = ab->chip_name[0] != '\0' ? ab->chip_name : "TEF6686";
 
-    // Card 1: RF Tuner Silicon & DSP (y: 28..134, h=106)
-    ui_gfx_fill_rect(g, 4, 28, 312, 106, UI_COL_CARD);
-    ui_gfx_draw_rect(g, 4, 28, 312, 106, UI_COL_INDIGO);
+    // Card 1: RF Tuner Silicon & DSP (y: 28..126, h=98)
+    ui_gfx_fill_rect(g, 4, 28, 312, 98, UI_COL_CARD);
+    ui_gfx_draw_rect(g, 4, 28, 312, 98, UI_COL_INDIGO);
     ui_gfx_draw_text(g, 12, 34, "RF TUNER & DSP SILICON", UI_COL_ACCENT, 1);
     ui_gfx_draw_badge(g, 232, 31, 78, 15, chip, UI_COL_GREEN, UI_COL_BG, UI_COL_GREEN);
     ui_gfx_hline(g, 10, 49, 300, UI_COL_BORDER);
 
     char val[44];
-    ui_gfx_draw_text(g, 12, 56, "Chip Model :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text(g, 12, 55, "Chip Model :", UI_COL_MUTED, 1);
     snprintf(val, sizeof(val), "%s (0x%04X -> 0x%04X)",
              chip, (unsigned)ab->chip_model_id, (unsigned)ab->active_dev_id);
-    ui_gfx_draw_text_clipped(g, 92, 56, 218, val, UI_COL_FREQ, 1);
+    ui_gfx_draw_text_clipped(g, 92, 55, 218, val, UI_COL_FREQ, 1);
 
-    ui_gfx_draw_text(g, 12, 74, "DSP Patch  :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text(g, 12, 72, "DSP Patch  :", UI_COL_MUTED, 1);
     if (ab->patch_version > 0U) {
         snprintf(val, sizeof(val), "V%u (Active)", (unsigned)ab->patch_version);
     } else {
         snprintf(val, sizeof(val), "AUTO / Unverified");
     }
-    ui_gfx_draw_text_clipped(g, 92, 74, 218, val, UI_COL_TEXT, 1);
+    ui_gfx_draw_text_clipped(g, 92, 72, 218, val, UI_COL_TEXT, 1);
 
-    ui_gfx_draw_text(g, 12, 92, "FMSI Stereo:", UI_COL_MUTED, 1);
+    ui_gfx_draw_text(g, 12, 89, "FMSI Stereo:", UI_COL_MUTED, 1);
     uint16_t fmsi_col = UI_COL_MUTED;
     if (ab->fmsi_unlocked) {
         snprintf(val, sizeof(val), "UNLOCKED (%s)", ab->fmsi_enabled ? "ON" : "OFF");
@@ -1944,34 +1951,41 @@ static void render_about_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     } else {
         snprintf(val, sizeof(val), "NOT SUPPORTED");
     }
-    ui_gfx_draw_text_clipped(g, 92, 92, 218, val, fmsi_col, 1);
+    ui_gfx_draw_text_clipped(g, 92, 89, 218, val, fmsi_col, 1);
 
-    ui_gfx_draw_text(g, 12, 110, "XTAL / RTC :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text(g, 12, 106, "XTAL / RTC :", UI_COL_MUTED, 1);
     const char *xtal = ab->xtal_name[0] != '\0' ? ab->xtal_name : "9.216 MHz";
     const char *rtc = ab->rtc_chip[0] != '\0' ? ab->rtc_chip
                       : (vm->radio.rtc_chip[0] != '\0' ? vm->radio.rtc_chip : "None");
     snprintf(val, sizeof(val), "%s  |  RTC: %s", xtal, rtc);
-    ui_gfx_draw_text_clipped(g, 92, 110, 218, val, UI_COL_AMBER, 1);
+    ui_gfx_draw_text_clipped(g, 92, 106, 218, val, UI_COL_AMBER, 1);
 
-    // Card 2: Board & Firmware Build (y: 138..220, h=82)
-    ui_gfx_fill_rect(g, 4, 138, 312, 82, UI_COL_CARD);
-    ui_gfx_draw_rect(g, 4, 138, 312, 82, UI_COL_BORDER);
-    ui_gfx_draw_text(g, 12, 144, "FIRMWARE & BOARD TARGET", UI_COL_ACCENT, 1);
-    ui_gfx_hline(g, 10, 157, 300, UI_COL_BORDER);
+    // Card 2: Board, Firmware & GitHub Repo (y: 130..220, h=90)
+    ui_gfx_fill_rect(g, 4, 130, 312, 90, UI_COL_CARD);
+    ui_gfx_draw_rect(g, 4, 130, 312, 90, UI_COL_BORDER);
+    ui_gfx_draw_text(g, 12, 136, "FIRMWARE & BOARD TARGET", UI_COL_ACCENT, 1);
+    ui_gfx_hline(g, 10, 149, 300, UI_COL_BORDER);
 
-    ui_gfx_draw_text(g, 12, 164, "Board      :", UI_COL_MUTED, 1);
-    ui_gfx_draw_text_clipped(g, 92, 164, 218,
+    ui_gfx_draw_text(g, 12, 155, "Board      :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text_clipped(g, 92, 155, 218,
                              ab->board_id[0] != '\0' ? ab->board_id : "esp32_320x240",
                              UI_COL_TEXT, 1);
 
-    ui_gfx_draw_text(g, 12, 182, "Firmware   :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text(g, 12, 171, "Firmware   :", UI_COL_MUTED, 1);
     snprintf(val, sizeof(val), "%s (%s)",
              ab->fw_version[0] != '\0' ? ab->fw_version : "dev",
              ab->fw_commit[0] != '\0' ? ab->fw_commit : "local");
-    ui_gfx_draw_text_clipped(g, 92, 182, 218, val, UI_COL_ACCENT, 1);
+    ui_gfx_draw_text_clipped(g, 92, 171, 218, val, UI_COL_ACCENT, 1);
 
-    ui_gfx_draw_text(g, 12, 200, "Posture    :", UI_COL_MUTED, 1);
-    ui_gfx_draw_text_clipped(g, 92, 200, 218, "Experimental / RX-Only Receiver",
+    ui_gfx_draw_text(g, 12, 187, "GitHub     :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text_clipped(g, 92, 187, 218,
+                             ab->repo_short[0] != '\0'
+                                 ? ab->repo_short
+                                 : "github.com/wwek/tef6686-esp32-idf",
+                             UI_COL_GREEN, 1);
+
+    ui_gfx_draw_text(g, 12, 203, "Posture    :", UI_COL_MUTED, 1);
+    ui_gfx_draw_text_clipped(g, 92, 203, 218, "Experimental / RX-Only Receiver",
                              UI_COL_AMBER, 1);
 
     if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {

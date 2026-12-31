@@ -32,6 +32,7 @@ set(MAIN_SRCS
     "eibi_sync.c"
     "firmware_info.c"
     "logbook_service.c"
+    "presets_store.c"
     "storage_fs.c"
     "wifi_manager.c"
     "web_server.c"

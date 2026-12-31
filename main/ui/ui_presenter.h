@@ -299,6 +299,7 @@ typedef struct {
     char fw_version[24];
     char fw_commit[16];
     char xtal_name[16];
+    char repo_short[48];
 } ui_about_info_t;
 
 // Compact, ESP-IDF-free radio snapshot consumed by Layer 3 presenter & Layer 4 layouts.

@@ -123,7 +123,7 @@ void firmware_info_format_line(char *buf, size_t len, const char *prefix)
 
     (void)snprintf(buf,
                    len,
-                   "%s%cversion=%s,commit=%s,branch=%s,date=%s,board=%s,chip=%s,rev=%d,cores=%d,flash=%" PRIu32 ",psram=%" PRIu32 ",xtal=%u,xtal_name=%s,xtal_hz=%" PRIu32 ",tef_patch=%d,rtc=%s,i2s=%d",
+                   "%s%cversion=%s,commit=%s,branch=%s,date=%s,board=%s,chip=%s,rev=%d,cores=%d,flash=%" PRIu32 ",psram=%" PRIu32 ",xtal=%u,xtal_name=%s,xtal_hz=%" PRIu32 ",tef_patch=%d,rtc=%s,i2s=%d,repo=%s",
                    pfx,
                    sep,
                    FIRMWARE_VERSION,
@@ -141,5 +141,6 @@ void firmware_info_format_line(char *buf, size_t len, const char *prefix)
                    tef6686_xtal_type_hz(xtal),
                    tef6686_get_patch_version(),
                    board_rtc_get_chip_name(),
-                   BOARD_HAS_I2S_AUDIO ? 1 : 0);
+                   BOARD_HAS_I2S_AUDIO ? 1 : 0,
+                   FIRMWARE_REPO_URL);
 }
