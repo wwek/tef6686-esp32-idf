@@ -9,7 +9,7 @@
 | 层级 | 归属 | 命令 / 帧 | 设计原则 |
 | --- | --- | --- | --- |
 | **Layer A — 开放标准** | `XDR-GTK` / `FM-DX-Tuner` / `fm-dx-webserver` 主路径 | `x`、`X`、空行取消、`T`、`M0`/`M1`、`A`、`B`、`D`、`W`、`Y`、`Q`、`V`、`Z`、`S`/`Sm`/`Sa`/`Sb`/`Sc`/`Sw`/`Sz`、`G00..G11`、`C1`/`C2`/`C0`、`F`、`H`、`I<31..1000>`、`J`、`K`、`Sf`、推送帧 `S`/`P`/`R`/`U` | 严格保语义、保格式、保严格数值校验；**绝不被私有扩展劫持或污染** |
-| **Layer B — 本仓自研扩展** | 正交 `@` 命名空间（**7 Core + Optional**） | Core：`@CAP`、`@INFO`、`@BAND`、`@MODE`、`@TUNE`、`@BW`、`@SIG`<br>Optional：`@DIAG`、`@SYS`、`@STEP`、`@MUTE_TUNE`、`@SSB_AGC`、`@SAM_SIDE`、`@POLAR`、`@FMSI`、`@DECODER`/`@DEC` | 逗号分隔 `key=value`、同名回显、统一 `@ERR,<code>[,<detail>]`；未发 `@` 的旧客户端绝不会收到任何 `@` 推送 |
+| **Layer B — 本仓自研扩展** | 正交 `@` 命名空间（**7 Core + 3 Optional，永久封顶 10 条**） | Core：`@CAP`、`@INFO`、`@BAND`、`@MODE`、`@TUNE`、`@BW`、`@SIG`<br>Optional：`@CFG`（统一参数）、`@DIAG`（底层诊断）、`@SYS`（本地管理）；另可选流式 `@DECODER`/`@DEC` | 逗号分隔 `key=value`、同名回显、统一 `@ERR,<code>[,<detail>]`；未发 `@` 的旧客户端绝不会收到任何 `@` 推送 |
 | **Layer C — 明确拒绝** | 第三方私有魔改与已废弃遗留 | `BH7IHB` 私有命令（`M2..M5`、`GDFU`、3 位 `G<EQ><MPH><NR>`、`UB`/`U=`/`UE`、`O`/`O?`/`E`/`L`/`N`/`Y?`）、旧双字母管理命令、`V?`/`VQ`、`G?`/`G?i`/`G?s` | **明确不实现、不兼容、直接拒绝** |
 
 ---
@@ -166,21 +166,16 @@
   - 进入失败必须完整回滚内部状态并恢复常规解调路径。
   - `V205` 实验复数 I/Q 补丁在回显与 `@CAP` 中如实标记 `draft=1`。
 
-### 4.4 Optional 可选扩展（严格经 `@CAP` 门控）
+### 4.4 Optional 可选扩展（严格经 `@CAP` 门控，禁止再新增零碎顶级 `@` 命令）
 
-不强迫小 Flash 固件（如 `STM32F072`）全量实现；未实现时统一回 `@ERR,unsupported`。
+> **防膨胀铁律**：所有可选项、开关与调谐参数**一律挂在 `@CFG,<key>[,<val>]` 下**，不再新增零碎顶级 `@` 命令。小 Flash 固件（如 `STM32F072`）按 `@CAP` 实现子集，不支持的 `key` 统一回 `@ERR,unsupported,<key>`。
 
 | 命令 | 权限 | 说明 |
 | --- | --- | --- |
+| **`@CFG,<key>[,<val>]`** | `TUNER_WRITE`（无 `<val>` 查询仅需 `READ`） | **统一可选参数入口**，回显 `@CFG,<key>,<applied_val>`：<br>• `step,<hz>` — 细步进偏好（FM `1000`、AIR `8330`/`8333`、SSB/CW `10`/`100`）<br>• `mute_tune,<0\|1>` — 无静音调谐开关<br>• `ssb_agc,<slow\|fast>` — SSB AGC 速度<br>• `sam_side,<both\|usb\|lsb>` — SAM 边带模式<br>• `polar,<0\|1\|mono>` — OIRT 极化立体声（仅 WFM，V102 限 ≤74 MHz）<br>• `fmsi[,<0\|1>]` — FMSI 双通道扩展开关 |
 | `@DIAG` | `LOCAL_ADMIN` | 唯一底层诊断快照（合并原 ESP32 `@DBG` 与 STM32 `@DIAG`）：I2C/I2S/UAC/TEF 寄存器与错误计数 |
 | `@SYS,<domain>,<op>[,...]` | `LOCAL_ADMIN` | 本地 USB 管理（`audio`/`xtal`/`settings`/`auth`/`wifi`/`ble`/`tcp`/`net_audio`/`rtsp`）；统一 `get`/`set`/`reset` 动词，无同义词 |
-| `@STEP,<hz>` | `TUNER_WRITE` | 细步进偏好（FM `1000`、AIR `8330`/`8333`、SSB/CW `10`/`100`） |
-| `@MUTE_TUNE,<0\|1>` | `TUNER_WRITE` | 无静音调谐开关 |
-| `@SSB_AGC,<slow\|fast>` | `TUNER_WRITE` | SSB AGC 速度 |
-| `@SAM_SIDE,<both\|usb\|lsb>` | `TUNER_WRITE` | SAM 边带模式 |
-| `@POLAR,<0\|1\|mono>` | `TUNER_WRITE` | OIRT 极化立体声（仅 WFM，V102 限 ≤74 MHz） |
-| `@FMSI[,<0\|1>]` | `READ` / `TUNER_WRITE` | FMSI 双通道扩展开关（无参查询仅需 `READ`） |
-| `@DECODER,<off\|cw\|rtty\|psk>[,...]` / `@DEC,<mode>,<text>` | `TUNER_WRITE` | 可选 MCU 端无头解码与推送（仅 `feat=dec` 固件开启，且仅向显式订阅会话推送） |
+| `@DECODER,<off\|cw\|rtty\|psk>[,...]` / `@DEC,<mode>,<text>` | `TUNER_WRITE` | 可选异步流式无头解码与推送（仅 `feat=dec` 固件开启，且仅向显式订阅会话推送） |
 
 ---
 
@@ -189,7 +184,7 @@
 以下项在规范中**正式封禁/删除**，不得重新引入：
 
 - **BH7IHB 等第三方私有魔改**：`M2..M5`、`GDFU`、3 位 `G<EQ><MPH><NR>`、`UB`/`U=`/`UE`、`O`/`O?`/`E`/`L`/`N`/`Y?`
-- **历史冗余/合并命令**：`@IQ`、`@DISC`、`@MODE,iq|disc`、`@FILTER`、`@CW_NARROW`、`@DBG`、`I<1..30>`
+- **历史冗余/合并命令**：`@IQ`、`@DISC`、`@MODE,iq|disc`、`@FILTER`、`@CW_NARROW`、`@DBG`、`@STEP`、`@MUTE_TUNE`、`@SSB_AGC`、`@SAM_SIDE`、`@POLAR`、`@FMSI`、`I<1..30>`
 - **旧调试与裸双字母管理命令**：`V?`、`VQ`、`G?`、`G?i`、`G?s` 以及 `VI`/`AI`/`AS`/`TI`/`TS`/`SI`/`SR`/`PI`/`PR`/`WI`/`WE`/`WM`/`WF`/`WC`/`OI..OT`/`RI..RP`
 - **重复回显键**：`offset=`、`experimental=`、`center=` 与 `draft=` 为唯一标准键
 
