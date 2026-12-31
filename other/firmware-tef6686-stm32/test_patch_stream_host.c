@@ -414,27 +414,128 @@ static void test_chip_resolution(void)
 static void test_protocol_auto_iq_and_rollback(void)
 {
 #if TEF_PATCH_AUTO
-    /* Before boot detection, @CAP reports chip=AUTO,patch=auto and @DIAG reports exp=AUTO */
+    /* Before boot detection, @CAP emits 5-line proto=1 with patch=auto and @DIAG reports exp=AUTO */
     tef_setup();
     xdr_proto_init();
     cdc_feed_and_run("@CAP\n");
-    assert(strstr(g_tx_buf, "@CAP,chip=AUTO,fw=3.0.0-stm32,patch=auto,") != NULL);
-    assert(strstr(g_tx_buf, ",iq_fmt=auto,iq_max_bw=40000,") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=auto,rtc=none\n") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,rx,bands=fm|oirt|lw|mw|sw") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,sig,i2s=1,fs=48000,paths=af|if|iq,disc=,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1\n") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,net,http_port=0,") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,END\n") != NULL);
     cdc_feed_and_run("@DIAG\n");
     assert(strstr(g_tx_buf, ",det=V0,exp=AUTO,") != NULL);
-    printf("[PASS] AUTO pre-boot @CAP/@DIAG: exp=AUTO\n");
+    printf("[PASS] AUTO pre-boot 5-line @CAP/@DIAG: patch=auto, exp=AUTO\n");
 #endif
+
+    /* Layer A & hygiene checks (run once per build profile) */
+#if TEF_CHIP_V102
+    boot_sim_chip(1U, 2U);
+#else
+    boot_sim_chip(2U, 5U);
+#endif
+    cdc_feed_and_run("x\n");
+    assert(strstr(g_tx_buf, "\nOK\nT7050,1\nB0\n") != NULL);
+    cdc_feed_and_run("B1\n");
+    assert(strcmp(g_tx_buf, "B1\n") == 0);
+    cdc_feed_and_run("x\n");
+    assert(strstr(g_tx_buf, "\nOK\nT7050,1\nB1\n") != NULL);
+    cdc_feed_and_run("B0\n");
+    assert(strcmp(g_tx_buf, "B0\n") == 0);
+
+    /* Q-1 disables squelch and unmutes cleanly */
+    assert(tef_set_mute(true));
+    cdc_feed_and_run("Q10\n");
+    assert(strcmp(g_tx_buf, "Q10\n") == 0);
+    cdc_feed_and_run("Q-1\n");
+    assert(strcmp(g_tx_buf, "Q-1\n") == 0);
+
+    /* Retired legacy commands rejected cleanly */
+    cdc_feed_and_run("G?\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("G?i\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("G?s\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("@IQ,off\n");
+    assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
+    cdc_feed_and_run("@FILTER,am:1\n");
+    assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
+    cdc_feed_and_run("@CW_NARROW,1\n");
+    assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
+    cdc_feed_and_run("@MODE,iq\n");
+    assert(strcmp(g_tx_buf, "@ERR,mode\n") == 0);
+    /* Missing arguments return @ERR,arg (not @ERR,unknown) */
+    cdc_feed_and_run("@MODE\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@TUNE\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@BW\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@SSB_AGC\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@SAM_SIDE\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+
+    /* Overlong line (>= 128 B) rejected explicitly with @ERR,range,line_too_long */
+    {
+        char big[140];
+        memset(big, 'A', 135);
+        big[135] = '\n';
+        big[136] = '\0';
+        cdc_feed_and_run(big);
+        assert(strcmp(g_tx_buf, "@ERR,range,line_too_long\n") == 0);
+    }
+
+    /* Full unlocked frequency range on @TUNE (AM 5k..32.766M, FM 46M..327.1M) */
+    cdc_feed_and_run("@TUNE,5000\n");
+    assert(strcmp(g_tx_buf, "@TUNE,5000\n") == 0);
+    cdc_feed_and_run("@TUNE,32766000\n");
+    assert(strcmp(g_tx_buf, "@TUNE,32766000\n") == 0);
+    cdc_feed_and_run("@TUNE,4000\n");
+    assert(strcmp(g_tx_buf, "@ERR,range\n") == 0);
+    cdc_feed_and_run("@MODE,wfm\n");
+    assert(strcmp(g_tx_buf, "@MODE,wfm\n") == 0);
+    cdc_feed_and_run("@TUNE,46000000\n");
+    assert(strcmp(g_tx_buf, "@TUNE,46000000\n") == 0);
+    cdc_feed_and_run("@TUNE,327100000\n");
+    assert(strcmp(g_tx_buf, "@TUNE,327100000\n") == 0);
+    cdc_feed_and_run("@TUNE,327200000\n");
+    assert(strcmp(g_tx_buf, "@ERR,range\n") == 0);
+
+    /* @BW absorbs CW narrow (< 1000 Hz => 500 Hz) and echoes effective Hz */
+    cdc_feed_and_run("@MODE,cw\n");
+    assert(strcmp(g_tx_buf, "@MODE,cw\n") == 0);
+    cdc_feed_and_run("@BW,500\n");
+    assert(strcmp(g_tx_buf, "@BW,500\n") == 0);
+    assert(tef_get_state()->cw_narrow);
+    cdc_feed_and_run("@BW,3000\n");
+    assert(strcmp(g_tx_buf, "@BW,3000\n") == 0);
+    assert(!tef_get_state()->cw_narrow);
+
+    /* Blank line cancels active scan silently and restores tuner state */
+    cdc_feed_and_run("@MODE,wfm\n");
+    cdc_feed_and_run("@TUNE,98500000\n");
+    cdc_feed_and_run("Sa87500\n");
+    cdc_feed_and_run("Sb108000\n");
+    cdc_feed_and_run("Sc100\n");
+    cdc_feed_and_run("S\n");
+    assert(g_tx_buf[0] == 'U');
+    cdc_feed_and_run("\n");
+    assert(g_tx_buf[0] == '\0');
+    assert(tef_get_state()->freq_hz == 98500000UL);
+    printf("[PASS] Layer A fixes, retired cmds, >=128B line_too_long, unlocked @TUNE, @BW CW, blank cancel\n");
 
 #if TEF_CHIP_V102
     boot_sim_chip(1U, 2U);
     cdc_feed_and_run("@CAP\n");
-    assert(strstr(g_tx_buf, "@CAP,chip=V102,fw=3.0.0-stm32,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=lowif12,iq_fmt=real_if,iq_max_bw=17000,iq_bw=12|17,iq_draft=0,") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=102,rtc=none\n") != NULL);
+    assert(strstr(g_tx_buf, "paths=af|if,disc=,iq_modes=,sig_bw=12|17,iq_draft=0\n") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,END\n") != NULL);
 
     cdc_feed_and_run("@INFO\n");
-    assert(strstr(g_tx_buf, "@INFO,chip=V102,fw=3.0.0-stm32,") != NULL);
-    assert(strstr(g_tx_buf, ",patch=0,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=off,iq_fmt=real_if,iq_max_bw=17000,iq_bw=0,iq_draft=0,") != NULL);
+    assert(strstr(g_tx_buf, "@INFO,band=SW,mode=am,freq=7050000,bw=") != NULL);
+    assert(strstr(g_tx_buf, ",sig=off,fmt=off,draft=0,stage=7\n") != NULL);
 
     cdc_feed_and_run("@DIAG\n");
     assert(strstr(g_tx_buf, ",det=V102,") != NULL);
@@ -444,27 +545,42 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strstr(g_tx_buf, ",exp=V102,") != NULL);
 #endif
 
-    /* V102 @MODE,iq / auto / default -> real_if lowif12 12 kHz, draft=0 */
-    cdc_feed_and_run("@MODE,iq\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=lowif12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") != NULL);
+    /* V102 @SIG,if (omit bw => chip max 17 kHz; explicit 12 kHz) */
+    cdc_feed_and_run("@SIG,if\n");
+    assert(strcmp(g_tx_buf, "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=17000,draft=0\n") == 0);
     cdc_feed_and_run("@INFO\n");
-    assert(strstr(g_tx_buf, ",patch=16,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=lowif12,iq_fmt=real_if,iq_max_bw=17000,iq_bw=12000,iq_draft=0,") != NULL);
+    assert(strstr(g_tx_buf, ",sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
 
-    cdc_feed_and_run("@MODE,iq,auto\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=lowif12,fmt=real_if,") != NULL);
-    cdc_feed_and_run("@MODE,iq,default\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=lowif12,fmt=real_if,") != NULL);
-    cdc_feed_and_run("@MODE,iq,17\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=lowif12,fmt=real_if,fs=48000,center=12000,bw=17000,draft=0\n") != NULL);
-    cdc_feed_and_run("@MODE,iq,offset\n");
-    assert(strcmp(g_tx_buf, "@ERR,unsupported\n") == 0);
+    /* All non-raw-control @ commands rejected with @ERR,state while @SIG is active */
+    cdc_feed_and_run("@BAND,FM\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@TUNE,7100000\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@BW,4000\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@SSB_AGC,fast\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@SAM_SIDE,usb\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    /* Unknown/retired commands still return @ERR,unknown during @SIG */
+    cdc_feed_and_run("@IQ,off\n");
+    assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
+    /* Active @SIG bandwidth remains intact in @INFO */
+    cdc_feed_and_run("@INFO\n");
+    assert(strstr(g_tx_buf, ",bw=17000,sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
+
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(strcmp(g_tx_buf, "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") == 0);
+    cdc_feed_and_run("@SIG,if,99\n");
+    assert(strcmp(g_tx_buf, "@ERR,range\n") == 0);
+    cdc_feed_and_run("@SIG,iq,offset8\n");
+    assert(strcmp(g_tx_buf, "@ERR,unsupported,chip\n") == 0);
 
     /* P1-1 regression (V102 hot-switch failure rollback): inject write_mem failure on CELL_SHIFT (0x07F9) */
     g_sim_fail_mem_addr = 0x07F9U;
     g_sim_fail_mem_once = true;
-    cdc_feed_and_run("@MODE,iq,12\n");
-    assert(strcmp(g_tx_buf, "@ERR,hw\n") == 0);
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(strcmp(g_tx_buf, "@ERR,failed,hw\n") == 0);
     {
         const tef_state_t *st = tef_get_state();
         assert(!st->iq_active);
@@ -475,27 +591,31 @@ static void test_protocol_auto_iq_and_rollback(void)
         assert(st->patch_variant == TEF_PATCH_NORMAL);
     }
     cdc_feed_and_run("@INFO\n");
-    assert(strstr(g_tx_buf, ",patch=0,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=off,iq_fmt=real_if,iq_max_bw=17000,iq_bw=0,iq_draft=0,") != NULL);
+    assert(strstr(g_tx_buf, ",sig=off,fmt=off,draft=0,stage=7\n") != NULL);
 
-    /* Re-enter IQ and cleanly exit via @MODE,iq,off */
-    cdc_feed_and_run("@MODE,iq\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=lowif12,fmt=real_if,") != NULL);
-    cdc_feed_and_run("@MODE,iq,off\n");
-    assert(strcmp(g_tx_buf, "@MODE,am\n") == 0);
-    printf("[PASS] V102 @CAP/@INFO/@DIAG, auto-IQ (real_if), and P1-1 failure rollback\n");
+    /* Re-enter @SIG,if and exit cleanly via @SIG,off */
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(strcmp(g_tx_buf, "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") == 0);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+
+    /* Non-AM band guard returns @ERR,band,iq_am_band_only */
+    cdc_feed_and_run("@BAND,FM\n");
+    cdc_feed_and_run("@SIG,if\n");
+    assert(strcmp(g_tx_buf, "@ERR,band,iq_am_band_only\n") == 0);
+    printf("[PASS] V102 5-line @CAP, dynamic @INFO, @SIG,if, @TUNE state guard, and rollback\n");
 #endif
 
 #if TEF_CHIP_V205
     boot_sim_chip(2U, 5U);
     cdc_feed_and_run("@CAP\n");
-    assert(strstr(g_tx_buf, "@CAP,chip=V205,fw=3.0.0-stm32,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=lowif12|offset|iq0,iq_fmt=complex_iq,iq_max_bw=40000,iq_bw=12|17,iq_draft=1,") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=205,rtc=none\n") != NULL);
+    assert(strstr(g_tx_buf, "paths=af|if|iq,disc=,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1\n") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,END\n") != NULL);
 
     cdc_feed_and_run("@INFO\n");
-    assert(strstr(g_tx_buf, "@INFO,chip=V205,fw=3.0.0-stm32,") != NULL);
-    assert(strstr(g_tx_buf, ",patch=0,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=off,iq_fmt=complex_iq,iq_max_bw=40000,iq_bw=0,iq_draft=1,") != NULL);
+    assert(strstr(g_tx_buf, "@INFO,band=SW,mode=am,freq=7050000,bw=") != NULL);
+    assert(strstr(g_tx_buf, ",sig=off,fmt=off,draft=0,stage=7\n") != NULL);
 
     cdc_feed_and_run("@DIAG\n");
     assert(strstr(g_tx_buf, ",det=V205,") != NULL);
@@ -505,46 +625,44 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strstr(g_tx_buf, ",exp=V205,") != NULL);
 #endif
 
-    /* P1-2 regression: V205 @MODE,iq / auto / default / @IQ,offset emit fmt=complex_iq (ESP32 parity) */
-    cdc_feed_and_run("@MODE,iq\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=offset,fmt=complex_iq,fs=48000,center=8000,bw=17000,draft=1\n") != NULL);
+    /* V205 @SIG,iq (omit bw => chip max 17 kHz; explicit 12 kHz; zero_if/offset6/offset8/offset12) */
+    cdc_feed_and_run("@SIG,iq,offset8\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,offset8,fmt=complex_iq,fs=48000,center=8000,bw=17000,draft=1\n") == 0);
     cdc_feed_and_run("@INFO\n");
-    assert(strstr(g_tx_buf, ",patch=16,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=offset,iq_fmt=complex_iq,iq_max_bw=40000,iq_bw=17000,iq_draft=1,") != NULL);
+    assert(strstr(g_tx_buf, ",bw=17000,sig=iq,fmt=complex_iq,draft=1,stage=7\n") != NULL);
 
-    cdc_feed_and_run("@IQ,offset,8000,12\n");
-    assert(strstr(g_tx_buf, "@IQ,offset,fmt=complex_iq,fs=48000,center=8000,bw=12000,draft=1\n") != NULL);
+    cdc_feed_and_run("@SIG,iq,offset6,12\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,offset6,fmt=complex_iq,fs=48000,center=6000,bw=12000,draft=1\n") == 0);
+    cdc_feed_and_run("@SIG,iq,offset12,12\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,offset12,fmt=complex_iq,fs=48000,center=12000,bw=12000,draft=1\n") == 0);
+    cdc_feed_and_run("@SIG,iq,zero_if,17\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,zero_if,fmt=complex_iq,fs=48000,center=0,bw=17000,draft=1\n") == 0);
 
-    cdc_feed_and_run("@MODE,iq,auto,12\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=offset,fmt=complex_iq,fs=48000,center=8000,bw=12000,draft=1\n") != NULL);
-    cdc_feed_and_run("@MODE,iq,default\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=offset,fmt=complex_iq,fs=48000,center=8000,bw=17000,draft=1\n") != NULL);
-
-    /* Explicit lowif12 stays real_if, draft=0 even on V205 */
-    cdc_feed_and_run("@MODE,iq,lowif12,12\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=lowif12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") != NULL);
+    /* Explicit @SIG,if stays real_if, draft=0 even on V205 */
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(strcmp(g_tx_buf, "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") == 0);
     cdc_feed_and_run("@INFO\n");
-    assert(strstr(g_tx_buf, ",iq=lowif12,iq_fmt=real_if,iq_max_bw=40000,iq_bw=12000,iq_draft=0,") != NULL);
+    assert(strstr(g_tx_buf, ",bw=12000,sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
 
-    /* V205 stereo overlay failure -> safe automatic fallback to lowif12 (draft=0):
-     * fail CELL_IQ_OUT_L write (0x18FC ptr write after stereo load, or 0x17B9 shift write once). */
-    g_sim_fail_mem_addr = 0x17B9U; /* V205 CELL_SHIFT fails once on stereo attempt, succeeds on lowif12 fallback */
-    g_sim_fail_mem_once = true;
-    cdc_feed_and_run("@MODE,iq,auto\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=lowif12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") != NULL);
+    /* All non-raw-control @ commands rejected with @ERR,state while @SIG is active */
+    cdc_feed_and_run("@BAND,FM\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@TUNE,7100000\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@BW,4000\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@SSB_AGC,fast\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@SAM_SIDE,usb\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    /* Active @SIG bandwidth remains intact in @INFO */
     cdc_feed_and_run("@INFO\n");
-    assert(strstr(g_tx_buf, ",patch=16,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=lowif12,iq_fmt=real_if,iq_max_bw=40000,iq_bw=12000,iq_draft=0,") != NULL);
+    assert(strstr(g_tx_buf, ",bw=12000,sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
 
-    /* P1-1 regression (V205 hot-switch + auto fallback BOTH fail during patch load):
-     * fail 5 consecutive 0x1B patch streams:
-     *   attempt 1 (stereo): fast fail + slow fail (2) + NORMAL rollback fail (1) = 3,
-     *   attempt 2 (lowif12): fast fail + slow fail (2) = 5,
-     *   final NORMAL rollback succeeds (6th stream).
-     * Verify zero dirty IQ state remains and subsequent @IQ,off stays clean. */
-    g_sim_fail_patch_streams = 5U;
-    cdc_feed_and_run("@MODE,iq,auto\n");
-    assert(strcmp(g_tx_buf, "@ERR,hw\n") == 0);
+    /* V205 stereo @SIG,iq failure rollback (patch stream fail) */
+    g_sim_fail_patch_streams = 2U;
+    cdc_feed_and_run("@SIG,iq,offset8\n");
+    assert(strcmp(g_tx_buf, "@ERR,failed,hw\n") == 0);
     {
         const tef_state_t *st = tef_get_state();
         assert(!st->iq_active);
@@ -555,17 +673,26 @@ static void test_protocol_auto_iq_and_rollback(void)
         assert(st->patch_variant == TEF_PATCH_NORMAL);
     }
     cdc_feed_and_run("@INFO\n");
-    assert(strstr(g_tx_buf, ",patch=0,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=off,iq_fmt=complex_iq,iq_max_bw=40000,iq_bw=0,iq_draft=1,") != NULL);
-    cdc_feed_and_run("@IQ,off\n");
-    assert(strcmp(g_tx_buf, "@IQ,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+    assert(strstr(g_tx_buf, ",sig=off,fmt=off,draft=0,stage=7\n") != NULL);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
 
-    /* Re-enter stereo IQ and cleanly exit via @MODE,iq,off */
-    cdc_feed_and_run("@MODE,iq\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=offset,fmt=complex_iq,") != NULL);
-    cdc_feed_and_run("@MODE,iq,off\n");
+    /* @MODE exits @SIG cleanly before switching demod */
+    cdc_feed_and_run("@SIG,iq,offset8\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,offset8,fmt=complex_iq,fs=48000,center=8000,bw=17000,draft=1\n") == 0);
+    cdc_feed_and_run("@MODE,am\n");
     assert(strcmp(g_tx_buf, "@MODE,am\n") == 0);
-    printf("[PASS] V205 @CAP/@INFO/@DIAG (complex_iq), auto-IQ fallback, and P1-1 double-fail rollback\n");
+    assert(!tef_get_state()->iq_active);
+
+    /* P1-2: direct tef_iq_enter_auto() stereo->lowif12 safe fallback on V205 */
+    g_sim_fail_mem_addr = 0x17B9U;
+    g_sim_fail_mem_once = true;
+    assert(tef_iq_enter_auto(0U));
+    assert(tef_get_state()->iq_active);
+    assert(tef_get_state()->iq_mode == TEF_IQ_LOWIF12);
+    assert(!tef_get_state()->iq_draft);
+    assert(tef_iq_exit());
+    printf("[PASS] V205 5-line @CAP, dynamic @INFO, @SIG,if/iq, @TUNE state guard, and rollback\n");
 #endif
 }
 

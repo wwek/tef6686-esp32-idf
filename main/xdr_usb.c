@@ -1,6 +1,6 @@
 // USB CDC transport for XDR-GTK + Extended XDR Protocol v1.
 // Drives the shared xdr_core reactor with XDR_PERM_USB_ALL (READ | TUNER_WRITE
-// | LOCAL_ADMIN) so @SYS, @DBG, and @INFO are available before and after the
+// | LOCAL_ADMIN) so @SYS, @DIAG, and @INFO are available before and after the
 // 'x' handshake exclusively over the physical USB CDC link.
 //
 // Legacy bare two-letter USB management commands (VI/AI/WI/...) have been
@@ -45,22 +45,11 @@ static int usb_transport_read_line(xdr_client_t *c, char *buf, int buf_size)
     return usb_cdc_read_line(buf, buf_size);
 }
 
-static bool usb_transport_pre_handshake(xdr_client_t *c, const char *line)
-{
-    // All @-prefixed extensions (@CAP, @INFO, @DBG, @SYS, ...) are handled
-    // uniformly by xdr_core_drive() under c->perms. Bare two-letter commands
-    // are intentionally retired.
-    (void)c;
-    (void)line;
-    return false;
-}
-
 static const xdr_transport_t s_usb_transport = {
     .name = "usb",
     .connected = usb_transport_connected,
     .read_line = usb_transport_read_line,
     .tx = usb_cdc_client_tx,
-    .pre_handshake_line = usb_transport_pre_handshake,
 };
 
 static void xdr_usb_task(void *arg)

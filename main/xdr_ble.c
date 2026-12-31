@@ -411,21 +411,11 @@ static int ble_transport_read_line(xdr_client_t *c, char *buf, int buf_size)
     return len;
 }
 
-static bool ble_transport_pre_handshake(xdr_client_t *c, const char *line)
-{
-    // BLE exposes only the core tuner commands; out-of-band management
-    // commands (VI/WI/BI/...) are USB-only in this version.
-    (void)c;
-    (void)line;
-    return false;
-}
-
 static const xdr_transport_t s_ble_transport = {
     .name = "ble",
     .connected = ble_transport_connected,
     .read_line = ble_transport_read_line,
     .tx = xdr_ble_client_tx,
-    .pre_handshake_line = ble_transport_pre_handshake,
 };
 
 // ---- Reactor task (drives the shared loop) ---------------------------

@@ -184,11 +184,11 @@ static void tcp_pump_recv(void)
                 ESP_LOGW(TAG, "rx queue full, dropping line");
             }
         } else if (res == XDR_LINE_OVERFLOW_DROPPED) {
-            static const char k_err[] = "@ERR,line_too_long\n";
+            static const char k_err[] = "@ERR,range,line_too_long\n";
             ESP_LOGW(TAG, "overlong rx line dropped");
             (void)tcp_transport_tx(&s_client, k_err, sizeof(k_err) - 1U, true);
         } else if (res == XDR_LINE_FLOOD_DISCONNECT) {
-            static const char k_err[] = "@ERR,line_too_long\n";
+            static const char k_err[] = "@ERR,range,line_too_long\n";
             ESP_LOGW(TAG, "rx line flood without newline; disconnecting peer");
             (void)tcp_transport_tx(&s_client, k_err, sizeof(k_err) - 1U, true);
             s_conn_alive = false;
@@ -249,21 +249,11 @@ static bool tcp_transport_tx(xdr_client_t *c, const char *buf, size_t len, bool 
     return true;
 }
 
-static bool tcp_transport_pre_handshake(xdr_client_t *c, const char *line)
-{
-    // TCP exposes only the core tuner commands after auth; management commands
-    // (VI/WI/BI/...) stay USB-only.
-    (void)c;
-    (void)line;
-    return false;
-}
-
 static const xdr_transport_t s_tcp_transport = {
     .name = "tcp",
     .connected = tcp_transport_connected,
     .read_line = tcp_transport_read_line,
     .tx = tcp_transport_tx,
-    .pre_handshake_line = tcp_transport_pre_handshake,
 };
 
 // ---- Handshake --------------------------------------------------------

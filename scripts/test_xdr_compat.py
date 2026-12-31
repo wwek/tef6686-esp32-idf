@@ -173,7 +173,7 @@ int main(void) {
         fputs(lines[i], stdout);
     }
 
-    // 1b) Verify V102 (no draft stereo IQ) emits empty iq_draft= and unlocked FMSI emits feat=fmsi_unlocked
+    // 1b) Verify V102 (no draft stereo IQ) emits empty iq_modes=, paths=af|disc|if, sig_bw=12|17, iq_draft=0
     xdr_cap_snapshot_t cap_v102 = cap;
     cap_v102.patch_version = 102U;
     cap_v102.fmsi_unlocked = true;
@@ -183,8 +183,18 @@ int main(void) {
     char v102_lines[XDR_CAP_LINE_COUNT][XDR_CAP_LINE_MAX];
     MUST(xdr_cap_format_lines(&cap_v102, v102_lines));
     MUST(strstr(v102_lines[1], "fmsi_unlocked") != NULL);
-    MUST(strstr(v102_lines[2], ",iq_draft=,iq_off=12000,") != NULL);
+    MUST(strstr(v102_lines[2], "paths=af|disc|if,") != NULL);
+    MUST(strstr(v102_lines[2], "iq_modes=,sig_bw=12|17,iq_draft=0") != NULL);
     MUST(strstr(v102_lines[2], "iq_draft=none") == NULL);
+
+    // 1c) Verify patch_version==0 emits patch=auto and dynamic sig_bw override works
+    xdr_cap_snapshot_t cap_auto = cap;
+    cap_auto.patch_version = 0U;
+    cap_auto.sig_bw = "12|17|40";
+    char auto_lines[XDR_CAP_LINE_COUNT][XDR_CAP_LINE_MAX];
+    MUST(xdr_cap_format_lines(&cap_auto, auto_lines));
+    MUST(strstr(auto_lines[0], ",patch=auto,") != NULL);
+    MUST(strstr(auto_lines[2], ",sig_bw=12|17|40,iq_draft=1") != NULL);
 
     // 2) Strict integer parser rejects non-digits like M?, WI, AI, BI, VI, Afoo
     int32_t v = -999;
@@ -202,11 +212,15 @@ int main(void) {
     MUST(!xdr_parse_strict_i32("-", true, -100, 100, &v));
     MUST(!xdr_parse_strict_i32("999999999999", false, 0, 1000000, &v));
 
-    // 3) Centralized RBAC permission table
+    // 3) Centralized RBAC permission table (clean-slate v1: @DIAG replaces @DBG; retired cmds return 0)
     MUST((XDR_PERM_USB_ALL & xdr_ext_required_perm("@SYS", true)) == XDR_PERM_LOCAL_ADMIN);
-    MUST((XDR_PERM_USB_ALL & xdr_ext_required_perm("@DBG", false)) == XDR_PERM_LOCAL_ADMIN);
+    MUST((XDR_PERM_USB_ALL & xdr_ext_required_perm("@DIAG", false)) == XDR_PERM_LOCAL_ADMIN);
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@SYS", true)) == 0U);
-    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@DBG", false)) == 0U);
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@DIAG", false)) == 0U);
+    MUST(xdr_ext_required_perm("@DBG", false) == 0U);
+    MUST(xdr_ext_required_perm("@IQ", true) == 0U);
+    MUST(xdr_ext_required_perm("@DISC", true) == 0U);
+    MUST(xdr_ext_required_perm("@FILTER", true) == 0U);
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@CAP", false)) == XDR_PERM_READ);
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@INFO", false)) == XDR_PERM_READ);
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@SIG", true)) == XDR_PERM_TUNER_WRITE);
@@ -288,6 +302,9 @@ int main(void) {
                 and out_lines[0].startswith(f"@CAP,proto=1,fw=0.1.0-alpha.1,board={board_name},")
                 and out_lines[1].startswith("@CAP,rx,bands=")
                 and f",i2s={want_i2s}," in out_lines[2]
+                and "paths=af|disc|if|iq," in out_lines[2]
+                and "iq_modes=zero_if|offset6|offset8|offset12," in out_lines[2]
+                and "sig_bw=12|17,iq_draft=1" in out_lines[2]
                 and f"audio_http={want_http},audio_ws={want_ws},rtsp_port={want_rtsp},rtp_push={want_rtp}," in out_lines[3]
                 and out_lines[4] == "@CAP,END"
             )
@@ -315,8 +332,9 @@ def static_checks(checker):
                   "xdr_core: handshake 'x' starts a session")
     checker.check("xdr_core_on_attach(c)" in drive_block,
                   "xdr_core: handshake calls xdr_core_on_attach")
-    checker.check("pre_handshake_line(c, line)" in drive_block,
-                  "xdr_core: pre-handshake management dispatch present")
+    checker.check("->pre_handshake_line" not in drive_block
+                  and "pre_handshake_line" not in (REPO_ROOT / "main" / "xdr_transport.h").read_text(encoding="utf-8"),
+                  "xdr_core/xdr_transport: retired empty pre_handshake_line hook removed")
     checker.check("c->active = true" in drive_block,
                   "xdr_core: handshake marks session active")
     checker.check("xdr_core_push_status(c)" in drive_block,
@@ -387,13 +405,12 @@ def static_checks(checker):
                   "xdr_core: Q squelch response")
     checker.check('"F%" PRId32 "\\n"' in handle_block,
                   "xdr_core: F<idx> FM filter response")
-    checker.check('"G%02" PRId32 "\\n"' in handle_block and "value == 10" in handle_block
-                  and "value == 11" in handle_block,
-                  "xdr_core: G<00|01|10|11> EQ/iMS response")
+    checker.check('"G%c%c\\n"' in handle_block and "arg[0] != '0' && arg[0] != '1'" in handle_block,
+                  "xdr_core: strict 2-bit G<00|01|10|11> EQ/iMS response")
     checker.check('"H%d\\n"' in handle_block,
                   "xdr_core: H autosquelch response")
-    checker.check('"I%u\\n"' in handle_block,
-                  "xdr_core: I interval/sensitivity response")
+    checker.check('"I%u\\n"' in handle_block and "fm_scan_sensitivity" not in core,
+                  "xdr_core: I<31..1000> interval only (I<1..30> dual semantics removed)")
     checker.check('"J%d\\n"' in handle_block,
                   "xdr_core: J DX-scan response")
     checker.check('"K%u\\n"' in handle_block,
@@ -432,8 +449,8 @@ def static_checks(checker):
     checker.check("status_interval_ms = 67" in core
                   and "status_interval_ms = (uint32_t)value" in handle_block,
                   "xdr_core: default 67 ms (~15 Hz) status interval")
-    checker.check('case \'I\':' in handle_block and "value >= 31 && value <= 1000" in handle_block,
-                  "xdr_core: I<31..1000> status interval")
+    checker.check('case \'I\':' in handle_block and "xdr_parse_strict_i32(arg, false, 31, 1000, &value)" in handle_block,
+                  "xdr_core: I<31..1000> strict status interval")
     checker.check('case \'S\':' in handle_block and 's_scan_state.repeat = (arg[0] == \'m\')' in handle_block,
                   "xdr_core: S single-pass / Sm repeat scan")
 
@@ -474,43 +491,56 @@ def static_checks(checker):
                   and '#include "net_audio_guard.h"' in proto_util_src,
                   "xdr_proto_util: volatile constant-time SHA-1 guard & shared net_audio_guard.h")
 
-    # ---- Extended XDR Protocol v1: @CAP proto=1, @SIG, @INFO, @DBG, @SYS ----
-    checker.check('strcasecmp(cmd, "@DISC") == 0' in core
-                  and 'strcasecmp(cmd, "@SIG") == 0' in core
+    # ---- Clean-slate v1: @CAP proto=1, dynamic @INFO, @SIG, @BW, @DIAG, @SYS ----
+    checker.check('strcasecmp(cmd, "@SIG") == 0' in core
                   and 'strcasecmp(cmd, "@INFO") == 0' in core
-                  and 'strcasecmp(cmd, "@DBG") == 0' in core
+                  and 'strcasecmp(cmd, "@DIAG") == 0' in core
                   and 'xdr_sys_handle_line' in core,
-                  "xdr_core: @SIG / @DISC / @INFO / @DBG / @SYS dispatch registered")
+                  "xdr_core: @SIG / @INFO / @DIAG / @SYS dispatch registered")
+    checker.check('strcasecmp(cmd, "@IQ")' not in core
+                  and 'strcasecmp(cmd, "@DISC")' not in core
+                  and 'strcasecmp(cmd, "@FILTER")' not in core
+                  and 'strcasecmp(cmd, "@DBG")' not in core,
+                  "xdr_core: retired @IQ / @DISC / @FILTER / @DBG commands removed")
+    checker.check("offset=" not in core and "experimental=" not in core,
+                  "xdr_core: duplicate echo keys offset= and experimental= removed")
     checker.check("xdr_ext_required_perm" in core and 'ext_send_error(e, "denied")' in core,
                   "xdr_core: centralized RBAC enforced on @ extensions")
-    checker.check('"@MODE,disc,%s,fmt=real_disc' in core
-                  and '"@MODE,iq,%" PRIu32 ",fmt=%s' in core
-                  and '"real_if"' in core and '"complex_iq"' in core,
-                  "xdr_core: TEFDeck-aligned @MODE positional tokens + orthogonal fmt=real_if|complex_iq|real_disc")
+    checker.check('"@INFO,band=%s,mode=%s,freq=%" PRIu32 ",bw=%" PRIu32 ",sig=%s,fmt=%s,draft=%d\\n"' in core,
+                  "xdr_core: @INFO emits dynamic runtime snapshot only")
+    checker.check('"@SIG,disc,%s,fmt=real_disc' in core
+                  and '"@SIG,if,fmt=real_if' in core
+                  and '"@SIG,iq,%s,fmt=complex_iq' in core
+                  and '"@SIG,off,fmt=off' in core,
+                  "xdr_core: flat @SIG echo formats with matching @SIG prefix")
     checker.check("wifi_manager_is_enabled()" in core,
                   "xdr_core: @CAP,net gates network audio endpoints by wifi_manager_is_enabled()")
     checker.check("arg[0] != '\\0' && !xdr_parse_strict_i32(arg, false, 0, 2, &value)" in handle_block
                   and "arg[0] != '\\0' && !xdr_parse_strict_i32(arg, false, 0, 1, &value)" in handle_block,
                   "xdr_core: bare H/J toggle preserved while rejecting non-numeric garbage")
-    checker.check('strcasecmp(arg, "disc") == 0' in core
-                  and 'strcasecmp(arg, "iq") == 0' in core,
-                  "xdr_core: @MODE disc/iq parallel modes")
-    checker.check('iq_am_band_only' in core,
-                  "xdr_core: @MODE,iq AM band guard error")
-    checker.check('strcasecmp(sub, "lowif12") == 0' in core
-                  and "parse_iq_bw_token" in core
-                  and "tuner_controller_set_iq_mode_bw" in core,
-                  "xdr_core: @IQ 12/17 kHz bandwidth parsing")
+    mode_fn = slice_function(core, "static void ext_handle_mode(")
+    checker.check('strcasecmp(arg, "disc")' not in mode_fn
+                  and 'strcasecmp(arg, "iq")' not in mode_fn
+                  and 'tuner_demod_from_name' in mode_fn,
+                  "xdr_core: @MODE is pure demod (iq/disc removed)")
+    checker.check('ext_send_error_detail(e, "band", "iq_am_band_only")' in core
+                  and 'ext_send_error_detail(e, "unsupported", "chip")' in core
+                  and 'ext_send_error_detail(e, "unsupported", "profile")' in core
+                  and 'ext_send_error_detail(e, "failed", "nomem")' in core,
+                  "xdr_core: @ERR normalized to 12 fixed codes with detail in 3rd token")
+    checker.check('"@ERR,range,line_too_long\\n"' in tcp and "pre_handshake_line" not in tcp,
+                  "xdr_tcp: @ERR,range,line_too_long and empty hook removed")
+    checker.check("pre_handshake_line" not in usb and "pre_handshake_line" not in ble,
+                  "xdr_usb/xdr_ble: empty pre_handshake_line hook removed")
+    checker.check('tuner_controller_set_cw_narrow' in core and 'ext_handle_bw' in core,
+                  "xdr_core: @BW absorbs CW narrow and echoes effective Hz")
     cap_fn = slice_function(core, "static void ext_handle_cap(")
     checker.check("xdr_cap_collect_snapshot" in cap_fn
                   and "xdr_cap_format_lines" in cap_fn,
                   "xdr_core: @CAP uses shared snapshot + multi-line proto=1 formatter")
     check_proto_v1_host_suite(checker)
-    fw_info = (REPO_ROOT / "main" / "firmware_info.c").read_text(encoding="utf-8")
-    checker.check(",i2s=%d" in fw_info and "BOARD_HAS_I2S_AUDIO" in fw_info,
-                  "firmware_info: @INFO exposes i2s=0|1 aligned with BOARD_HAS_I2S_AUDIO")
     checker.check('tuner_controller_set_disc_profile' in core
-                  and 'tuner_controller_enter_iq_preferred' in core,
+                  and 'tuner_controller_set_iq_mode_bw' in core,
                   "xdr_core: raw mode controller wiring")
     checker.check('raw_control_cmd' in core and 'xdr_raw_mode_active' in core,
                   "xdr_core: raw mode command guard")
@@ -575,6 +605,12 @@ def static_checks(checker):
         and len(c_index) == 16 and js_index == c_index,
         "ima_adpcm: C/JS index table 16 entries identical",
         f"c={c_index} js={js_index}",
+    )
+    checker.check(
+        "FM:[46000000,327100000]" in index_html
+        and "extSubbandHint" in index_html
+        and 'id="instExt"' in index_html,
+        "web_ui: FM range unlocked to 46-327.1 MHz with non-blocking EXT sub-band badge",
     )
 
     tef_c = (REPO_ROOT / "components" / "tef6686" / "tef6686.c").read_text(

@@ -11,7 +11,7 @@
 // Centralized RBAC permission bits for xdr_client_t.perms.
 #define XDR_PERM_READ           (1U << 0)  // @CAP, @INFO, X, x, status push
 #define XDR_PERM_TUNER_WRITE    (1U << 1)  // Standard XDR & @ tuner controls
-#define XDR_PERM_LOCAL_ADMIN    (1U << 2)  // @SYS, @DBG (physical USB CDC only)
+#define XDR_PERM_LOCAL_ADMIN    (1U << 2)  // @SYS, @DIAG (physical USB CDC only)
 
 #define XDR_PERM_USB_ALL        (XDR_PERM_READ | XDR_PERM_TUNER_WRITE | XDR_PERM_LOCAL_ADMIN)
 #define XDR_PERM_REMOTE_OWNER   (XDR_PERM_READ | XDR_PERM_TUNER_WRITE)
@@ -51,6 +51,7 @@ typedef struct {
     bool iq_stereo_offset;
     bool iq_zero_if;
     bool iq_draft_q;
+    const char *sig_bw; // Optional pipe-separated kHz list (e.g. "12|17"). NULL derives from IQ flags.
 
     // Network companion audio capabilities
     uint16_t http_port;
