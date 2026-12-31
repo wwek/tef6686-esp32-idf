@@ -1,5 +1,7 @@
 # tef6686-esp32-idf Phase 0 只读调研与架构规划报告
 
+> **历史归档文档提示**：本文为 Phase 0 调研快照，文中提及的早期协议命令与限制（如 `V?`/`VQ`、旧双字母管理命令等）已按现行规范废弃。现行权威协议规范请以 [xdr-protocol-compatibility.md](xdr-protocol-compatibility.md) 为准。
+
 - 调研对象：`tef6686-esp32-idf`（调研基线 commit `c137895`）
 - 上游对照：`PE5PVB/TEF6686_ESP32` tag `v300`（= `main`，commit `b44eed0e369837d62d19c0f086c7a491c2f35cba`）
 - 只读约束：调研期间仅只读对照上游 `PE5PVB/TEF6686_ESP32` v300 源码。

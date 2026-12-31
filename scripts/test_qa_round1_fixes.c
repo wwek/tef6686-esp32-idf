@@ -34,13 +34,18 @@ static void test_p0_1_xdr_line_framer(void)
     char out[XDR_LINE_FRAMER_CAP];
     memset(out, 0, sizeof(out));
 
-    // Normal command with CRLF
+    // Normal command with CRLF: emits READY on CR and collapses trailing LF.
     const char *cmd1 = "T97500\r\n";
     xdr_line_result_t res = XDR_LINE_NONE;
+    int ready_count = 0;
     for (size_t i = 0; cmd1[i] != '\0'; i++) {
         res = xdr_line_framer_push(&f, cmd1[i], out, sizeof(out));
+        if (res == XDR_LINE_READY) {
+            ready_count++;
+        }
     }
-    CHECK(res == XDR_LINE_READY);
+    CHECK(ready_count == 1);
+    CHECK(res == XDR_LINE_NONE);
     CHECK(strcmp(out, "T97500") == 0);
 
     // Exact maximum valid line: 255 bytes + '\n'
@@ -193,8 +198,9 @@ static void test_p1_2_demod_state_machine(void)
                                           TUNER_RULE_DEMOD_NFM, saved, &target_hz));
     CHECK(target_hz == 999000U);
 
-    // Direct WFM tune to 118 MHz must be rejected (impossible to form AIR + WFM)
-    CHECK(!tuner_rule_ext_freq_in_range(118000000U, TUNER_RULE_DEMOD_WFM));
+    // WFM is allowed across full unlocked FM/VHF/UHF range (46..327.1 MHz)
+    CHECK(tuner_rule_ext_freq_in_range(118000000U, TUNER_RULE_DEMOD_WFM));
+    CHECK(tuner_rule_infer_band(118000000U, TUNER_RULE_DEMOD_WFM) == TUNER_RULE_BAND_FM);
 }
 
 // P1-3: FM auto-BW restore plan after custom BW exit / AM sweep
@@ -226,46 +232,51 @@ static void test_p1_3_fm_auto_bw_restore(void)
     CHECK(p.prime_wide_before_auto == true);
 }
 
-// P1-4: Strict frequency & bandwidth boundary validation
+// P1-4: Unlocked full-range frequency & strict bandwidth boundary validation
 static void test_p1_4_strict_bounds(void)
 {
-    // Rejected out-of-range frequencies captured in Live QA Round 1
+    // Out-of-range frequencies outside unlocked spec bounds
     CHECK(!tuner_rule_ext_freq_in_range(0U, TUNER_RULE_DEMOD_WFM));
-    CHECK(!tuner_rule_ext_freq_in_range(50000000U, TUNER_RULE_DEMOD_WFM));
-    CHECK(!tuner_rule_ext_freq_in_range(64900000U, TUNER_RULE_DEMOD_WFM));
-    CHECK(!tuner_rule_ext_freq_in_range(108500000U, TUNER_RULE_DEMOD_WFM));
-    CHECK(!tuner_rule_ext_freq_in_range(137500000U, TUNER_RULE_DEMOD_AM));
-    CHECK(!tuner_rule_ext_freq_in_range(137500000U, TUNER_RULE_DEMOD_NFM));
-    CHECK(!tuner_rule_ext_freq_in_range(150000000U, TUNER_RULE_DEMOD_WFM));
-    CHECK(!tuner_rule_ext_freq_in_range(300000000U, TUNER_RULE_DEMOD_AM));
-    CHECK(!tuner_rule_ext_freq_in_range(300000000U, TUNER_RULE_DEMOD_NFM));
-    CHECK(!tuner_rule_ext_freq_in_range(10000U, TUNER_RULE_DEMOD_AM));
-    CHECK(!tuner_rule_ext_freq_in_range(143000U, TUNER_RULE_DEMOD_AM));
+    CHECK(!tuner_rule_ext_freq_in_range(45999000U, TUNER_RULE_DEMOD_WFM));
+    CHECK(!tuner_rule_ext_freq_in_range(327101000U, TUNER_RULE_DEMOD_WFM));
+    CHECK(!tuner_rule_ext_freq_in_range(327101000U, TUNER_RULE_DEMOD_AM));
+    CHECK(!tuner_rule_ext_freq_in_range(327101000U, TUNER_RULE_DEMOD_NFM));
+    CHECK(!tuner_rule_ext_freq_in_range(4999U, TUNER_RULE_DEMOD_AM));
+    CHECK(!tuner_rule_ext_freq_in_range(32767000U, TUNER_RULE_DEMOD_USB));
+    CHECK(!tuner_rule_ext_freq_in_range(40000000U, TUNER_RULE_DEMOD_AM));
 
-    // Valid frequencies across all bands
-    CHECK(tuner_rule_ext_freq_in_range(65000000U, TUNER_RULE_DEMOD_WFM));
+    // Valid frequencies across full unlocked bands (including rated 64 MHz FM floor)
+    CHECK(tuner_rule_ext_freq_in_range(46000000U, TUNER_RULE_DEMOD_WFM));
+    CHECK(tuner_rule_ext_freq_in_range(64000000U, TUNER_RULE_DEMOD_WFM));
     CHECK(tuner_rule_ext_freq_in_range(97500000U, TUNER_RULE_DEMOD_WFM));
     CHECK(tuner_rule_ext_freq_in_range(108000000U, TUNER_RULE_DEMOD_WFM));
+    CHECK(tuner_rule_ext_freq_in_range(327100000U, TUNER_RULE_DEMOD_WFM));
     CHECK(tuner_rule_ext_freq_in_range(108000000U, TUNER_RULE_DEMOD_AM));
     CHECK(tuner_rule_ext_freq_in_range(118000000U, TUNER_RULE_DEMOD_AM));
     CHECK(tuner_rule_ext_freq_in_range(137000000U, TUNER_RULE_DEMOD_AM));
+    CHECK(tuner_rule_ext_freq_in_range(327100000U, TUNER_RULE_DEMOD_NFM));
+    CHECK(tuner_rule_ext_freq_in_range(5000U, TUNER_RULE_DEMOD_AM));
     CHECK(tuner_rule_ext_freq_in_range(144000U, TUNER_RULE_DEMOD_AM));
     CHECK(tuner_rule_ext_freq_in_range(999000U, TUNER_RULE_DEMOD_AM));
-    CHECK(tuner_rule_ext_freq_in_range(30000000U, TUNER_RULE_DEMOD_USB));
-    CHECK(!tuner_rule_ext_freq_in_range(30001000U, TUNER_RULE_DEMOD_USB));
+    CHECK(tuner_rule_ext_freq_in_range(32766000U, TUNER_RULE_DEMOD_USB));
 
     // /api/tuner-settings band kHz bounds
-    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 50000U));
-    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 64900U));
-    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 150000U));
-    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 65000U));
+    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 45999U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 46000U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 64000U));
     CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 97500U));
     CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 108000U));
-    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_LW, 144U));
-    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_LW, 143U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 327100U));
+    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, 327101U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_LW, 5U));
+    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_LW, 4U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_LW, 519U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_MW, 520U));
     CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_MW, 999U));
-    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_SW, 30000U));
-    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_SW, 30001U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_MW, 1710U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_SW, 1711U));
+    CHECK(tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_SW, 32766U));
+    CHECK(!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_SW, 32767U));
 
     // Strict FM / AM bandwidth allowlists
     CHECK(tuner_rule_fm_bw_khz_valid(0U));

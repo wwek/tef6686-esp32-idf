@@ -1137,10 +1137,14 @@ bool tef_set_bandwidth_hz(uint32_t bw_hz)
         uint16_t khz = 236U;
         if (bw_hz > 0UL) {
             uint32_t req = bw_hz / 1000UL;
+            uint32_t best_diff = 0xFFFFFFFFUL;
             khz = s_fm_bw_khz[0];
             for (size_t i = 0; i < sizeof(s_fm_bw_khz) / sizeof(s_fm_bw_khz[0]); i++) {
-                if (s_fm_bw_khz[i] <= req) {
-                    khz = s_fm_bw_khz[i];
+                uint32_t cand = s_fm_bw_khz[i];
+                uint32_t diff = (cand > req) ? (cand - req) : (req - cand);
+                if (diff < best_diff) {
+                    best_diff = diff;
+                    khz = (uint16_t)cand;
                 }
             }
         }
@@ -1415,6 +1419,11 @@ static bool tef_disable_postprocessing_raw(bool stereo_iq)
     return ok;
 }
 
+static bool s_iq_saved_valid = false;
+static uint32_t s_iq_saved_freq_hz = 0UL;
+static tef_demod_t s_iq_saved_demod = TEF_DEMOD_AM;
+static uint32_t s_iq_saved_bw_hz = 0UL;
+
 static void tef_iq_clear_state(void)
 {
     s_st.iq_active = false;
@@ -1429,6 +1438,22 @@ static bool tef_set_audio_ptrs(uint16_t left, uint16_t right)
     const tef_chip_cells_t *c = chip_cells();
     return tef_write_mem(c->aud_l_ptr, left, true) &&
            tef_write_mem(c->aud_r_ptr, right, true);
+}
+
+static void tef_iq_restore_saved(void)
+{
+    if (!s_iq_saved_valid) {
+        (void)tef_tune_hz(s_st.freq_hz, TEF_DEMOD_AM);
+        return;
+    }
+    uint32_t freq_hz = s_iq_saved_freq_hz;
+    tef_demod_t demod = s_iq_saved_demod;
+    uint32_t bw_hz = s_iq_saved_bw_hz;
+    s_iq_saved_valid = false;
+    (void)tef_tune_hz(freq_hz, demod);
+    if (bw_hz > 0UL) {
+        (void)tef_set_bandwidth_hz(bw_hz);
+    }
 }
 
 bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
@@ -1450,16 +1475,22 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
         return false;
     }
 
-    /* IQ reuses the AM detector; require an AM/LW/MW/SW frequency. */
-    uint32_t f_khz = s_st.freq_hz / 1000UL;
-    if (f_khz < 144UL || f_khz > 27000UL) {
+    /* IQ reuses the AM detector; allow the full unlocked AM range (5 kHz..32.766 MHz). */
+    if (s_st.freq_hz < 5000UL || s_st.freq_hz > 32766000UL) {
         return false;
     }
+    uint32_t f_khz = s_st.freq_hz / 1000UL;
 
     const tef_chip_cells_t *c = chip_cells();
 
-    /* Allow hot-switching IQ sub-mode or bandwidth when already in IQ mode. */
-    if (s_st.iq_active) {
+    /* Preserve non-IQ demod/freq/bw on initial entry so exit/failure restores cleanly. */
+    if (!s_st.iq_active) {
+        s_iq_saved_valid = true;
+        s_iq_saved_freq_hz = s_st.freq_hz;
+        s_iq_saved_demod = s_st.demod;
+        s_iq_saved_bw_hz = s_st.bw_hz;
+    } else {
+        /* Allow hot-switching IQ sub-mode or bandwidth when already in IQ mode. */
         s_st.iq_active = false;
         (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
     }
@@ -1470,7 +1501,9 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
 
     if (!tef_load_image(TEF_PATCH_IQ, mode, true)) {
         tef_iq_clear_state();
-        (void)tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false);
+        if (tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false)) {
+            tef_iq_restore_saved();
+        }
         return false;
     }
 
@@ -1505,7 +1538,9 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     if (!ok) {
         tef_iq_clear_state();
         (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
-        (void)tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false);
+        if (tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false)) {
+            tef_iq_restore_saved();
+        }
         return false;
     }
 
@@ -1538,6 +1573,7 @@ bool tef_iq_exit(void)
 {
     if (!s_st.iq_active) {
         tef_iq_clear_state();
+        s_iq_saved_valid = false;
         return true;
     }
     const tef_chip_cells_t *c = chip_cells();
@@ -1545,7 +1581,9 @@ bool tef_iq_exit(void)
     (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
     bool ok = tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, true);
     if (ok) {
-        (void)tef_tune_hz(s_st.freq_hz, TEF_DEMOD_AM);
+        tef_iq_restore_saved();
+    } else {
+        s_iq_saved_valid = false;
     }
     return ok;
 }

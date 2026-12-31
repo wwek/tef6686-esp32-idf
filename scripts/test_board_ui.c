@@ -484,7 +484,7 @@ static int test_direct_freq_parser(void)
     CHECK(!ui_direct_freq_parse(0, "3500", &khz));  // 350.0 MHz above 327.1 MHz
     CHECK(!ui_direct_freq_parse(0, "0", &khz));
 
-    // LW (band 1: 5..513 kHz VLF/LF), MW (520..1720 kHz), SW (1700..32766 kHz)
+    // LW (band 1: 5..519 kHz VLF/LF), MW (520..1710 kHz), SW (1711..32766 kHz)
     CHECK(ui_direct_freq_parse(1, "60", &khz) && khz == 60U);
     CHECK(!ui_direct_freq_parse(1, "4", &khz));
     CHECK(ui_direct_freq_parse(2, "1008", &khz) && khz == 1008U);
@@ -1185,9 +1185,11 @@ static int test_batch1_mpx_bw_preview_squelch_and_grouped_menu(void)
     ui_band_limits_khz(UI_BAND_FM, &min_k, &max_k);
     CHECK(min_k == 46000U && max_k == 327100U);
     ui_band_limits_khz(UI_BAND_LW, &min_k, &max_k);
-    CHECK(min_k == 5U && max_k == 513U);
+    CHECK(min_k == 5U && max_k == 519U);
+    ui_band_limits_khz(UI_BAND_MW, &min_k, &max_k);
+    CHECK(min_k == 520U && max_k == 1710U);
     ui_band_limits_khz(UI_BAND_SW, &min_k, &max_k);
-    CHECK(min_k == 1700U && max_k == 32766U);
+    CHECK(min_k == 1711U && max_k == 32766U);
 
     // Cycle FM step from default idx=2 (100k) -> 3 (200k) -> 4 (1k)
     ui_presenter_handle_action(&vm, &be, UI_ACT_STEP_NEXT, 0, 1100U);

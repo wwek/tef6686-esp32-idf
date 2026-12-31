@@ -25,25 +25,34 @@
 #define TUNER_RULE_DEMOD_SAM    7
 #define TUNER_RULE_DEMOD_NFM    8
 
-// Strict commercial RX frequency bounds.
-#define TUNER_RULE_LW_MIN_KHZ       144U
+// Full unlocked RX frequency bounds (spec section 4.3.5).
+// Rated broadcast/airband sub-ranges are kept separate for default scans and
+// EXT badge classification.
+#define TUNER_RULE_LW_RATED_MIN_KHZ 144U
+#define TUNER_RULE_SW_RATED_MAX_KHZ 27000U
+#define TUNER_RULE_FM_RATED_MIN_KHZ 64000U
+#define TUNER_RULE_FM_RATED_MAX_KHZ 108000U
+#define TUNER_RULE_AIR_RATED_MIN_KHZ 108000U
+#define TUNER_RULE_AIR_RATED_MAX_KHZ 137000U
+
+#define TUNER_RULE_LW_MIN_KHZ       5U
 #define TUNER_RULE_LW_MAX_KHZ       519U
 #define TUNER_RULE_MW_MIN_KHZ       520U
 #define TUNER_RULE_MW_MAX_KHZ       1710U
 #define TUNER_RULE_SW_MIN_KHZ       1711U
-#define TUNER_RULE_SW_MAX_KHZ       30000U
+#define TUNER_RULE_SW_MAX_KHZ       32766U
 #define TUNER_RULE_AM_MIN_HZ        (TUNER_RULE_LW_MIN_KHZ * 1000U)
 #define TUNER_RULE_AM_MAX_HZ        (TUNER_RULE_SW_MAX_KHZ * 1000U)
 
 #define TUNER_RULE_OIRT_MIN_KHZ     65000U
 #define TUNER_RULE_OIRT_MAX_KHZ     74000U
-#define TUNER_RULE_FM_MIN_KHZ       65000U
-#define TUNER_RULE_FM_MAX_KHZ       108000U
+#define TUNER_RULE_FM_MIN_KHZ       46000U
+#define TUNER_RULE_FM_MAX_KHZ       327100U
 #define TUNER_RULE_FM_MIN_HZ        (TUNER_RULE_FM_MIN_KHZ * 1000U)
 #define TUNER_RULE_FM_MAX_HZ        (TUNER_RULE_FM_MAX_KHZ * 1000U)
 
 #define TUNER_RULE_AIR_MIN_KHZ      108000U
-#define TUNER_RULE_AIR_MAX_KHZ      137000U
+#define TUNER_RULE_AIR_MAX_KHZ      327100U
 #define TUNER_RULE_AIR_MIN_HZ       (TUNER_RULE_AIR_MIN_KHZ * 1000U)
 #define TUNER_RULE_AIR_MAX_HZ       (TUNER_RULE_AIR_MAX_KHZ * 1000U)
 

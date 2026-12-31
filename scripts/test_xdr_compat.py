@@ -27,7 +27,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Legacy session command set (Phase 0/1 golden contract). S covers S* scanner
-# commands, V covers both V? and VQ, and x/X are handshake/re-dump/disconnect.
+# commands, V covers RF alignment (V<0..100>; legacy V?/VQ retired in favor of
+# @INFO/@DIAG), and x/X are handshake/re-dump/disconnect.
 REQUIRED_XDR_COMMANDS = [
     "T", "M", "A", "B", "D", "W", "Y", "Q", "F", "G", "H", "I", "J", "K",
     "S", "C", "Z", "V", "X", "x",
@@ -276,6 +277,46 @@ int main(void) {
     MUST(xdr_disc_profile_bw_hz("nfm12") == 12000U);
     MUST(xdr_disc_profile_bw_hz("fm48") == 48000U);
     MUST(xdr_disc_profile_bw_hz("off") == 0U);
+    // 1d) Verify http_port=0 and rtp_fmt=none are preserved faithfully (P1-7 / P2-4)
+    xdr_cap_snapshot_t cap_no_net = cap;
+    cap_no_net.http_port = 0U;
+    cap_no_net.rtp_push = false;
+    cap_no_net.rtsp_port = 0U;
+    cap_no_net.rtp_fmt = "none";
+    char nonet_lines[XDR_CAP_LINE_COUNT][XDR_CAP_LINE_MAX];
+    MUST(xdr_cap_format_lines(&cap_no_net, nonet_lines));
+    MUST(strstr(nonet_lines[3], "@CAP,net,http_port=0,") != NULL);
+    MUST(strstr(nonet_lines[3], ",rtp_fmt=none\n") != NULL);
+
+    // 7) Line framer: split packets, CRLF collapse, blank-line cancel, and overflow drop (P0-3 / P0-4)
+    xdr_line_framer_t fr;
+    char out_line[XDR_LINE_FRAMER_CAP];
+    xdr_line_framer_reset(&fr);
+    MUST(xdr_line_framer_push(&fr, 'T', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr, '9', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr, '7', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr, '5', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr, '0', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr, '0', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr, '\r', out_line, sizeof(out_line)) == XDR_LINE_READY);
+    MUST(strcmp(out_line, "T97500") == 0);
+    // Trailing '\n' from CRLF must not emit a duplicate blank line.
+    MUST(xdr_line_framer_push(&fr, '\n', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    // Standalone blank line emits XDR_LINE_EMPTY exactly once.
+    MUST(xdr_line_framer_push(&fr, '\r', out_line, sizeof(out_line)) == XDR_LINE_EMPTY);
+    MUST(out_line[0] == '\0');
+    MUST(xdr_line_framer_push(&fr, '\n', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr, '\n', out_line, sizeof(out_line)) == XDR_LINE_EMPTY);
+    // Overlong line (>255 B) drains to EOL and emits XDR_LINE_OVERFLOW_DROPPED instead of truncating.
+    for (int i = 0; i < 300; i++) {
+        MUST(xdr_line_framer_push(&fr, 'A', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    }
+    MUST(xdr_line_framer_push(&fr, '\n', out_line, sizeof(out_line)) == XDR_LINE_OVERFLOW_DROPPED);
+    // Subsequent valid line works cleanly after overflow recovery.
+    MUST(xdr_line_framer_push(&fr, 'x', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr, '\n', out_line, sizeof(out_line)) == XDR_LINE_READY);
+    MUST(strcmp(out_line, "x") == 0);
+
     return 0;
 }
 '''
@@ -342,10 +383,46 @@ def static_checks(checker):
 
     # ---- xdr_core.c: handshake and command dispatch ----
     drive_block = slice_function(core, "void xdr_core_drive(")
-    checker.check("line[0] == 'x'" in drive_block,
-                  "xdr_core: handshake 'x' starts a session")
+    checker.check("line[0] == 'x' && line[1] == '\\0'" in drive_block,
+                  "xdr_core: handshake 'x' requires exact single-char line")
     checker.check("xdr_core_on_attach(c)" in drive_block,
                   "xdr_core: handshake calls xdr_core_on_attach")
+    checker.check("if (n >= 0)" in drive_block,
+                  "xdr_core: blank-line cancel (n == 0) reaches xdr_core_handle_line")
+    checker.check("TUNER_XDR_AUDIO_MODE_FORCED_MONO) ? 1 : 2" in core,
+                  "xdr_core: send_xdr_b_state_client preserves B2 MPX on reconnect")
+    checker.check("state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT" in core,
+                  "xdr_core: RDS P/R push enabled for OIRT band")
+    checker.check("tuner_controller_enter_iq_mode_bw(" in core,
+                  "xdr_core: @SIG,if/iq auto-switches non-AM demod on LW/MW/SW")
+    checker.check("broadcast_sig_off_ext(" in core,
+                  "xdr_core: Layer A T/M exiting @SIG broadcasts @SIG,off")
+    checker.check("bandwidth_khz == 28U" in core and "if (is_wfm)" in core,
+                  "xdr_core: Layer A W supports FM 28..48k narrow without AM routing")
+    checker.check('xdr_parse_strict_i32(arg, false, 0, 2, &mode)' in core
+                  and 'xdr_parse_strict_i32(arg, false, 0, 2, &val)' in core,
+                  "xdr_core: Layer A B and D strictly bounded to 0..2")
+    usb_cdc_src = (REPO_ROOT / "main" / "usb_cdc.c").read_text(encoding="utf-8")
+    ble_src = (REPO_ROOT / "main" / "xdr_ble.c").read_text(encoding="utf-8")
+    sys_src = (REPO_ROOT / "main" / "xdr_sys.c").read_text(encoding="utf-8")
+    checker.check("xdr_line_framer_push(" in usb_cdc_src and "line_too_long" in usb_cdc_src,
+                  "usb_cdc: reuses xdr_line_framer_t with line_too_long error")
+    checker.check("xdr_line_framer_push(" in ble_src and "line_too_long" in ble_src,
+                  "xdr_ble: reuses xdr_line_framer_t with line_too_long error")
+    checker.check('strcasecmp(op, "password")' not in sys_src
+                  and 'strcasecmp(op, "enable") == 0 || strcasecmp(op, "set")' not in sys_src
+                  and 'strcasecmp(op, "set") == 0 || strcasecmp(op, "enable")' not in sys_src,
+                  "xdr_sys: retired ble/tcp verb synonyms removed")
+    checker.check("net_audio_ipv4_dest_is_allowed(" in sys_src,
+                  "xdr_sys: net_audio host validates IPv4 address")
+    rules_h = (REPO_ROOT / "components" / "tuner_frontend" / "tuner_rules.h").read_text(encoding="utf-8")
+    checker.check("#define TUNER_RULE_LW_MIN_KHZ       5U" in rules_h
+                  and "#define TUNER_RULE_SW_MAX_KHZ       32766U" in rules_h
+                  and "#define TUNER_RULE_FM_MIN_KHZ       46000U" in rules_h
+                  and "#define TUNER_RULE_FM_MAX_KHZ       327100U" in rules_h
+                  and "#define TUNER_RULE_AIR_MIN_KHZ      108000U" in rules_h
+                  and "#define TUNER_RULE_AIR_MAX_KHZ      327100U" in rules_h,
+                  "tuner_rules.h: full unlocked AM/FM/AIR frequency ranges enabled")
     checker.check("->pre_handshake_line" not in drive_block
                   and "pre_handshake_line" not in (REPO_ROOT / "main" / "xdr_transport.h").read_text(encoding="utf-8"),
                   "xdr_core/xdr_transport: retired empty pre_handshake_line hook removed")
@@ -435,8 +512,9 @@ def static_checks(checker):
                   "xdr_core: C1/C2 seek response")
     checker.check('"E_BUSY\\n"' in handle_block and '"E_SCAN\\n"' in core,
                   "xdr_core: E_BUSY/E_SCAN error frames")
-    checker.check('"B%" PRId32 "\\n"' in handle_block and "mode > 1 ? 2 : mode" in handle_block,
-                  "xdr_core: B mode clamped to 0/1/2")
+    checker.check('"B%" PRId32 "\\n"' in handle_block
+                  and "xdr_parse_strict_i32(arg, false, 0, 2, &mode)" in handle_block,
+                  "xdr_core: B mode strictly bounded to 0/1/2")
 
     # Scanners and seek finish frames.
     checker.check('xdr_client_tx_str(owner, "U")' in core
@@ -554,7 +632,7 @@ def static_checks(checker):
                   "xdr_core: @CAP uses shared snapshot + multi-line proto=1 formatter")
     check_proto_v1_host_suite(checker)
     checker.check('tuner_controller_set_disc_profile' in core
-                  and 'tuner_controller_set_iq_mode_bw' in core,
+                  and 'tuner_controller_enter_iq_mode_bw' in core,
                   "xdr_core: raw mode controller wiring")
     checker.check('raw_control_cmd' in core and 'xdr_raw_mode_active' in core,
                   "xdr_core: raw mode command guard")
@@ -851,37 +929,26 @@ def protocol_stream_checks(checker):
         "Q",
         "unknown-legacy-line",
         "@CAP,proto=1,fw=0.1.0-alpha.1,board=headless_esp32s3,chip=TEF6686,patch=205,rtc=none",
-        "@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,feat=fmsi_locked|mpx|sweep|polar|dec,am_flt=14,fm_flt=5",
-        "@CAP,sig,i2s=1,fs=48000,paths=af|disc|if12,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_draft=stereo_offset|zero_if,iq_off=6000|8000|12000,iq_bw=12|17",
+        "@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,am_flt=14,fm_flt=5,feat=fmsi_locked|mpx|sweep|polar|dec",
+        "@CAP,sig,i2s=1,fs=48000,paths=af|disc|if|iq,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1",
         "@CAP,net,http_port=80,audio_http=/audio,audio_ws=/ws/audio,rtsp_port=8554,rtp_push=1,rtp_port=5004,rtp_fmt=l16_48k_2ch",
         "@CAP,END",
-        "@INFO,version=0.1.0-alpha.1,board=dp666,rtc=RX8010SJ,i2s=0",
-        "@DBG,op=0002,id=0008/0205/0205,q=0000,0000,0000,0000,0000,0000,0000",
+        "@INFO,band=FM,mode=wfm,freq=87500000,bw=0,sig=off,fmt=off,draft=0",
+        "@DIAG,op=0002,id=0008/0205/0205,q=0000,0000,0000,0000,0000,0000,0000",
         "@SYS,wifi,mode=APSTA,connected=1",
-        "@SIG,if12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0",
-        "@SIG,iq,sub=zero_if,fmt=complex_iq,fs=48000,center=0,bw=12000,draft=1",
-        "@SIG,disc,profile=fm28,fmt=real_disc,fs=48000,center=0,bw=28000,draft=0",
+        "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0",
+        "@SIG,iq,zero_if,fmt=complex_iq,fs=48000,center=0,bw=12000,draft=1",
+        "@SIG,disc,fm28,fmt=real_disc,fs=48000,center=0,bw=28000,draft=0",
         "@ERR,denied,local_admin_only",
         "@OPT,decoder_text,CW,CQ DE TEF",
         "@OPT,decoder_text,RTTY,HELLO WORLD",
         "@OPT,decoder_text,PSK31,CQ 73",
         "@OPT,decoder,cw",
         "@MODE,cw",
-        "@MODE,disc",
-        "@MODE,iq",
-        "@MODE,iq,17",
-        "@DISC,nfm17",
-        "@DISC,fm28",
-        "@DISC,off",
         "@TUNE,14074000",
-        "@IQ,off",
-        "@IQ,lowif12",
-        "@IQ,lowif12,17",
-        "@IQ,iq0,12",
-        "@ERR,iq_am_band_only",
+        "@ERR,band,iq_am_band_only",
         "@ERR,range",
-        "@T,DONE",
-        "@ERR,unsupported_profile",
+        "@ERR,unsupported,profile",
         "@OPT,decoder_text,CW,00112233445566778899aabbccddeeff",
     ]
 
@@ -910,20 +977,20 @@ def protocol_stream_checks(checker):
         mixed.append(line)
         if i % 2 == 0:
             mixed.append("@CAP,proto=1,fw=0.1.0-alpha.1,board=headless_esp32s3,chip=TEF6686,patch=205,rtc=none")
-            mixed.append(f"@CAP,sig,i2s={i % 2},fs=48000,paths=af|disc|if12,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_draft=none,iq_off=12000,iq_bw=12|17")
+            mixed.append(f"@CAP,sig,i2s={i % 2},fs=48000,paths=af|disc|if,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_modes=,sig_bw=12|17,iq_draft=0")
             mixed.append("@CAP,END")
-            mixed.append("@SIG,if12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0")
+            mixed.append("@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0")
             mixed.append(f"@OPT,decoder_text,CW,CQ DE TEF {i}")
             if i % 4 == 0:
-                mixed.append("@IQ,off")
+                mixed.append("@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0")
             if i % 3 == 0:
-                mixed.append("@MODE,disc")
+                mixed.append("@SIG,disc,fm28")
             if i % 3 == 1:
-                mixed.append("@DISC,nfm17")
+                mixed.append("@SIG,disc,nfm17")
             if i % 5 == 0:
-                mixed.append("@IQ,lowif12,17")
+                mixed.append("@SIG,if,17")
             if i % 5 == 1:
-                mixed.append("@MODE,iq")
+                mixed.append("@BW,4000")
 
     sink, calls, raw = make_sink()
     parser = ReferenceXdrParser(sink)

@@ -21,13 +21,14 @@ static const char *TAG = "tef6686";
 #define M_PI 3.14159265358979323846
 #endif
 
-// Extended frequency limits from upstream constants.h.
-#define TEF_FREQ_AM_MIN_HZ        144000UL
-#define TEF_FREQ_AM_MAX_HZ        30000000UL
-#define TEF_FREQ_FM_MIN_HZ        65000000UL
-#define TEF_FREQ_FM_MAX_HZ        108000000UL
+// Full unlocked frequency limits (spec section 4.3.5); rated bounds kept separate.
+#define TEF_FREQ_AM_MIN_HZ        5000UL
+#define TEF_FREQ_AM_MAX_HZ        32766000UL
+#define TEF_FREQ_FM_MIN_HZ        46000000UL
+#define TEF_FREQ_FM_MAX_HZ        327100000UL
+#define TEF_FREQ_FM_RATED_MAX_KHZ 108000UL
 #define TEF_FREQ_AIR_MIN_HZ       108000000UL
-#define TEF_FREQ_AIR_MAX_HZ       137000000UL
+#define TEF_FREQ_AIR_MAX_HZ       327100000UL
 #define TEF_FREQ_OIRT_MIN_KHZ     65000UL
 #define TEF_FREQ_OIRT_MAX_KHZ     74000UL
 #define TEF_RF_SPLIT_HZ           2300000L
@@ -1711,8 +1712,6 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         s_current_freq = freq_khz;
         if (freq_khz >= TEF_FREQ_OIRT_MIN_KHZ && freq_khz <= TEF_FREQ_OIRT_MAX_KHZ) {
             s_current_band = TEF_BAND_OIRT;
-        } else if (freq_khz > 108000U) {
-            s_current_band = TEF_BAND_AIR;
         } else {
             s_current_band = TEF_BAND_FM;
         }
@@ -2449,7 +2448,7 @@ esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
     out->supports_fm_1khz_step = valid;
     out->supports_polar_stereo = valid;
     out->polar_stereo_oirt_only = v102;
-    out->polar_stereo_max_khz = v102 ? TEF_FREQ_OIRT_MAX_KHZ : TEF_FREQ_FM_MAX_HZ / 1000U;
+    out->polar_stereo_max_khz = v102 ? TEF_FREQ_OIRT_MAX_KHZ : TEF_FREQ_FM_RATED_MAX_KHZ;
     // RDS2 decoder is not yet implemented; keep capability false until wired.
     out->supports_rds2 = false;
     out->rds2_mutex_with_polar = valid;

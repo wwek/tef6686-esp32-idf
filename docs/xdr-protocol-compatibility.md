@@ -61,6 +61,8 @@
 | `K<0..30>` | 扫描保持时间 | 严格数字 |
 | `Sf<code>` | 扫描滤波器代码 | 仅 Layer A 兼容入口 |
 
+> **STM32F072 差异说明（64 KB Flash）**：STM32F072 完整实现了 `G00..G11`、`F<idx>` 与 `I<31..1000>`；其余依赖异步搜台任务/额外扫描状态机的 `C1/C2/C0`、`H`、`J`、`K`、`Sf` 因 64 KB Flash 资源约束有意裁剪省略（不静默产生误动作）。
+
 ### 3.3 状态推送帧
 
 | 帧 | 格式 | 说明 |
@@ -103,9 +105,9 @@
 
 ```text
 @CAP,proto=1,fw=<ver>,board=<board_id>,chip=<TEF6686|...>,patch=<102|205|auto>,rtc=<none|RX8010SJ>
-@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,am_flt=14,fm_flt=5,feat=<none|fmsi|polar|dec|cw_narrow|...>
+@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,am_flt=14,fm_flt=5,feat=<none|fmsi_unlocked|fmsi_locked|mpx|sweep|polar|dec|cw_narrow|...>
 @CAP,sig,i2s=<0|1>,fs=48000,paths=af|disc|if|iq,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=<0|1>
-@CAP,net,http_port=<0|80>,audio_http=</audio|>,audio_ws=</ws/audio|>,rtsp_port=<0|port>,rtp_push=<0|1>,rtp_port=<port>,rtp_fmt=l16_48k_2ch
+@CAP,net,http_port=<0|80>,audio_http=</audio|>,audio_ws=</ws/audio|>,rtsp_port=<0|port>,rtp_push=<0|1>,rtp_port=<port>,rtp_fmt=<l16_48k_2ch|none>
 @CAP,END
 ```
 
@@ -135,7 +137,8 @@
   - AM 族总范围 **`5,000 – 32,766,000 Hz`**（额定段：`LW 144–519k`、`MW 520–1710k`、`SW 1711–27000k`；扩展段 `EXT`：`5–143k`、`27001–32766k`）。
   - FM / VHF / UHF 族总范围 **`46,000,000 – 327,100,000 Hz`**（额定段：`OIRT 65–74M`、`FM 64–108M`、`AIR 108–137M`；扩展段 `EXT`：`46–63.9M`、`137–224.9M 2m VHF`、`225–327.1M UHF Mil`）。
   - 界面（机身小屏 / Web UI / `TEFDeck`）不弹窗阻拦，落入扩展段时仅显示克制的 **`EXT`** 角标与子段名；扫频默认区间仍只扫额定段。
-- 若 `@SIG` 处于激活状态（`disc` / `if` / `iq`），**一律显式返回 `@ERR,state`**（由客户端先发 `@SIG,off` 再调频，绝不静默打断录波/瀑布图）。
+- 若 Layer A 兼容命令（`T`/`M` 或 STM32 `S` 扫频）在 `@SIG` 激活态退出基带直出，固件必须向已启用扩展（`ext_enabled`）的客户端广播 `@SIG,off,fmt=off,fs=<hz>,center=0,bw=0,draft=0`，绝不静默中断录波而不通知上位机。
+- 若 `@SIG` 处于激活状态（`disc` / `if` / `iq`），Layer B 的 `@BAND`/`@TUNE`/`@BW`/`@OPT` 写操作**一律显式返回 `@ERR,state`**。
 - 成功回显：`@TUNE,<hz>`
 - 失败：`@ERR,range` / `@ERR,state`
 
@@ -198,8 +201,10 @@
 
 ---
 
-## 7. 待同步改造清单（本规范生效后的 P0 施工范围）
+## 7. 三端实现契约与能力差异总览
 
-1. **`ESP32-IDF`（`main/xdr_*` + `scripts/test_xdr_compat.py`）**：`@CAP` 补 `sig_bw`/`iq_modes`/`paths=af|disc|if|iq`、`@INFO` 改为动态运行态、`@DBG`→`@DIAG`、`@IQ`/`@DISC`/`@FILTER`/`@MODE,iq|disc` 收口至 `@SIG`/`@BW`、砍 `I<1..30>` 与 `pre_handshake_line`、错误码收敛至 12 个、去掉 `offset=`/`experimental=`。
-2. **`STM32F072`（`other/firmware-tef6686-stm32/`）**：补齐 Layer A（`x` 回 `OK`+`T`+`B`、空行取消扫描、`P` 去 `?`、`Q-1` 解静音）、`@CAP` 改 5 行 `proto=1`（`|` 分隔）、`@INFO` 动态快照、`@SIG` 同名回显且支持 `if`/`iq`、`@TUNE` 在 `@SIG` 激活时回 `@ERR,state`、砍 `@IQ`/`@FILTER`/`@CW_NARROW`/`G?`、`s_line` 扩至 128 B、错误码收敛至 12 个。
-3. **`TEFDeck`**：实现 `x` + 400ms `@CAP` 双模自动协商（`Extended` vs `Standard XDR`）、基带全改发 `@SIG`、带宽按模式发 `@BW` / `W`、接入 `@INFO` + `@DIAG` 替换 `V?`/`VQ`、删 29 个裸双字母死构造器与 `E`/`L`/`N`/`O`、补 `@SYS,tcp,pass,` 与 `@SYS,wifi,sta,` 日志脱敏、保留 `@ERR` 第 3 段 `detail`。
+| 端 | `@CAP` 形态 | `@OPT` 支持范围 | `@SYS` / `@DIAG` | Layer A §3.2 | 特殊说明 |
+| --- | --- | --- | --- | --- | --- |
+| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_http`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz；三路传输复用 `xdr_line_framer_t` 并透传空行取消 |
+| **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`I<31..1000>`；`C/H/J/K/Sf` 因 64 KB Flash 裁剪 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断 |
+| **TEFDeck**（`core/` + `app/` + `android/`） | `x` + `400 ms` `@CAP` 自动协商（`Extended` vs `Standard XDR`） | 按 `@CAP` 门控发送；保留 `@OPT,decoder_text` 含逗号文本 | 替换 `V?`/`VQ` 为 `@DIAG`；日志脱敏 `@SYS,tcp,pass,` 与 `@SYS,wifi,sta,` | 严格兼容 `PE5PVB v3.0.0` | 接收 `U` 扫频行需支持完整单轮长行 |

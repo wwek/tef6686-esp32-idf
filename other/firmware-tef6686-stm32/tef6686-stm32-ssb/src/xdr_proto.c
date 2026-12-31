@@ -22,13 +22,37 @@ static uint8_t s_line_pos = 0;
 static bool s_line_dropping = false;
 static bool s_last_was_cr = false;
 static bool s_running = false;
+static bool s_ext_enabled = false;
 static bool s_force_mono = false;
 static uint8_t s_output_mode = 0;
 static int16_t s_squelch_db = 0;
 static uint8_t s_squelch_mode = 0;
 static bool s_squelch_muted = false;
+static uint32_t s_status_interval_ms = 66UL;
 static uint32_t s_last_qual_ms = 0;
 static uint32_t s_last_rds_ms = 0;
+
+static void emit_sig_off_if_ext(void)
+{
+    if (s_ext_enabled) {
+        usb_cdc_puts("@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n");
+    }
+}
+
+static uint32_t fm_bw_from_index(int32_t idx)
+{
+    static const uint16_t k_fm_idx_khz[16] = {
+        56, 64, 72, 84, 97, 114, 133, 151,
+        168, 184, 200, 217, 236, 254, 287, 311,
+    };
+    if (idx < 0) {
+        return 0UL;
+    }
+    if (idx >= 16) {
+        return 0xFFFFFFFFUL;
+    }
+    return (uint32_t)k_fm_idx_khz[idx] * 1000UL;
+}
 
 /* Standard XDR-GTK asynchronous spectrum scanner (Sa/Sb/Sc/Sw/S/Sm -> U<f>=<r>,...\n). */
 #define XDR_SCAN_MAX_POINTS   2000UL
@@ -118,6 +142,7 @@ static bool scan_start(bool repeat)
     }
     if (st->iq_active) {
         (void)tef_iq_exit();
+        emit_sig_off_if_ext();
         st = tef_get_state();
     }
 
@@ -162,14 +187,14 @@ static void scan_process(void)
         return;
     }
 
-    int16_t dbf_x100 = ready ? (int16_t)(q.level * 10 + 1125) : 0;
+    int16_t dbf_x10 = ready ? (int16_t)(((int32_t)q.level * 100 + 10875) / 100) : 0;
     if (!s_scan.first_point) {
         usb_cdc_putc(',');
     }
     s_scan.first_point = false;
     usb_cdc_put_u32(s_scan.cur_khz);
     usb_cdc_putc('=');
-    usb_cdc_put_decimal(dbf_x100, 2U);
+    usb_cdc_put_decimal(dbf_x10, 1U);
 
     if (s_scan.cur_khz > (0xFFFFFFFFUL - s_scan.step_khz) ||
         (s_scan.cur_khz + s_scan.step_khz) > s_scan.to_khz) {
@@ -229,7 +254,13 @@ static bool parse_i32(const char *s, int32_t *out)
     }
     uint32_t u = 0;
     if (!parse_u32(s, &u)) return false;
-    *out = neg ? -(int32_t)u : (int32_t)u;
+    if (neg) {
+        if (u > 2147483648UL) return false;
+        *out = (u == 2147483648UL) ? (-2147483647L - 1L) : -(int32_t)u;
+    } else {
+        if (u > 2147483647UL) return false;
+        *out = (int32_t)u;
+    }
     return true;
 }
 
@@ -398,6 +429,7 @@ static void handle_ext_info(void)
     usb_cdc_putc('\n');
 }
 
+#if TEF_ENABLE_DIAG
 static void handle_ext_diag(void)
 {
     const tef_state_t *st = tef_get_state();
@@ -475,6 +507,7 @@ static void handle_ext_diag(void)
 #endif
     usb_cdc_putc('\n');
 }
+#endif
 
 #if TEF_ENABLE_IQ
 static bool parse_sig_bw_khz(const char *arg, uint8_t *out_bw)
@@ -522,6 +555,10 @@ static void handle_ext_sig(char **tok, uint8_t n)
     uint8_t bw_khz = 17U; /* Omitted bw_khz => chip max supported bandwidth. */
     const char *sub_name = NULL;
 
+    if (str_ieq(tok[1], "disc")) {
+        ext_err("unsupported");
+        return;
+    }
     if (str_ieq(tok[1], "if")) {
         if (n > 3U) {
             ext_err("arg");
@@ -567,8 +604,7 @@ static void handle_ext_sig(char **tok, uint8_t n)
         return;
     }
 
-    uint32_t f_khz = st->freq_hz / 1000UL;
-    if (f_khz < 144UL || f_khz > 27000UL) {
+    if (st->freq_hz < 5000UL || st->freq_hz > 32766000UL) {
         ext_err2("band", "iq_am_band_only");
         return;
     }
@@ -621,7 +657,7 @@ static void handle_ext_band(char **tok, uint8_t n)
 
     if (str_ieq(tok[1], "FM")) {
         band_name = "FM";
-        f_min = 87500000UL;
+        f_min = 64000000UL;
         f_max = 108000000UL;
         f_def = 87500000UL;
         is_fm = true;
@@ -684,6 +720,7 @@ static void handle_ext_band(char **tok, uint8_t n)
 
 static void handle_ext_line(char *line)
 {
+    s_ext_enabled = true;
     char *tok[6] = {0};
     uint8_t n = split_csv(line, tok, 6U);
     if (n == 0U) return;
@@ -697,15 +734,21 @@ static void handle_ext_line(char *line)
         return;
     }
     if (str_ieq(tok[0], "@DIAG")) {
+#if TEF_ENABLE_DIAG
         handle_ext_diag();
-        return;
-    }
-#if TEF_ENABLE_IQ
-    if (str_ieq(tok[0], "@SIG")) {
-        handle_ext_sig(tok, n);
-        return;
-    }
+#else
+        ext_err("unsupported");
 #endif
+        return;
+    }
+    if (str_ieq(tok[0], "@SIG")) {
+#if TEF_ENABLE_IQ
+        handle_ext_sig(tok, n);
+#else
+        ext_err("unsupported");
+#endif
+        return;
+    }
     /* Guard all non-raw-control @ commands while @SIG is active (matches ESP32 xdr_core.c). */
     const bool guarded_in_sig = str_ieq(tok[0], "@BAND") ||
                                 str_ieq(tok[0], "@TUNE") ||
@@ -860,22 +903,28 @@ static void handle_xdr_line(char *line, bool is_empty)
 
     switch (cmd) {
         case 'x':
+            if (arg[0] != '\0') break;
             usb_cdc_puts("\nOK\n");
             send_tune_line(tef_get_state());
             send_b_line();
             break;
 
         case 'X':
+            if (arg[0] != '\0') break;
             s_running = false;
             break;
 
         case 'M':
             if (parse_u32(arg, &u) && u <= 1U) {
-                if (tef_get_state()->iq_active) {
+                bool was_iq = tef_get_state()->iq_active;
+                if (was_iq) {
                     (void)tef_iq_exit();
                 }
                 tef_demod_t target = (u == 0U) ? TEF_DEMOD_WFM : TEF_DEMOD_AM;
                 if (tef_set_demod(target)) {
+                    if (was_iq && !tef_get_state()->iq_active) {
+                        emit_sig_off_if_ext();
+                    }
                     usb_cdc_putc('M');
                     usb_cdc_put_u32(u);
                     usb_cdc_putc('\n');
@@ -886,7 +935,8 @@ static void handle_xdr_line(char *line, bool is_empty)
 
         case 'T':
             if (parse_u32(arg, &u)) {
-                if (tef_get_state()->iq_active) {
+                bool was_iq = tef_get_state()->iq_active;
+                if (was_iq) {
                     (void)tef_iq_exit();
                 }
                 tef_demod_t prev_d = tef_get_state()->demod;
@@ -903,6 +953,9 @@ static void handle_xdr_line(char *line, bool is_empty)
                 }
 #endif
                 if (tef_tune_hz(u * 1000UL, d)) {
+                    if (was_iq && !tef_get_state()->iq_active) {
+                        emit_sig_off_if_ext();
+                    }
                     tef_reset_rds();
                     bool new_is_fm = (tef_get_state()->demod == TEF_DEMOD_WFM);
                     if (new_is_fm != prev_is_fm) {
@@ -969,8 +1022,28 @@ static void handle_xdr_line(char *line, bool is_empty)
             }
             break;
 
+        case 'F':
+            if (parse_i32(arg, &v) && v >= -1 && v <= 15) {
+                uint32_t bw_hz = fm_bw_from_index(v);
+                if (bw_hz != 0xFFFFFFFFUL && tef_set_bandwidth_hz(bw_hz)) {
+                    usb_cdc_putc('F');
+                    usb_cdc_put_i32(v);
+                    usb_cdc_putc('\n');
+                }
+            }
+            break;
+
+        case 'I':
+            if (parse_u32(arg, &u) && u >= 31UL && u <= 1000UL) {
+                s_status_interval_ms = u;
+                usb_cdc_putc('I');
+                usb_cdc_put_u32(u);
+                usb_cdc_putc('\n');
+            }
+            break;
+
         case 'V':
-            if (parse_u32(arg, &u)) {
+            if (parse_u32(arg, &u) && u <= 100UL) {
                 uint32_t aligned = ((u + 3UL) / 6UL) * 6UL;
                 if (aligned > 36UL) {
                     aligned = 36UL;
@@ -984,10 +1057,13 @@ static void handle_xdr_line(char *line, bool is_empty)
             break;
 
         case 'W':
-            if (parse_u32(arg, &u) && tef_set_bandwidth_hz(u)) {
-                usb_cdc_putc('W');
-                usb_cdc_put_u32(tef_get_state()->bw_hz);
-                usb_cdc_putc('\n');
+            if (parse_u32(arg, &u)) {
+                uint32_t bw_hz = (u == 0UL) ? 0UL : (u < 1000UL ? (u * 1000UL) : u);
+                if (tef_set_bandwidth_hz(bw_hz)) {
+                    usb_cdc_putc('W');
+                    usb_cdc_put_u32(u);
+                    usb_cdc_putc('\n');
+                }
             }
             break;
 
@@ -1003,7 +1079,7 @@ static void handle_xdr_line(char *line, bool is_empty)
             if (parse_i32(arg, &v)) {
                 s_squelch_db = (int16_t)v;
                 s_squelch_mode = (v <= 0) ? 0U : 1U;
-                if (s_squelch_mode == 0U && s_squelch_muted) {
+                if (s_squelch_mode == 0U) {
                     s_squelch_muted = false;
                     (void)tef_set_mute(false);
                 }
@@ -1095,10 +1171,12 @@ void xdr_proto_init(void)
     s_line_dropping = false;
     s_last_was_cr = false;
     s_running = false;
+    s_ext_enabled = false;
     s_force_mono = false;
     s_output_mode = 0U;
     s_squelch_mode = 0U;
     s_squelch_muted = false;
+    s_status_interval_ms = 66UL;
     memset(&s_scan, 0, sizeof(s_scan));
 }
 
@@ -1126,7 +1204,6 @@ bool xdr_proto_is_running(void)
 
 void xdr_proto_hello(void)
 {
-    usb_cdc_rx_flush();
     usb_cdc_puts("\nOK\n");
     send_tune_line(tef_get_state());
     send_b_line();
@@ -1139,7 +1216,7 @@ static void push_quality(void)
         return;
     }
 
-    int16_t dbf_x100 = (int16_t)(q.level * 10 + 1125);
+    int16_t dbf_x10 = (int16_t)(((int32_t)q.level * 100 + 10875) / 100);
     int16_t cci = 0;
     if (q.cochannel >= 32U) {
         int32_t clamped = (q.cochannel > 360U) ? 360L : (int32_t)q.cochannel;
@@ -1154,7 +1231,7 @@ static void push_quality(void)
     uint32_t bw_khz = q.bandwidth / 10U;
 
     if (s_squelch_mode == 1U) {
-        bool want_mute = (dbf_x100 / 100) < s_squelch_db;
+        bool want_mute = (dbf_x10 / 10) < s_squelch_db;
         if (want_mute != s_squelch_muted) {
             s_squelch_muted = want_mute;
             (void)tef_set_mute(want_mute);
@@ -1172,7 +1249,7 @@ static void push_quality(void)
 
     usb_cdc_putc('S');
     usb_cdc_putc(stereo_ch);
-    usb_cdc_put_decimal(dbf_x100, 2U);
+    usb_cdc_put_decimal(dbf_x10, 1U);
     usb_cdc_putc(',');
     usb_cdc_put_i32(cci);
     usb_cdc_putc(',');
@@ -1215,7 +1292,7 @@ void xdr_proto_loop(void)
     tef_poll();
 
     uint32_t now = millis();
-    if ((uint32_t)(now - s_last_qual_ms) >= 66UL) {
+    if ((uint32_t)(now - s_last_qual_ms) >= s_status_interval_ms) {
         s_last_qual_ms = now;
         push_quality();
     }

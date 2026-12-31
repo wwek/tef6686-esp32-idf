@@ -95,8 +95,9 @@ bool xdr_ipv4_dest_is_allowed(uint32_t ipv4_host_order);
 
 typedef enum {
     XDR_LINE_NONE = 0,
+    XDR_LINE_EMPTY,            // Blank CR/LF-terminated line (Layer A async cancel)
     XDR_LINE_READY,            // Valid trimmed line emitted into out_line
-    XDR_LINE_OVERFLOW_DROPPED, // Overlong line ended at '\n' and was discarded
+    XDR_LINE_OVERFLOW_DROPPED, // Overlong line ended at CR/LF and was discarded
     XDR_LINE_FLOOD_DISCONNECT, // Overlong stream exceeded max discard budget
 } xdr_line_result_t;
 
@@ -104,6 +105,7 @@ typedef struct {
     char buf[XDR_LINE_FRAMER_CAP];
     size_t len;
     bool dropping_until_nl;
+    bool last_was_cr;
     size_t discarded_bytes;
 } xdr_line_framer_t;
 

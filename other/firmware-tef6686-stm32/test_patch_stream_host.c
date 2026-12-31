@@ -543,6 +543,75 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "@BW,3000\n") == 0);
     assert(!tef_get_state()->cw_narrow);
 
+    /* W<hz|khz> unit parsing, nearest-step WFM selection, F<idx>, I<31..1000>, V<=100, and S level (+10.875 dB, 1 dec) */
+    cdc_feed_and_run("@MODE,wfm\n");
+    cdc_feed_and_run("W200\n");
+    assert(strcmp(g_tx_buf, "W200\n") == 0);
+    assert(tef_get_state()->bw_hz == 200000UL);
+    cdc_feed_and_run("W110000\n");
+    assert(strcmp(g_tx_buf, "W110000\n") == 0);
+    assert(tef_get_state()->bw_hz == 114000UL); /* nearest to 110k (not floor 97k) */
+    cdc_feed_and_run("F4\n");
+    assert(strcmp(g_tx_buf, "F4\n") == 0);
+    assert(tef_get_state()->bw_hz == 97000UL);
+    cdc_feed_and_run("F-1\n");
+    assert(strcmp(g_tx_buf, "F-1\n") == 0);
+    assert(tef_get_state()->bw_hz == 0UL);
+    cdc_feed_and_run("I100\n");
+    assert(strcmp(g_tx_buf, "I100\n") == 0);
+    cdc_feed_and_run("I30\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("V101\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("V18\n");
+    assert(strcmp(g_tx_buf, "V18\n") == 0);
+    cdc_feed_and_run("@BAND,FM\n");
+    cdc_feed_and_run("@TUNE,64500000\n");
+    cdc_feed_and_run("@BAND,FM\n");
+    assert(strcmp(g_tx_buf, "@BAND,FM,64500000\n") == 0);
+    cdc_feed_and_run("@MODE,am\n");
+    cdc_feed_and_run("W4\n");
+    assert(strcmp(g_tx_buf, "W4\n") == 0);
+    assert(tef_get_state()->bw_hz == 4000UL);
+    cdc_feed_and_run("Q-1\n");
+    assert(strcmp(g_tx_buf, "Q-1\n") == 0);
+    assert(!tef_is_muted());
+
+    /* xdr_proto_hello() must not flush pipelined @CAP from RX buffer */
+    cdc_reset();
+    memcpy(g_rx_buf, "@CAP\n", 5);
+    g_rx_len = 5;
+    xdr_proto_hello();
+    assert(strstr(g_tx_buf, "\nOK\n") != NULL);
+    assert(usb_cdc_rx_available() == 5U);
+    xdr_proto_loop();
+    assert(strstr(g_tx_buf, "@CAP,END\n") != NULL);
+
+    /* @SIG,disc returns @ERR,unsupported; full AM range allowed for @SIG */
+    cdc_feed_and_run("@SIG,disc,fm28\n");
+    assert(strcmp(g_tx_buf, "@ERR,unsupported\n") == 0);
+    cdc_feed_and_run("@TUNE,100000\n");
+    cdc_feed_and_run("@MODE,usb\n");
+    cdc_feed_and_run("@BW,2400\n");
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(strcmp(g_tx_buf, "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") == 0);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+    assert(tef_get_state()->demod == TEF_DEMOD_USB);
+    assert(tef_get_state()->freq_hz == 100000UL);
+    assert(tef_get_state()->bw_hz == 2400UL);
+    /* Layer A T exiting @SIG broadcasts @SIG,off to ext-enabled session */
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(tef_get_state()->iq_active);
+    cdc_feed_and_run("T97500\n");
+    assert(strstr(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") != NULL);
+    assert(strstr(g_tx_buf, "T97500,10\n") != NULL);
+    /* Exact x/X check rejects trailing garbage */
+    cdc_feed_and_run("xyz\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("@TUNE,7050000\n");
+    cdc_feed_and_run("@MODE,am\n");
+
     /* Blank line cancels active scan silently and restores tuner state */
     cdc_feed_and_run("@MODE,wfm\n");
     cdc_feed_and_run("@TUNE,98500000\n");

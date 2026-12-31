@@ -22,6 +22,7 @@ void xdr_ble_stop(void)
 #else
 
 #include "xdr_core.h"
+#include "xdr_proto_util.h"
 #include "esp_log.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
@@ -50,7 +51,7 @@ void xdr_ble_stop(void)
 #endif
 
 #define XDR_BLE_LOOP_DELAY_MS   10
-#define XDR_BLE_RX_LINE_MAX     256
+#define XDR_BLE_RX_LINE_MAX     XDR_LINE_FRAMER_CAP
 // ATT MTU upper bound for a single notification. Default MTU is 23 (~20 bytes
 // payload); we cap a notification at the negotiated MTU minus 3-byte ATT header.
 #define XDR_BLE_NTF_PAYLOAD_MAX 512
@@ -81,13 +82,14 @@ static uint16_t s_mtu;
 // required so that commands arriving faster than the 10ms reactor cadence are
 // buffered, not dropped — matching USB's persistent CDC line buffer behavior.
 #define XDR_BLE_RX_QUEUE_DEPTH  16
-static char s_rx_buf[XDR_BLE_RX_LINE_MAX];
-static int s_rx_len;
+static xdr_line_framer_t s_rx_framer;
+static uint32_t s_rx_overflow_pending;
 static QueueHandle_t s_rx_queue;
 
-// Mutex guarding s_rx_buf / s_rx_len against the GATT write callback (NimBLE
-// host task) — s_conn_handle / s_mtu are also read under it. The client struct
-// itself is owned by the reactor task (gap disconnect only flips s_conn_handle).
+// Mutex guarding s_rx_framer / s_rx_overflow_pending against the GATT write
+// callback (NimBLE host task) — s_conn_handle / s_mtu are also read under it.
+// The client struct itself is owned by the reactor task (gap disconnect only
+// flips s_conn_handle).
 static SemaphoreHandle_t s_state_mutex;
 
 // Forward declarations.
@@ -143,43 +145,28 @@ static int xdr_ble_gatt_access(uint16_t conn_handle, uint16_t attr_handle,
         struct os_mbuf *om = ctxt->om;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         while (om != NULL) {
-            int avail = (int)sizeof(s_rx_buf) - 1 - s_rx_len;
-            int chunk = om->om_len;
-            if (chunk > avail) chunk = avail;
-            if (chunk > 0) {
-                memcpy(s_rx_buf + s_rx_len, om->om_data, (size_t)chunk);
-                s_rx_len += chunk;
-            }
-            om = SLIST_NEXT(om, om_next);
-        }
-
-        int start = 0;
-        for (int i = 0; i < s_rx_len; i++) {
-            char ch = s_rx_buf[i];
-            if (ch == '\r' || ch == '\n') {
-                if (i > start) {
-                    char line[XDR_BLE_RX_LINE_MAX];
-                    int llen = i - start;
-                    if (llen >= (int)sizeof(line)) llen = (int)sizeof(line) - 1;
-                    memcpy(line, s_rx_buf + start, (size_t)llen);
-                    line[llen] = '\0';
+            for (int i = 0; i < om->om_len; i++) {
+                char line[XDR_BLE_RX_LINE_MAX];
+                xdr_line_result_t res = xdr_line_framer_push(
+                    &s_rx_framer, (char)om->om_data[i], line, sizeof(line));
+                if (res == XDR_LINE_READY || res == XDR_LINE_EMPTY) {
+                    if (res == XDR_LINE_EMPTY) {
+                        line[0] = '\0';
+                    }
                     // Non-blocking send: if the queue is full the central is
-                    // flooding faster than the host can process; drop oldest
-                    // semantics would need a peek, so just drop this line and
-                    // log. Depth 16 tolerates bursts well above XDR traffic.
+                    // flooding faster than the host can process; drop this line
+                    // and log. Depth 16 tolerates bursts well above XDR traffic.
                     if (xQueueSend(s_rx_queue, line, 0) != pdTRUE) {
                         ESP_LOGW(TAG, "rx queue full, dropping line");
                     }
+                } else if (res == XDR_LINE_OVERFLOW_DROPPED ||
+                           res == XDR_LINE_FLOOD_DISCONNECT) {
+                    if (s_rx_overflow_pending < UINT32_MAX) {
+                        s_rx_overflow_pending++;
+                    }
                 }
-                start = i + 1;
             }
-        }
-        if (start > 0) {
-            int remain = s_rx_len - start;
-            if (remain > 0) {
-                memmove(s_rx_buf, s_rx_buf + start, (size_t)remain);
-            }
-            s_rx_len = remain;
+            om = SLIST_NEXT(om, om_next);
         }
         xSemaphoreGive(s_state_mutex);
         return 0;
@@ -272,7 +259,8 @@ static int xdr_ble_gap_event(struct ble_gap_event *event, void *arg)
             s_conn_handle = -1;
             s_mtu = BLE_ATT_MTU_DFLT;
         }
-        s_rx_len = 0;
+        xdr_line_framer_reset(&s_rx_framer);
+        s_rx_overflow_pending = 0U;
         xSemaphoreGive(s_state_mutex);
         // Drain any queued lines so a future connection starts clean.
         xQueueReset(s_rx_queue);
@@ -399,10 +387,25 @@ static bool ble_transport_connected(xdr_client_t *c)
 
 static int ble_transport_read_line(xdr_client_t *c, char *buf, int buf_size)
 {
-    (void)c;
+    if (buf == NULL || buf_size <= 0) {
+        return -1;
+    }
+    uint32_t overflow_count = 0U;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    overflow_count = s_rx_overflow_pending;
+    s_rx_overflow_pending = 0U;
+    xSemaphoreGive(s_state_mutex);
+    if (overflow_count > 0U) {
+        static const char k_err[] = "@ERR,range,line_too_long\n";
+        ESP_LOGW(TAG, "overlong rx line dropped (count=%" PRIu32 ")", overflow_count);
+        for (uint32_t i = 0U; i < overflow_count; i++) {
+            (void)xdr_ble_client_tx(c, k_err, sizeof(k_err) - 1U, true);
+        }
+    }
+
     char line[XDR_BLE_RX_LINE_MAX];
     if (xQueueReceive(s_rx_queue, line, 0) != pdTRUE) {
-        return 0;
+        return -1;
     }
     int len = (int)strlen(line);
     if (len >= buf_size) len = buf_size - 1;
@@ -462,7 +465,8 @@ esp_err_t xdr_ble_start(void)
 
     s_conn_handle = -1;
     s_mtu = BLE_ATT_MTU_DFLT;
-    s_rx_len = 0;
+    xdr_line_framer_reset(&s_rx_framer);
+    s_rx_overflow_pending = 0U;
     if (!s_rx_queue) {
         s_rx_queue = xQueueCreate(XDR_BLE_RX_QUEUE_DEPTH, XDR_BLE_RX_LINE_MAX);
         if (!s_rx_queue) {

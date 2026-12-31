@@ -211,11 +211,11 @@ void ui_band_limits_khz(uint8_t band, uint32_t *min_khz, uint32_t *max_khz)
     case UI_BAND_FM:   *min_khz = 46000U;  *max_khz = 327100U; break;
     case UI_BAND_OIRT: *min_khz = 65000U;  *max_khz = 74000U;  break;
     case UI_BAND_AIR:  *min_khz = 108000U; *max_khz = 327100U; break;
-    case UI_BAND_LW:   *min_khz = 5U;      *max_khz = 513U;    break;
-    case UI_BAND_MW:   *min_khz = 520U;    *max_khz = 1720U;   break;
+    case UI_BAND_LW:   *min_khz = 5U;      *max_khz = 519U;    break;
+    case UI_BAND_MW:   *min_khz = 520U;    *max_khz = 1710U;   break;
     case UI_BAND_SW:
     default:
-        *min_khz = 1700U;
+        *min_khz = 1711U;
         *max_khz = 32766U;
         break;
     }

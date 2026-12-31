@@ -30,7 +30,7 @@ typedef enum {
     TUNER_RAW_MODE_DISC,
 } tuner_raw_mode_t;
 
-// DISC profile names match @DISC / @CAP disc_bw_options.
+// DISC profile names match @SIG,disc,<profile> and @CAP,sig disc=.
 typedef enum {
     TUNER_DISC_PROFILE_OFF = 0,
     TUNER_DISC_PROFILE_AUTO,
@@ -195,7 +195,7 @@ esp_err_t tuner_controller_set_iq_mode_bw(tef_iq_mode_t mode, int32_t offset_hz,
 // user-facing Web/XDR mode switches (including direct DISC -> IQ).
 esp_err_t tuner_controller_enter_iq_mode_bw(tef_iq_mode_t mode, int32_t offset_hz,
                                             uint8_t am_filter_choice, uint8_t bw_khz);
-// @MODE,iq path: uses the remembered submode (default lowif12/12 kHz), allows
+// @SIG preferred path: uses the remembered submode (default lowif12/12 kHz), allows
 // switching a non-AM demod on an LW/MW/SW band to plain AM and saves the
 // original state for restore. Returns ESP_ERR_INVALID_STATE on non-AM bands.
 esp_err_t tuner_controller_enter_iq_preferred(uint8_t bw_khz);

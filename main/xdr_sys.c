@@ -15,6 +15,7 @@
 #include "tef6686_xtal_config.h"
 #include "wifi_manager.h"
 #include "xdr_proto_util.h"
+#include "net_audio_guard.h"
 #include "esp_err.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -376,7 +377,7 @@ static void handle_ble_domain(xdr_ext_tx_fn tx, void *ctx, const char *op, const
                    dev.ble_enabled ? 1 : 0);
         return;
     }
-    if (strcasecmp(op, "set") == 0 || strcasecmp(op, "enable") == 0) {
+    if (strcasecmp(op, "set") == 0) {
         int32_t val = 0;
         if (!xdr_parse_strict_i32(rest, false, 0, 1, &val)) {
             sys_err(tx, ctx, "arg", "usage=@SYS,ble,set,<0|1>");
@@ -404,7 +405,7 @@ static void handle_tcp_domain(xdr_ext_tx_fn tx, void *ctx, const char *op, const
                    (unsigned)dev.tcp_port);
         return;
     }
-    if (strcasecmp(op, "enable") == 0 || strcasecmp(op, "set") == 0) {
+    if (strcasecmp(op, "enable") == 0) {
         int32_t val = 0;
         if (!xdr_parse_strict_i32(rest, false, 0, 1, &val)) {
             sys_err(tx, ctx, "arg", "usage=@SYS,tcp,enable,<0|1>");
@@ -418,7 +419,7 @@ static void handle_tcp_domain(xdr_ext_tx_fn tx, void *ctx, const char *op, const
         }
         return;
     }
-    if (strcasecmp(op, "pass") == 0 || strcasecmp(op, "password") == 0) {
+    if (strcasecmp(op, "pass") == 0) {
         if (rest == NULL || rest[0] == '\0') {
             sys_err(tx, ctx, "arg", "usage=@SYS,tcp,pass,<password>");
             return;
@@ -503,8 +504,43 @@ static void handle_net_audio_domain(xdr_ext_tx_fn tx, void *ctx, const char *op,
     }
     if (strcasecmp(op, "host") == 0) {
         if (rest == NULL) {
-            sys_err(tx, ctx, "arg", "usage=@SYS,net_audio,host,<host>");
+            sys_err(tx, ctx, "arg", "usage=@SYS,net_audio,host,<ipv4>");
             return;
+        }
+        if (rest[0] != '\0') {
+            uint32_t octets[4] = {0};
+            char copy[64];
+            size_t rlen = strlen(rest);
+            if (rlen >= sizeof(copy)) {
+                sys_err(tx, ctx, "range", "invalid_ipv4");
+                return;
+            }
+            memcpy(copy, rest, rlen + 1U);
+            char *p = copy;
+            bool ok = true;
+            for (int i = 0; i < 4; i++) {
+                char *dot = (i < 3) ? strchr(p, '.') : NULL;
+                if (i < 3 && dot == NULL) {
+                    ok = false;
+                    break;
+                }
+                if (dot != NULL) {
+                    *dot = '\0';
+                }
+                int32_t v = 0;
+                if (!xdr_parse_strict_i32(p, false, 0, 255, &v)) {
+                    ok = false;
+                    break;
+                }
+                octets[i] = (uint32_t)v;
+                p = dot ? (dot + 1) : p;
+            }
+            uint32_t ipv4 = (octets[0] << 24) | (octets[1] << 16) |
+                            (octets[2] << 8) | octets[3];
+            if (!ok || !net_audio_ipv4_dest_is_allowed(ipv4)) {
+                sys_err(tx, ctx, "range", "invalid_ipv4");
+                return;
+            }
         }
         esp_err_t err = app_settings_set_net_audio_host(rest);
         if (err != ESP_OK) {
