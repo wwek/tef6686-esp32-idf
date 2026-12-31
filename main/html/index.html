@@ -200,6 +200,7 @@ touch-action:manipulation;
 .spec-tune-freq small{color:var(--inst-accent);font-size:.72rem;font-weight:600}
 .spec-tune-step{
 min-height:34px;
+min-width:48px;
 padding:2px 9px;
 border-radius:var(--radius-sm);
 border:1px solid rgba(56,189,248,.45);
@@ -312,9 +313,10 @@ font-size:.74rem;
 color:var(--inst-muted);
 }
 .live-iq-empty-foot button{
-padding:2px 9px;
-font-size:.73rem;
-min-height:28px;
+padding:6px 14px;
+font-size:.74rem;
+min-height:34px;
+min-width:64px;
 box-shadow:none;
 }
 /* Collapsible MPX deep telemetry drawer */
@@ -347,54 +349,78 @@ user-select:none;
 .mpx-details-drawer[open] > summary::after{transform:rotate(90deg)}
 .mpx-details-body{padding:7px 8px 8px}
 .mpx-details-body .mpx-audit-grid{margin-top:0}
-/* Desktop >= 1024px: Two-column Precision Instrument Cockpit */
+/* Desktop >= 1024px: Two-column Precision Instrument Cockpit (fits 1280x900 & 1024x900 in 1 screen) */
 @media(min-width:1024px){
-.wrap.wrap-status{width:min(1380px,100%);padding:10px 16px 18px}
+.wrap.wrap-status{width:min(1380px,100%);padding:6px 14px 14px}
+.wrap.wrap-status header.site{margin-bottom:5px;padding:5px 10px}
+.wrap.wrap-status header.site h1{font-size:.94rem}
+.wrap.wrap-status .inst-bar{margin-bottom:5px;padding:4px 9px}
 .wrap.wrap-status main.grid{
 display:grid;
-grid-template-columns:minmax(0,1.52fr) minmax(330px,388px);
+grid-template-columns:minmax(0,1.56fr) minmax(320px,384px);
 grid-template-areas:
   "hero signal"
   "spectrum audio"
   "spectrum quickscan";
 grid-template-rows:auto auto 1fr;
-gap:9px;
+gap:7px;
 align-items:start;
 }
 .wrap.wrap-status .card.hero{
 text-align:left;
-padding:10px 12px;
-gap:7px;
+padding:8px 11px;
+gap:5px;
 }
 .wrap.wrap-status .hero-tuner{
 display:grid;
 grid-template-columns:minmax(0,1fr) auto;
-gap:6px 10px;
+gap:4px 8px;
 align-items:center;
 }
 .wrap.wrap-status .band-bar{justify-content:flex-start;grid-column:1}
 .wrap.wrap-status .step-row{justify-content:flex-end;grid-column:2}
-.wrap.wrap-status .hero-row{grid-column:1/-1;justify-content:space-between;padding:5px 10px}
+.wrap.wrap-status .hero-row{grid-column:1/-1;justify-content:space-between;padding:3px 8px}
+.wrap.wrap-status .freq{font-size:clamp(2.05rem,3vw,2.9rem);padding:1px 6px}
+.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.75rem,2.4vw,2.35rem)}
+.wrap.wrap-status .tune-btn{width:36px;height:36px;min-height:36px}
 .wrap.wrap-status .freq-wrap{justify-content:center}
 .wrap.wrap-status .mode-bar{grid-column:1;justify-content:flex-start}
 .wrap.wrap-status .hero-pills{grid-column:2;justify-content:flex-end}
-.wrap.wrap-status .presets-bar{grid-column:1/-1;padding-top:6px}
-.wrap.wrap-status .presets-chips{max-height:36px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
-.wrap.wrap-status .presets-chips.expanded{max-height:190px;flex-wrap:wrap;overflow-y:auto}
-.wrap.wrap-status .hero-hint,.wrap.wrap-status #tuneMsg{grid-column:1/-1;text-align:left}
-.wrap.wrap-status #spectrumCard .spec-canvas{height:216px}
-.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:148px}
-.wrap.wrap-status .spec-tune-bar{grid-template-columns:40px minmax(0,1fr) auto 40px;padding:4px 6px}
-.wrap.wrap-status #signalCard{gap:7px;padding:10px 12px}
-.wrap.wrap-status #signalCard .quality{grid-template-columns:repeat(4,minmax(0,1fr))}
-.wrap.wrap-status #audioCard{padding:10px 12px;gap:7px}
-.wrap.wrap-status #audioCard .audio-controls{flex-direction:column;align-items:stretch;gap:7px}
+.wrap.wrap-status .presets-bar{
+grid-column:1/-1;
+display:flex;
+align-items:center;
+gap:8px;
+padding-top:4px;
+}
+.wrap.wrap-status .presets-head{flex:0 0 auto;gap:6px}
+.wrap.wrap-status .presets-chips{flex:1 1 auto;min-width:0;max-height:30px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+.wrap.wrap-status .presets-chips.expanded{max-height:180px;flex-wrap:wrap;overflow-y:auto}
+.wrap.wrap-status .hero-hint,.wrap.wrap-status #tuneMsg{grid-column:1/-1;text-align:left;font-size:.68rem}
+.wrap.wrap-status .hero-hint{display:none}
+.wrap.wrap-status .hero-context{padding-top:5px}
+.wrap.wrap-status .hero-context .section-head{margin-bottom:3px}
+.wrap.wrap-status #spectrumCard{padding:7px 11px;gap:4px}
+.wrap.wrap-status #spectrumCard .spec-canvas{height:192px}
+.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:132px}
+.wrap.wrap-status .spec-tune-bar{grid-template-columns:40px minmax(0,1fr) auto 40px;padding:3px 6px}
+.wrap.wrap-status #signalCard{gap:5px;padding:8px 11px}
+.wrap.wrap-status #signalCard .meters-stack{gap:5px}
+.wrap.wrap-status #signalCard .seg-bar i{height:9px}
+.wrap.wrap-status #signalCard .seg-bar.seg-10 i{height:6px}
+.wrap.wrap-status #signalCard .quality{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.wrap.wrap-status #signalCard .quality .stat{padding:3px 6px}
+.wrap.wrap-status #signalCard .rds-box{padding:5px 8px;gap:3px}
+.wrap.wrap-status #signalCard .rds-ps{font-size:1.05rem}
+.wrap.wrap-status #signalCard .rds-rt{min-height:20px;padding:2px 6px;font-size:.72rem}
+.wrap.wrap-status #audioCard{padding:8px 11px;gap:6px}
+.wrap.wrap-status #audioCard .audio-controls{flex-direction:column;align-items:stretch;gap:6px}
 .wrap.wrap-status #audioCard .audio-buttons{width:100%}
 .wrap.wrap-status #audioCard .audio-buttons button{flex:1 1 auto}
 .wrap.wrap-status #audioCard label.field.audio-vol-field,
 .wrap.wrap-status #audioCard label.field.audio-fmt-field{display:grid;gap:3px;min-width:0;width:100%;flex:none}
 .wrap.wrap-status #audioCard label.field.audio-fmt-field select{width:100%;min-width:0}
-.wrap.wrap-status #quickScanCard{padding:10px 12px}
+.wrap.wrap-status #quickScanCard{padding:8px 11px}
 .wrap.wrap-status .spec-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
 .wrap.wrap-status .mpx-audit-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .wrap.wrap-status .mpx-rds-grid{grid-template-columns:1.1fr 1fr}
@@ -409,32 +435,36 @@ align-items:start;
 .wrap.wrap-status #spectrumCard .spec-canvas{height:200px}
 .wrap.wrap-status #spectrumCard .spec-wf-canvas{height:120px}
 }
-/* Mobile <= 768px (390px iPhone priority): above-the-fold spectrum + >=44px targets + zero overflow */
+/* Mobile <= 768px (390px iPhone priority): above-the-fold spectrum + waterfall + tune bar, >=44x44 targets, zero overflow */
 @media(max-width:768px){
-.wrap.wrap-status{width:100%;padding:6px 8px 18px}
+.wrap.wrap-status{width:100%;padding:4px 6px 16px}
 .wrap.wrap-status header.site{
 flex-direction:row;
-flex-wrap:wrap;
+flex-wrap:nowrap;
 align-items:center;
 justify-content:space-between;
 gap:4px 6px;
-padding:6px 8px;
-margin-bottom:6px;
+padding:3px 6px;
+margin-bottom:4px;
 }
-.wrap.wrap-status header.site .brand{flex:1 1 auto;min-width:0}
-.wrap.wrap-status header.site h1{font-size:.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wrap.wrap-status header.site .top{font-size:.7rem;gap:5px;flex-wrap:nowrap;overflow:hidden}
+.wrap.wrap-status header.site .brand{flex:0 0 auto;min-width:0}
+.wrap.wrap-status header.site h1{display:none}
+.wrap.wrap-status header.site .top{font-size:.69rem;gap:4px;flex-wrap:nowrap;white-space:nowrap;padding:0 2px}
+.wrap.wrap-status header.site .top .dot{flex:0 0 8px;width:8px;height:8px}
+.wrap.wrap-status header.site .top #conntext{display:none}
 .wrap.wrap-status header.site .links{
-width:100%;
+flex:1 1 auto;
+width:auto;
+min-width:0;
 display:flex;
 flex-wrap:nowrap;
 align-items:center;
 justify-content:flex-start;
-gap:4px;
+gap:3px;
 overflow-x:auto;
 -webkit-overflow-scrolling:touch;
 scrollbar-width:none;
-padding-top:2px;
+padding-top:0;
 }
 .wrap.wrap-status header.site .links::-webkit-scrollbar{display:none}
 .wrap.wrap-status header.site .divider{display:none}
@@ -442,23 +472,25 @@ padding-top:2px;
 width:auto;
 flex:0 0 auto;
 flex-wrap:nowrap;
-gap:4px;
+gap:3px;
 }
-.wrap.wrap-status header.site .auth-state:empty{display:none}
+.wrap.wrap-status header.site .auth-state{display:none}
 .wrap.wrap-status header.site .nav-link,
 .wrap.wrap-status header.site .lang-btn,
 .wrap.wrap-status header.site .auth-bar button{
 flex:0 0 auto;
-min-height:36px;
-padding:4px 9px;
-font-size:.75rem;
+min-height:44px;
+min-width:44px;
+padding:4px 8px;
+font-size:.73rem;
 white-space:nowrap;
 display:inline-flex;
 align-items:center;
+justify-content:center;
 }
 .inst-bar{
-margin-bottom:6px;
-padding:4px 7px;
+margin-bottom:4px;
+padding:3px 6px;
 gap:4px;
 flex-wrap:nowrap;
 overflow-x:auto;
@@ -467,7 +499,7 @@ scrollbar-width:none;
 max-width:100%;
 }
 .inst-bar::-webkit-scrollbar{display:none}
-.inst-chip{font-size:.69rem;padding:2px 6px}
+.inst-chip{font-size:.68rem;padding:1px 5px}
 .wrap.wrap-status main.grid{
 display:grid;
 grid-template-columns:minmax(0,1fr);
@@ -477,7 +509,7 @@ grid-template-areas:
   "signal"
   "audio"
   "quickscan";
-gap:7px;
+gap:5px;
 align-items:start;
 }
 .wrap.wrap-status .card.hero,
@@ -485,12 +517,13 @@ align-items:start;
 .wrap.wrap-status #signalCard,
 .wrap.wrap-status #audioCard,
 .wrap.wrap-status #quickScanCard{
-padding:8px 9px;
+padding:6px 7px;
 min-width:0;
 max-width:100%;
 }
-.wrap.wrap-status .card.hero{gap:6px}
-.wrap.wrap-status .hero-tuner{gap:5px}
+.wrap.wrap-status .card.hero{gap:4px}
+.wrap.wrap-status .hero-tuner{gap:4px}
+.wrap.wrap-status .step-row{display:none}
 .wrap.wrap-status .band-bar,
 .wrap.wrap-status .mode-bar,
 .wrap.wrap-status .step-ruler,
@@ -503,7 +536,7 @@ overflow-x:auto;
 scrollbar-width:none;
 justify-content:flex-start;
 max-width:100%;
-padding-bottom:2px;
+padding-bottom:1px;
 }
 .wrap.wrap-status .band-bar::-webkit-scrollbar,
 .wrap.wrap-status .mode-bar::-webkit-scrollbar,
@@ -518,6 +551,7 @@ padding-bottom:2px;
 .wrap.wrap-status .tune-btn,
 .wrap.wrap-status .preset-star-btn,
 .wrap.wrap-status .live-iq-quick-btn,
+.wrap.wrap-status .live-iq-empty-foot button,
 .wrap.wrap-status #specLiveControls button,
 .wrap.wrap-status #specMpxControls button,
 .wrap.wrap-status #specSweepControls button,
@@ -526,67 +560,62 @@ padding-bottom:2px;
 .wrap.wrap-status .ctx-toggle-btn{
 flex:0 0 auto;
 min-height:44px;
+min-width:44px;
 }
-.wrap.wrap-status .band-btn{padding:6px 12px;min-width:48px}
-.wrap.wrap-status .mode-bar .mode-btn{padding:6px 11px;min-width:50px}
+.wrap.wrap-status .band-btn{padding:6px 11px;min-width:48px}
+.wrap.wrap-status .mode-bar .mode-btn{padding:6px 10px;min-width:48px}
 .wrap.wrap-status .step-mark{padding:6px 10px;min-width:46px}
 .wrap.wrap-status .hero-row{
 display:grid;
 grid-template-columns:repeat(4,minmax(0,1fr));
-gap:6px;
-padding:6px;
+gap:4px;
+padding:4px 5px;
 }
 .wrap.wrap-status .hero-row .freq-wrap{
 grid-column:1/-1;
 order:-1;
-padding:2px 0;
+padding:0;
 }
-.wrap.wrap-status .freq{font-size:clamp(2.05rem,10vw,2.65rem);padding:2px 4px}
-.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.65rem,7.8vw,2.2rem)}
+.wrap.wrap-status .freq{font-size:clamp(1.85rem,9vw,2.3rem);padding:0 4px;line-height:1.05}
+.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.55rem,7.2vw,1.95rem)}
 .wrap.wrap-status .hero-row .tune-btn{width:100%;height:44px;min-height:44px;font-size:1.15rem}
-.wrap.wrap-status .hero-pills{justify-content:center;gap:5px}
-.wrap.wrap-status .hero-pills .preset-star-btn{padding:4px 12px;font-size:.76rem}
+.wrap.wrap-status .hero-pills{justify-content:center;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.wrap.wrap-status .hero-pills::-webkit-scrollbar{display:none}
+.wrap.wrap-status .hero-pills .pill{padding:1px 6px;font-size:.66rem;flex:0 0 auto}
+.wrap.wrap-status .hero-pills .preset-star-btn{min-height:44px;min-width:44px;padding:4px 10px;font-size:.72rem}
 .wrap.wrap-status .hero-hint{display:none}
-.wrap.wrap-status .presets-bar{padding-top:5px}
+.wrap.wrap-status .presets-bar{display:none}
 .wrap.wrap-status .presets-chips{max-height:46px}
 .wrap.wrap-status .presets-chips.expanded{flex-wrap:wrap !important;max-height:200px;overflow-y:auto}
-.wrap.wrap-status .preset-chip{flex:0 0 auto;min-height:36px;padding:4px 10px}
+.wrap.wrap-status .preset-chip{flex:0 0 auto;min-height:44px;min-width:44px;padding:4px 10px}
 .wrap.wrap-status .preset-editor{grid-template-columns:1fr 1fr}
 /* Mobile collapsible mode options card so spectrum sits right below frequency */
-.wrap.wrap-status .hero-context{padding-top:6px}
-.wrap.wrap-status .ctx-toggle-btn{display:inline-flex;align-items:center;gap:4px}
+.wrap.wrap-status .hero-context{padding-top:3px}
+.wrap.wrap-status .ctx-toggle-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:44px;min-width:44px;padding:4px 10px}
 .wrap.wrap-status .hero-context.ctx-collapsed .ctx-body{display:none}
 .wrap.wrap-status .hero-context.ctx-collapsed .section-head{margin-bottom:0}
 /* Compact spectrum header & controls above the fold */
-.wrap.wrap-status #spectrumCard .section-head{gap:6px;flex-wrap:nowrap}
+.wrap.wrap-status #spectrumCard{gap:4px}
+.wrap.wrap-status #spectrumCard .section-head{gap:5px;flex-wrap:nowrap;margin-bottom:0}
 .wrap.wrap-status #spectrumCard .section-head h2{display:none}
-.wrap.wrap-status .spec-tabs{flex:1 1 auto;min-width:0;gap:5px}
-.wrap.wrap-status .spec-tabs .mode-btn{padding:6px 11px;font-size:.76rem}
+.wrap.wrap-status .spec-tabs{flex:1 1 auto;min-width:0;gap:4px}
+.wrap.wrap-status .spec-tabs .mode-btn{padding:6px 10px;font-size:.74rem}
 .wrap.wrap-status #specBadge{flex:0 0 auto}
-.wrap.wrap-status #spectrumCard .spec-controls{gap:5px;align-items:center}
-.wrap.wrap-status .spec-est-note{flex:0 0 auto;margin-left:0}
-.wrap.wrap-status #spectrumCard .spec-canvas{height:136px}
-.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:112px}
-.wrap.wrap-status .spec-tune-bar{grid-template-columns:48px minmax(0,1fr) auto 48px;gap:5px;padding:5px}
+.wrap.wrap-status #spectrumCard .spec-controls{gap:4px;align-items:center}
+.wrap.wrap-status .spec-est-note{display:none}
+.wrap.wrap-status #spectrumCard .spec-canvas{height:132px}
+.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:104px}
+.wrap.wrap-status .spec-tune-bar{grid-template-columns:48px minmax(0,1fr) minmax(52px,auto) 48px;gap:4px;padding:4px}
 .wrap.wrap-status .spec-tune-btn,
 .wrap.wrap-status .spec-tune-freq,
-.wrap.wrap-status .spec-tune-step{min-height:44px}
-.wrap.wrap-status .presets-bar{display:none}
-.wrap.wrap-status .hero-row{padding:4px 5px;gap:4px 5px}
-.wrap.wrap-status .freq{font-size:clamp(1.9rem,9.2vw,2.35rem);padding:1px 4px}
-.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.55rem,7.2vw,1.95rem)}
-.wrap.wrap-status .hero-pills{gap:4px}
-.wrap.wrap-status .hero-pills .pill{padding:1px 6px;font-size:.66rem}
-.wrap.wrap-status .hero-pills .preset-star-btn{min-height:36px;padding:2px 9px;font-size:.7rem}
-.wrap.wrap-status .hero-context{padding-top:4px}
-.wrap.wrap-status .hero-context.ctx-collapsed .ctx-toggle-btn{min-height:36px;padding:2px 9px}
-.wrap.wrap-status .band-btn,.wrap.wrap-status .mode-bar .mode-btn,.wrap.wrap-status .step-mark{min-height:44px}
-.spec-canvas-wrap.is-empty{min-height:236px}
-.live-iq-empty{padding:12px 10px;gap:8px}
-.live-iq-empty-title{font-size:.88rem}
-.live-iq-empty-desc{font-size:.74rem}
+.wrap.wrap-status .spec-tune-step{min-height:44px;min-width:48px}
+.spec-canvas-wrap.is-empty{min-height:228px}
+.live-iq-empty{padding:10px 8px;gap:6px}
+.live-iq-empty-title{font-size:.86rem}
+.live-iq-empty-desc{font-size:.72rem;line-height:1.35}
 .live-iq-quick-actions{gap:6px}
-.live-iq-quick-btn{flex:1 1 calc(50% - 6px);min-width:136px;padding:8px 10px;font-size:.74rem}
+.live-iq-quick-btn{flex:1 1 calc(50% - 6px);min-width:136px;padding:6px 9px;font-size:.73rem}
+.live-iq-empty-foot button{min-height:44px;min-width:56px;padding:6px 14px;font-size:.76rem}
 .wrap.wrap-status .mpx-details-drawer > summary{min-height:44px;padding:8px 10px}
 .wrap.wrap-status .quality{grid-template-columns:repeat(2,minmax(0,1fr))}
 .wrap.wrap-status .spec-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -596,7 +625,7 @@ padding:2px 0;
 .wrap.wrap-status .audio-vol-field,
 .wrap.wrap-status .audio-fmt-field{min-width:0;width:100%;flex:1 1 100%}
 .wrap.wrap-status .quick-scan-actions button{flex:1 1 auto}
-.wrap.wrap-status .spec-foot{font-size:.7rem}
+.wrap.wrap-status .spec-foot{font-size:.68rem}
 }
 </style>
 </head>
@@ -1262,7 +1291,7 @@ let currentFreqKhz=0,currentFreqHz=0;
 let currentStepHz=50000,lastBackendStepHz=null;
 let stepKey='';
 let freqEditing=false;
-let pollTimer=null,polling=false,connOnline=false;
+let pollTimer=null,polling=false,pollQueued=false,connOnline=false,stateEpoch=0,stateLockUntil=0;
 let uptimeBaseSeconds=null,uptimeBaseMillis=0,uptimeTimer=null;
 let pendingTuneAction=null,pendingV3Action=null,pendingAudioPlay=false;
 let tuneTimer=null,tunePending=null,tunePendingUntil=0,tuneSeq=0,seekBusy=false;
@@ -1889,11 +1918,13 @@ async function getJson(path,handler){
 try{const r=await fetch(path);if(r.ok)handler(await r.json());}catch(_e){}
 }
 function poll(){
-if(polling)return;
+if(polling){pollQueued=true;return;}
 polling=true;
+const reqEpoch=stateEpoch;
 fetch('/api/state')
 .then(r=>{if(!r.ok)throw new Error('state');return r.json()})
 .then(d=>{
+if(reqEpoch!==stateEpoch||Date.now()<stateLockUntil)return;
 setConn(true);
 applyExtState(d);
 updateStatus(d.status);
@@ -1902,8 +1933,11 @@ updateRds(d.rds);
 updateV3UI();
 updateWorkBadge();
 })
-.catch(()=>{setConn(false);updateWorkBadge();})
-.finally(()=>{polling=false});
+.catch(()=>{if(reqEpoch!==stateEpoch)return;setConn(false);updateWorkBadge();})
+.finally(()=>{
+polling=false;
+if(pollQueued){pollQueued=false;if(Date.now()>=stateLockUntil)poll();}
+});
 }
 function startPoll(){if(pollTimer)return;poll();pollTimer=setInterval(poll,2000);}
 function stopPoll(){if(!pollTimer)return;clearInterval(pollTimer);pollTimer=null;}
@@ -3704,7 +3738,8 @@ function specDrawMpx(){
 const g=specPrepCanvas();
 if(!g)return;
 const {ctx,w,h}=g;
-const padL=40,padR=10,padT=20,padB=22;
+ctx.textBaseline='alphabetic';
+const padL=40,padR=10,padT=18,padB=22;
 const pw=w-padL-padR,ph=h-padT-padB;
 ctx.fillStyle='#080c12';
 ctx.fillRect(0,0,w,h);
@@ -4185,6 +4220,10 @@ return;
 liveSwitchBusy=true;
 liveLastError='';
 liveLastData=null;
+stateEpoch++;
+stateLockUntil=Date.now()+3500;
+tunePending=freqHz;
+tunePendingUntil=Date.now()+3500;
 if(mpxRunning)specSetMpxRunning(false);
 if(liveRunning)specSetLiveRunning(false,true);
 specWfClear();
@@ -4193,15 +4232,20 @@ const body={band:band,freq_hz:freqHz,demod:demod||'am'};
 if(lastV3RawMode!=='off')body.raw_mode='off';
 try{
 const d=await AuthBar.apiPost('/api/tuner-ext',body,true);
+stateEpoch++;
+tunePending=null;tunePendingUntil=0;
+stateLockUntil=Date.now()+800;
 applyExtState(d);
 updateBandButtons();
 updateV3UI();
-poll();
 specMode='live';
 liveSwitchBusy=false;
 specSetLiveRunning(true,true);
+setTimeout(()=>{if(Date.now()>=stateLockUntil)poll();},850);
 }catch(e){
 liveSwitchBusy=false;
+tunePending=null;tunePendingUntil=0;
+stateLockUntil=0;
 if(AuthBar.handleAuthError(e)){renderLiveIqEmptyState();return;}
 liveLastError=(e&&e.message)||'switch failed';
 setMsgKey('specMsg','spec_err',{err:liveLastError},'err');
@@ -4332,7 +4376,8 @@ function specDrawLive(){
 const g=specPrepCanvas();
 if(!g)return;
 const {ctx,w,h}=g;
-const padL=40,padR=10,padT=20,padB=22;
+ctx.textBaseline='alphabetic';
+const padL=40,padR=10,padT=18,padB=22;
 const pw=Math.max(20,w-padL-padR),ph=Math.max(20,h-padT-padB);
 const bg=liveTheme===0?'#f6f1e7':(liveTheme===2?'#110a07':'#060d18');
 const gridCol=liveTheme===0?'rgba(80,60,40,0.16)':'rgba(120,160,220,0.16)';
@@ -5090,6 +5135,10 @@ const zh=liveIqZh();
 const isFine=(currentDemod==='usb'||currentDemod==='lsb'||currentDemod==='cw'||currentDemod==='rtty'||currentDemod==='psk');
 const label=(targetHz/1000).toFixed(isFine?2:1)+' kHz';
 // Optimistically move the dial marker on the current frame without shifting the trace until the next frame arrives.
+stateEpoch++;
+stateLockUntil=Date.now()+2500;
+tunePending=targetHz;
+tunePendingUntil=Date.now()+2500;
 if(liveLastData){
 if(!Number.isFinite(liveLastData.view_start_hz)){
 liveLastData.view_start_hz=hit.leftHz;
@@ -5103,14 +5152,19 @@ if(!freqEditing)updateFreqDisplay();
 specDrawLive();
 try{
 const d=await AuthBar.apiPost('/api/tuner-ext',{freq_hz:targetHz},true);
+stateEpoch++;
+tunePending=null;tunePendingUntil=0;
+stateLockUntil=Date.now()+600;
 applyExtState(d);
 updateBandButtons();
 updateV3UI();
 const el=document.getElementById('specMsg');
 if(el){el.textContent=(zh?'已调谐 ':'Tuned ')+label;el.className='msg ok';}
-poll();
+setTimeout(()=>{if(Date.now()>=stateLockUntil)poll();},650);
 specDrawLive();
 }catch(e){
+tunePending=null;tunePendingUntil=0;
+stateLockUntil=0;
 if(AuthBar.handleAuthError(e)){renderLiveIqEmptyState();return;}
 setMsgKey('specMsg','spec_err',{err:(e&&e.message)||'tune failed'},'err');
 poll();
