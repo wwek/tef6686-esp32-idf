@@ -186,6 +186,29 @@
 <div class="note warn-text hidden" id="iqCapsHint" data-i18n="v3_iq_v102_hint"></div>
 <div class="note warn-text hidden" id="iqAnalogHint" data-i18n="v3_iq_analog_hint"></div>
 <div class="note warn-text hidden" id="iqDraftHint" data-i18n="v3_iq_draft_hint"></div>
+<div class="iq-wf-box" id="iqWfBox">
+<div class="iq-wf-bar">
+<span class="iq-wf-title">IQ Spectrum &amp; Waterfall (48 kHz client FFT)</span>
+<label class="iq-wf-ctl">FFT
+<select id="iqWfSize"><option value="1024" selected>1024</option><option value="2048">2048</option></select>
+</label>
+<label class="iq-wf-ctl">Floor
+<input id="iqWfFloor" type="range" min="-110" max="-45" step="1" value="-92">
+<span id="iqWfFloorVal" class="mono">-92 dB</span>
+</label>
+<label class="iq-wf-ctl"><input id="iqWfCal" type="checkbox" checked> I/Q Cal</label>
+<button class="secondary compact" id="iqWfClearBtn" type="button">Clear</button>
+<button class="compact" id="iqWfStartBtn" type="button">Start PCM</button>
+</div>
+<div class="iq-wf-wrap">
+<canvas class="iq-wf-spec" id="iqWfSpec" width="512" height="96"></canvas>
+<canvas class="iq-wf-fall" id="iqWfFall" width="512" height="150"></canvas>
+</div>
+<div class="iq-wf-foot">
+<span id="iqWfStatus">Idle - click Start PCM to stream lossless 48 kHz stereo PCM</span>
+<span id="iqWfCursor">--</span>
+</div>
+</div>
 <div class="guide-box" id="iqGuideBaseline">
 <div><b>OnAir</b> · <span data-i18n="guide_iq_onair"></span></div>
 <div><b>Dream</b> · <span data-i18n="guide_iq_dream"></span></div>
@@ -1231,6 +1254,7 @@ audioBufferMs=null;
 audioRawActive=false;
 lastDropTotal=0;
 waveSamples.fill(0);
+iqWfReset();
 }
 function updateReconnectBtn(show){
 const btn=document.getElementById('audioReconnectBtn');
@@ -1309,6 +1333,7 @@ if(audioRawActive)setAudioMsgKey('audio_raw_warning',null,'warn');
 else setAudioMsgKey('audio_connected',null,'ok');
 }
 updateWaveFromSamples(pkt.samples);
+iqWfPushSamples(pkt.samples,pkt.raw);
 updateAudioStatusLine();
 feedPlayer(pkt.samples,pkt.raw);
 };
@@ -1541,6 +1566,8 @@ showEl('decoderRttyBtn',mode==='rtty');
 showEl('decoderReverseBtn',mode==='cw'||mode==='rtty');
 showEl('discPanel',mode==='disc');
 showEl('iqPanel',mode==='iq');
+if(mode==='iq')iqWfSyncStatus();
+else iqWfStopLoop();
 renderPills();
 syncDiscProfileOptions();
 renderIqHints();
@@ -1567,6 +1594,328 @@ updateWorkBadge();
 async function refreshExt(){
 try{const r=await fetch('/api/tuner-ext');if(r.ok){applyExtState(await r.json());updateV3UI();}}catch(_e){}
 }
+// --- Client-side IQ Spectrum & Waterfall (engineering-grade throttled FFT) ---
+// Design:
+//   - ws.onmessage ONLY appends samples into a pre-allocated ring buffer (O(1), zero GC).
+//   - FFT & Canvas rendering run solely inside a demand-driven rAF loop capped at ~30 fps
+//     and automatically suspended when hidden (tab backgrounded), outside IQ mode, or idle.
+//   - Pre-computed Hann window, bit-reversal table, twiddle sin/cos LUT, and packed
+//     Uint32Array waterfall palette remove all Math.cos/sin & per-channel writes from hot loops.
+const IQ_WF_MAX_N=2048;
+const IQ_WF_SPAN=48000;
+const IQ_WF_W=512;
+const IQ_WF_H_FALL=150;
+const IQ_WF_MIN_FRAME_MS=33; // ~30 fps cap (smooth for human eyes, light on CPU/battery)
+let iqWfN=1024;
+let iqWfFloor=-92;
+let iqWfCal=true;
+let iqWfRingI=new Float32Array(IQ_WF_MAX_N);
+let iqWfRingQ=new Float32Array(IQ_WF_MAX_N);
+let iqWfWpos=0;
+let iqWfFill=0;
+let iqWfNewSamples=0;
+let iqWfRaf=0;
+let iqWfLastDrawMs=0;
+let iqWfDcI=0,iqWfDcQ=0,iqWfPwrI=1e-4,iqWfPwrQ=1e-4,iqWfCorr=0;
+let iqWfWin=null,iqWfBitRev=null,iqWfCos=null,iqWfSin=null;
+let iqWfRe=null,iqWfIm=null,iqWfMag=null,iqWfSmooth=null,iqWfPeak=null;
+let iqWfRow=null,iqWfRow32=null,iqWfPal32=null;
+let iqWfSctx=null,iqWfFctx=null;
+let iqWfStatusTick=0;
+function iqWfBuildPalette32(){
+const p=new Uint32Array(256);
+const stops=[
+[0,5,9,18],[48,14,42,102],[96,0,128,196],[144,0,210,168],
+[192,168,232,48],[228,248,184,24],[255,238,52,48]
+];
+for(let i=0;i<256;i++){
+let k=0;while(k<stops.length-2&&i>stops[k+1][0])k++;
+const a=stops[k],b=stops[k+1];
+const t=b[0]>a[0]?(i-a[0])/(b[0]-a[0]):0;
+const r=Math.round(a[1]+(b[1]-a[1])*t)&255;
+const g=Math.round(a[2]+(b[2]-a[2])*t)&255;
+const bl=Math.round(a[3]+(b[3]-a[3])*t)&255;
+// Little-endian ABGR packed for ImageData Uint32Array
+p[i]=(255<<24)|(bl<<16)|(g<<8)|r;
+}
+return p;
+}
+function iqWfEnsureBuffers(){
+if(!iqWfPal32)iqWfPal32=iqWfBuildPalette32();
+if(iqWfRe&&iqWfRe.length===iqWfN)return;
+const n=iqWfN;
+const bits=Math.round(Math.log2(n));
+iqWfWin=new Float32Array(n);
+iqWfBitRev=new Uint16Array(n);
+iqWfCos=new Float32Array(n>>1);
+iqWfSin=new Float32Array(n>>1);
+const invNm1=1/(n-1);
+for(let i=0;i<n;i++){
+iqWfWin[i]=0.5*(1-Math.cos(2*Math.PI*i*invNm1));
+let x=i,rev=0;
+for(let b=0;b<bits;b++){rev=(rev<<1)|(x&1);x>>=1;}
+iqWfBitRev[i]=rev;
+}
+for(let k=0;k<(n>>1);k++){
+const ang=-2*Math.PI*k/n;
+iqWfCos[k]=Math.cos(ang);
+iqWfSin[k]=Math.sin(ang);
+}
+iqWfRe=new Float32Array(n);
+iqWfIm=new Float32Array(n);
+iqWfMag=new Float32Array(IQ_WF_W);
+iqWfSmooth=new Float32Array(IQ_WF_W);
+iqWfPeak=new Float32Array(IQ_WF_W);
+iqWfSmooth.fill(-120);
+iqWfPeak.fill(-120);
+iqWfRow=new ImageData(IQ_WF_W,1);
+iqWfRow32=new Uint32Array(iqWfRow.data.buffer);
+}
+function iqWfFft(re,im){
+const n=re.length;
+const rev=iqWfBitRev;
+const cosT=iqWfCos,sinT=iqWfSin;
+for(let i=0;i<n;i++){
+const j=rev[i];
+if(i<j){
+let t=re[i];re[i]=re[j];re[j]=t;
+t=im[i];im[i]=im[j];im[j]=t;
+}
+}
+for(let len=2;len<=n;len<<=1){
+const half=len>>1;
+const step=n/len;
+for(let i=0;i<n;i+=len){
+let tw=0;
+for(let j=0;j<half;j++,tw+=step){
+const a=i+j,b=a+half;
+const wr=cosT[tw],wi=sinT[tw];
+const tr=re[b]*wr-im[b]*wi;
+const ti=re[b]*wi+im[b]*wr;
+re[b]=re[a]-tr;im[b]=im[a]-ti;
+re[a]+=tr;im[a]+=ti;
+}
+}
+}
+}
+function iqWfStopLoop(){
+if(iqWfRaf){cancelAnimationFrame(iqWfRaf);iqWfRaf=0;}
+}
+function iqWfReset(){
+iqWfStopLoop();
+iqWfFill=0;iqWfWpos=0;iqWfNewSamples=0;iqWfLastDrawMs=0;
+iqWfDcI=0;iqWfDcQ=0;iqWfPwrI=1e-4;iqWfPwrQ=1e-4;iqWfCorr=0;
+if(iqWfSmooth)iqWfSmooth.fill(-120);
+if(iqWfPeak)iqWfPeak.fill(-120);
+iqWfSyncStatus();
+}
+function iqWfClear(){
+iqWfReset();
+const fc=document.getElementById('iqWfFall');
+const sc=document.getElementById('iqWfSpec');
+if(fc){const c=iqWfFctx||(iqWfFctx=fc.getContext('2d',{alpha:false}));c.fillStyle='#070a0f';c.fillRect(0,0,fc.width,fc.height);}
+if(sc){const c=iqWfSctx||(iqWfSctx=sc.getContext('2d',{alpha:false}));c.fillStyle='#070a0f';c.fillRect(0,0,sc.width,sc.height);}
+}
+function iqWfIsComplex(){return currentIqOffset()!==12000;}
+function iqWfSyncStatus(){
+const st=document.getElementById('iqWfStatus');
+const btn=document.getElementById('iqWfStartBtn');
+if(!st)return;
+const fmt=(document.getElementById('audioFmt')||{}).value||'pcm';
+const active=audioPlaying||audioConnecting;
+if(btn)btn.classList.toggle('hidden',active);
+if(!active){
+st.textContent='Idle - click Start PCM to stream lossless 48 kHz stereo PCM';
+return;
+}
+const modeLabel=iqWfIsComplex()?'Complex I/Q (-24..+24 kHz)':'Real Low-IF12 (0..+24 kHz)';
+const fmtLabel=fmt==='pcm'?'PCM lossless':'ADPCM (switch Format to PCM for clean floor)';
+st.textContent=modeLabel+' · '+fmtLabel+' · '+iqWfN+'pt @ <=30 fps';
+}
+function iqWfScheduleLoop(){
+if(iqWfRaf||lastV3RawMode!=='iq'||document.hidden)return;
+iqWfRaf=requestAnimationFrame(iqWfLoop);
+}
+function iqWfLoop(now){
+iqWfRaf=0;
+if(lastV3RawMode!=='iq'||document.hidden||!(audioPlaying||audioConnecting))return;
+const hop=iqWfN>>1;
+if(iqWfFill>=iqWfN&&iqWfNewSamples>=hop&&(now-iqWfLastDrawMs)>=IQ_WF_MIN_FRAME_MS){
+iqWfNewSamples=0;
+iqWfLastDrawMs=now;
+iqWfRenderFrame();
+if((now-iqWfStatusTick)>=1000){iqWfStatusTick=now;iqWfSyncStatus();}
+}
+iqWfRaf=requestAnimationFrame(iqWfLoop);
+}
+function iqWfPushSamples(samples,_raw){
+if(lastV3RawMode!=='iq'||!samples||samples.length<2)return;
+const frames=samples.length>>1;
+const cal=iqWfCal&&iqWfIsComplex();
+let wp=iqWfWpos;
+for(let i=0;i<frames;i++){
+let iv=samples[i*2];
+let qv=samples[i*2+1];
+if(cal){
+iqWfDcI+=(iv-iqWfDcI)*0.002;
+iqWfDcQ+=(qv-iqWfDcQ)*0.002;
+iv-=iqWfDcI;
+qv-=iqWfDcQ;
+iqWfPwrI+=(iv*iv-iqWfPwrI)*0.002;
+iqWfPwrQ+=(qv*qv-iqWfPwrQ)*0.002;
+iqWfCorr+=(iv*qv-iqWfCorr)*0.002;
+let alpha=iqWfPwrI>1e-8?iqWfCorr/iqWfPwrI:0;
+if(alpha>0.5)alpha=0.5;else if(alpha<-0.5)alpha=-0.5;
+qv-=alpha*iv;
+let gain=iqWfPwrQ>1e-8?Math.sqrt(iqWfPwrI/iqWfPwrQ):1;
+if(gain>2)gain=2;else if(gain<0.5)gain=0.5;
+qv*=gain;
+}
+iqWfRingI[wp]=iv;
+iqWfRingQ[wp]=qv;
+wp=(wp+1)&(IQ_WF_MAX_N-1);
+}
+iqWfWpos=wp;
+iqWfFill=Math.min(IQ_WF_MAX_N,iqWfFill+frames);
+iqWfNewSamples+=frames;
+if(!document.hidden)iqWfScheduleLoop();
+}
+function iqWfRenderFrame(){
+const sc=document.getElementById('iqWfSpec');
+const fc=document.getElementById('iqWfFall');
+if(!sc||!fc)return;
+iqWfEnsureBuffers();
+if(!iqWfSctx)iqWfSctx=sc.getContext('2d',{alpha:false});
+if(!iqWfFctx)iqWfFctx=fc.getContext('2d',{alpha:false});
+const n=iqWfN;
+const mask=IQ_WF_MAX_N-1;
+const isCplx=iqWfIsComplex();
+const start=(iqWfWpos-n+IQ_WF_MAX_N)&mask;
+const win=iqWfWin,re=iqWfRe,im=iqWfIm;
+for(let i=0;i<n;i++){
+const idx=(start+i)&mask;
+const w=win[i];
+re[i]=iqWfRingI[idx]*w;
+im[i]=isCplx?iqWfRingQ[idx]*w:0;
+}
+iqWfFft(re,im);
+const normScale=4/n; // coherent gain compensation for Hann window
+const normSq=normScale*normScale;
+const bins=isCplx?n:(n>>1);
+const halfN=n>>1;
+const mag=iqWfMag,sm=iqWfSmooth,pk=iqWfPeak;
+for(let x=0;x<IQ_WF_W;x++){
+const p0=(x*bins/IQ_WF_W)|0;
+const p1=Math.max(p0+1,((x+1)*bins/IQ_WF_W)|0);
+let maxPwr=1e-12;
+for(let p=p0;p<p1;p++){
+const k=isCplx?((p+halfN)&(n-1)):p;
+const m=(re[k]*re[k]+im[k]*im[k])*normSq;
+if(m>maxPwr)maxPwr=m;
+}
+const db=10*Math.log10(maxPwr);
+mag[x]=db;
+sm[x]=sm[x]<-119?db:(sm[x]*0.65+db*0.35);
+pk[x]=db>pk[x]?db:(pk[x]-0.45);
+if(pk[x]<sm[x])pk[x]=sm[x];
+}
+const range=Math.max(20,-iqWfFloor);
+const invRange=1/range;
+const sctx=iqWfSctx;
+const sw=sc.width,sh=sc.height;
+sctx.fillStyle='#070a0f';
+sctx.fillRect(0,0,sw,sh);
+sctx.strokeStyle='rgba(255,255,255,0.08)';
+sctx.lineWidth=1;
+for(let g=1;g<4;g++){
+const gy=Math.round((sh*g)/4)+0.5;
+sctx.beginPath();sctx.moveTo(0,gy);sctx.lineTo(sw,gy);sctx.stroke();
+}
+const cx=Math.round(sw*0.5)+0.5;
+sctx.strokeStyle='rgba(74,144,226,0.45)';
+sctx.beginPath();sctx.moveTo(cx,0);sctx.lineTo(cx,sh);sctx.stroke();
+// Subtle peak-hold envelope
+sctx.beginPath();
+for(let x=0;x<IQ_WF_W;x++){
+const nrm=Math.max(0,Math.min(1,(pk[x]-iqWfFloor)*invRange));
+const y=sh-1-nrm*(sh-6);
+if(x===0)sctx.moveTo(x,y);else sctx.lineTo(x,y);
+}
+sctx.strokeStyle='rgba(241,196,15,0.42)';
+sctx.lineWidth=1;
+sctx.stroke();
+// Live smoothed spectrum trace + soft fill
+sctx.beginPath();
+for(let x=0;x<IQ_WF_W;x++){
+const nrm=Math.max(0,Math.min(1,(sm[x]-iqWfFloor)*invRange));
+const y=sh-1-nrm*(sh-6);
+if(x===0)sctx.moveTo(x,y);else sctx.lineTo(x,y);
+}
+sctx.strokeStyle='#4cc9f0';
+sctx.lineWidth=1.4;
+sctx.stroke();
+sctx.lineTo(sw-1,sh);sctx.lineTo(0,sh);sctx.closePath();
+sctx.fillStyle='rgba(74,144,226,0.16)';
+sctx.fill();
+sctx.fillStyle='rgba(200,214,229,0.75)';
+sctx.font='10px monospace';
+sctx.fillText(isCplx?'-24k':'0k',4,11);
+sctx.fillText(isCplx?'0k':'12k',cx+4,11);
+sctx.fillText('+24k',sw-30,11);
+// Scroll waterfall down by 1 px and write packed 32-bit RGBA row at y=0
+const fctx=iqWfFctx;
+fctx.drawImage(fc,0,0,IQ_WF_W,IQ_WF_H_FALL-1,0,1,IQ_WF_W,IQ_WF_H_FALL-1);
+const rd32=iqWfRow32,pal32=iqWfPal32;
+for(let x=0;x<IQ_WF_W;x++){
+const nrm=(mag[x]-iqWfFloor)*invRange;
+const ci=nrm<=0?0:(nrm>=1?255:((nrm*255)|0));
+rd32[x]=pal32[ci];
+}
+fctx.putImageData(iqWfRow,0,0);
+}
+function iqWfUpdateCursor(ev){
+const cur=document.getElementById('iqWfCursor');
+if(!cur||!ev)return;
+const r=ev.currentTarget.getBoundingClientRect();
+const frac=Math.max(0,Math.min(1,(ev.clientX-r.left)/Math.max(1,r.width)));
+const isCplx=iqWfIsComplex();
+const offHz=Math.round(isCplx?((frac-0.5)*IQ_WF_SPAN):(frac*IQ_WF_SPAN*0.5));
+const bin=Math.min(IQ_WF_W-1,(frac*IQ_WF_W)|0);
+const db=iqWfSmooth?iqWfSmooth[bin].toFixed(1):'--';
+const sign=offHz>=0?'+':'';
+cur.textContent=sign+(offHz/1000).toFixed(2)+' kHz · '+db+' dBFS';
+}
+(function initIqWaterfallControls(){
+const sz=document.getElementById('iqWfSize');
+if(sz)sz.addEventListener('change',e=>{iqWfN=Number(e.target.value)===2048?2048:1024;iqWfReset();});
+const fl=document.getElementById('iqWfFloor');
+if(fl)fl.addEventListener('input',e=>{
+iqWfFloor=Number(e.target.value)||-92;
+const fv=document.getElementById('iqWfFloorVal');
+if(fv)fv.textContent=iqWfFloor+' dB';
+});
+const cal=document.getElementById('iqWfCal');
+if(cal)cal.addEventListener('change',e=>{iqWfCal=!!e.target.checked;iqWfReset();});
+const clr=document.getElementById('iqWfClearBtn');
+if(clr)clr.addEventListener('click',iqWfClear);
+const st=document.getElementById('iqWfStartBtn');
+if(st)st.addEventListener('click',()=>{
+const fmt=document.getElementById('audioFmt');
+if(fmt)fmt.value='pcm';
+startAudio();
+iqWfSyncStatus();
+});
+document.addEventListener('visibilitychange',()=>{
+if(document.hidden)iqWfStopLoop();
+else if(lastV3RawMode==='iq'&&(audioPlaying||audioConnecting))iqWfScheduleLoop();
+});
+['iqWfSpec','iqWfFall'].forEach(id=>{
+const el=document.getElementById(id);
+if(!el)return;
+el.addEventListener('mousemove',iqWfUpdateCursor);
+el.addEventListener('mouseleave',()=>{const c=document.getElementById('iqWfCursor');if(c)c.textContent='--';});
+});
+})();
 function v3Post(body,okKey,onFail){
 if(!window.AuthBar||!AuthBar.getToken()){
 if(onFail)onFail();
