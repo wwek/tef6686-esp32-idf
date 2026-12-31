@@ -39,6 +39,7 @@ build_profile() {
 
     arduino-cli compile \
         --fqbn "${FQBN}" \
+        --warnings all \
         --library "${TUSB_PATH}" \
         --build-path "${out_dir}" \
         --build-property "compiler.c.extra_flags=${c_flags}" \
@@ -69,28 +70,36 @@ PY
     fi
 }
 
-TARGET="${1:-all}"
+TARGET="${1:-auto-full}"
 case "${TARGET}" in
+    auto-full)
+        build_profile "auto-full" "-DTEF_PATCH_AUTO=1 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
+        ;;
+    auto-slim)
+        build_profile "auto-slim" "-DTEF_PATCH_AUTO=1 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
+        ;;
     v205-full)
-        build_profile "v205-full" "-DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
+        build_profile "v205-full" "-DTEF_PATCH_AUTO=0 -DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
         ;;
     v205-slim)
-        build_profile "v205-slim" "-DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
+        build_profile "v205-slim" "-DTEF_PATCH_AUTO=0 -DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
         ;;
     v102-full)
-        build_profile "v102-full" "-DTEF_CHIP_V205=0 -DTEF_CHIP_V102=1 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
+        build_profile "v102-full" "-DTEF_PATCH_AUTO=0 -DTEF_CHIP_V205=0 -DTEF_CHIP_V102=1 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
         ;;
     v102-slim)
-        build_profile "v102-slim" "-DTEF_CHIP_V205=0 -DTEF_CHIP_V102=1 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
+        build_profile "v102-slim" "-DTEF_PATCH_AUTO=0 -DTEF_CHIP_V205=0 -DTEF_CHIP_V102=1 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
         ;;
     all)
-        build_profile "v205-full" "-DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
-        build_profile "v205-slim" "-DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
-        build_profile "v102-full" "-DTEF_CHIP_V205=0 -DTEF_CHIP_V102=1 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
-        build_profile "v102-slim" "-DTEF_CHIP_V205=0 -DTEF_CHIP_V102=1 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
+        build_profile "auto-full" "-DTEF_PATCH_AUTO=1 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
+        build_profile "auto-slim" "-DTEF_PATCH_AUTO=1 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
+        build_profile "v205-full" "-DTEF_PATCH_AUTO=0 -DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
+        build_profile "v205-slim" "-DTEF_PATCH_AUTO=0 -DTEF_CHIP_V205=1 -DTEF_CHIP_V102=0 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
+        build_profile "v102-full" "-DTEF_PATCH_AUTO=0 -DTEF_CHIP_V205=0 -DTEF_CHIP_V102=1 -DTEF_ENABLE_IQ=1 -DTEF_ENABLE_AIR=1"
+        build_profile "v102-slim" "-DTEF_PATCH_AUTO=0 -DTEF_CHIP_V205=0 -DTEF_CHIP_V102=1 -DTEF_SLIM_BUILD=1 -DTEF_ENABLE_IQ=1"
         ;;
     *)
-        echo "Usage: $0 [v205-full|v205-slim|v102-full|v102-slim|all]" >&2
+        echo "Usage: $0 [auto-full|auto-slim|v205-full|v205-slim|v102-full|v102-slim|all]" >&2
         exit 1
         ;;
 esac
