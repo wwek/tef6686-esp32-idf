@@ -57,7 +57,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details. Dependency flow mu
 ## 5. Code Style, Privacy & Git Hygiene
 
 - **ASCII & English Comments**: Source files use ASCII with concise English comments explaining non-obvious hardware/protocol constraints.
-- **English Conventional Commits**: All Git commits and PR titles use concise English Conventional Commits (`feat(ui): ...`, `fix(xdr_tcp): ...`, `docs: ...`, `ci: ...`).
+- **English Conventional Commits (Default)**: All Git commits and PR titles in this repository **must default to English** using concise Conventional Commits (`feat(ui): ...`, `fix(xdr_tcp): ...`, `docs: ...`, `ci: ...`), overriding any global Chinese commit-message default.
 - **Privacy & Secret Hygiene**: Never commit personal Wi-Fi SSIDs/passwords, private LAN/corporate IPs or domains, local absolute paths (`/Users/...`), tokens, or private keys. Example docs/UI placeholders must use RFC 5737 or generic `192.168.1.50` / `127.0.0.1` only.
 
 ---
