@@ -1,8 +1,13 @@
 # XDR 协议对齐与参考固件修正记录
 
-本文档记录一次围绕 `other/firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` 参考固件与当前 ESP-IDF 固件
+本文档记录一次围绕原 `other/firmware-arduino-nano/TEF6686GTK102/TEF6686GTK102.ino` 参考固件与当前 ESP-IDF 固件
 的 XDR 协议对齐工作:核对 `.ino` 缺失/偏离的命令、纠正语义错位、并在当前固件补齐
 长期缺失的 RSSI level offset 调用。
+
+> 注:原有多个 Arduino Nano 参考目录后续已统一收敛至
+> `other/firmware-arduino-nano/tef6686-nano-xdr/`(通过 `config.h` 中的 `TEF_G_CMD_MODE=1`
+> 启用本文所述的 `G<eq><ims>` 与 `Z` 天线占位模式,并修复了 `GTK102-pro` 的晶振/带宽/越界/`x` 回包缺陷;
+> 旧 `TEF6686GTK102` 目录保留在 Git 历史中)。
 
 权威基线为 `.local/FM-DX-Tuner`(协议作者 Konrad Kosmatka 的原始实现),客户端兼容目标
 以 `fm-dx-webserver` 为主。
