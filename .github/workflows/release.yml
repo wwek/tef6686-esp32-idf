@@ -94,6 +94,10 @@ jobs:
             variant: headless_esp32s3_n8r8
             extra_flags: "--flash8m"
             expect_zero_ui: "true"
+          - board_id: display_esp32s3
+            variant: display_esp32s3
+            extra_flags: ""
+            expect_zero_ui: "false"
           - board_id: pe5pvb_esp32_ili9341
             variant: pe5pvb_esp32_ili9341
             extra_flags: ""
