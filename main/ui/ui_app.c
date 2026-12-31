@@ -699,6 +699,7 @@ static void snapshot_shared_state(ui_vm_t *vm)
     vm->radio.tcp_enabled = dcfg.tcp_enabled;
     vm->radio.tcp_running = xdr_tcp_is_running();
     vm->radio.tcp_connected = xdr_tcp_is_client_connected();
+    vm->radio.antenna_index = dcfg.antenna_index;
 
     vm->radio.rds_synced = s_rds_snap.synced;
     vm->radio.rds_has_pi = s_rds_snap.has_pi;
@@ -714,6 +715,23 @@ static void snapshot_shared_state(ui_vm_t *vm)
     memcpy(vm->radio.rds_long_ps, s_rds_snap.long_ps, sizeof(vm->radio.rds_long_ps));
     memcpy(vm->radio.rds_rt, s_rds_snap.rt, sizeof(vm->radio.rds_rt));
     memcpy(vm->radio.rds_rt_raw, s_rds_snap.rt_raw, sizeof(vm->radio.rds_rt_raw));
+    if (s_rds_snap.has_rtplus) {
+        if (s_rds_snap.rtplus_text1[0] != '\0' && s_rds_snap.rtplus_text2[0] != '\0') {
+            snprintf(vm->radio.rds_rt_plus, sizeof(vm->radio.rds_rt_plus), "%.10s: %.17s | %.10s: %.17s",
+                     tuner_rds_rtplus_class_name(s_rds_snap.rtplus_tag1), s_rds_snap.rtplus_text1,
+                     tuner_rds_rtplus_class_name(s_rds_snap.rtplus_tag2), s_rds_snap.rtplus_text2);
+        } else if (s_rds_snap.rtplus_text1[0] != '\0') {
+            snprintf(vm->radio.rds_rt_plus, sizeof(vm->radio.rds_rt_plus), "%.14s: %.44s",
+                     tuner_rds_rtplus_class_name(s_rds_snap.rtplus_tag1), s_rds_snap.rtplus_text1);
+        } else if (s_rds_snap.rtplus_text2[0] != '\0') {
+            snprintf(vm->radio.rds_rt_plus, sizeof(vm->radio.rds_rt_plus), "%.14s: %.44s",
+                     tuner_rds_rtplus_class_name(s_rds_snap.rtplus_tag2), s_rds_snap.rtplus_text2);
+        } else {
+            vm->radio.rds_rt_plus[0] = '\0';
+        }
+    } else {
+        vm->radio.rds_rt_plus[0] = '\0';
+    }
     vm->radio.rds_pty = s_rds_snap.pty;
     vm->radio.rds_ecc = s_rds_snap.ecc;
     vm->radio.rds_tp = s_rds_snap.tp;

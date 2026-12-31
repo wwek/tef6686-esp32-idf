@@ -318,14 +318,29 @@ void ui_input_hw_map_common_actions(ui_input_context_t ctx,
         }
         if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_SHORT) {
             ui_action_batch_push(out, UI_ACT_RESCAN, 0); // reset waterfall / retry hook
+        } else if (raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_LONG) {
+            ui_action_batch_push(out, UI_ACT_KNOB_MODE_NEXT, 0); // TUNE -> ZOOM -> BW
         }
         if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_SHORT) {
             ui_action_batch_push(out, UI_ACT_SPEC_SCALE_TOGGLE, 0); // cycle waterfall palette
         } else if (raw->key_events[UI_KEY_BW] == UI_BTN_EVENT_LONG) {
             ui_action_batch_push(out, UI_ACT_DEMOD_NEXT, 0); // switch demod mode in-place
         }
-        if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_SHORT ||
-            raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_LONG) {
+        if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_SHORT) {
+            ui_action_batch_push(out, UI_ACT_INFO_CYCLE, 0); // Scope -> Detail -> Sweep
+        } else if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_LONG) {
+            ui_action_batch_push(out, UI_ACT_BACK, 0);
+        }
+        return;
+    }
+
+    if (ctx == UI_INPUT_CTX_INFO_DETAIL) {
+        if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_SHORT) {
+            ui_action_batch_push(out, UI_ACT_INFO_CYCLE, 0); // Detail -> Sweep
+        } else if (raw->key_events[UI_KEY_MODE] == UI_BTN_EVENT_LONG ||
+                   raw->key_events[UI_KEY_BAND] == UI_BTN_EVENT_SHORT ||
+                   raw->key_events[UI_KEY_ROTARY] == UI_BTN_EVENT_SHORT ||
+                   raw->key_events[UI_KEY_ROTARY] == UI_BTN_EVENT_LONG) {
             ui_action_batch_push(out, UI_ACT_BACK, 0);
         }
         return;

@@ -2200,14 +2200,14 @@ static int test_live_iq_waterfall_view_and_states(void)
         CHECK(lit > 5000U);
     }
 
-    // Verify 0 kHz axis tick (y=104) aligns to exact dial cursor pixel (1 + cursor_px).
+    // Verify 0 kHz axis tick (y=94) aligns to exact dial cursor pixel (1 + cursor_px).
     int16_t test_cursors[2] = { 159, 120 };
     for (int ci = 0; ci < 2; ci++) {
         vm->live_iq.cursor_px = test_cursors[ci];
         int16_t expect_x = (int16_t)(1 + test_cursors[ci]);
-        ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, 100, UI_GFX_BAND_H);
+        ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, 80, UI_GFX_BAND_H);
         ui_layout_render_band(vm, &g, last_ms + 50U);
-        const uint16_t *tick_row = band_buf + (size_t)(104 - 100) * (size_t)UI_GFX_SCREEN_W;
+        const uint16_t *tick_row = band_buf + (size_t)(94 - 80) * (size_t)UI_GFX_SCREEN_W;
         CHECK(tick_row[expect_x] == UI_COL_RED);
         CHECK(tick_row[expect_x - 1] != UI_COL_RED);
         CHECK(tick_row[expect_x + 1] != UI_COL_RED);
@@ -2308,6 +2308,93 @@ static int test_live_iq_waterfall_view_and_states(void)
     CHECK(vm->sleeping);
     CHECK(s_mock_live_iq_stops == 3);
     CHECK(vm->live_iq.reset_pending);
+
+    // Wake back up before testing Scope 3-layer bounds, knob modes, and INFO cycle.
+    vm->sleeping = false;
+    vm->view = UI_VIEW_LIVE_IQ;
+    vm->last_activity_ms = last_ms + 330U;
+
+    // Verify Scope 3-layer geometry bounds: Top bar (0..27 = 28px),
+    // Center stage (28..197 = 170px), Bottom bar (198..239 = 42px).
+    {
+        vm->live_iq.status = UI_LIVE_IQ_LIVE;
+        vm->live_iq.valid = true;
+        vm->live_iq.knob_mode = UI_SCOPE_KNOB_TUNE;
+        ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, 20, UI_GFX_BAND_H);
+        ui_layout_render_band(vm, &g, last_ms + 60U);
+        // Top bar divider line at y=27
+        const uint16_t *top_div = band_buf + (size_t)(27 - 20) * (size_t)UI_GFX_SCREEN_W;
+        CHECK(top_div[0] == UI_COL_BORDER && top_div[160] == UI_COL_BORDER);
+
+        ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, 190, UI_GFX_BAND_H);
+        ui_layout_render_band(vm, &g, last_ms + 60U);
+        // Bottom bar divider line at y=198
+        const uint16_t *bot_div = band_buf + (size_t)(198 - 190) * (size_t)UI_GFX_SCREEN_W;
+        CHECK(bot_div[0] == UI_COL_BORDER && bot_div[160] == UI_COL_BORDER);
+    }
+
+    // Verify single-encoder knob context cycling: TUNE -> ZOOM -> BW -> TUNE.
+    CHECK(vm->live_iq.knob_mode == UI_SCOPE_KNOB_TUNE);
+    CHECK(strcmp(ui_live_iq_knob_mode_name(UI_SCOPE_KNOB_TUNE), "TUNE") == 0);
+    CHECK(strcmp(ui_live_iq_knob_mode_name(UI_SCOPE_KNOB_ZOOM), "ZOOM") == 0);
+    CHECK(strcmp(ui_live_iq_knob_mode_name(UI_SCOPE_KNOB_BW), "BW") == 0);
+    ui_presenter_handle_action(vm, &be, UI_ACT_KNOB_MODE_NEXT, 0, last_ms + 331U);
+    CHECK(vm->live_iq.knob_mode == UI_SCOPE_KNOB_ZOOM);
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, 1, last_ms + 332U);
+    CHECK(vm->live_iq.zoom == 1U && vm->live_iq.span_hz == 20000);
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, -1, last_ms + 333U);
+    CHECK(vm->live_iq.zoom == 0U && vm->live_iq.span_hz == 40000);
+
+    ui_presenter_handle_action(vm, &be, UI_ACT_KNOB_MODE_NEXT, 0, last_ms + 334U);
+    CHECK(vm->live_iq.knob_mode == UI_SCOPE_KNOB_BW);
+    uint8_t prev_am_filt = vm->radio.am_filter;
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, 1, last_ms + 335U);
+    CHECK(vm->radio.am_filter != prev_am_filt);
+
+    ui_presenter_handle_action(vm, &be, UI_ACT_KNOB_MODE_NEXT, 0, last_ms + 336U);
+    CHECK(vm->live_iq.knob_mode == UI_SCOPE_KNOB_TUNE);
+
+    // Render all 3 knob-mode states for visual/buffer safety.
+    for (uint8_t km = 0U; km < UI_SCOPE_KNOB_COUNT; km++) {
+        vm->live_iq.knob_mode = km;
+        ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, 200, UI_GFX_BAND_H);
+        ui_layout_render_band(vm, &g, last_ms + 337U);
+    }
+    vm->live_iq.knob_mode = UI_SCOPE_KNOB_TUNE;
+
+    // Verify INFO cycling from Scope: Live IQ -> Info Detail -> Band Sweep -> Live IQ.
+    vm->sleeping = false;
+    vm->view = UI_VIEW_LIVE_IQ;
+    ui_presenter_handle_action(vm, &be, UI_ACT_INFO_CYCLE, 0, last_ms + 340U);
+    CHECK(vm->view == UI_VIEW_INFO_DETAIL);
+    CHECK(ui_presenter_input_context(vm) == UI_INPUT_CTX_INFO_DETAIL);
+    // Render Info Detail in both FM and AM/SW states.
+    vm->radio.band = UI_BAND_FM;
+    vm->radio.demod = UI_DEMOD_WFM;
+    strcpy(vm->radio.rds_rt_plus, "TITLE: Test");
+    for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+        ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+        ui_layout_render_band(vm, &g, last_ms + 341U);
+    }
+    vm->radio.band = UI_BAND_SW;
+    vm->radio.demod = UI_DEMOD_USB;
+    for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+        ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+        ui_layout_render_band(vm, &g, last_ms + 342U);
+    }
+    ui_presenter_handle_action(vm, &be, UI_ACT_INFO_CYCLE, 0, last_ms + 343U);
+    CHECK(vm->view == UI_VIEW_SPECTRUM);
+    ui_presenter_handle_action(vm, &be, UI_ACT_INFO_CYCLE, 0, last_ms + 344U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+
+    // Verify INFO cycling from Main: Main -> Info Detail -> Band Sweep -> Main.
+    vm->view = UI_VIEW_MAIN;
+    ui_presenter_handle_action(vm, &be, UI_ACT_INFO_CYCLE, 0, last_ms + 345U);
+    CHECK(vm->view == UI_VIEW_INFO_DETAIL);
+    ui_presenter_handle_action(vm, &be, UI_ACT_INFO_CYCLE, 0, last_ms + 346U);
+    CHECK(vm->view == UI_VIEW_SPECTRUM);
+    ui_presenter_handle_action(vm, &be, UI_ACT_INFO_CYCLE, 0, last_ms + 347U);
+    CHECK(vm->view == UI_VIEW_MAIN);
 
     free(wf_buf);
     free(vm);

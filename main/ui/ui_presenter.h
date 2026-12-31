@@ -110,6 +110,7 @@ typedef enum {
     UI_VIEW_GAMES_MENU,
     UI_VIEW_GAME_PLAY,
     UI_VIEW_LIVE_IQ,
+    UI_VIEW_INFO_DETAIL,
 } ui_view_t;
 
 typedef enum {
@@ -417,6 +418,9 @@ typedef struct {
     char eibi_station[28];
     char eibi_window[12];
     char eibi_meta[20];
+    // Optional active antenna index (0=default/internal, >0=external) & RDS RT+ summary
+    uint8_t antenna_index;
+    char rds_rt_plus[64];
 } ui_radio_snapshot_t;
 
 typedef struct {
@@ -474,6 +478,13 @@ typedef struct {
     uint8_t trace[UI_LIVE_IQ_WIDTH];   // zoomed 318 px trace (0..255)
 } ui_live_iq_frame_t;
 
+typedef enum {
+    UI_SCOPE_KNOB_TUNE = 0,
+    UI_SCOPE_KNOB_ZOOM,
+    UI_SCOPE_KNOB_BW,
+    UI_SCOPE_KNOB_COUNT,
+} ui_scope_knob_mode_t;
+
 typedef struct {
     ui_live_iq_status_t status;
     bool valid;
@@ -494,6 +505,7 @@ typedef struct {
     int16_t floor_dbfs10;
     uint8_t zoom;          // 0=40k, 1=20k, 2=10k, 3=5k
     uint8_t theme;         // 0=classic, 1=cobalt, 2=amber
+    uint8_t knob_mode;     // ui_scope_knob_mode_t (TUNE / ZOOM / BW)
     int32_t error_code;
     uint32_t frame_count;
     uint32_t last_frame_ms;
@@ -577,6 +589,7 @@ typedef struct {
     ui_dxscan_vm_t dxscan;
     uint8_t sw_grid_cursor;
     ui_view_t sw_grid_return_view;
+    ui_view_t info_return_view;
     uint16_t sw_band_last_khz[UI_SW_BAND_COUNT];
     ui_mpx_vm_t mpx;
     bool mpx_reset_pending;
@@ -783,6 +796,7 @@ void ui_live_iq_push_frame(ui_vm_t *vm, const ui_live_iq_frame_t *frame, uint32_
 uint8_t ui_live_iq_wf_code_at(const ui_vm_t *vm, uint16_t age, uint16_t x);
 uint32_t ui_live_iq_span_hz(uint8_t zoom);
 const char *ui_live_iq_theme_name(uint8_t theme);
+const char *ui_live_iq_knob_mode_name(uint8_t mode);
 const char *ui_live_iq_status_text(ui_live_iq_status_t status);
 
 // Presenter lifecycle & event processing
