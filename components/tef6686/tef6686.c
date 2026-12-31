@@ -1,5 +1,6 @@
 #include "tef6686.h"
 #include "tef6686_am_nr.h"
+#include "tef6686_audio_route.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -1016,14 +1017,39 @@ static esp_err_t tef_patch_load_raw(tef_patch_variant_t variant, bool fast)
     return ESP_OK;
 }
 
-static void tef_restore_audio_after_reload(void)
+static esp_err_t tef_apply_audio_route(tef_audio_route_mode_t mode, bool normal_muted)
 {
-    if (s_i2s_output_rate != 0) {
-        esp_err_t err = tef6686_set_i2s_output(s_i2s_output_rate);
+    tef_audio_route_plan_t plan;
+    tef_audio_route_compute(mode, s_i2s_output_rate, normal_muted, &plan);
+
+    // Keep analog L/R DAC and digital I2S simultaneously enabled on the same
+    // upstream DSP source. On BOARD_HAS_I2S_AUDIO=0 boards s_i2s_output_rate is
+    // 0, so absent I2S pins are never driven.
+    esp_err_t err = ESP_OK;
+    if (plan.analog_enabled) {
+        err = tef6686_set_output_source(plan.analog_signal, plan.analog_source);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "Restore I2S output failed: %s", esp_err_to_name(err));
+            ESP_LOGW(TAG, "Ensure analog DAC output source failed: %s", esp_err_to_name(err));
         }
     }
+    if (plan.i2s_enabled) {
+        esp_err_t i2s_err = tef6686_set_i2s_output(plan.i2s_rate_hz);
+        if (i2s_err != ESP_OK) {
+            ESP_LOGW(TAG, "Ensure I2S output failed: %s", esp_err_to_name(i2s_err));
+            if (err == ESP_OK) {
+                err = i2s_err;
+            }
+        }
+    }
+    esp_err_t mute_err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, plan.chip_mute ? 1 : 0);
+    if (mute_err != ESP_OK && err == ESP_OK) {
+        err = mute_err;
+    }
+    return err;
+}
+
+static void tef_restore_audio_after_reload(void)
+{
     esp_err_t err = tef6686_set_volume_db10(s_volume_db10);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Restore volume failed: %s", esp_err_to_name(err));
@@ -1039,9 +1065,9 @@ static void tef_restore_audio_after_reload(void)
             ESP_LOGW(TAG, "Restore specials failed: %s", esp_err_to_name(err));
         }
     }
-    err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, s_muted ? 1 : 0);
+    err = tef_apply_audio_route(TEF_ROUTE_MODE_AF, s_muted);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Restore mute failed: %s", esp_err_to_name(err));
+        ESP_LOGW(TAG, "Restore dual audio route failed: %s", esp_err_to_name(err));
     }
     if (!s_iq_active && !s_disc_active && s_patch_variant == TEF_PATCH_NORMAL &&
         s_fmsi_enabled && s_fmsi_supported) {
@@ -2761,9 +2787,9 @@ static esp_err_t tef_iq_enable_detector(const tef_iq_cells_t *cells)
 }
 
 // Shared by IQ and DISC: bypass all TEF audio post-processing, set 0 dB and
-// leave audio unmuted. Raw writes are used for volume/mute/specials so the
-// tracked legacy state survives for the NORMAL reload on exit.
-static esp_err_t tef_disable_postprocessing_for_raw(void)
+// keep both analog L/R DAC and digital I2S (when configured) simultaneously
+// unmuted. Raw writes are used so tracked legacy state survives for exit.
+static esp_err_t tef_disable_postprocessing_for_raw(tef_audio_route_mode_t route_mode)
 {
     esp_err_t err;
 
@@ -2795,8 +2821,10 @@ static esp_err_t tef_disable_postprocessing_for_raw(void)
     if (err != ESP_OK) return err;
     err = tef6686_set_am_cochannel(0, 0);
     if (err != ESP_OK) return err;
-    err = tef6686_set_mono(true);
-    if (err != ESP_OK) return err;
+    if (route_mode != TEF_ROUTE_MODE_IQ_STEREO) {
+        err = tef6686_set_mono(true);
+        if (err != ESP_OK) return err;
+    }
     err = tef6686_set_mph_suppression(false);
     if (err != ESP_OK) return err;
     err = tef6686_set_channel_eq(false);
@@ -2818,7 +2846,7 @@ static esp_err_t tef_disable_postprocessing_for_raw(void)
     if (err != ESP_OK) return err;
     err = tef6686_set_raw_volume_db10(0);
     if (err != ESP_OK) return err;
-    err = tef6686_set_raw_mute(false);
+    err = tef_apply_audio_route(route_mode, false);
     if (err != ESP_OK) return err;
     // Raw write so tracked MPX specials state survives for exit restore.
     err = tef_send_cmd(MOD_FM, RADIO_SET_SPECIALS, 1, 0);
@@ -2905,7 +2933,10 @@ esp_err_t tef6686_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t am_fil
         return err;
     }
 
-    err = tef_disable_postprocessing_for_raw();
+    tef_audio_route_mode_t route_mode = (mode == TEF_IQ_LOWIF12)
+                                        ? TEF_ROUTE_MODE_LOWIF12
+                                        : TEF_ROUTE_MODE_IQ_STEREO;
+    err = tef_disable_postprocessing_for_raw(route_mode);
     if (err == ESP_OK) {
         err = tef_iq_enable_detector(&cells);
     }
@@ -3123,7 +3154,7 @@ esp_err_t tef6686_disc_enter(bool use_fm_28k_path, uint16_t am_bw_choice)
         if (err != ESP_OK) {
             goto fail;
         }
-        err = tef_disable_postprocessing_for_raw();
+        err = tef_disable_postprocessing_for_raw(TEF_ROUTE_MODE_DISC);
         if (err != ESP_OK) {
             goto fail;
         }
@@ -3140,7 +3171,7 @@ esp_err_t tef6686_disc_enter(bool use_fm_28k_path, uint16_t am_bw_choice)
         if (err != ESP_OK) {
             goto fail;
         }
-        err = tef_disable_postprocessing_for_raw();
+        err = tef_disable_postprocessing_for_raw(TEF_ROUTE_MODE_DISC);
         if (err != ESP_OK) {
             goto fail;
         }

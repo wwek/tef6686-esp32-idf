@@ -155,3 +155,15 @@ python3 scripts/render_ui_preview.py --out-dir /tmp/dp666_ui_preview
 ```
 
 > Rendered `.png` previews are local inspection artifacts and should not be committed to Git.
+
+---
+
+## 5. `DISC` / `IQ` Dual-Path Audio Output (Analog L/R DAC + Digital I2S)
+
+`components/tef6686/tef6686_audio_route.{h,c}` defines the single-source routing policy shared across `DISC`, `lowif12`, `IQ` (`stereo_offset` / `zero_if`), and normal `AF` modes:
+
+- **Simultaneous Output**: On TEF6686, the analog L/R DAC (`AUDIO_SET_OUTPUT_SRC(signal=33, source=224)`) and the digital I2S output (`AUDIO_SET_DIG_IO(signal=33, format=2, source=16, mode=256, rate)` on `IIS_SD_1`) draw from the same upstream DSP audio bus (routed via `X[0751]/X[0752]` on V102 or `X[18FC]/X[18FD]` on V205). Neither path is muted or disabled when entering `DISC` / `lowif12` / `IQ`.
+- **Safe Non-I2S Board Behavior**: On boards with `BOARD_HAS_I2S_AUDIO=0` (`dp666`, `pe5pvb_esp32_ili9341`, `attaky`), `s_i2s_output_rate` remains `0`, so absent I2S pins are never driven while the analog DAC remains active and unmuted at 0 dB. On `headless_esp32s3` (`BOARD_HAS_I2S_AUDIO=1`), 48 kHz stereo I2S capture continues seamlessly alongside the analog DAC.
+- **Stereo Preservation**: `tef6686_set_mono(true)` is skipped in `TEF_ROUTE_MODE_IQ_STEREO` so L/R I/Q channels are not forced mono.
+- **Clean Restore**: Exiting `DISC` / `IQ` back to `AF` restores both `AUDIO_SET_OUTPUT_SRC(33, 224)` and `AUDIO_SET_DIG_IO` (when configured) along with the saved volume, specials, and mute state.
+- **3.5 mm Analog Jack Caveats**: Keep `BOARD_UI_MUTE_PIN` decoupled from TEF6686 core mute — firmware never forces `AUDIO_SET_MUTE=1` during `DISC`/`IQ` and does not blindly pull the board amp pin low because some portable PCBs share it with the headphone output. When tapping 3.5 mm analog output, avoid driving a Class-D speaker amp with 12 kHz Low-IF signals, and feed 40 kHz stereo I/Q into a stereo Line-In with client-side I/Q amplitude/phase calibration.

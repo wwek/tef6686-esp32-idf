@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "tef6686.c"
         "tef6686_am_nr.c"
+        "tef6686_audio_route.c"
         "tef6686_iq_patch.c"
         "tef6686_patch.c"
         "tef6686_xtal_config.c"

@@ -203,7 +203,9 @@
 - `nfm12`/`nfm17` 推荐 6.25/12.5 kHz DMR/P25/NXDN/C4FM/D-STAR；`fm28..fm48` 推荐 25 kHz NFM、9600 bps APRS、162 MHz AIS、POCSAG 等宽带场景。
 - `DISC` 复用上游已硅片验证的 `nfmPatch` 与 28 kHz 自研 FM 滤波器，V102/V205 均可支持；仍需按 `docs/iq-over-soundcard.md` 的真机台架清单做信号验证，未上板前不得声称实测通过。
 - `tef-analog-adc` 下允许进入 `DISC`，但隔直电容会影响极低频 4FSK；数字模式优先走 `tef-digital-i2s`。
-- 与 IQ 一样，`DISC` 全旁路 TEF 音频后处理（Deemphasis/Softmute/HighCut/LowCut/NoiseBlanker/CoChannel/Specials 全关，音量 0 dB、取消静音），并开启 ESP32 raw passthrough。
+- 与 IQ 一样，`DISC` / `lowif12` / `IQ` 全旁路 TEF 音频后处理（Deemphasis/Softmute/HighCut/LowCut/NoiseBlanker/CoChannel/Specials 全关，音量 0 dB、TEF 芯片取消静音），并开启 ESP32 raw passthrough。
+- **双路并发输出（I2S + 模拟 L/R DAC 同时开启）**：TEF6686 经 `AUDIO_SET_OUTPUT_SRC(33, 224)` 与 `AUDIO_SET_DIG_IO(33, 2, 16, 256, rate)` 从同一上游 DSP 音频节点同时输出模拟 L/R DAC 与数字 I2S（`IIS_SD_1`）；仅在 `BOARD_HAS_I2S_AUDIO=1` 且 `i2s_rate_hz != 0` 的板级上配置 I2S 引脚（`dp666` / `pe5pvb` / `attaky` 不触碰不存在的 I2S 引脚）。退出回 `AF` 时两路同步恢复正常解调音频与原静音状态。现有 `@CAP` 字段名保持不变以向后兼容。
+- **模拟 3.5mm 耳机孔使用说明**：在 `dp666` / `pe5pvb` 等模拟输出板上从 3.5mm 孔取样时，12 kHz Low-IF 需避开 D 类喇叭功放（避免啸叫），40 kHz 立体声 I/Q 需接入立体声 Line-In 并建议客户端做 I/Q 幅度/相位校准。固件不会在 `DISC`/`IQ` 期间强行置位 TEF 内部 `AUDIO_SET_MUTE=1`，也不会盲目拉低可能与耳放共用的板级 `BOARD_UI_MUTE_PIN`。
 
 ### 解码推送帧
 

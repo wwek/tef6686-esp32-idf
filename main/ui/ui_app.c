@@ -854,7 +854,9 @@ static void snapshot_shared_state(ui_vm_t *vm)
         memcpy(vm->sweep.levels_db10, sw.levels_db10, sizeof(vm->sweep.levels_db10));
     }
 
-    // Keep hardware amp mute pin synchronized even when muted via Web/XDR-TCP.
+    // Keep hardware amp enable pin synchronized to user mute state (never force
+    // TEF6686 core mute during DISC/IQ, and never unconditionally pull the board
+    // amp pin low here because some portable PCBs share it with the 3.5 mm jack).
     if (tcfg.muted != s_last_amp_muted) {
         if (s_disp != NULL && s_disp->set_amp_mute != NULL) {
             s_disp->set_amp_mute(tcfg.muted);
