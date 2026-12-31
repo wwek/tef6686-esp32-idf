@@ -91,7 +91,7 @@
 | --- | --- | --- |
 | **USB CDC（本地物理口）** | `READ \| TUNER_WRITE \| LOCAL_ADMIN` | 全部 Layer A、全部 `@` 扩展、本地 `@DIAG` 与 `@SYS` |
 | **XDR-TCP Owner / BLE SPP** | `READ \| TUNER_WRITE` | 全部 Layer A、全部调谐/模式/能力 `@` 命令（禁 `@DIAG`、`@SYS`，一律 `@ERR,denied`） |
-| **Guest（预留只读角色）** | `READ` | `x`、`X`、`@CAP`、`@INFO`、无参 `@FMSI` 及状态推送 |
+| **Guest（预留只读角色）** | `READ` | `x`、`X`、`@CAP`、`@INFO`、无参 `@CFG,fmsi` 及状态推送 |
 
 ### 4.3 Core 核心命令（7 条，三端必须 100% 一致）
 

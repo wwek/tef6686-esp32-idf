@@ -710,8 +710,7 @@ static void handle_ext_line(char *line)
     const bool guarded_in_sig = str_ieq(tok[0], "@BAND") ||
                                 str_ieq(tok[0], "@TUNE") ||
                                 str_ieq(tok[0], "@BW") ||
-                                str_ieq(tok[0], "@SSB_AGC") ||
-                                str_ieq(tok[0], "@SAM_SIDE");
+                                str_ieq(tok[0], "@CFG");
     if (guarded_in_sig && tef_get_state()->iq_active) {
         ext_err("state");
         return;
@@ -790,35 +789,43 @@ static void handle_ext_line(char *line)
         usb_cdc_putc('\n');
         return;
     }
-    if (str_ieq(tok[0], "@SSB_AGC")) {
-        if (n != 2U) {
+    if (str_ieq(tok[0], "@CFG")) {
+        if (n < 2U || n > 3U || tok[1][0] == '\0') {
             ext_err("arg");
             return;
         }
-        bool fast = str_ieq(tok[1], "fast");
-        if (!fast && !str_ieq(tok[1], "slow")) {
-            ext_err("arg");
+        if (str_ieq(tok[1], "ssb_agc")) {
+            if (n != 3U) {
+                ext_err("arg");
+                return;
+            }
+            bool fast = str_ieq(tok[2], "fast");
+            if (!fast && !str_ieq(tok[2], "slow")) {
+                ext_err("arg");
+                return;
+            }
+            (void)tef_set_ssb_agc_fast(fast);
+            usb_cdc_puts("@CFG,ssb_agc,");
+            usb_cdc_puts(fast ? "fast\n" : "slow\n");
             return;
         }
-        (void)tef_set_ssb_agc_fast(fast);
-        usb_cdc_puts("@SSB_AGC,");
-        usb_cdc_puts(fast ? "fast\n" : "slow\n");
-        return;
-    }
-    if (str_ieq(tok[0], "@SAM_SIDE")) {
-        if (n != 2U) {
-            ext_err("arg");
+        if (str_ieq(tok[1], "sam_side")) {
+            if (n != 3U) {
+                ext_err("arg");
+                return;
+            }
+            uint8_t side = str_ieq(tok[2], "both") ? 0U
+                         : str_ieq(tok[2], "usb")  ? 1U
+                         : str_ieq(tok[2], "lsb")  ? 2U : 9U;
+            if (side > 2U || !tef_set_sam_side(side)) {
+                ext_err("arg");
+                return;
+            }
+            usb_cdc_puts("@CFG,sam_side,");
+            usb_cdc_puts(side == 0U ? "both\n" : side == 1U ? "usb\n" : "lsb\n");
             return;
         }
-        uint8_t side = str_ieq(tok[1], "both") ? 0U
-                     : str_ieq(tok[1], "usb")  ? 1U
-                     : str_ieq(tok[1], "lsb")  ? 2U : 9U;
-        if (side > 2U || !tef_set_sam_side(side)) {
-            ext_err("arg");
-            return;
-        }
-        usb_cdc_puts("@SAM_SIDE,");
-        usb_cdc_puts(side == 0U ? "both\n" : side == 1U ? "usb\n" : "lsb\n");
+        ext_err2("unsupported", tok[1]);
         return;
     }
 

@@ -1128,138 +1128,138 @@ static void ext_handle_bw(xdr_ext_ctx_t *e, const char *arg)
     ext_printf(e, "@BW,%" PRIu32 "\n", effective_hz);
 }
 
-static void ext_handle_step(xdr_ext_ctx_t *e, const char *arg)
+static void ext_handle_cfg(xdr_ext_ctx_t *e, char **tokens, int count)
 {
-    uint32_t hz = 0;
-    if (!ext_parse_u32(arg, 1000000, &hz)) {
-        ext_send_error(e, "range");
+    if (count < 2 || count > 3 || !tokens[1][0]) {
+        ext_send_error(e, "arg");
         return;
     }
-    esp_err_t err = app_settings_set_ext_step_hz(hz);
-    if (err == ESP_ERR_INVALID_ARG) {
-        ext_send_error(e, "range");
-        return;
-    }
-    if (err != ESP_OK) {
-        ext_send_esp_error(e, err);
-        return;
-    }
-    ext_printf(e, "@STEP,%" PRIu32 "\n", hz);
-}
+    const char *key = tokens[1];
+    const char *val = (count == 3) ? tokens[2] : NULL;
 
-static void ext_handle_mute_tune(xdr_ext_ctx_t *e, const char *arg)
-{
-    if (!arg || (strcmp(arg, "0") != 0 && strcmp(arg, "1") != 0)) {
-        ext_send_error(e, "arg");
-        return;
-    }
-    bool no_mute = (arg[0] == '1');
-    esp_err_t err = app_settings_set_ext_no_mute_tuning(no_mute);
-    if (err != ESP_OK) {
-        ext_send_esp_error(e, err);
-        return;
-    }
-    ext_printf(e, "@MUTE_TUNE,%d\n", no_mute ? 1 : 0);
-}
-
-static void ext_handle_ssb_agc(xdr_ext_ctx_t *e, const char *arg)
-{
-    if (!arg) {
-        ext_send_error(e, "arg");
-        return;
-    }
-    bool fast;
-    if (strcasecmp(arg, "fast") == 0) {
-        fast = true;
-    } else if (strcasecmp(arg, "slow") == 0) {
-        fast = false;
-    } else {
-        ext_send_error(e, "arg");
-        return;
-    }
-    esp_err_t err = app_settings_set_ext_ssb_agc_fast(fast);
-    if (err != ESP_OK) {
-        ext_send_esp_error(e, err);
-        return;
-    }
-    ext_printf(e, "@SSB_AGC,%s\n", fast ? "fast" : "slow");
-}
-
-static void ext_handle_sam_side(xdr_ext_ctx_t *e, const char *arg)
-{
-    if (!arg) {
-        ext_send_error(e, "arg");
-        return;
-    }
-    uint8_t side;
-    if (strcasecmp(arg, "both") == 0) side = 0;
-    else if (strcasecmp(arg, "usb") == 0) side = 1;
-    else if (strcasecmp(arg, "lsb") == 0) side = 2;
-    else {
-        ext_send_error(e, "arg");
-        return;
-    }
-    esp_err_t err = app_settings_set_ext_sam_side(side);
-    if (err != ESP_OK) {
-        ext_send_esp_error(e, err);
-        return;
-    }
-    ext_printf(e, "@SAM_SIDE,%s\n", side == 0 ? "both" : side == 1 ? "usb" : "lsb");
-}
-
-static void ext_handle_polar(xdr_ext_ctx_t *e, const char *arg)
-{
-    if (!arg) {
-        ext_send_error(e, "arg");
-        return;
-    }
-    uint8_t mode;
-    if (strcmp(arg, "0") == 0 || strcasecmp(arg, "off") == 0) mode = 0;
-    else if (strcmp(arg, "1") == 0 || strcasecmp(arg, "stereo") == 0) mode = 1;
-    else if (strcasecmp(arg, "mono") == 0 || strcmp(arg, "2") == 0) mode = 2;
-    else {
-        ext_send_error(e, "arg");
-        return;
-    }
-    esp_err_t err = app_settings_set_ext_polar_mode(mode);
-    if (err != ESP_OK) {
-        if (err == ESP_ERR_INVALID_STATE) {
-            ext_send_error(e, "mode");
-        } else {
-            ext_send_esp_error(e, err);
+    if (strcasecmp(key, "step") == 0) {
+        if (!val) {
+            ext_send_error(e, "arg");
+            return;
         }
-        return;
-    }
-    ext_printf(e, "@POLAR,%s\n", mode == 0 ? "0" : mode == 1 ? "1" : "mono");
-}
-
-static void ext_handle_fmsi(xdr_ext_ctx_t *e, const char *arg)
-{
-    if (!arg) {
-        ext_printf(e, "@FMSI,%d\n", tuner_controller_get_fmsi() ? 1 : 0);
-        return;
-    }
-    bool enabled = false;
-    if (strcmp(arg, "0") == 0 || strcasecmp(arg, "off") == 0) {
-        enabled = false;
-    } else if (strcmp(arg, "1") == 0 || strcasecmp(arg, "on") == 0) {
-        enabled = true;
-    } else {
-        ext_send_error(e, "arg");
-        return;
-    }
-    esp_err_t err = app_settings_set_fmsi(enabled);
-    if (err != ESP_OK) {
-        if (err == ESP_ERR_NOT_SUPPORTED) {
-            ext_send_error(e, "unsupported");
-        } else if (err == ESP_ERR_INVALID_STATE) {
-            ext_send_error(e, "state");
-        } else {
-            ext_send_esp_error(e, err);
+        uint32_t hz = 0;
+        if (!ext_parse_u32(val, 1000000, &hz)) {
+            ext_send_error(e, "range");
+            return;
         }
-        return;
+        esp_err_t err = app_settings_set_ext_step_hz(hz);
+        if (err == ESP_ERR_INVALID_ARG) {
+            ext_send_error(e, "range");
+            return;
+        }
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@CFG,step,%" PRIu32 "\n", hz);
+    } else if (strcasecmp(key, "mute_tune") == 0) {
+        if (!val || (strcmp(val, "0") != 0 && strcmp(val, "1") != 0)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        bool no_mute = (val[0] == '1');
+        esp_err_t err = app_settings_set_ext_no_mute_tuning(no_mute);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@CFG,mute_tune,%d\n", no_mute ? 1 : 0);
+    } else if (strcasecmp(key, "ssb_agc") == 0) {
+        if (!val) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        bool fast;
+        if (strcasecmp(val, "fast") == 0) {
+            fast = true;
+        } else if (strcasecmp(val, "slow") == 0) {
+            fast = false;
+        } else {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_ext_ssb_agc_fast(fast);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@CFG,ssb_agc,%s\n", fast ? "fast" : "slow");
+    } else if (strcasecmp(key, "sam_side") == 0) {
+        if (!val) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        uint8_t side;
+        if (strcasecmp(val, "both") == 0) side = 0;
+        else if (strcasecmp(val, "usb") == 0) side = 1;
+        else if (strcasecmp(val, "lsb") == 0) side = 2;
+        else {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_ext_sam_side(side);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@CFG,sam_side,%s\n", side == 0 ? "both" : side == 1 ? "usb" : "lsb");
+    } else if (strcasecmp(key, "polar") == 0) {
+        if (!val) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        uint8_t mode;
+        if (strcmp(val, "0") == 0) mode = 0;
+        else if (strcmp(val, "1") == 0) mode = 1;
+        else if (strcasecmp(val, "mono") == 0) mode = 2;
+        else {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_ext_polar_mode(mode);
+        if (err != ESP_OK) {
+            if (err == ESP_ERR_INVALID_STATE) {
+                ext_send_error(e, "mode");
+            } else {
+                ext_send_esp_error(e, err);
+            }
+            return;
+        }
+        ext_printf(e, "@CFG,polar,%s\n", mode == 0 ? "0" : mode == 1 ? "1" : "mono");
+    } else if (strcasecmp(key, "fmsi") == 0) {
+        if (!val) {
+            ext_printf(e, "@CFG,fmsi,%d\n", tuner_controller_get_fmsi() ? 1 : 0);
+            return;
+        }
+        bool enabled;
+        if (strcmp(val, "0") == 0) {
+            enabled = false;
+        } else if (strcmp(val, "1") == 0) {
+            enabled = true;
+        } else {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_fmsi(enabled);
+        if (err != ESP_OK) {
+            if (err == ESP_ERR_NOT_SUPPORTED) {
+                ext_send_error(e, "unsupported");
+            } else if (err == ESP_ERR_INVALID_STATE) {
+                ext_send_error(e, "state");
+            } else {
+                ext_send_esp_error(e, err);
+            }
+            return;
+        }
+        ext_printf(e, "@CFG,fmsi,%d\n", enabled ? 1 : 0);
+    } else {
+        ext_send_error_detail(e, "unsupported", key);
     }
-    ext_printf(e, "@FMSI,%d\n", enabled ? 1 : 0);
 }
 
 static void ext_handle_decoder(xdr_ext_ctx_t *e, char **tokens, int count)
@@ -1589,7 +1589,9 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
     const char *arg = count >= 2 ? tokens[1] : NULL;
 
     // Centralized RBAC gate for all @ commands.
-    uint8_t req_perm = xdr_ext_required_perm(cmd, count >= 2);
+    // For @CFG,<key>[,<val>], only calls supplying <val> (count >= 3) require TUNER_WRITE.
+    bool perm_is_write = (strcasecmp(cmd, "@CFG") == 0) ? (count >= 3) : (count >= 2);
+    uint8_t req_perm = xdr_ext_required_perm(cmd, perm_is_write);
     if (req_perm == 0U) {
         ext_send_error(e, "unknown");
         return;
@@ -1599,11 +1601,15 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
         return;
     }
 
+    const bool is_cfg_fmsi_query = (strcasecmp(cmd, "@CFG") == 0 &&
+                                    count == 2 &&
+                                    strcasecmp(tokens[1], "fmsi") == 0);
     const bool raw_control_cmd = strcasecmp(cmd, "@SIG") == 0 ||
                                  strcasecmp(cmd, "@CAP") == 0 ||
                                  strcasecmp(cmd, "@INFO") == 0 ||
                                  strcasecmp(cmd, "@DIAG") == 0 ||
-                                 strcasecmp(cmd, "@MODE") == 0;
+                                 strcasecmp(cmd, "@MODE") == 0 ||
+                                 is_cfg_fmsi_query;
     if (!raw_control_cmd && xdr_raw_mode_active()) {
         ext_send_error(e, "state");
         return;
@@ -1629,19 +1635,8 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
     } else if (strcasecmp(cmd, "@BW") == 0) {
         if (!arg) ext_send_error(e, "range");
         else ext_handle_bw(e, arg);
-    } else if (strcasecmp(cmd, "@STEP") == 0) {
-        if (!arg) ext_send_error(e, "range");
-        else ext_handle_step(e, arg);
-    } else if (strcasecmp(cmd, "@MUTE_TUNE") == 0) {
-        ext_handle_mute_tune(e, arg);
-    } else if (strcasecmp(cmd, "@SSB_AGC") == 0) {
-        ext_handle_ssb_agc(e, arg);
-    } else if (strcasecmp(cmd, "@SAM_SIDE") == 0) {
-        ext_handle_sam_side(e, arg);
-    } else if (strcasecmp(cmd, "@POLAR") == 0) {
-        ext_handle_polar(e, arg);
-    } else if (strcasecmp(cmd, "@FMSI") == 0) {
-        ext_handle_fmsi(e, arg);
+    } else if (strcasecmp(cmd, "@CFG") == 0) {
+        ext_handle_cfg(e, tokens, count);
     } else if (strcasecmp(cmd, "@DECODER") == 0) {
         ext_handle_decoder(e, tokens, count);
     } else {
