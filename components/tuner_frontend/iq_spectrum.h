@@ -103,6 +103,7 @@ bool iq_scope_pan_to(iq_scope_t *s, int32_t dial_hz);
 void iq_scope_set_zoom(iq_scope_t *s, unsigned zoom);
 void iq_scope_style(iq_scope_t *s, int theme, int sideband, int filter_hz);
 int iq_scope_span_hz(const iq_scope_t *s);
+int32_t iq_scope_view_start_hz(const iq_scope_t *s);
 int iq_scope_cursor_px(const iq_scope_t *s);
 
 // Decode one waterfall row (0 = newest) into 318 RGB565 pixels.

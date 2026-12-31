@@ -51,6 +51,12 @@ static SemaphoreHandle_t s_live_mutex;
 static iq_scope_t *s_live_scope;
 static tef_live_iq_raw_t *s_live_raw;
 static iq_spectrum_block_t *s_live_block;
+static bool s_live_has_snapshot;
+static bool s_live_last_inverted;
+static uint32_t s_live_last_rate_hz;
+static int8_t s_live_last_sideband;
+static int32_t s_live_last_filter_hz;
+static int32_t s_live_last_error_code;
 
 static SemaphoreHandle_t s_sweep_mutex;
 static TaskHandle_t s_sweep_task;
@@ -60,18 +66,34 @@ static volatile bool s_sweep_skip_restore_freq;
 static tuner_sweep_snapshot_t *s_sweep_snap;
 
 static tuner_sweep_plan_t s_sweep_job;
+static portMUX_TYPE s_locks_spin = portMUX_INITIALIZER_UNLOCKED;
+
+static void ensure_one_mutex(SemaphoreHandle_t *slot)
+{
+    if (*slot) {
+        return;
+    }
+    SemaphoreHandle_t created = xSemaphoreCreateMutex();
+    if (!created) {
+        return;
+    }
+    bool adopted = false;
+    portENTER_CRITICAL(&s_locks_spin);
+    if (!*slot) {
+        *slot = created;
+        adopted = true;
+    }
+    portEXIT_CRITICAL(&s_locks_spin);
+    if (!adopted) {
+        vSemaphoreDelete(created);
+    }
+}
 
 static void ensure_locks(void)
 {
-    if (!s_mpx_mutex) {
-        s_mpx_mutex = xSemaphoreCreateMutex();
-    }
-    if (!s_live_mutex) {
-        s_live_mutex = xSemaphoreCreateMutex();
-    }
-    if (!s_sweep_mutex) {
-        s_sweep_mutex = xSemaphoreCreateMutex();
-    }
+    ensure_one_mutex(&s_mpx_mutex);
+    ensure_one_mutex(&s_live_mutex);
+    ensure_one_mutex(&s_sweep_mutex);
 }
 
 static void *alloc_prefer_psram(size_t size)
@@ -551,6 +573,29 @@ static int32_t live_iq_filter_hz(const tuner_ext_state_t *ext,
     return (ext->settings.demod == TEF_DEMOD_AM) ? 6000L : 2400L;
 }
 
+static void live_iq_fill_snapshot_locked(tuner_live_iq_snapshot_t *out)
+{
+    out->valid = true;
+    out->inverted = s_live_last_inverted;
+    out->experimental = tef6686_live_iq_is_experimental();
+    out->sample_rate_hz = s_live_last_rate_hz;
+    out->center_hz = s_live_scope->center;
+    out->dial_hz = s_live_scope->dial;
+    out->span_hz = iq_scope_span_hz(s_live_scope);
+    out->origin_hz = s_live_scope->origin;
+    out->view_start_hz = iq_scope_view_start_hz(s_live_scope);
+    out->cursor_px = (int16_t)iq_scope_cursor_px(s_live_scope);
+    out->sideband = s_live_last_sideband;
+    out->filter_hz = s_live_last_filter_hz;
+    out->zoom = (uint8_t)(s_live_scope->zoom & 3);
+    out->error_code = s_live_last_error_code;
+    memcpy(out->profile, s_live_scope->profile, TUNER_LIVE_IQ_POINTS);
+    memcpy(out->trace, s_live_scope->trace, TUNER_LIVE_IQ_WIDTH);
+    for (uint32_t i = 0; i < TUNER_LIVE_IQ_POINTS; i++) {
+        out->wf_row[i] = (uint8_t)iq_scope_row_code(s_live_scope, 0, (int)i);
+    }
+}
+
 static void live_iq_free_locked(void)
 {
     if (s_live_scope) {
@@ -566,18 +611,55 @@ static void live_iq_free_locked(void)
         free(s_live_block);
         s_live_block = NULL;
     }
+    s_live_has_snapshot = false;
+    s_live_last_inverted = false;
+    s_live_last_rate_hz = 0;
+    s_live_last_sideband = 0;
+    s_live_last_filter_hz = 0;
+}
+
+bool tuner_spectrum_get_live_iq(tuner_live_iq_snapshot_t *out)
+{
+    if (!out) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->cursor_px = -1;
+    out->experimental = tef6686_live_iq_is_experimental();
+    out->error_code = tef6686_live_iq_last_error();
+
+    if (!s_live_mutex) {
+        return false;
+    }
+    if (xSemaphoreTake(s_live_mutex, pdMS_TO_TICKS(50)) != pdTRUE) {
+        return false;
+    }
+    bool ok = false;
+    if (s_live_has_snapshot && s_live_scope && s_live_scope->count > 0) {
+        live_iq_fill_snapshot_locked(out);
+        ok = true;
+    }
+    xSemaphoreGive(s_live_mutex);
+    return ok;
 }
 
 void tuner_spectrum_stop_live_iq(void)
 {
+    bool reloaded = false;
     ensure_locks();
-    if (s_live_mutex && xSemaphoreTake(s_live_mutex, pdMS_TO_TICKS(250)) == pdTRUE) {
-        tef6686_live_iq_stop();
+    if (s_live_mutex && xSemaphoreTake(s_live_mutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+        (void)tef6686_live_iq_exit(&reloaded);
         live_iq_free_locked();
         xSemaphoreGive(s_live_mutex);
+        if (reloaded) {
+            tuner_controller_reapply_active_params();
+        }
         return;
     }
-    tef6686_live_iq_stop();
+    (void)tef6686_live_iq_exit(&reloaded);
+    if (reloaded) {
+        tuner_controller_reapply_active_params();
+    }
 }
 
 esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
@@ -588,8 +670,23 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
     }
     memset(out, 0, sizeof(*out));
     out->cursor_px = -1;
+    out->experimental = tef6686_live_iq_is_experimental();
 
     if (tuner_controller_is_seeking() || s_sweep_running) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    ensure_locks();
+    if (!s_live_mutex) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (xSemaphoreTake(s_live_mutex, pdMS_TO_TICKS(300)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    // Re-check mutually exclusive states after acquiring s_live_mutex.
+    if (tuner_controller_is_seeking() || s_sweep_running) {
+        xSemaphoreGive(s_live_mutex);
         return ESP_ERR_INVALID_STATE;
     }
     tuner_state_t state = tuner_controller_get_state();
@@ -600,16 +697,14 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
 
     if (state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT ||
         ext.settings.demod == TEF_DEMOD_WFM || ext.raw_mode != TUNER_RAW_MODE_OFF) {
-        tuner_spectrum_stop_live_iq();
+        bool reloaded = false;
+        (void)tef6686_live_iq_exit(&reloaded);
+        live_iq_free_locked();
+        xSemaphoreGive(s_live_mutex);
+        if (reloaded) {
+            tuner_controller_reapply_active_params();
+        }
         return ESP_ERR_INVALID_STATE;
-    }
-
-    ensure_locks();
-    if (!s_live_mutex) {
-        return ESP_ERR_NO_MEM;
-    }
-    if (xSemaphoreTake(s_live_mutex, pdMS_TO_TICKS(300)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
     }
 
     if (reset) {
@@ -642,19 +737,22 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
     const tef_patch_variant_t before_var = tef6686_get_patch_variant();
     esp_err_t err = tef6686_live_iq_capture(reset, s_live_raw);
     const tef_patch_variant_t after_var = tef6686_get_patch_variant();
-    out->error_code = tef6686_live_iq_last_error();
+    const int32_t live_err = tef6686_live_iq_last_error();
+    out->error_code = live_err;
+    s_live_last_error_code = live_err;
 
-    // If entering Live IQ reloaded the patch image, re-apply the user's AM filter.
-    if (before_var != after_var && (after_var & TEF_PATCH_LIVE) != 0) {
-        if (ext.settings.am_filter >= 1U && ext.settings.am_filter <= TEF6686_AM_FILTER_COUNT) {
-            (void)tef6686_set_am_filter(ext.settings.am_filter);
-        } else if (xdr.am_bandwidth_khz > 0U) {
-            (void)tef6686_set_bandwidth_am(xdr.am_bandwidth_khz);
-        }
-    }
+    // Reapply full AM/SSB/CW parameters whenever the TEF patch was reloaded
+    // (either entering TEF_PATCH_LIVE or rolling back after a failure).
+    const bool need_reapply = (before_var != after_var) || (err == ESP_ERR_INVALID_RESPONSE);
 
     if (err != ESP_OK) {
+        if (err != ESP_ERR_NOT_FOUND) {
+            live_iq_free_locked();
+        }
         xSemaphoreGive(s_live_mutex);
+        if (need_reapply) {
+            tuner_controller_reapply_active_params();
+        }
         return err;
     }
 
@@ -668,27 +766,23 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
 
     if (!iq_scope_push(s_live_scope, s_live_block)) {
         xSemaphoreGive(s_live_mutex);
+        if (need_reapply) {
+            tuner_controller_reapply_active_params();
+        }
         return ESP_ERR_INVALID_RESPONSE;
     }
 
-    out->valid = true;
-    out->inverted = s_live_raw->inverted;
-    out->sample_rate_hz = s_live_raw->twice_rate / 2U;
-    out->center_hz = s_live_scope->center;
-    out->dial_hz = s_live_scope->dial;
-    out->span_hz = iq_scope_span_hz(s_live_scope);
-    out->origin_hz = s_live_scope->origin;
-    out->cursor_px = (int16_t)iq_scope_cursor_px(s_live_scope);
-    out->sideband = (int8_t)sideband;
-    out->filter_hz = filter_hz;
-    out->zoom = (uint8_t)zoom;
-    memcpy(out->profile, s_live_scope->profile, TUNER_LIVE_IQ_POINTS);
-    memcpy(out->trace, s_live_scope->trace, TUNER_LIVE_IQ_WIDTH);
-    for (uint32_t i = 0; i < TUNER_LIVE_IQ_POINTS; i++) {
-        out->wf_row[i] = (uint8_t)iq_scope_row_code(s_live_scope, 0, (int)i);
-    }
+    s_live_has_snapshot = true;
+    s_live_last_inverted = s_live_raw->inverted;
+    s_live_last_rate_hz = s_live_raw->twice_rate / 2U;
+    s_live_last_sideband = (int8_t)sideband;
+    s_live_last_filter_hz = filter_hz;
+    live_iq_fill_snapshot_locked(out);
 
     xSemaphoreGive(s_live_mutex);
+    if (need_reapply) {
+        tuner_controller_reapply_active_params();
+    }
     return ESP_OK;
 }
 
@@ -1009,6 +1103,8 @@ esp_err_t tuner_spectrum_sweep_start(tef_band_t band, uint32_t start_khz,
 
     // Cancel any previous sweep cleanly (restoring the true tuned frequency first).
     sweep_stop_internal(false);
+    // Ensure Live IQ is stopped and any TEF_PATCH_LIVE image is unloaded before sweeping.
+    tuner_spectrum_stop_live_iq();
 
     xSemaphoreTake(s_sweep_mutex, portMAX_DELAY);
     if (!s_sweep_snap) {

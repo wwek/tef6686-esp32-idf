@@ -63,11 +63,13 @@ esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out);
 typedef struct {
     bool valid;
     bool inverted;
+    bool experimental;
     uint32_t sample_rate_hz;
     int32_t center_hz;
     int32_t dial_hz;
     int32_t span_hz;
-    int32_t origin_hz;
+    int32_t origin_hz;     // Center RF anchor of the current scope grid
+    int32_t view_start_hz; // Explicit left viewport edge (center_anchor - span_hz / 2)
     int16_t cursor_px;
     int8_t sideband;   // -1=LSB, 0=DSB/AM, +1=USB
     int32_t filter_hz;
@@ -86,7 +88,11 @@ typedef struct {
 // DSP self-check failed (check out->error_code for details).
 esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
                                          tuner_live_iq_snapshot_t *out);
-// Disarm the live I/Q hook and release dynamically allocated spectrum/waterfall RAM.
+// Return the latest cached live I/Q snapshot without touching DSP hardware,
+// allocating memory, or changing patch state (safe for unauthenticated GET).
+bool tuner_spectrum_get_live_iq(tuner_live_iq_snapshot_t *out);
+// Disarm the live I/Q hook, restore the non-LIVE patch image if loaded, and
+// release dynamically allocated spectrum/waterfall RAM.
 void tuner_spectrum_stop_live_iq(void);
 
 typedef struct {

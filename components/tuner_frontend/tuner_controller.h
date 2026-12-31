@@ -219,3 +219,5 @@ bool tuner_controller_decoder_poll_line(uint32_t *cursor, char *out, size_t out_
                                         cw_decoder_mode_t *mode);
 void tuner_controller_decoder_snapshot_text(char *out, size_t out_size);
 bool tuner_controller_decoder_get_stats(cw_decoder_stats_t *out);
+// Reapply tracked AM/SSB/CW/FM filters and DSP parameters after a patch reload.
+void tuner_controller_reapply_active_params(void);

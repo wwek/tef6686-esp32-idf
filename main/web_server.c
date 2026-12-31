@@ -2553,6 +2553,7 @@ static void add_ext_capabilities(cJSON *root)
     cJSON_AddBoolToObject(caps_obj, "fmsi_unlocked", cap.fmsi_unlocked);
     cJSON_AddBoolToObject(caps_obj, "mpx_spectrum", cap.has_mpx_spectrum);
     cJSON_AddBoolToObject(caps_obj, "live_iq", tef6686_live_iq_is_supported());
+    cJSON_AddBoolToObject(caps_obj, "live_iq_experimental", tef6686_live_iq_is_experimental());
     cJSON_AddBoolToObject(caps_obj, "band_sweep", cap.has_band_sweep);
     cJSON_AddBoolToObject(caps_obj, "deviation", cap.has_mpx_spectrum);
     cJSON_AddBoolToObject(caps_obj, "oirt", cap.has_oirt);
@@ -3712,38 +3713,142 @@ static esp_err_t h_get_spectrum_mpx(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t send_live_iq_snapshot_json(httpd_req_t *req,
+                                            const tuner_live_iq_snapshot_t *snap)
+{
+    const size_t buf_cap = 3584U;
+    char *buf = (char *)heap_caps_malloc(buf_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = (char *)malloc(buf_cap);
+    }
+    if (!buf) {
+        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
+    }
+
+    static const char k_hex[] = "0123456789abcdef";
+    int pos = snprintf(
+        buf, buf_cap,
+        "{\"ok\":true,\"inverted\":%s,\"experimental\":%s,\"rate_hz\":%" PRIu32 ","
+        "\"center_hz\":%" PRId32 ",\"dial_hz\":%" PRId32 ","
+        "\"span_hz\":%" PRId32 ",\"origin_hz\":%" PRId32 ","
+        "\"view_start_hz\":%" PRId32 ","
+        "\"sideband\":%d,\"filter_hz\":%" PRId32 ",\"zoom\":%u,"
+        "\"wf\":\"",
+        snap->inverted ? "true" : "false",
+        snap->experimental ? "true" : "false",
+        snap->sample_rate_hz,
+        snap->center_hz,
+        snap->dial_hz,
+        snap->span_hz,
+        snap->origin_hz,
+        snap->view_start_hz,
+        (int)snap->sideband,
+        snap->filter_hz,
+        (unsigned)snap->zoom);
+    if (pos <= 0 || (size_t)pos + TUNER_LIVE_IQ_POINTS + 16U >= buf_cap) {
+        free(buf);
+        return send_json_error(req, "500 Internal Server Error", "live_iq_buffer_overflow");
+    }
+    for (uint32_t i = 0; i < TUNER_LIVE_IQ_POINTS; i++) {
+        buf[pos++] = k_hex[snap->wf_row[i] & 0x0FU];
+    }
+    int added = snprintf(buf + pos, buf_cap - (size_t)pos, "\",\"profile\":[");
+    if (added <= 0 || (size_t)pos + (size_t)added >= buf_cap) {
+        free(buf);
+        return send_json_error(req, "500 Internal Server Error", "live_iq_buffer_overflow");
+    }
+    pos += added;
+
+    uint32_t count = 0;
+    for (; count < TUNER_LIVE_IQ_POINTS && (size_t)pos + 8U < buf_cap; count++) {
+        added = snprintf(buf + pos, buf_cap - (size_t)pos, "%s%u",
+                         count ? "," : "", (unsigned)snap->profile[count]);
+        if (added <= 0 || (size_t)pos + (size_t)added >= buf_cap) {
+            break;
+        }
+        pos += added;
+    }
+    if (count != TUNER_LIVE_IQ_POINTS || (size_t)pos + 3U >= buf_cap) {
+        free(buf);
+        return send_json_error(req, "500 Internal Server Error", "live_iq_buffer_overflow");
+    }
+    buf[pos++] = ']';
+    buf[pos++] = '}';
+    buf[pos] = '\0';
+
+    esp_err_t err = set_short_response_headers(req);
+    if (err == ESP_OK) {
+        err = httpd_resp_set_type(req, "application/json");
+    }
+    if (err == ESP_OK) {
+        err = httpd_resp_send(req, buf, pos);
+    }
+    free(buf);
+    return err;
+}
+
+// Read-only GET handler: never reloads DSP patches, arms/disarms hooks, or
+// mutates shared state. Control (start/poll/stop/reset) requires authenticated POST.
 static esp_err_t h_get_spectrum_live_iq(httpd_req_t *req)
 {
-    bool reset = false;
-    bool stop = false;
-    int zoom = 0;
-    int theme = 1;
     char query[96] = {0};
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         char val[16] = {0};
-        if (httpd_query_key_value(query, "stop", val, sizeof(val)) == ESP_OK &&
-            (strcmp(val, "1") == 0 || strcasecmp(val, "true") == 0)) {
-            stop = true;
-        }
-        if (httpd_query_key_value(query, "reset", val, sizeof(val)) == ESP_OK &&
-            (strcmp(val, "1") == 0 || strcasecmp(val, "true") == 0)) {
-            reset = true;
-        }
-        if (httpd_query_key_value(query, "zoom", val, sizeof(val)) == ESP_OK) {
-            zoom = atoi(val);
-            if (zoom < 0) zoom = 0;
-            if (zoom > 3) zoom = 3;
-        }
-        if (httpd_query_key_value(query, "theme", val, sizeof(val)) == ESP_OK) {
-            theme = atoi(val);
-            if (theme < 0) theme = 0;
-            if (theme > 2) theme = 2;
+        if (httpd_query_key_value(query, "stop", val, sizeof(val)) == ESP_OK ||
+            httpd_query_key_value(query, "reset", val, sizeof(val)) == ESP_OK) {
+            return send_json_error(req, "405 Method Not Allowed", "use_post_for_live_iq_control");
         }
     }
 
-    if (stop) {
-        tuner_spectrum_stop_live_iq();
+    tuner_live_iq_snapshot_t *snap = (tuner_live_iq_snapshot_t *)heap_caps_calloc(
+        1, sizeof(tuner_live_iq_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!snap) {
+        snap = (tuner_live_iq_snapshot_t *)calloc(1, sizeof(tuner_live_iq_snapshot_t));
+    }
+    if (!snap) {
+        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
+    }
+
+    if (!tuner_spectrum_get_live_iq(snap)) {
+        bool exp_flag = snap->experimental;
+        int err_code = (int)snap->error_code;
+        free(snap);
+        char msg[112];
+        int n = snprintf(msg, sizeof(msg),
+                         "{\"ok\":false,\"pending\":true,\"experimental\":%s,\"error_code\":%d}",
+                         exp_flag ? "true" : "false", err_code);
         esp_err_t err = set_short_response_headers(req);
+        if (err == ESP_OK) err = httpd_resp_set_type(req, "application/json");
+        if (err == ESP_OK) err = httpd_resp_send(req, msg, n);
+        return err;
+    }
+
+    esp_err_t err = send_live_iq_snapshot_json(req, snap);
+    free(snap);
+    return err;
+}
+
+static esp_err_t h_post_spectrum_live_iq(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    cJSON *action_item = cJSON_GetObjectItem(body, "action");
+    const char *action = (cJSON_IsString(action_item) && action_item->valuestring)
+                             ? action_item->valuestring
+                             : "poll";
+    if (strcasecmp(action, "stop") == 0) {
+        cJSON_Delete(body);
+        tuner_spectrum_stop_live_iq();
+        err = set_short_response_headers(req);
         if (err == ESP_OK) {
             err = httpd_resp_set_type(req, "application/json");
         }
@@ -3753,6 +3858,32 @@ static esp_err_t h_get_spectrum_live_iq(httpd_req_t *req)
         }
         return err;
     }
+
+    if (strcasecmp(action, "start") != 0 && strcasecmp(action, "poll") != 0) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_action");
+    }
+
+    bool reset = (strcasecmp(action, "start") == 0);
+    cJSON *reset_item = cJSON_GetObjectItem(body, "reset");
+    if (cJSON_IsBool(reset_item)) {
+        reset = cJSON_IsTrue(reset_item);
+    }
+    int zoom = 0;
+    cJSON *zoom_item = cJSON_GetObjectItem(body, "zoom");
+    if (cJSON_IsNumber(zoom_item)) {
+        zoom = zoom_item->valueint;
+        if (zoom < 0) zoom = 0;
+        if (zoom > 3) zoom = 3;
+    }
+    int theme = 1;
+    cJSON *theme_item = cJSON_GetObjectItem(body, "theme");
+    if (cJSON_IsNumber(theme_item)) {
+        theme = theme_item->valueint;
+        if (theme < 0) theme = 0;
+        if (theme > 2) theme = 2;
+    }
+    cJSON_Delete(body);
 
     tuner_live_iq_snapshot_t *snap = (tuner_live_iq_snapshot_t *)heap_caps_calloc(
         1, sizeof(tuner_live_iq_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -3765,12 +3896,14 @@ static esp_err_t h_get_spectrum_live_iq(httpd_req_t *req)
 
     esp_err_t cap_err = tuner_spectrum_capture_live_iq(reset, zoom, theme, snap);
     if (cap_err == ESP_ERR_NOT_FOUND) {
+        bool exp_flag = snap->experimental;
         int err_code = (int)snap->error_code;
         free(snap);
-        char msg[80];
+        char msg[112];
         int n = snprintf(msg, sizeof(msg),
-                         "{\"ok\":false,\"pending\":true,\"error_code\":%d}", err_code);
-        esp_err_t err = set_short_response_headers(req);
+                         "{\"ok\":false,\"pending\":true,\"experimental\":%s,\"error_code\":%d}",
+                         exp_flag ? "true" : "false", err_code);
+        err = set_short_response_headers(req);
         if (err == ESP_OK) err = httpd_resp_set_type(req, "application/json");
         if (err == ESP_OK) err = httpd_resp_send(req, msg, n);
         return err;
@@ -3792,7 +3925,7 @@ static esp_err_t h_get_spectrum_live_iq(httpd_req_t *req)
             int n = snprintf(msg, sizeof(msg),
                              "{\"ok\":false,\"error\":\"live_iq_selfcheck_failed\",\"error_code\":%d}",
                              err_code);
-            esp_err_t err = set_short_response_headers(req);
+            err = set_short_response_headers(req);
             if (err == ESP_OK) err = httpd_resp_set_status(req, "503 Service Unavailable");
             if (err == ESP_OK) err = httpd_resp_set_type(req, "application/json");
             if (err == ESP_OK) err = httpd_resp_send(req, msg, n);
@@ -3801,62 +3934,8 @@ static esp_err_t h_get_spectrum_live_iq(httpd_req_t *req)
         return send_json_error(req, "500 Internal Server Error", esp_err_to_name(cap_err));
     }
 
-    const size_t buf_cap = 3584U;
-    char *buf = (char *)heap_caps_malloc(buf_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!buf) {
-        buf = (char *)malloc(buf_cap);
-    }
-    if (!buf) {
-        free(snap);
-        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
-    }
-
-    static const char k_hex[] = "0123456789abcdef";
-    int pos = snprintf(
-        buf, buf_cap,
-        "{\"ok\":true,\"inverted\":%s,\"rate_hz\":%" PRIu32 ","
-        "\"center_hz\":%" PRId32 ",\"dial_hz\":%" PRId32 ","
-        "\"span_hz\":%" PRId32 ",\"origin_hz\":%" PRId32 ","
-        "\"sideband\":%d,\"filter_hz\":%" PRId32 ",\"zoom\":%u,"
-        "\"wf\":\"",
-        snap->inverted ? "true" : "false",
-        snap->sample_rate_hz,
-        snap->center_hz,
-        snap->dial_hz,
-        snap->span_hz,
-        snap->origin_hz,
-        (int)snap->sideband,
-        snap->filter_hz,
-        (unsigned)snap->zoom);
-    if (pos > 0 && (size_t)pos + TUNER_LIVE_IQ_POINTS + 16U < buf_cap) {
-        for (uint32_t i = 0; i < TUNER_LIVE_IQ_POINTS; i++) {
-            buf[pos++] = k_hex[snap->wf_row[i] & 0x0FU];
-        }
-        pos += snprintf(buf + pos, buf_cap - (size_t)pos, "\",\"profile\":[");
-    }
-    for (uint32_t i = 0; i < TUNER_LIVE_IQ_POINTS && pos > 0 && (size_t)pos + 8U < buf_cap; i++) {
-        pos += snprintf(buf + pos, buf_cap - (size_t)pos, "%s%u",
-                        i ? "," : "", (unsigned)snap->profile[i]);
-    }
-    if (pos > 0 && (size_t)pos + 3U < buf_cap) {
-        buf[pos++] = ']';
-        buf[pos++] = '}';
-        buf[pos] = '\0';
-    } else {
-        free(buf);
-        free(snap);
-        return send_json_error(req, "500 Internal Server Error", "live_iq_buffer_overflow");
-    }
-
+    err = send_live_iq_snapshot_json(req, snap);
     free(snap);
-    esp_err_t err = set_short_response_headers(req);
-    if (err == ESP_OK) {
-        err = httpd_resp_set_type(req, "application/json");
-    }
-    if (err == ESP_OK) {
-        err = httpd_resp_send(req, buf, pos);
-    }
-    free(buf);
     return err;
 }
 
@@ -3952,6 +4031,7 @@ static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
     if (strcasecmp(action, "stop") == 0) {
         cJSON_Delete(body);
         tuner_spectrum_sweep_stop();
+    tuner_spectrum_stop_live_iq();
         cJSON *root = cJSON_CreateObject();
         cJSON_AddBoolToObject(root, "ok", true);
         cJSON_AddBoolToObject(root, "running", false);
@@ -5251,6 +5331,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/audio-fanout", HTTP_GET, h_get_audio_fanout , false },
     { "/api/spectrum/mpx", HTTP_GET, h_get_spectrum_mpx , false },
     { "/api/spectrum/live-iq", HTTP_GET, h_get_spectrum_live_iq , false },
+    { "/api/spectrum/live-iq", HTTP_POST, h_post_spectrum_live_iq , false },
     { "/api/spectrum/sweep", HTTP_GET, h_get_spectrum_sweep , false },
     { "/api/spectrum/sweep", HTTP_POST, h_post_spectrum_sweep , false },
     { "/api/ota",       HTTP_POST, h_post_ota      , false },
@@ -5333,6 +5414,7 @@ void web_server_stop(void)
     if (!s_server) return;
 
     tuner_spectrum_sweep_stop();
+    tuner_spectrum_stop_live_iq();
 
     // Stop audio sender tasks before stopping httpd so they never touch a
     // torn-down httpd handle or socket table.

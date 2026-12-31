@@ -1,9 +1,11 @@
 // Non-intrusive 40 kHz pre-channel-filter complex I/Q capture engine.
 // Ported from DXChat team L15 (LiveLocate.h / LiveRadio.cpp, GPL-3.0).
-// Captures 128 complex int16 pairs (~3 ms window at 40.625 / 42.1875 kHz)
-// directly from TEF6686 DSP RAM via 0xFA 0x81 4-word bursts without touching
-// the audio output path or requiring I2S. Pure C with injected I2C ops so it
-// is host-testable without ESP-IDF headers.
+// Captures 128 complex int16 pairs (~3.15 ms window at 40.625 kHz / ~3.03 ms at
+// 42.1875 kHz) directly from TEF6686 DSP RAM via 0xFA 0x81 4-word bursts without
+// touching the audio output path or requiring I2S.
+// NOTE: V102 uses fixed ring cells from L15; V205 uses dynamic runtime probing
+// and is EXPERIMENTAL / UNVERIFIED ON LOCAL V205 SILICON.
+// Pure C with injected I2C ops so it is host-testable without ESP-IDF headers.
 #pragma once
 
 #include <stdbool.h>
@@ -51,6 +53,7 @@ typedef struct {
     uint16_t inactive;
     uint16_t tap;
     uint16_t clock_cell;
+    uint16_t old_gain;
     uint16_t old_vector;
     uint32_t pointers; // (i_cell << 16) | q_cell on V205
     int32_t center_hz;

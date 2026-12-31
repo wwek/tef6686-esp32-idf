@@ -121,6 +121,8 @@ extern const size_t polarLut102Count;
 
 // Non-intrusive 40 kHz pre-channel-filter complex IQ tap layers ported from
 // DXChat team L15 (LivePatch.h / LivePatch205.h, GPL-3.0).
+// V102 uses fixed ring cells from L15; V205 tables pair with dynamic runtime
+// probing and remain EXPERIMENTAL / UNVERIFIED ON LOCAL V205 SILICON.
 extern const tef_patch_word_t liveAm102[];
 extern const size_t liveAm102Count;
 extern const tef_patch_word_t liveNfm102[];

@@ -160,6 +160,22 @@ static bool capture_complete(const tef_live_iq_ops_t *ops)
            matches_word(ops, (uint16_t)(LIVE_CELL_FIRST + 256U), TEF_LIVE_IQ_GUARD_RIGHT);
 }
 
+static bool wait_capture_complete(const tef_live_iq_ops_t *ops, uint32_t initial_ms)
+{
+    ops->delay_ms(ops->ctx, initial_ms);
+    for (int tries = 0; tries < 8; tries++) {
+        uint16_t left = 0;
+        if (!ops->read_mem(ops->ctx, LIVE_CELL_LEFT, &left)) {
+            return false;
+        }
+        if (left == 0U) {
+            return capture_complete(ops);
+        }
+        ops->delay_ms(ops->ctx, 1U);
+    }
+    return capture_complete(ops);
+}
+
 static bool verify_rate_v205(const tef_live_iq_ops_t *ops, uint16_t speed)
 {
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -174,9 +190,7 @@ static bool verify_rate_v205(const tef_live_iq_ops_t *ops, uint16_t speed)
             return false;
         }
         uint32_t after = (uint32_t)(ops->now_us(ops->ctx) - start);
-        ops->delay_ms(ops->ctx, 5U);
-        uint16_t final_count = 0;
-        if (!ops->read_mem(ops->ctx, LIVE_CELL_LEFT, &final_count) || final_count != 0U) {
+        if (!wait_capture_complete(ops, 5U)) {
             return false;
         }
         if (after > 2600U || (after - before) > 800U) {
@@ -250,7 +264,8 @@ void tef_live_iq_end(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
                 ctx->last_error = 13;
             }
         }
-        if (ctx->gain_saved && stopped && !restore_word(ops, LIVE_CELL_GAIN205, ctx->tap)) {
+        if (ctx->gain_saved && stopped &&
+            !restore_word(ops, LIVE_CELL_GAIN205, ctx->old_gain)) {
             ctx->last_error = 13;
         }
         if (ctx->vector_saved && !restore_word(ops, LIVE_CELL_VECTOR205, ctx->old_vector)) {
@@ -260,6 +275,7 @@ void tef_live_iq_end(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     ctx->armed = false;
     ctx->vector_saved = false;
     ctx->gain_saved = false;
+    ctx->old_gain = 0;
     ctx->slot = 0;
     ctx->nfm = false;
     ctx->ssb_patch = false;
@@ -340,6 +356,14 @@ bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     }
 
     if (ctx->v205 && ssb_patch) {
+        // Save the original V205 SSB gain hook word before pausing 0x0ECE for the
+        // duration of the live capture session so tef_live_iq_end() restores it
+        // cleanly on exit or any error path.
+        uint16_t orig_gain = 0;
+        if (!ops->read_mem(ops->ctx, LIVE_CELL_GAIN205, &orig_gain) || orig_gain != ctx->tap) {
+            return fail_and_end(ctx, ops, 18);
+        }
+        ctx->old_gain = orig_gain;
         ctx->gain_saved = true;
         if (!put_verified(ops, LIVE_CELL_GAIN205, ctx->inactive)) {
             return fail_and_end(ctx, ops, 18);
@@ -352,9 +376,9 @@ bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     }
 
     // Two-pair trial must stop at zero without corrupting either sentinel.
-    (void)ops->write_mem(ops->ctx, LIVE_CELL_LEFT, 2U);
-    ops->delay_ms(ops->ctx, 2U);
-    if (!capture_complete(ops) || !matches_word(ops, (uint16_t)(LIVE_CELL_FIRST + 4U), 0x0321U)) {
+    if (!ops->write_mem(ops->ctx, LIVE_CELL_LEFT, 2U) ||
+        !wait_capture_complete(ops, 2U) ||
+        !matches_word(ops, (uint16_t)(LIVE_CELL_FIRST + 4U), 0x0321U)) {
         return fail_and_end(ctx, ops, 6);
     }
     if (ctx->v205 &&
@@ -406,8 +430,7 @@ bool tef_live_iq_poll(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     if (!ops->write_mem_fast(ops->ctx, LIVE_CELL_LEFT, TEF_LIVE_IQ_PAIRS)) {
         return fail_and_end(ctx, ops, 10);
     }
-    ops->delay_ms(ops->ctx, 4U);
-    if (!capture_complete(ops)) {
+    if (!wait_capture_complete(ops, 4U)) {
         return fail_and_end(ctx, ops, 10);
     }
 

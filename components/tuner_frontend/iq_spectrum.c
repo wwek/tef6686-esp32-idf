@@ -144,6 +144,9 @@ static void scope_refresh(iq_scope_t *s)
 
 void iq_fft_complex(float *re, float *im, int n)
 {
+    if (!re || !im || n < 2 || (n & (n - 1)) != 0) {
+        return;
+    }
     for (int i = 1, j = 0; i < n; i++) {
         int bit = n >> 1;
         for (; j & bit; bit >>= 1) {
@@ -267,6 +270,16 @@ void iq_scope_deinit(iq_scope_t *s, void (*free_fn)(void *ptr))
 int iq_scope_span_hz(const iq_scope_t *s)
 {
     return IQ_SCOPE_SPAN_HZ >> (s ? (s->zoom & 3) : 0);
+}
+
+int32_t iq_scope_view_start_hz(const iq_scope_t *s)
+{
+    if (!s) {
+        return 0;
+    }
+    const int shown = iq_scope_span_hz(s);
+    const int anchor = (int)(s->dial + scope_offset_hz(s));
+    return (int32_t)(anchor - shown / 2);
 }
 
 int iq_scope_cursor_px(const iq_scope_t *s)

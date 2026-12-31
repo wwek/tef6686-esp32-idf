@@ -406,6 +406,28 @@ static void test_live_iq_v205_ssb_and_fault_rollback(void)
     assert(m.mem[0x0EA0U + 49U] == 0xDFFFU);
     assert(m.mem[0x0ECEU] == 0x824BU);
     assert(m.mem[0x1923U] == 0x1234U);
+
+    /* View-start helper must center around dial+bias, never use origin as left edge. */
+    iq_scope_t scope;
+    assert(iq_scope_init(&scope, NULL, NULL));
+    iq_spectrum_block_t blk;
+    memset(&blk, 0, sizeof(blk));
+    blk.center_hz = 7050000;
+    blk.dial_hz = 7050000;
+    blk.twice_rate = 81250U;
+    blk.half_block = true;
+    assert(iq_scope_push(&scope, &blk));
+    assert(scope.origin == 7050000);
+    assert(iq_scope_view_start_hz(&scope) == 7030000);
+    iq_scope_set_zoom(&scope, 1U);
+    assert(iq_scope_view_start_hz(&scope) == 7040000);
+    iq_scope_deinit(&scope, NULL);
+
+    /* Invalid FFT inputs must return safely without crashing. */
+    iq_fft_complex(NULL, NULL, 16);
+    float tmp_re[6] = {0}, tmp_im[6] = {0};
+    iq_fft_complex(tmp_re, tmp_im, 6);
+
     printf("PASS: test_live_iq_v205_ssb_and_fault_rollback\n");
 }
 
