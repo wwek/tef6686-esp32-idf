@@ -3,6 +3,7 @@
 #include "tef6686_audio_route.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -138,6 +139,9 @@ static uint32_t s_current_freq = 87500;
 static tef_version_t s_patch_version = TEF_VERSION_AUTO;
 static tef_patch_variant_t s_patch_variant = TEF_PATCH_NORMAL;
 static bool s_patch_shared;
+static uint32_t s_patch_generation;
+static tef_live_iq_ctx_t s_live_iq;
+static int s_live_iq_last_error;
 static bool s_mpx_mode;
 static bool s_initialized;
 static uint8_t s_xtal_type;
@@ -174,6 +178,9 @@ static bool s_mirrored;
 static uint8_t s_sam_side;
 static bool s_ssb_agc_fast;
 static uint32_t s_current_freq_hz;
+static int32_t s_last_cw_pitch_hz;
+static bool s_last_cw_reverse;
+static int32_t s_last_rtty_shift_hz;
 static bool s_am_nr_enabled;
 static tef_am_nr_state_t s_am_nr_state;
 static int64_t s_am_nr_last_us;
@@ -882,6 +889,9 @@ esp_err_t tef6686_init(const tef_config_t *config)
     s_disc_fm_path = false;
     s_disc_fm_bw_khz = 0;
     s_disc_am_filter_choice = 0;
+    s_patch_generation = 0;
+    s_live_iq_last_error = 0;
+    tef_live_iq_init(&s_live_iq);
 
     err = tef_patch_load_raw(TEF_PATCH_NORMAL, false);
     if (err != ESP_OK) {
@@ -1004,6 +1014,8 @@ static esp_err_t tef_patch_load_raw(tef_patch_variant_t variant, bool fast)
     }
     s_patch_variant = variant;
     s_patch_shared = (variant != TEF_PATCH_NORMAL && variant != TEF_PATCH_POLAR);
+    s_patch_generation++;
+    tef_live_iq_init(&s_live_iq);
     tef_own_filters_gone();
     tef_polar_reset_state();
     s_mpx_hook_armed = false;
@@ -1101,6 +1113,8 @@ esp_err_t tef6686_patch_load(tef_patch_variant_t variant, bool fast)
         return err;
     }
 
+    tef6686_live_iq_stop();
+
     tef_i2c_lock();
     err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, 1);
     if (err != ESP_OK) {
@@ -1186,6 +1200,7 @@ esp_err_t tef6686_patch_mode(tef_patch_variant_t variant)
     if ((s_patch_variant & TEF_PATCH_AIR) != (variant & TEF_PATCH_AIR)) {
         return ESP_ERR_INVALID_ARG;
     }
+    tef6686_live_iq_stop();
 
     const bool v102 = (s_patch_version == TEF_VERSION_V102);
     const uint16_t off = v102 ? 0x3FFF : 0xDFFF;
@@ -1241,7 +1256,12 @@ static esp_err_t tef_use_patch(tef_patch_variant_t variant, bool fm)
     if (s_patch_variant == variant && !(fm && s_patch_shared)) {
         return ESP_OK;
     }
-    if (s_patch_shared && !fm &&
+    // Live IQ patch layers differ between AM/NFM (V102) and AM/SSB (V205), so
+    // never fast-switch across those bits via tef6686_patch_mode().
+    const bool live_layout_change =
+        (((s_patch_variant | variant) & TEF_PATCH_LIVE) != 0) &&
+        (((s_patch_variant ^ variant) & (TEF_PATCH_LIVE | TEF_PATCH_SSB | TEF_PATCH_NFM)) != 0);
+    if (!live_layout_change && s_patch_shared && !fm &&
         (s_patch_variant & TEF_PATCH_AIR) == (variant & TEF_PATCH_AIR)) {
         esp_err_t err = tef6686_patch_mode(variant);
         if (err != ESP_OK) {
@@ -1559,6 +1579,10 @@ static esp_err_t tef_set_freq_fine(unsigned int frequency_khz, uint8_t hundredth
     const bool is_nfm = (demod == TEF_DEMOD_NFM);
     tef_patch_variant_t variant = (air ? TEF_PATCH_AIR : TEF_PATCH_NORMAL) |
                                   (is_nfm ? TEF_PATCH_NFM : TEF_PATCH_SSB);
+    if ((s_patch_variant & TEF_PATCH_LIVE) != 0 &&
+        ((s_patch_variant & ~TEF_PATCH_LIVE) == variant)) {
+        variant |= TEF_PATCH_LIVE;
+    }
     esp_err_t err = tef_use_patch(variant, false);
     if (err != ESP_OK) {
         return err;
@@ -1726,7 +1750,11 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
 
     if (freq_hz >= TEF_FREQ_AIR_MIN_HZ && freq_hz <= TEF_FREQ_AIR_MAX_HZ) {
         if (demod == TEF_DEMOD_AM) {
-            esp_err_t err = tef_use_patch(TEF_PATCH_AIR, false);
+            tef_patch_variant_t air_var = TEF_PATCH_AIR;
+            if (s_patch_variant == (TEF_PATCH_AIR | TEF_PATCH_LIVE)) {
+                air_var |= TEF_PATCH_LIVE;
+            }
+            esp_err_t err = tef_use_patch(air_var, false);
             if (err != ESP_OK) {
                 return err;
             }
@@ -1769,6 +1797,9 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         s_current_freq = freq_khz;
         s_current_freq_hz = freq_hz;
         s_demod = demod;
+        s_last_cw_pitch_hz = cw_pitch_hz;
+        s_last_cw_reverse = cw_reverse;
+        s_last_rtty_shift_hz = rtty_shift_hz;
         return ESP_OK;
     }
 
@@ -1781,7 +1812,11 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
         if ((freq_hz % 1000U) != 0) {
             return ESP_ERR_INVALID_ARG;
         }
-        esp_err_t err = tef_use_patch(TEF_PATCH_NORMAL, false);
+        tef_patch_variant_t am_var = TEF_PATCH_NORMAL;
+        if (s_patch_variant == (TEF_PATCH_NORMAL | TEF_PATCH_LIVE)) {
+            am_var |= TEF_PATCH_LIVE;
+        }
+        esp_err_t err = tef_use_patch(am_var, false);
         if (err != ESP_OK) {
             return err;
         }
@@ -1812,6 +1847,9 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
     s_current_freq = freq_khz;
     s_current_freq_hz = freq_hz;
     s_demod = demod;
+    s_last_cw_pitch_hz = cw_pitch_hz;
+    s_last_cw_reverse = cw_reverse;
+    s_last_rtty_shift_hz = rtty_shift_hz;
     return ESP_OK;
 }
 
@@ -2426,6 +2464,204 @@ esp_err_t tef6686_mpx_capture(int8_t *samples, uint32_t *sample_rate_hz)
     return ESP_OK;
 }
 
+// --- Non-intrusive 40 kHz live complex I/Q spectrum capture (DXChat L15) ---
+
+static bool tef_live_op_read_mem(void *ctx, uint16_t addr, uint16_t *out)
+{
+    (void)ctx;
+    return tef6686_read_memory_now(addr, out) == ESP_OK;
+}
+
+static bool tef_live_op_write_mem(void *ctx, uint16_t addr, uint16_t value)
+{
+    (void)ctx;
+    return tef6686_write_memory(addr, value) == ESP_OK;
+}
+
+static bool tef_live_op_write_mem_fast(void *ctx, uint16_t addr, uint16_t value)
+{
+    (void)ctx;
+    return tef_write_memory_now(addr, value) == ESP_OK;
+}
+
+static bool tef_live_op_read_four(void *ctx, uint16_t addr, int16_t out[4], bool v205)
+{
+    (void)ctx;
+    uint8_t cmd[7] = {
+        0xFA, 0x81, 0x01, 0x00, v205 ? 0x00U : 0x10U,
+        (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
+    };
+    uint8_t rx[8] = {0};
+    tef_i2c_lock();
+    // ESP-IDF i2c_master timeout parameter is in milliseconds.
+    esp_err_t err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), 100);
+    if (err == ESP_OK) {
+        err = i2c_master_receive(s_dev, rx, sizeof(rx), 100);
+    }
+    tef_i2c_unlock();
+    if (err != ESP_OK) {
+        return false;
+    }
+    for (int i = 0; i < 4; i++) {
+        out[i] = (int16_t)((uint16_t)(((uint16_t)rx[i * 2] << 8) | rx[i * 2 + 1]));
+    }
+    return true;
+}
+
+static void tef_live_op_delay_ms(void *ctx, uint32_t ms)
+{
+    (void)ctx;
+    vTaskDelay(pdMS_TO_TICKS(ms));
+}
+
+static void tef_live_op_delay_us(void *ctx, uint32_t us)
+{
+    (void)ctx;
+    esp_rom_delay_us(us);
+}
+
+static uint32_t tef_live_op_now_ms(void *ctx)
+{
+    (void)ctx;
+    return (uint32_t)(esp_timer_get_time() / 1000LL);
+}
+
+static uint32_t tef_live_op_now_us(void *ctx)
+{
+    (void)ctx;
+    return (uint32_t)esp_timer_get_time();
+}
+
+static const tef_live_iq_ops_t s_live_iq_ops = {
+    .ctx = NULL,
+    .read_mem = tef_live_op_read_mem,
+    .write_mem = tef_live_op_write_mem,
+    .write_mem_fast = tef_live_op_write_mem_fast,
+    .read_four = tef_live_op_read_four,
+    .delay_ms = tef_live_op_delay_ms,
+    .delay_us = tef_live_op_delay_us,
+    .now_ms = tef_live_op_now_ms,
+    .now_us = tef_live_op_now_us,
+};
+
+bool tef6686_live_iq_is_supported(void)
+{
+    return s_patch_version == TEF_VERSION_V102 || s_patch_version == TEF_VERSION_V205;
+}
+
+int tef6686_live_iq_last_error(void)
+{
+    return s_live_iq_last_error;
+}
+
+void tef6686_live_iq_stop(void)
+{
+    if (!s_initialized) {
+        tef_live_iq_init(&s_live_iq);
+        return;
+    }
+    if (s_live_iq.armed || s_live_iq.vector_saved || s_live_iq.gain_saved) {
+        tef_live_iq_end(&s_live_iq, &s_live_iq_ops, s_patch_generation);
+        if (s_live_iq.last_error != 0) {
+            s_live_iq_last_error = s_live_iq.last_error;
+            ESP_LOGW(TAG, "Live IQ disarm warning: code=%d", s_live_iq.last_error);
+        }
+    }
+}
+
+static int32_t tef_live_iq_center_hz(void)
+{
+    const uint32_t freq_hz = s_current_freq_hz ? s_current_freq_hz : (s_current_freq * 1000U);
+    if (s_current_band == TEF_BAND_AIR) {
+        if (s_demod == TEF_DEMOD_AM) {
+            return (int32_t)freq_hz;
+        }
+        return (int32_t)(s_last_fine_tuned ? s_last_fine_tuned : (long)freq_hz);
+    }
+    if (s_demod == TEF_DEMOD_AM) {
+        return (int32_t)freq_hz;
+    }
+    // Non-AIR fine-tuned modes place the hardware LO at tuned + 500 Hz.
+    return (int32_t)((s_last_fine_tuned ? s_last_fine_tuned : (long)freq_hz) + 500L);
+}
+
+esp_err_t tef6686_live_iq_capture(bool force_now, tef_live_iq_raw_t *out)
+{
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!s_initialized || !tef6686_live_iq_is_supported()) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (tef_fm_demod_path() || s_polar_active || s_iq_active || s_disc_active) {
+        tef6686_live_iq_stop();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const bool is_air = (s_current_band == TEF_BAND_AIR);
+    const bool is_nfm = (s_demod == TEF_DEMOD_NFM);
+    const bool is_ssb = (s_demod != TEF_DEMOD_AM && s_demod != TEF_DEMOD_NFM);
+    const tef_patch_variant_t want_var =
+        (is_air ? TEF_PATCH_AIR : TEF_PATCH_NORMAL) |
+        (is_nfm ? TEF_PATCH_NFM : (is_ssb ? TEF_PATCH_SSB : 0)) |
+        TEF_PATCH_LIVE;
+
+    if (s_patch_variant != want_var) {
+        const uint32_t saved_freq_hz = s_current_freq_hz ? s_current_freq_hz : (s_current_freq * 1000U);
+        const tef_demod_t saved_demod = s_demod;
+        const int32_t saved_pitch = s_last_cw_pitch_hz;
+        const bool saved_rev = s_last_cw_reverse;
+        const int32_t saved_shift = s_last_rtty_shift_hz;
+
+        tef6686_live_iq_stop();
+        esp_err_t err = tef6686_patch_load(want_var, true);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Live IQ fast patch load failed (var=0x%X), retrying slow: %s",
+                     (unsigned)want_var, esp_err_to_name(err));
+            err = tef6686_patch_load(want_var, false);
+        }
+        if (err != ESP_OK) {
+            s_live_iq_last_error = 1;
+            return err;
+        }
+        err = tef6686_tune_hz(saved_freq_hz, saved_demod, saved_pitch, saved_rev, saved_shift);
+        if (err != ESP_OK) {
+            s_live_iq_last_error = 1;
+            return err;
+        }
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+
+    if (!s_live_iq.armed || s_live_iq.generation != s_patch_generation ||
+        s_live_iq.nfm != is_nfm || s_live_iq.ssb_patch != is_ssb) {
+        if (!tef_live_iq_begin(&s_live_iq, &s_live_iq_ops, (uint16_t)s_patch_version,
+                               s_patch_generation, is_nfm, is_ssb)) {
+            s_live_iq_last_error = s_live_iq.last_error;
+            ESP_LOGW(TAG, "Live IQ begin failed: code=%d chip=V%d var=0x%X",
+                     s_live_iq.last_error, (int)s_patch_version, (unsigned)s_patch_variant);
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        s_live_iq_last_error = 0;
+        ESP_LOGI(TAG, "Live IQ armed: chip=V%d var=0x%X nfm=%d ssb=%d",
+                 (int)s_patch_version, (unsigned)s_patch_variant,
+                 is_nfm ? 1 : 0, is_ssb ? 1 : 0);
+    }
+
+    const int32_t center_hz = tef_live_iq_center_hz();
+    if (!tef_live_iq_poll(&s_live_iq, &s_live_iq_ops, s_patch_generation,
+                          center_hz, force_now, out)) {
+        s_live_iq_last_error = s_live_iq.last_error;
+        if (s_live_iq.failed) {
+            ESP_LOGW(TAG, "Live IQ poll fault: code=%d", s_live_iq.last_error);
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        return ESP_ERR_NOT_FOUND;
+    }
+    s_live_iq_last_error = 0;
+    return ESP_OK;
+}
+
 esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
 {
     if (!out) {
@@ -2461,6 +2697,7 @@ esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
     out->supports_fmsi = s_fmsi_supported;
     out->fmsi_unlocked = s_fmsi_unlocked;
     out->supports_mpx_spectrum = valid;
+    out->supports_live_iq = valid;
     out->chip_model = s_original_device_id;
     out->active_device_id = s_active_device_id;
     out->am_filter_count = TEF6686_AM_FILTER_COUNT;
@@ -2692,6 +2929,8 @@ static esp_err_t tef_iq_patch_load_raw(tef_iq_mode_t mode, bool fast)
     }
     s_patch_variant = TEF_PATCH_IQ;
     s_patch_shared = false;
+    s_patch_generation++;
+    tef_live_iq_init(&s_live_iq);
     tef_own_filters_gone();
     tef_polar_reset_state();
     s_mpx_hook_armed = false;
@@ -2876,6 +3115,7 @@ esp_err_t tef6686_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t am_fil
     if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
+    tef6686_live_iq_stop();
     if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -3107,6 +3347,7 @@ esp_err_t tef6686_disc_enter(bool use_fm_28k_path, uint16_t am_bw_choice)
     if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
+    tef6686_live_iq_stop();
 
     const uint32_t freq_hz = s_current_freq_hz ? s_current_freq_hz
                                                : s_current_freq * 1000U;

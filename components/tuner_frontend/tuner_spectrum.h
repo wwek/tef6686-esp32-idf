@@ -1,11 +1,14 @@
 #pragma once
 
 #include "esp_err.h"
+#include "iq_spectrum.h"
 #include "tef6686.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 #define TUNER_MPX_DISPLAY_BINS 292U
+#define TUNER_LIVE_IQ_POINTS   IQ_SCOPE_POINTS
+#define TUNER_LIVE_IQ_WIDTH    IQ_SCOPE_WIDTH
 #define TUNER_SWEEP_MAX_POINTS 512U
 #define TUNER_SWEEP_LEVEL_NONE INT16_MIN
 
@@ -56,6 +59,35 @@ typedef struct {
 // Returns ESP_ERR_INVALID_STATE when not tuned to normal WFM/Polar FM or while
 // seeking/sweeping/RAW mode is active.
 esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out);
+
+typedef struct {
+    bool valid;
+    bool inverted;
+    uint32_t sample_rate_hz;
+    int32_t center_hz;
+    int32_t dial_hz;
+    int32_t span_hz;
+    int32_t origin_hz;
+    int16_t cursor_px;
+    int8_t sideband;   // -1=LSB, 0=DSB/AM, +1=USB
+    int32_t filter_hz;
+    uint8_t zoom;      // 0=40k, 1=20k, 2=10k, 3=5k
+    int32_t error_code;
+    // Full 40 kHz trace height (0..255, 80 Hz/point) and waterfall color codes (0..15).
+    uint8_t profile[TUNER_LIVE_IQ_POINTS];
+    uint8_t wf_row[TUNER_LIVE_IQ_POINTS];
+    // Zoomed/panned 318 px trace (0..255) for compact 320x240 display profiles.
+    uint8_t trace[TUNER_LIVE_IQ_WIDTH];
+} tuner_live_iq_snapshot_t;
+
+// Capture one non-intrusive 40 kHz complex I/Q spectrum frame for non-WFM modes.
+// Returns ESP_ERR_INVALID_STATE in WFM/polar/seek/sweep/RAW modes, ESP_ERR_NOT_FOUND
+// when throttled or waiting for a varied block, or ESP_ERR_INVALID_RESPONSE if the
+// DSP self-check failed (check out->error_code for details).
+esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
+                                         tuner_live_iq_snapshot_t *out);
+// Disarm the live I/Q hook and release dynamically allocated spectrum/waterfall RAM.
+void tuner_spectrum_stop_live_iq(void);
 
 typedef struct {
     tef_band_t band;

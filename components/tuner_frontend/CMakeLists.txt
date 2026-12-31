@@ -25,6 +25,7 @@ idf_component_register(
         "dx_logbook.c"
         "eibi_db.c"
         "ima_adpcm.c"
+        "iq_spectrum.c"
         "net_audio.c"
         "rtsp_audio.c"
         "quality_history.c"

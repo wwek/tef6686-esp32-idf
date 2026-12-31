@@ -564,7 +564,88 @@ const tef_memory_value_t startValues102[] = {
 };
 const size_t startValues102Count = sizeof(startValues102) / sizeof(startValues102[0]);
 
-#define TEF_PATCH_MAX_LAYERS 9
+// Non-intrusive 40 kHz complex IQ capture tap layers ported from DXChat team L15
+// (LivePatch.h / LivePatch205.h, GPL-3.0).
+#define TEF_RFWORD(i, a, m, c) \
+    { (i), { (uint8_t)((a) >> 8), (uint8_t)(a), (uint8_t)((m) >> 8), (uint8_t)(m), (uint8_t)((c) >> 8), (uint8_t)(c) } }
+
+#define TEF_RFHOOK_102(entry, start, tail) \
+    TEF_RFWORD((entry),      0xF000, 0x3800 + (start),    0xD080), \
+    TEF_RFWORD((start),      0xF000, 0x1EE0,              0x6008), \
+    TEF_RFWORD((start) + 1,  0xF000, 0x0566,              0x6009), \
+    TEF_RFWORD((start) + 2,  0xF000, 0x2203,              0xF000), \
+    TEF_RFWORD((start) + 3,  0xF000, 0x2204,              0xF000), \
+    TEF_RFWORD((start) + 4,  0x90C3, 0x007F,              0x6002), \
+    TEF_RFWORD((start) + 5,  0xF000, 0x3800 + (tail) + 5, 0xD180), \
+    TEF_RFWORD((start) + 6,  0x9F3C, 0x1EF0,              0x6003), \
+    TEF_RFWORD((start) + 7,  0xC310, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 8,  0x8000, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 9,  0x8018, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 10, 0xF000, 0x3100,              0xF000), \
+    TEF_RFWORD((start) + 11, 0xF000, 0x2019,              0xF000), \
+    TEF_RFWORD((start) + 12, 0xF000, 0x210A,              0xF000), \
+    TEF_RFWORD((start) + 13, 0xF000, 0x2010,              0xF000), \
+    TEF_RFWORD((start) + 14, 0xF000, 0x056E,              0x6009), \
+    TEF_RFWORD((start) + 15, 0xF000, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 16, 0xF000, 0x2019,              0xF000), \
+    TEF_RFWORD((start) + 17, 0xF000, 0x3800 + (tail),     0xD080), \
+    TEF_RFWORD((tail),       0xF000, 0x2011,              0xF000), \
+    TEF_RFWORD((tail) + 1,   0xF000, 0x1020,              0xF000), \
+    TEF_RFWORD((tail) + 2,   0xF000, 0x1021,              0xF000), \
+    TEF_RFWORD((tail) + 3,   0xF000, 0x310A,              0xF000), \
+    TEF_RFWORD((tail) + 4,   0xF000, 0x3204,              0xF000), \
+    TEF_RFWORD((tail) + 5,   0xF000, 0x7000,              0xD008)
+
+const tef_patch_word_t liveAm102[] = { TEF_RFHOOK_102(36, 683, 647) };
+const size_t liveAm102Count = sizeof(liveAm102) / sizeof(liveAm102[0]);
+
+const tef_patch_word_t liveNfm102[] = { TEF_RFHOOK_102(33, 92, 110) };
+const size_t liveNfm102Count = sizeof(liveNfm102) / sizeof(liveNfm102[0]);
+
+#define TEF_IQ205_HEAD(start, tail, next) \
+    TEF_RFWORD(49,           0xF000, 0x6000 + (start),    0xD280), \
+    TEF_RFWORD((start),      0xF000, 0x026E,              0xD280), \
+    TEF_RFWORD((start) + 1,  0xF000, 0x1EDE,              0x6008), \
+    TEF_RFWORD((start) + 2,  0xF000, 0x007F,              0x6002), \
+    TEF_RFWORD((start) + 3,  0xF000, 0x2303,              0xF000), \
+    TEF_RFWORD((start) + 4,  0xF000, 0x2304,              0xF000), \
+    TEF_RFWORD((start) + 5,  0x90C3, 0x200A,              0xF000), \
+    TEF_RFWORD((start) + 6,  0xF000, 0x6000 + (tail) + 5, 0xD180), \
+    TEF_RFWORD((start) + 7,  0x9F3C, 0x1EF0,              0x6003), \
+    TEF_RFWORD((start) + 8,  0xC310, 0x2089,              0xF000), \
+    TEF_RFWORD((start) + 9,  0x8000, 0x202A,              0xF000), \
+    TEF_RFWORD((start) + 10, 0x8018, 0x2019,              0xF000), \
+    TEF_RFWORD((start) + 11, 0xF000, 0x3200,              0xF000), \
+    TEF_RFWORD((start) + 12, 0xF000, 0x2020,              0xF000), \
+    TEF_RFWORD((start) + 13, 0xF000, 0x220A,              (next))
+
+#define TEF_IQ205_STORE(tail) \
+    TEF_RFWORD((tail),       0xF000, 0x2011,              0xF000), \
+    TEF_RFWORD((tail) + 1,   0xF000, 0x1020,              0xF000), \
+    TEF_RFWORD((tail) + 2,   0xF000, 0x1021,              0xF000), \
+    TEF_RFWORD((tail) + 3,   0xF000, 0x320A,              0xF000), \
+    TEF_RFWORD((tail) + 4,   0xF000, 0x3304,              0xF000)
+
+const tef_patch_word_t live205[] = {
+    TEF_IQ205_HEAD(708, 722, 0xF000),
+    TEF_IQ205_STORE(722),
+    TEF_RFWORD(727, 0xF000, 0x7000, 0xD008),
+};
+const size_t live205Count = sizeof(live205) / sizeof(live205[0]);
+
+const tef_patch_word_t liveSsb205[] = {
+    TEF_IQ205_HEAD(813, 746, 0x8FAF),
+    TEF_IQ205_STORE(746),
+    TEF_RFWORD(751, 0xF000, 0x60B4, 0xD080),
+};
+const size_t liveSsb205Count = sizeof(liveSsb205) / sizeof(liveSsb205[0]);
+
+#undef TEF_IQ205_STORE
+#undef TEF_IQ205_HEAD
+#undef TEF_RFHOOK_102
+#undef TEF_RFWORD
+
+#define TEF_PATCH_MAX_LAYERS 10
 
 typedef struct {
     const void *words;
@@ -594,10 +675,11 @@ static esp_err_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t va
                                    tef_iq_mode_t iq_mode, bool lut,
                                    tef_patch_layer_t *layers, size_t max, size_t *out_count)
 {
-    const bool demod = (variant & (TEF_PATCH_SSB | TEF_PATCH_NFM)) != 0;
+    const bool demod = (variant & (TEF_PATCH_SSB | TEF_PATCH_NFM | TEF_PATCH_LIVE)) != 0;
     const bool air = (variant & TEF_PATCH_AIR) != 0;
     const bool polar = (variant & TEF_PATCH_POLAR) != 0;
     const bool iq = (variant & TEF_PATCH_IQ) != 0;
+    const bool live = (variant & TEF_PATCH_LIVE) != 0;
     const size_t p_stride = sizeof(tef_patch_word_t);
     const size_t l_stride = sizeof(tef_lut_word_t);
     size_t n = 0;
@@ -686,6 +768,13 @@ static esp_err_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t va
         } else {
             ADD_PATCH(halfPatch205);
         }
+        if (live) {
+            if (variant & TEF_PATCH_SSB) {
+                ADD_PATCH(liveSsb205);
+            } else {
+                ADD_PATCH(live205);
+            }
+        }
     } else if (chip_version == 102) {
         if (lut) {
             ADD_LUT(baseLut102);
@@ -735,6 +824,13 @@ static esp_err_t tef_patch_collect(uint16_t chip_version, tef_patch_variant_t va
         if (air) {
             ADD_PATCH(finePatch102);
         }
+        if (live) {
+            if (variant & TEF_PATCH_NFM) {
+                ADD_PATCH(liveNfm102);
+            } else {
+                ADD_PATCH(liveAm102);
+            }
+        }
     }
 #undef ADD_PATCH
 #undef ADD_LUT
@@ -749,7 +845,7 @@ esp_err_t tef_patch_variant_check(uint16_t chip_version, tef_patch_variant_t var
     }
     unsigned bits = (unsigned)variant;
     if (bits & ~(unsigned)(TEF_PATCH_AIR | TEF_PATCH_SSB | TEF_PATCH_NFM |
-                           TEF_PATCH_POLAR | TEF_PATCH_IQ)) {
+                           TEF_PATCH_POLAR | TEF_PATCH_IQ | TEF_PATCH_LIVE)) {
         return ESP_ERR_INVALID_ARG;
     }
     if (bits & (unsigned)TEF_PATCH_IQ) {
@@ -761,7 +857,7 @@ esp_err_t tef_patch_variant_check(uint16_t chip_version, tef_patch_variant_t var
         return ESP_OK;
     }
     if ((bits & (unsigned)TEF_PATCH_POLAR) &&
-        (bits & (unsigned)(TEF_PATCH_AIR | TEF_PATCH_SSB | TEF_PATCH_NFM))) {
+        (bits & (unsigned)(TEF_PATCH_AIR | TEF_PATCH_SSB | TEF_PATCH_NFM | TEF_PATCH_LIVE))) {
         return ESP_ERR_INVALID_ARG;
     }
     return ESP_OK;
