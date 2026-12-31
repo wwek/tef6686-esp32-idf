@@ -1,65 +1,68 @@
-# Arduino Nano 固件说明 (`tef6686-nano-xdr`)
+# Arduino Nano Firmware (`tef6686-nano-xdr`)
 
-本目录保存用于 Arduino Nano (ATmega328P) + NXP TEF6686 模块的参考固件。它不是主 ESP-IDF 固件路径，主要用于 TEF6686 模块基础验证、XDR-GTK / `fm-dx-webserver` 对照调试和临时烧录。
+English | [简体中文](./README.zh.md)
 
-上游代码来源参考：<https://www.hackster.io/mircemk/simple-tef6686-arduino-pc-am-fm-radio-receiver-227a38>
+This directory contains the reference firmware for **Arduino Nano (ATmega328P) + NXP TEF6686** modules. It is not the primary ESP-IDF firmware path; it is mainly used for quick TEF6686 module bring-up, `xdr-gtk` / `fm-dx-webserver` cross-checking, and temporary bench flashing.
 
-![Arduino Nano + TEF6686 接线参考图](./wiring-nano-tef6686.jpg)
+Upstream reference: <https://www.hackster.io/mircemk/simple-tef6686-arduino-pc-am-fm-radio-receiver-227a38>
+
+![Arduino Nano + TEF6686 wiring reference](./wiring-nano-tef6686.jpg)
 
 ---
 
-## 目录结构（单一权威源码）
+## Directory Layout (Single Source of Truth)
 
-原有 5 个分散目录（`TEF6686-arduino-F8602/`、`TEF6686-arduino-F8602-plus/`、`TEF6686-arduino-F8605/`、`TEF6686GTK102/`、`TEF6686GTK102-pro/`）已整合收敛为单一权威目录 **`tef6686-nano-xdr/`**（历史对照版本均可在 Git 历史中查阅）：
+The 5 legacy split directories (`TEF6686-arduino-F8602/`, `TEF6686-arduino-F8602-plus/`, `TEF6686-arduino-F8605/`, `TEF6686GTK102/`, `TEF6686GTK102-pro/`) have been consolidated into a single canonical directory **`tef6686-nano-xdr/`** (legacy copies remain accessible in Git history):
 
 ```text
 other/firmware-arduino-nano/
-├── README.md
-├── wiring-nano-tef6686.jpg          # Nano + TEF6686 接线参考图
+├── README.md                        # English documentation
+├── README.zh.md                     # Simplified Chinese documentation
+├── wiring-nano-tef6686.jpg          # Nano + TEF6686 wiring reference photo
 └── tef6686-nano-xdr/
-    ├── tef6686-nano-xdr.ino         # 统一主程序（以实板验证的 F8602-plus 为主干）
-    ├── config.h                     # 编译期宏开关配置（Patch / 晶振 / G&Z 协议模式 / I2S）
-    ├── tef_patch_v102.h             # V102 p224 (F8602) 裸补丁 + LUT（去除 520 B I2C 帧头冗余）
-    ├── tef_patch_v205.h             # V205 p512 (F8605) 裸补丁 + LUT（去除 492 B I2C 帧头冗余）
-    └── tef_init_presets.h           # 唯一共享的 INIT_SET1..4 与 AMFilterMap / FMFilterMap
+    ├── tef6686-nano-xdr.ino         # Unified sketch (built on hardware-verified F8602-plus)
+    ├── config.h                     # Compile-time flags (patch / crystal / G&Z mode / I2S)
+    ├── tef_patch_v102.h             # Raw V102 p224 (F8602) patch + LUT (-520 B I2C headers)
+    ├── tef_patch_v205.h             # Raw V205 p512 (F8605) patch + LUT (-492 B I2C headers)
+    └── tef_init_presets.h           # Shared INIT_SET1..4 and AMFilterMap / FMFilterMap
 ```
 
 ---
 
-## `config.h` 宏开关说明
+## `config.h` Compile-Time Flags
 
-所有开关均可在 [`tef6686-nano-xdr/config.h`](./tef6686-nano-xdr/config.h) 中直接修改，也可通过 `arduino-cli` 的 `--build-property "compiler.cpp.extra_flags=..."` 在命令行覆盖而无需改动源码：
+All options can be edited directly in [`tef6686-nano-xdr/config.h`](./tef6686-nano-xdr/config.h) or overridden via `arduino-cli`'s `--build-property "compiler.cpp.extra_flags=..."` without modifying source files:
 
-| 宏名称 | 默认值 | 可选值 | 说明 |
+| Macro | Default | Options | Description |
 | --- | --- | --- | --- |
-| `TEF_PATCH_V102` / `TEF_PATCH_V205` | `TEF_PATCH_V102=1` | 二选一 | `TEF_PATCH_V102` 对应 F8602 / V102 p224（已实板验证默认基线）；`TEF_PATCH_V205` 对应 F8605 / V205 p512。 |
-| `TEF_XTAL_KHZ` | `9216UL` | `9216UL` / `4000UL` / `12000UL` 等 | TEF6686 参考晶振频率（单位 kHz），默认 `9216`；另有 `TEF_XTAL_TYPE`（`0`=晶振默认，`1`=外部时钟输入）。 |
-| `TEF_G_CMD_MODE` | `0` (`TEF_G_CMD_MODE_IF_RF`) | `0` / `1` | `0`（F8602-plus / 经典 TEF-GTK 模式）：`G<rf><if>` 控制 IF+/RF+ 增益偏移，`Z0..Z3` 切换 `INIT_SET1..4` 参数组。<br>`1`（`TEF_G_CMD_MODE_EQ_IMS`，`fm-dx-webserver` / canonical 模式）：`G<eq><ims>` 控制 cEQ (0x16) 与 iMS (0x14)，`Z0..Z3` 为单 SMA 天线协议占位（仅回显，且自动裁剪 `INIT_SET2..4` 节省 Flash）。 |
-| `ENABLE_I2S_OUT` | `0` | `0` / `1` | 是否在初始化后启用 TEF6686 `IIS_SD_1` I2S 主机数字音频输出（16-bit I2S，48 kHz）。默认关闭，避免纯模拟输出 Nano 板驱动空悬 I2S 引脚。 |
+| `TEF_PATCH_V102` / `TEF_PATCH_V205` | `TEF_PATCH_V102=1` | Choose one | `TEF_PATCH_V102` targets F8602 / V102 p224 (hardware-verified default); `TEF_PATCH_V205` targets F8605 / V205 p512. |
+| `TEF_XTAL_KHZ` | `9216UL` | `9216UL` / `4000UL` / `12000UL`, etc. | TEF6686 reference crystal frequency in kHz (default `9216`). Pair with `TEF_XTAL_TYPE` (`0`=crystal, `1`=external clock). |
+| `TEF_G_CMD_MODE` | `0` (`TEF_G_CMD_MODE_IF_RF`) | `0` / `1` | `0` (F8602-plus / classic TEF-GTK): `G<rf><if>` sets IF+/RF+ gain offsets; `Z0..Z3` switches `INIT_SET1..4`.<br>`1` (`TEF_G_CMD_MODE_EQ_IMS`, `fm-dx-webserver` / canonical): `G<eq><ims>` controls cEQ (`0x16`) and iMS (`0x14`); `Z0..Z3` echoes as a single-SMA antenna placeholder and strips `INIT_SET2..4` to save Flash. |
+| `ENABLE_I2S_OUT` | `0` | `0` / `1` | Enables TEF6686 `IIS_SD_1` I2S master digital audio output (16-bit I2S, 48 kHz) after init. Disabled by default so analog-only Nano boards do not drive floating I2S pins. |
 
 ---
 
-## 编译与烧录命令
+## Build & Upload Commands
 
-老版 Arduino Nano（ATmega328P old bootloader）使用 `--fqbn arduino:avr:nano:cpu=atmega328old`：
+Old-bootloader Arduino Nano boards (ATmega328P) use `--fqbn arduino:avr:nano:cpu=atmega328old`:
 
 ```sh
-# 1. 默认变体：V102 (F8602) + 9216 kHz + 经典 IF/RF 模式（等价原 F8602-plus）
+# 1. Default variant: V102 (F8602) + 9216 kHz + classic IF/RF mode (F8602-plus equivalent)
 arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old \
   other/firmware-arduino-nano/tef6686-nano-xdr
 
-# 2. V205 变体：V205 (F8605) + 9216 kHz（等价原 F8605 升级）
+# 2. V205 variant: V205 (F8605) + 9216 kHz (F8605 upgrade equivalent)
 arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old \
   --build-property "compiler.cpp.extra_flags=-DTEF_PATCH_V205=1" \
   other/firmware-arduino-nano/tef6686-nano-xdr
 
-# 3. fm-dx-webserver + I2S 变体：V102 + 9216 kHz + I2S 输出 + G<eq><ims>/Z 占位模式
+# 3. fm-dx-webserver + I2S variant: V102 + 9216 kHz + I2S out + G<eq><ims>/Z placeholder
 arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old \
   --build-property "compiler.cpp.extra_flags=-DENABLE_I2S_OUT=1 -DTEF_G_CMD_MODE=1" \
   other/firmware-arduino-nano/tef6686-nano-xdr
 ```
 
-烧录到板子（先用 `arduino-cli board list` 确认实际串口号）：
+Upload to a board (check the serial port first via `arduino-cli board list`):
 
 ```sh
 arduino-cli upload -p <serial_port> --fqbn arduino:avr:nano:cpu=atmega328old \
@@ -68,48 +71,48 @@ arduino-cli upload -p <serial_port> --fqbn arduino:avr:nano:cpu=atmega328old \
 
 ---
 
-## 整合变更与已修复的 `GTK102-pro` 缺陷
+## Consolidation Notes & Fixed `GTK102-pro` Bugs
 
-本次整合以已实板验证的 `TEF6686-arduino-F8602-plus` 为主干，保留其全部板级修复：
+Built on the hardware-verified `TEF6686-arduino-F8602-plus` baseline, retaining all board fixes:
 
-- **XDR 换行兼容**：启动握手接受 `x\n`、`x\r\n`、`x\r`，后续命令解析忽略 `\r`（兼容 Linux / macOS / Windows 串口工具）。
-- **TEF6686 启动状态修复**：初始化后显式执行 `APPL_Set_OperationMode(0)` 进入 FM active (`state=3`)；FM quality 按 6 个 word 读取，遇无效状态 `0xFFFA` 输出 `0,0,0` 避免误报高电平。
-- **FMDX 扫描兼容**：支持 `Sa`/`Sb`/`Sc`/`Sf`/`Sw`/`Sz`/`H`/`J`/`K`，扫描可被串口新命令中断并恢复原频点与滤波设置。
-- **显式加载 `INIT_SET1`**：剥离裸补丁后在 `tef_boot_init()` 末尾显式下发 `INIT_SET1`（含 DAC L/R 音频路由），彻底消除原版 `DSP_INIT` 缺少 `0x00` 终止符而依赖链接器数组紧邻排布的隐患。
+- **Line-ending compatibility**: Startup handshake accepts `x\n`, `x\r\n`, and `x\r`; command parsing ignores `\r` across Linux, macOS, and Windows serial tools.
+- **TEF6686 active-state fix**: Explicitly calls `APPL_Set_OperationMode(0)` after init to enter FM active (`state=3`); reads 6-word FM quality and outputs `0,0,0` when status is `0xFFFA`.
+- **FMDX scan compatibility**: Supports `Sa`/`Sb`/`Sc`/`Sf`/`Sw`/`Sz`/`H`/`J`/`K`; scans are interruptible and restore the previous frequency and filter settings.
+- **Explicit `INIT_SET1` load**: After stripping raw patch headers, `tef_boot_init()` explicitly sends `INIT_SET1` (including DAC L/R routing), eliminating the legacy reliance on linker-adjacent arrays without a `0x00` terminator.
 
-同时择优吸收了原 `GTK102-pro` 的实用增强：
+Useful enhancements absorbed from `GTK102-pro`:
 
-- `I<ms>` 动态调整信号质量状态推送间隔（默认 `66 ms`）。
-- `E`（查询最近一次 I2C 写错误码与读取字节数）与 `e`（7-bit I2C 总线地址扫描）诊断命令，并启用 `Wire.setWireTimeout(10000, true)` 防总线锁死。
-- `G<eq><ims>` 与 `Z` 天线占位作为可选协议模式（`TEF_G_CMD_MODE=1`）。
-- `ENABLE_I2S_OUT` 可选 I2S 主机数字音频输出开关。
+- `I<ms>` dynamically adjusts signal-quality reporting interval (default `66 ms`).
+- `E` (last I2C write error code & byte count) and `e` (7-bit I2C bus scan) diagnostics, with `Wire.setWireTimeout(10000, true)`.
+- `G<eq><ims>` and `Z` antenna placeholder as an opt-in mode (`TEF_G_CMD_MODE=1`).
+- Optional `ENABLE_I2S_OUT` master digital audio output switch.
 
-并**严格剔除/修复**了原 `GTK102-pro` 中的 4 个已知缺陷：
+4 known `GTK102-pro` bugs explicitly **removed / fixed**:
 
-1. **晶振默认错误**：原 `GTK102-pro` 默认误设为 `4000 kHz`，现严格保持默认 `9216 kHz`（`TEF_XTAL_KHZ=9216UL`）。
-2. **带宽类型溢出与单位错 10 倍**：原 `GTK102-pro` 用 `uint16_t` 存 `scan_bandwidth_hz`（超过 65535 Hz 截断）且把 Hz 除以 `1000`，现严格保持 `uint32_t` 并按 TEF API 要求的 **`0.1 kHz`（`/ 100`）** 匹配查表。
-3. **自适应滤波负索引越界**：原 `GTK102-pro` 在 `current_filter == -1` 时直接下标读取 `FMFilterMap`/`AMFilterMap` 导致 PROGMEM 越界，现所有路径统一走边界校验封装函数。
-4. **运行时 `x` 回包拼写错误**：原 `GTK102-pro` 运行时收到 `x` 误回 `"OB"`，现保持正确回包 `"OK"`。
+1. **Wrong default crystal**: Legacy `GTK102-pro` defaulted to `4000 kHz`; restored to `9216 kHz` (`TEF_XTAL_KHZ=9216UL`).
+2. **Bandwidth overflow & 10x unit error**: Legacy `GTK102-pro` stored `scan_bandwidth_hz` in `uint16_t` (truncating >65,535 Hz) and divided by `1000` instead of `100`; fixed to `uint32_t` with TEF API **`0.1 kHz` (`/ 100`)** units.
+3. **Negative filter index OOB read**: Legacy `GTK102-pro` indexed `FMFilterMap`/`AMFilterMap` directly when `current_filter == -1`; now routed through bounds-checked helpers.
+4. **Runtime `x` typo**: Legacy `GTK102-pro` replied `"OB"` on runtime `x`; fixed to reply `"OK"`.
 
 ---
 
-## 编译体积验证记录（`arduino:avr:nano:cpu=atmega328old`）
+## Build Size Verification (`arduino:avr:nano:cpu=atmega328old`)
 
-以下为 `arduino-cli`（`--warnings all`，零警告）实测编译体积，与整合前实板基线 `F8602-plus`（`19,756 B` Flash / `517 B` RAM）对比：
+Measured with `arduino-cli --warnings all` (zero sketch warnings) against the legacy `F8602-plus` baseline (`19,756 B` Flash / `517 B` RAM):
 
-| 构建变体 | Flash 占用（上限 30,720 B） | RAM 占用（上限 2,048 B） | 验证状态 |
+| Build Variant | Flash (max 30,720 B) | RAM (max 2,048 B) | Status |
 | --- | --- | --- | --- |
-| 原基线 `F8602-plus`（历史参考） | `19,756 B` (64%) | `517 B` (25%) | 已实板验证（历史基线） |
-| 变体 1：默认 V102 + 9216 kHz（F8602-plus 等价） | `19,842 B` (64%) | `520 B` (25%) | 编译通过（零警告）；待实板复测 |
-| 变体 2：V205 + 9216 kHz（F8605 升级等价） | `19,498 B` (63%) | `520 B` (25%) | 编译通过（零警告）；待实板验证 |
-| 变体 3：V102 + 9216 kHz + `ENABLE_I2S_OUT=1` + `TEF_G_CMD_MODE=1` | `18,134 B` (59%) | `516 B` (25%) | 编译通过（零警告）；待实板验证 |
+| Legacy `F8602-plus` baseline | `19,756 B` (64%) | `517 B` (25%) | Hardware-verified (historical baseline) |
+| Default: V102 + 9216 kHz (`F8602-plus` equiv.) | `19,842 B` (64%) | `520 B` (25%) | Compiled cleanly (0 warnings); pending board retest |
+| V205 + 9216 kHz (`F8605` upgrade equiv.) | `19,498 B` (63%) | `520 B` (25%) | Compiled cleanly (0 warnings); pending board test |
+| V102 + 9216 kHz + `ENABLE_I2S_OUT=1` + `TEF_G_CMD_MODE=1` | `18,134 B` (59%) | `516 B` (25%) | Compiled cleanly (0 warnings); pending board test |
 
-> 注：裸补丁去帧头为 V102 节省 520 B、为 V205 节省 492 B Flash，基本抵消了新增 `I`/`E`/`e` 及 I2C 超时逻辑的体积；在 `TEF_G_CMD_MODE=1` 下还会自动裁掉未使用的 `INIT_SET2..4`，总 Flash 反而比原基线再省 1,622 B。
+> Note: Stripping I2C patch headers saves 520 B (V102) and 492 B (V205) of Flash, offsetting the added `I`/`E`/`e` and I2C timeout logic. Under `TEF_G_CMD_MODE=1`, unused `INIT_SET2..4` tables are also dropped, saving 1,622 B vs. baseline.
 
 ---
 
-## 注意事项
+## Notes
 
-- 老版 Arduino Nano 必须使用 `arduino:avr:nano:cpu=atmega328old`。
-- 不要只根据串口频点回显判断 TEF 已正常解调；若 I2C 正常但无信号/无法解调，请核对 `TEF_XTAL_KHZ`（模块晶振频率）与 `TEF_PATCH_V102` / `TEF_PATCH_V205` 芯片版本，也可用 `e` / `E` 命令检查 I2C 通信状态。
-- 如果上位机是 `fm-dx-webserver` 且会发送 `G00..G11` 控制 cEQ/iMS，请在编译时设置 `TEF_G_CMD_MODE=1`。
+- Old-bootloader Arduino Nano boards require `arduino:avr:nano:cpu=atmega328old`.
+- Do not judge TEF6686 demodulation health purely by echoed frequency commands. If I2C responds but there is no signal, verify `TEF_XTAL_KHZ` and `TEF_PATCH_V102` / `TEF_PATCH_V205`, and use `e` / `E` to inspect I2C communication.
+- When pairing with `fm-dx-webserver` (which sends `G00..G11` for cEQ/iMS), compile with `TEF_G_CMD_MODE=1`.
