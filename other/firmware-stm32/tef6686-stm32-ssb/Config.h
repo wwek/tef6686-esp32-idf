@@ -82,8 +82,10 @@
  *   I2S1 : PA4 (WS), PA5 (BCLK), PA7 (SDATA), AF0, STM32 Slave RX
  *   USB  : PA11 (D-), PA12 (D+)
  * ----------------------------------------------------------------------- */
+/* Default to 100 kHz for perfboard/jumper-wire reliability (matches verified
+ * DIY hardware baseline; 400 kHz can NACK on long/weakly pulled-up wires). */
 #ifndef TEF_I2C_CLOCK_HZ
-#define TEF_I2C_CLOCK_HZ 400000UL
+#define TEF_I2C_CLOCK_HZ 100000UL
 #endif
 
 /* TEF6686 reference crystal in Hz (4000000, 9216000, 12000000, 55466670) */

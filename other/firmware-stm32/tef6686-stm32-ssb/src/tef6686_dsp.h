@@ -57,6 +57,9 @@ typedef struct {
     bool                 initialized;
     uint16_t             chip_version;
     uint16_t             device_id;
+    uint16_t             raw_id[3];
+    uint16_t             last_op_state;
+    uint8_t              init_stage;   /* 0=idle,1=probe,2=state,3=boot,4=id,5=ver,6=patch,7=ok */
     bool                 fmsi;
     tef_patch_variant_t  patch_variant;
     bool                 patch_shared;
