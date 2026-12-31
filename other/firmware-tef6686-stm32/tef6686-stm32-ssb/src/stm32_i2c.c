@@ -213,6 +213,18 @@ bool stm32_i2c_probe(uint8_t addr7)
     return true;
 }
 
+/* Bus-scan helper that preserves the last real radio I2C error/ISR so scanning
+ * empty addresses (e.g. 0x77 NACK -> 0x0031) never pollutes @DIAG / @INFO. */
+bool stm32_i2c_scan_probe(uint8_t addr7)
+{
+    const stm32_i2c_err_t saved_err = s_last_err;
+    const uint32_t saved_isr = s_last_isr;
+    bool ack = stm32_i2c_probe(addr7);
+    s_last_err = saved_err;
+    s_last_isr = saved_isr;
+    return ack;
+}
+
 bool stm32_i2c_write(uint8_t addr7, const uint8_t *data, uint16_t len)
 {
     if (len > 255U || (len > 0U && !data)) {

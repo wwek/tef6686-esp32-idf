@@ -28,6 +28,7 @@ typedef enum {
 void stm32_i2c_init(uint32_t clock_hz);
 void stm32_i2c_recover(void);
 bool stm32_i2c_probe(uint8_t addr7);
+bool stm32_i2c_scan_probe(uint8_t addr7);
 bool stm32_i2c_write(uint8_t addr7, const uint8_t *data, uint16_t len);
 bool stm32_i2c_read(uint8_t addr7, uint8_t *data, uint16_t len);
 
