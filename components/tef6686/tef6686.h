@@ -3,6 +3,7 @@
 #include "esp_err.h"
 #include "tef6686_patch.h"
 #include "tef6686_iq_patch.h"
+#include "tef6686_live_iq.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -63,6 +64,8 @@ typedef struct {
     bool supports_fmsi;
     bool fmsi_unlocked;
     bool supports_mpx_spectrum;
+    bool supports_live_iq;
+    bool live_iq_experimental; // True for V205 dynamic probe (unverified on local silicon).
     uint16_t chip_model;       // Original silicon ID before Tuner_Enable_All unlock.
     uint16_t active_device_id; // Active device ID reported after patch/unlock.
     uint8_t am_filter_count;
@@ -233,6 +236,30 @@ esp_err_t tef6686_get_deviation(uint16_t *deviation_khz10);
 // Capture TEF6686_MPX_SAMPLES signed 8-bit averaged MPX samples (~3.2 ms DSP capture
 // plus I2C readout) and report the effective sample rate in Hz (162500 or 168750).
 esp_err_t tef6686_mpx_capture(int8_t *samples, uint32_t *sample_rate_hz);
+
+// --- Non-intrusive 40 kHz live complex I/Q spectrum capture (DXChat L15) ---
+
+// Capture 128 complex int16 pairs directly from DSP RAM without interrupting
+// audio playback or occupying I2S. Automatically loads the matching LIVE patch
+// variant on non-WFM modes (AM/SSB/CW/RTTY/PSK/SAM/NFM/AIR) if needed, and
+// rolls back to the previous non-LIVE patch if entering or self-check fails.
+// V102 uses fixed ring cells from L15; V205 uses dynamic probing and is
+// experimental / unverified on local V205 silicon.
+// Returns ESP_ERR_INVALID_STATE in WFM/polar/IQ/DISC modes, ESP_ERR_NOT_FOUND
+// when throttled (force_now=false) or waiting for a varied frame, or
+// ESP_ERR_INVALID_RESPONSE when the DSP self-check rejects the hook.
+esp_err_t tef6686_live_iq_capture(bool force_now, tef_live_iq_raw_t *out);
+// Disarm the live I/Q DSP hook and restore saved DSP words (does not reload patch).
+void tef6686_live_iq_stop(void);
+// Disarm the live I/Q hook and, if a TEF_PATCH_LIVE image is currently loaded,
+// reload the matching non-LIVE patch and re-tune the active frequency/demod so
+// no stale LIVE/shared image can corrupt FM/AM/MPX/FMSI state.
+// Sets *out_reloaded (if non-NULL) to true when a patch reload occurred.
+esp_err_t tef6686_live_iq_exit(bool *out_reloaded);
+// Return the last diagnostic error code from tef_live_iq_begin/poll (0 = ok).
+int tef6686_live_iq_last_error(void);
+bool tef6686_live_iq_is_supported(void);
+bool tef6686_live_iq_is_experimental(void);
 
 // --- Audio control ---
 

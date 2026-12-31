@@ -22,8 +22,9 @@ typedef struct {
 } tef_memory_value_t;
 
 // Patch variants. NORMAL is the factory base layer, AIR/SSB/NFM share one
-// reloadable image, POLAR is a standalone image, and IQ is the exclusive
-// experimental IQ image loaded through tef_patch_send_iq().
+// reloadable image (optionally combined with LIVE for non-intrusive 40 kHz
+// I2C complex IQ spectrum capture), POLAR is a standalone image, and IQ is the
+// exclusive experimental IQ image loaded through tef_patch_send_iq().
 typedef enum {
     TEF_PATCH_NORMAL = 0,
     TEF_PATCH_AIR = 1,
@@ -31,6 +32,7 @@ typedef enum {
     TEF_PATCH_NFM = 4,
     TEF_PATCH_POLAR = 8,
     TEF_PATCH_IQ = 16,
+    TEF_PATCH_LIVE = 32,
 } tef_patch_variant_t;
 
 // Factory patch/LUT table geometry and extended patch image sizes.
@@ -116,6 +118,19 @@ extern const tef_patch_word_t polarPatch102[];
 extern const size_t polarPatch102Count;
 extern const tef_lut_word_t polarLut102[];
 extern const size_t polarLut102Count;
+
+// Non-intrusive 40 kHz pre-channel-filter complex IQ tap layers ported from
+// DXChat team L15 (LivePatch.h / LivePatch205.h, GPL-3.0).
+// V102 uses fixed ring cells from L15; V205 tables pair with dynamic runtime
+// probing and remain EXPERIMENTAL / UNVERIFIED ON LOCAL V205 SILICON.
+extern const tef_patch_word_t liveAm102[];
+extern const size_t liveAm102Count;
+extern const tef_patch_word_t liveNfm102[];
+extern const size_t liveNfm102Count;
+extern const tef_patch_word_t live205[];
+extern const size_t live205Count;
+extern const tef_patch_word_t liveSsb205[];
+extern const size_t liveSsb205Count;
 
 // Start values written after the data-memory unlock command during clock init.
 extern const uint16_t startValues205[];

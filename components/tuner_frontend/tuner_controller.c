@@ -1015,6 +1015,11 @@ static void ext_reapply_filters_after_tune(void)
     uint16_t legacy_am_bw;
     uint16_t legacy_fm_bw;
     bool cw_narrow;
+    bool softmute_am;
+    uint8_t agc_index;
+    bool ssb_agc_fast;
+    uint8_t sam_side;
+    bool am_nr;
     uint16_t am_nb;
     uint16_t am_cc;
     uint8_t am_cc_level;
@@ -1029,6 +1034,11 @@ static void ext_reapply_filters_after_tune(void)
     am_filter = s_ext_settings.am_filter;
     fm_custom = s_ext_settings.fm_custom_bw_khz;
     cw_narrow = s_cw_narrow;
+    softmute_am = s_xdr_settings.softmute_am;
+    agc_index = s_xdr_settings.agc_index;
+    ssb_agc_fast = s_ext_settings.ssb_agc_fast;
+    sam_side = s_ext_settings.sam_side;
+    am_nr = s_am_nr_enabled;
     am_nb = s_am_nb_start;
     am_cc = s_am_cochannel_start;
     am_cc_level = s_am_cochannel_level;
@@ -1104,6 +1114,14 @@ static void ext_reapply_filters_after_tune(void)
         }
     }
     if (am_band >= 0 && demod != TEF_DEMOD_WFM && demod != TEF_DEMOD_NFM) {
+        esp_err_t agc_err = tef6686_set_am_agc(map_xdr_agc_index(agc_index, XDR_AM_AGC_MIN, XDR_AM_AGC_MAX));
+        if (agc_err != ESP_OK) {
+            ESP_LOGW(TAG, "reapply AM AGC (%u) failed: %s", (unsigned)agc_index, esp_err_to_name(agc_err));
+        }
+        esp_err_t sm_err = tef6686_set_softmute_am(softmute_am);
+        if (sm_err != ESP_OK) {
+            ESP_LOGW(TAG, "reapply AM softmute (%d) failed: %s", softmute_am ? 1 : 0, esp_err_to_name(sm_err));
+        }
         esp_err_t nb_err = tef6686_set_am_noise_blanker(am_nb);
         if (nb_err != ESP_OK) {
             ESP_LOGW(TAG, "reapply AM NB (%u) failed: %s", (unsigned)am_nb, esp_err_to_name(nb_err));
@@ -1111,6 +1129,23 @@ static void ext_reapply_filters_after_tune(void)
         esp_err_t cc_err = tef6686_set_am_cochannel(am_cc, am_cc_level);
         if (cc_err != ESP_OK) {
             ESP_LOGW(TAG, "reapply AM co-channel (%u) failed: %s", (unsigned)am_cc, esp_err_to_name(cc_err));
+        }
+        esp_err_t nr_err = tef6686_set_am_nr(am_nr);
+        if (nr_err != ESP_OK && nr_err != ESP_ERR_NOT_SUPPORTED) {
+            ESP_LOGW(TAG, "reapply AM NR (%d) failed: %s", am_nr ? 1 : 0, esp_err_to_name(nr_err));
+        }
+    }
+    if (demod == TEF_DEMOD_USB || demod == TEF_DEMOD_LSB ||
+        demod == TEF_DEMOD_CW || demod == TEF_DEMOD_RTTY || demod == TEF_DEMOD_PSK) {
+        esp_err_t fast_err = tef6686_set_ssb_agc_fast(ssb_agc_fast);
+        if (fast_err != ESP_OK && fast_err != ESP_ERR_NOT_SUPPORTED) {
+            ESP_LOGW(TAG, "reapply SSB AGC fast (%d) failed: %s", ssb_agc_fast ? 1 : 0, esp_err_to_name(fast_err));
+        }
+    }
+    if (demod == TEF_DEMOD_SAM) {
+        esp_err_t side_err = tef6686_set_sam_sideband(sam_side);
+        if (side_err != ESP_OK && side_err != ESP_ERR_NOT_SUPPORTED) {
+            ESP_LOGW(TAG, "reapply SAM sideband (%u) failed: %s", (unsigned)sam_side, esp_err_to_name(side_err));
         }
     }
     if (demod == TEF_DEMOD_WFM && (band == TEF_BAND_FM || band == TEF_BAND_OIRT)) {
@@ -1120,6 +1155,14 @@ static void ext_reapply_filters_after_tune(void)
             ESP_LOGW(TAG, "reapply RDS mode (%d) failed: %s", (int)rds_mode, esp_err_to_name(rds_err));
         }
     }
+}
+
+void tuner_controller_reapply_active_params(void)
+{
+    if (!s_state_mutex) {
+        return;
+    }
+    ext_reapply_filters_after_tune();
 }
 
 static void record_band_freq_hz_locked(tef_band_t band, uint32_t freq_hz)
