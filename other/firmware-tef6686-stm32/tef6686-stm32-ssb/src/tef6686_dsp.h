@@ -92,6 +92,7 @@ bool tef_read_mem(uint16_t addr, uint16_t *value);
 
 /* Tuning, demodulation, filters, audio */
 bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod);
+bool tef_tune_scan_khz(uint32_t freq_khz, tef_demod_t demod);
 bool tef_set_demod(tef_demod_t demod);
 bool tef_set_bandwidth_hz(uint32_t bw_hz);
 bool tef_set_am_filter(uint8_t choice_1_to_14);
@@ -101,6 +102,7 @@ bool tef_set_agc(uint8_t level);
 bool tef_set_attenuation(uint8_t db);
 bool tef_set_volume(uint8_t pct);
 bool tef_set_mute(bool muted);
+bool tef_is_muted(void);
 bool tef_set_output_mode(uint8_t mode);
 bool tef_set_ims_eq(bool eq_on, bool ims_on);
 

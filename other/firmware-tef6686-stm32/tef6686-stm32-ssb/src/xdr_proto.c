@@ -23,6 +23,158 @@ static bool s_squelch_muted = false;
 static uint32_t s_last_qual_ms = 0;
 static uint32_t s_last_rds_ms = 0;
 
+/* Standard XDR-GTK asynchronous spectrum scanner (Sa/Sb/Sc/Sw/S/Sm -> U<f>=<r>,...\n). */
+#define XDR_SCAN_MAX_POINTS   2000UL
+#define XDR_SCAN_SETTLE_MS    12UL
+#define XDR_SCAN_TIMEOUT_MS   30UL
+
+typedef struct {
+    bool        active;
+    bool        repeat;
+    bool        first_point;
+    uint32_t    from_khz;
+    uint32_t    to_khz;
+    uint32_t    step_khz;
+    uint32_t    bw_hz;
+    uint32_t    cur_khz;
+    uint32_t    tune_ms;
+    tef_demod_t scan_demod;
+    /* Saved tuner state restored when scan finishes or is interrupted. */
+    uint32_t    prev_freq_hz;
+    uint32_t    prev_bw_hz;
+    tef_demod_t prev_demod;
+    bool        prev_muted;
+} xdr_scan_t;
+
+static xdr_scan_t s_scan;
+
+static bool scan_band_demod(uint32_t from_khz, uint32_t to_khz, tef_demod_t *out_demod)
+{
+    uint32_t min_fm = (TEF_CHIP_VERSION == 205U) ? 64000UL : 65000UL;
+    if (from_khz >= min_fm && to_khz <= 108000UL) {
+        *out_demod = TEF_DEMOD_WFM;
+        return true;
+    }
+    if (from_khz >= 144UL && to_khz <= 27000UL) {
+        *out_demod = TEF_DEMOD_AM;
+        return true;
+    }
+#if TEF_ENABLE_AIR
+    if (from_khz >= 108000UL && to_khz <= 138000UL) {
+        *out_demod = TEF_DEMOD_AM;
+        return true;
+    }
+#endif
+    return false;
+}
+
+static void scan_stop(void)
+{
+    if (!s_scan.active) {
+        return;
+    }
+    s_scan.active = false;
+    usb_cdc_putc('\n');
+
+    (void)tef_tune_hz(s_scan.prev_freq_hz, s_scan.prev_demod);
+    (void)tef_set_bandwidth_hz(s_scan.prev_bw_hz);
+    tef_reset_rds();
+    (void)tef_set_mute(s_scan.prev_muted);
+}
+
+static bool scan_start(bool repeat)
+{
+    if (s_scan.from_khz == 0UL || s_scan.to_khz < s_scan.from_khz || s_scan.step_khz == 0UL) {
+        return false;
+    }
+    if (((s_scan.to_khz - s_scan.from_khz) / s_scan.step_khz) >= XDR_SCAN_MAX_POINTS) {
+        return false;
+    }
+    tef_demod_t target_demod;
+    if (!scan_band_demod(s_scan.from_khz, s_scan.to_khz, &target_demod)) {
+        return false;
+    }
+
+    const tef_state_t *st = tef_get_state();
+    if (!st->initialized) {
+        return false;
+    }
+    if (st->iq_active) {
+        (void)tef_iq_exit();
+        st = tef_get_state();
+    }
+
+    s_scan.prev_freq_hz = st->freq_hz;
+    s_scan.prev_bw_hz = st->bw_hz;
+    s_scan.prev_demod = st->demod;
+    s_scan.prev_muted = tef_is_muted();
+    s_scan.scan_demod = target_demod;
+    s_scan.repeat = repeat;
+    s_scan.cur_khz = s_scan.from_khz;
+    s_scan.first_point = true;
+
+    (void)tef_set_mute(true);
+    if (!tef_tune_hz(s_scan.from_khz * 1000UL, target_demod)) {
+        (void)tef_set_mute(s_scan.prev_muted);
+        return false;
+    }
+    if (s_scan.bw_hz > 0UL || target_demod == TEF_DEMOD_WFM) {
+        (void)tef_set_bandwidth_hz(s_scan.bw_hz);
+    }
+
+    s_scan.active = true;
+    s_scan.tune_ms = millis();
+    usb_cdc_putc('U');
+    return true;
+}
+
+static void scan_process(void)
+{
+    if (!s_scan.active) {
+        return;
+    }
+    uint32_t elapsed = (uint32_t)(millis() - s_scan.tune_ms);
+    if (elapsed < XDR_SCAN_SETTLE_MS) {
+        return;
+    }
+
+    tef_quality_t q;
+    bool ready = tef_read_quality(&q);
+    uint16_t ts = ready ? (uint16_t)(q.status & 0x01FFU) : 0U;
+    if ((!ready || ts < 10U) && elapsed < XDR_SCAN_TIMEOUT_MS) {
+        return;
+    }
+
+    int16_t dbf_x100 = ready ? (int16_t)(q.level * 10 + 1125) : 0;
+    if (!s_scan.first_point) {
+        usb_cdc_putc(',');
+    }
+    s_scan.first_point = false;
+    usb_cdc_put_u32(s_scan.cur_khz);
+    usb_cdc_putc('=');
+    usb_cdc_put_decimal(dbf_x100, 2U);
+
+    if (s_scan.cur_khz > (0xFFFFFFFFUL - s_scan.step_khz) ||
+        (s_scan.cur_khz + s_scan.step_khz) > s_scan.to_khz) {
+        if (!s_scan.repeat) {
+            scan_stop();
+            return;
+        }
+        usb_cdc_putc('\n');
+        usb_cdc_putc('U');
+        s_scan.cur_khz = s_scan.from_khz;
+        s_scan.first_point = true;
+    } else {
+        s_scan.cur_khz += s_scan.step_khz;
+    }
+
+    if (!tef_tune_scan_khz(s_scan.cur_khz, s_scan.scan_demod)) {
+        scan_stop();
+        return;
+    }
+    s_scan.tune_ms = millis();
+}
+
 static bool str_ieq(const char *a, const char *b)
 {
     while (*a && *b) {
@@ -573,6 +725,10 @@ static void handle_xdr_line(char *line)
     if (line[0] == '\0') {
         return;
     }
+    /* Any incoming command interrupts an active spectrum scan and restores state. */
+    if (s_scan.active) {
+        scan_stop();
+    }
     if (line[0] == '@') {
         handle_ext_line(line);
         return;
@@ -602,6 +758,10 @@ static void handle_xdr_line(char *line)
                     usb_cdc_putc('M');
                     usb_cdc_put_u32(u);
                     usb_cdc_putc('\n');
+                    /* Standard XDR: report active frequency in kHz after mode switch. */
+                    usb_cdc_putc('T');
+                    usb_cdc_put_u32(tef_get_state()->freq_hz / 1000UL);
+                    usb_cdc_putc('\n');
                 }
             }
             break;
@@ -611,7 +771,9 @@ static void handle_xdr_line(char *line)
                 if (tef_get_state()->iq_active) {
                     (void)tef_iq_exit();
                 }
-                tef_demod_t d = tef_get_state()->demod;
+                tef_demod_t prev_d = tef_get_state()->demod;
+                bool prev_is_fm = (prev_d == TEF_DEMOD_WFM);
+                tef_demod_t d = prev_d;
                 if (u >= 64000UL && u <= 108000UL) {
                     d = TEF_DEMOD_WFM;
                 } else if (u >= 144UL && u <= 27000UL && d == TEF_DEMOD_WFM) {
@@ -624,10 +786,54 @@ static void handle_xdr_line(char *line)
 #endif
                 if (tef_tune_hz(u * 1000UL, d)) {
                     tef_reset_rds();
+                    bool new_is_fm = (tef_get_state()->demod == TEF_DEMOD_WFM);
+                    if (new_is_fm != prev_is_fm) {
+                        usb_cdc_putc('M');
+                        usb_cdc_putc(new_is_fm ? '0' : '1');
+                        usb_cdc_putc('\n');
+                    }
                     usb_cdc_putc('T');
                     usb_cdc_put_u32(tef_get_state()->freq_hz / 1000UL);
                     usb_cdc_putc('\n');
                 }
+            }
+            break;
+
+        case 'S':
+            switch (arg[0]) {
+                case 'a':
+                    if (parse_u32(arg + 1, &u)) {
+                        s_scan.from_khz = u;
+                    }
+                    break;
+                case 'b':
+                    if (parse_u32(arg + 1, &u)) {
+                        s_scan.to_khz = u;
+                    }
+                    break;
+                case 'c':
+                    if (parse_u32(arg + 1, &u) && u > 0UL) {
+                        s_scan.step_khz = u;
+                    }
+                    break;
+                case 'w':
+                    if (parse_u32(arg + 1, &u)) {
+                        s_scan.bw_hz = u;
+                    }
+                    break;
+                case 'z':
+                    /* Optional antenna parameter accepted as no-op on single-SMA hardware. */
+                    break;
+                case '\0':
+                    (void)scan_start(false);
+                    break;
+                case 'm':
+                    if (arg[1] == '\0') {
+                        (void)scan_start(true);
+                    }
+                    break;
+                default:
+                    break;
             }
             break;
 
@@ -648,10 +854,16 @@ static void handle_xdr_line(char *line)
             break;
 
         case 'V':
-            if (parse_u32(arg, &u) && tef_set_attenuation((uint8_t)u)) {
-                usb_cdc_putc('V');
-                usb_cdc_put_u32(u);
-                usb_cdc_putc('\n');
+            if (parse_u32(arg, &u)) {
+                uint32_t aligned = ((u + 3UL) / 6UL) * 6UL;
+                if (aligned > 36UL) {
+                    aligned = 36UL;
+                }
+                if (tef_set_attenuation((uint8_t)aligned)) {
+                    usb_cdc_putc('V');
+                    usb_cdc_put_u32(aligned);
+                    usb_cdc_putc('\n');
+                }
             }
             break;
 
@@ -697,9 +909,9 @@ static void handle_xdr_line(char *line)
         case 'G':
 #if TEF_ENABLE_DIAG
             if (arg[0] == '?') {
-                if (arg[1] == 'i') {
+                if (arg[1] == 'i' && arg[2] == '\0') {
                     stm32_i2s_print_diag();
-                } else if (arg[1] == 's') {
+                } else if (arg[1] == 's' && arg[2] == '\0') {
                     usb_cdc_puts("DSCAN");
                     for (uint8_t a = 3U; a < 0x78U; a++) {
                         if (stm32_i2c_scan_probe(a)) {
@@ -708,16 +920,21 @@ static void handle_xdr_line(char *line)
                         }
                     }
                     usb_cdc_putc('\n');
-                } else {
+                } else if (arg[1] == '\0') {
                     handle_ext_info();
                 }
                 break;
             }
 #endif
-            if (arg[0] && arg[1]) {
+            /* Strictly accept only standard 2-bit G<eq><ims> (G00..G11); reject
+             * malformed or non-standard tokens such as GDFU or 3-digit strings. */
+            if ((arg[0] == '0' || arg[0] == '1') &&
+                (arg[1] == '0' || arg[1] == '1') &&
+                arg[2] == '\0') {
                 (void)tef_set_ims_eq(arg[0] == '1', arg[1] == '1');
                 usb_cdc_putc('G');
-                usb_cdc_puts(arg);
+                usb_cdc_putc(arg[0]);
+                usb_cdc_putc(arg[1]);
                 usb_cdc_putc('\n');
             }
             break;
@@ -762,6 +979,7 @@ void xdr_proto_init(void)
     s_force_mono = false;
     s_squelch_mode = 0;
     s_squelch_muted = false;
+    memset(&s_scan, 0, sizeof(s_scan));
 }
 
 void xdr_proto_await_startup(void)
@@ -801,13 +1019,18 @@ static void push_quality(void)
     }
 
     int16_t dbf_x100 = (int16_t)(q.level * 10 + 1125);
-    int16_t cci = -1;
+    int16_t cci = 0;
     if (q.cochannel >= 32U) {
         int32_t clamped = (q.cochannel > 360U) ? 360L : (int32_t)q.cochannel;
         cci = (int16_t)(((clamped - 32L) * 100L) / 328L);
-    } else {
-        cci = 0;
     }
+    /* Real USN/ACI (0..100%) and IF bandwidth (kHz, raw is 0.1 kHz units),
+     * matching main/xdr_core.c standard XDR-GTK signal push format. */
+    uint32_t aci = q.noise / 10U;
+    if (aci > 100U) {
+        aci = 100U;
+    }
+    uint32_t bw_khz = q.bandwidth / 10U;
 
     if (s_squelch_mode == 1U) {
         bool want_mute = (dbf_x100 / 100) < s_squelch_db;
@@ -817,16 +1040,25 @@ static void push_quality(void)
         }
     }
 
-    usb_cdc_putc('S');
-    if (s_force_mono) {
-        usb_cdc_putc(q.stereo ? 'S' : 'M');
+    char stereo_ch;
+    if (tef_get_state()->demod != TEF_DEMOD_WFM) {
+        stereo_ch = 'm';
+    } else if (s_force_mono) {
+        stereo_ch = 'M';
     } else {
-        usb_cdc_putc(q.stereo ? 's' : 'm');
+        stereo_ch = q.stereo ? 's' : 'm';
     }
+
+    usb_cdc_putc('S');
+    usb_cdc_putc(stereo_ch);
     usb_cdc_put_decimal(dbf_x100, 2U);
     usb_cdc_putc(',');
     usb_cdc_put_i32(cci);
-    usb_cdc_puts(",-1,-1\n");
+    usb_cdc_putc(',');
+    usb_cdc_put_u32(aci);
+    usb_cdc_putc(',');
+    usb_cdc_put_u32(bw_khz);
+    usb_cdc_putc('\n');
 }
 
 static void push_rds(void)
@@ -854,6 +1086,11 @@ void xdr_proto_loop(void)
 {
     if (poll_line()) {
         handle_xdr_line(s_line);
+    }
+
+    if (s_scan.active) {
+        scan_process();
+        return;
     }
 
     tef_poll();

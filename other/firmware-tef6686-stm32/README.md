@@ -57,10 +57,10 @@ Measured with `arduino-cli` + `STMicroelectronics:stm32 2.12.0` + `xpack-arm-non
 
 | Profile | Chip | Features | `text` | `data` | `bss` | Flash (`text+data` / 65,536 B) | RAM (`data+bss` / 16,384 B) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **`v205-full`** | V205 (F8605) | CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 AM filters + LOWIF12 + Stereo IQ (draft) + `@DIAG` | 40,208 | 56 | 6,096 | **40,264 B (61.44%)**, free 25,272 B | **6,152 B (37.55%)**, free 10,232 B |
-| **`v205-slim`** | V205 (F8605) | Same as `v205-full` minus AIR & `@DIAG` counters (`TEF_SLIM_BUILD=1`) | 39,236 | 56 | 6,080 | **39,292 B (59.95%)**, free 26,244 B | **6,136 B (37.45%)**, free 10,248 B |
-| **`v102-full`** | V102 (F8602) | CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 AM filters + LOWIF12 + `@DIAG` | 41,196 | 56 | 6,096 | **41,252 B (62.95%)**, free 24,284 B | **6,152 B (37.55%)**, free 10,232 B |
-| **`v102-slim`** | V102 (F8602) | Same as `v102-full` minus AIR & `@DIAG` counters (`TEF_SLIM_BUILD=1`) | 40,136 | 56 | 6,080 | **40,192 B (61.33%)**, free 25,344 B | **6,136 B (37.45%)**, free 10,248 B |
+| **`v205-full`** | V205 (F8605) | CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 AM filters + LOWIF12 + Stereo IQ (draft) + `S*` scan + `@DIAG` | 41,572 | 56 | 6,152 | **41,628 B (63.52%)**, free 23,908 B | **6,208 B (37.89%)**, free 10,176 B |
+| **`v205-slim`** | V205 (F8605) | Same as `v205-full` minus AIR & `@DIAG` counters (`TEF_SLIM_BUILD=1`) | 40,452 | 56 | 6,128 | **40,508 B (61.81%)**, free 25,028 B | **6,184 B (37.74%)**, free 10,200 B |
+| **`v102-full`** | V102 (F8602) | CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 AM filters + LOWIF12 + `S*` scan + `@DIAG` | 42,576 | 56 | 6,152 | **42,632 B (65.05%)**, free 22,904 B | **6,208 B (37.89%)**, free 10,176 B |
+| **`v102-slim`** | V102 (F8602) | Same as `v102-full` minus AIR & `@DIAG` counters (`TEF_SLIM_BUILD=1`) | 41,352 | 56 | 6,128 | **41,408 B (63.18%)**, free 24,128 B | **6,184 B (37.74%)**, free 10,200 B |
 
 > Single-chip patch selection (`TEF_CHIP_V102` vs `TEF_CHIP_V205`), direct inclusion of raw payloads from `components/tef6686/`, a <= 49 B stack streaming block merger (`tef6686_patch_stream.c`), bare-metal I2C1, and LTO + HAL trimming save ~23 KB of Flash compared to dual-patch FM-only builds while adding the full v3.0.0 DSP stack.
 
@@ -109,7 +109,8 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/v102-full/tef6
 - Session: `x` (start & initialize TEF6686 -> `OK` or `E_INIT`), `X` (standby/shutdown)
 - Tuning & mode: `M0` (WFM), `M1` (AM), `T<khz>` (auto-exits IQ if active; auto-selects WFM / AM / Airband)
 - RF & Audio: `D<0..2>` (50us / 75us / off), `A<0..3>` (RF AGC), `V<att_db>`, `W<bw_hz>`, `Y<0..100>` (volume), `Q<val>` (squelch), `B<0..2>` (stereo / mono / MPX)
-- **`fm-dx-webserver` defaults**: `G<eq><ims>` (cEQ & iMS control, e.g. `G11`), `Z<0..3>` (single-SMA antenna placeholder echo), plus diagnostic helpers `G?` (`@INFO`), `G?i` (`DI2S`), `G?s` (`DSCAN`). Spectrum scan (`S`) is intentionally omitted on STM32F072.
+- **Standard spectrum scan (`S*`)**: `Sa<start_khz>`, `Sb<end_khz>`, `Sc<step_khz>`, `Sw<bw_hz>`, `Sz<ant>` (placeholder), `S` (single sweep), `Sm` (continuous sweep) outputting standard XDR single-line `U<f1>=<dbf1>,<f2>=<dbf2>,...\n`; any incoming command cleanly aborts the sweep and restores previous frequency/bandwidth/mute state.
+- **`fm-dx-webserver` defaults**: `G<eq><ims>` (strict 2-bit `G00..G11` cEQ & iMS control), `Z<0..3>` (single-SMA antenna placeholder echo), plus diagnostic helpers `G?` (`@INFO`), `G?i` (`DI2S`), `G?s` (`DSCAN`).
 
 ### Extended `@` Commands (Aligned with `TEFDeck` & Main ESP-IDF Firmware)
 
