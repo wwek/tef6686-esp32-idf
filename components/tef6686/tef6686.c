@@ -115,9 +115,11 @@ static const uint8_t s_init_tab[][18] = {
     { 9, 0x20, 0x49, 0x01, 0x00, 0x00, 0x00, 0xA0, 0x00, 0x8C},
     { 9, 0x20, 0x4A, 0x01, 0x00, 0x00, 0x00, 0xA0, 0x00, 0x8C},
     { 7, 0x20, 0x4B, 0x01, 0x00, 0x00, 0x0F, 0xA0},
-    { 7, 0x30, 0x15, 0x01, 0x00, 0x80, 0x00, 0x01},
-    {13, 0x30, 0x16, 0x01, 0x00, 0x21, 0x00, 0x02, 0x00, 0x10, 0x01, 0x00, 0x12, 0xC0},
-    { 7, 0x30, 0x0d, 0x01, 0x00, 0x80, 0x00, 0xe0},
+    { 7, 0x30, 0x15, 0x01, 0x00, 0x80, 0x00, 0x01}, // AUDIO_SET_ANA_OUT(128 DAC L/R, 1 on)
+    // AUDIO_SET_DIG_IO(33 IIS_SD_1, ...) is intentionally omitted here and
+    // configured exclusively by main.c / tef_apply_audio_route() when
+    // s_i2s_output_rate != 0 so non-I2S boards never drive absent I2S pins.
+    { 7, 0x30, 0x0d, 0x01, 0x00, 0x80, 0x00, 0xe0}, // AUDIO_SET_OUTPUT_SRC(128 DAC L/R, 224 audio proc)
     {0}, // end marker
 };
 
@@ -1022,9 +1024,9 @@ static esp_err_t tef_apply_audio_route(tef_audio_route_mode_t mode, bool normal_
     tef_audio_route_plan_t plan;
     tef_audio_route_compute(mode, s_i2s_output_rate, normal_muted, &plan);
 
-    // Keep analog L/R DAC and digital I2S simultaneously enabled on the same
-    // upstream DSP source. On BOARD_HAS_I2S_AUDIO=0 boards s_i2s_output_rate is
-    // 0, so absent I2S pins are never driven.
+    // Always keep analog L/R DAC (signal=128, source=224) enabled. Only configure
+    // IIS_SD_1 (signal=33) output source and Set_Dig_IO when s_i2s_output_rate != 0
+    // so non-I2S boards (DP-666, PE5PVB, Attaky) never drive absent I2S pins.
     esp_err_t err = ESP_OK;
     if (plan.analog_enabled) {
         err = tef6686_set_output_source(plan.analog_signal, plan.analog_source);
@@ -1033,6 +1035,13 @@ static esp_err_t tef_apply_audio_route(tef_audio_route_mode_t mode, bool normal_
         }
     }
     if (plan.i2s_enabled) {
+        esp_err_t src_err = tef6686_set_output_source(plan.i2s_signal, plan.i2s_source);
+        if (src_err != ESP_OK) {
+            ESP_LOGW(TAG, "Ensure IIS_SD_1 output source failed: %s", esp_err_to_name(src_err));
+            if (err == ESP_OK) {
+                err = src_err;
+            }
+        }
         esp_err_t i2s_err = tef6686_set_i2s_output(plan.i2s_rate_hz);
         if (i2s_err != ESP_OK) {
             ESP_LOGW(TAG, "Ensure I2S output failed: %s", esp_err_to_name(i2s_err));
@@ -2553,11 +2562,11 @@ esp_err_t tef6686_set_i2s_output(uint32_t sample_rate_hz)
         MOD_AUDIO,
         AUDIO_SET_DIG_IO,
         5,
-        33,              // I2S digital audio output IIS_SD_1
-        2,               // 16-bit I2S format
-        16,              // digital audio source
-        256,             // TEF6686 drives BCK/WS in master mode
-        tef_sample_rate  // TEF API uses sample rate in 10 Hz units
+        TEF_AUDIO_SIG_IIS_SD_1,   // signal=33: I2S digital audio output IIS_SD_1
+        TEF_AUDIO_DIG_MODE_OUT,   // mode=2: output
+        TEF_AUDIO_DIG_FMT_I2S_16, // format=16: 16-bit I2S
+        TEF_AUDIO_DIG_OP_MASTER,  // operation=256: master (drives BCK/WS)
+        tef_sample_rate           // TEF API uses sample rate in 10 Hz units
     );
     if (err == ESP_OK) {
         s_i2s_output_rate = sample_rate_hz;
@@ -2748,13 +2757,8 @@ static esp_err_t tef_iq_load_image(tef_iq_mode_t mode)
         ESP_LOGE(TAG, "IQ init table failed: %s", esp_err_to_name(err));
         goto out;
     }
-    if (s_i2s_output_rate != 0) {
-        err = tef6686_set_i2s_output(s_i2s_output_rate);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "IQ restore I2S output failed: %s", esp_err_to_name(err));
-            goto out;
-        }
-    }
+    // Dual audio route (DAC L/R + optional IIS_SD_1 Set_Output_Source/Set_Dig_IO)
+    // is applied once in tef_disable_postprocessing_for_raw() right after image load.
     err = ESP_OK;
 out:
     tef_i2c_unlock();

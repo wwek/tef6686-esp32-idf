@@ -162,8 +162,8 @@ python3 scripts/render_ui_preview.py --out-dir /tmp/dp666_ui_preview
 
 `components/tef6686/tef6686_audio_route.{h,c}` 定义了 `DISC`、`lowif12`、`IQ`（`stereo_offset` / `zero_if`）及正常 `AF` 模式的单源音频路由策略：
 
-- **双路并发输出**：在 TEF6686 硅片上，模拟 L/R DAC（`AUDIO_SET_OUTPUT_SRC(signal=33, source=224)`）与数字 I2S 输出（`AUDIO_SET_DIG_IO(signal=33, format=2, source=16, mode=256, rate)`，`IIS_SD_1`）共享同一上游 DSP 音频总线（V102 为 `X[0751]/X[0752]`，V205 为 `X[18FC]/X[18FD]`）。进入 `DISC` / `lowif12` / `IQ` 时两路均保持开启且取消 TEF 芯片内部静音（0 dB），绝不互斥关断另一路。
-- **无 I2S 板级安全保护**：在 `BOARD_HAS_I2S_AUDIO=0` 的板级（`dp666`、`pe5pvb_esp32_ili9341`、`attaky`）上 `s_i2s_output_rate` 为 `0`，固件不会触碰不存在的 I2S 引脚，同时保留模拟 DAC 直通；在 `headless_esp32s3`（`BOARD_HAS_I2S_AUDIO=1`）上 48 kHz 立体声 I2S 采集与模拟 DAC 同步运行。
+- **双路并发输出**：在 TEF6686 硅片上（NXP 官方手册 Rev 1.6 Sections 3.33–3.35），模拟 L/R DAC（`AUDIO_SET_OUTPUT_SRC(signal=128, source=224)`）与数字 `IIS_SD_1` 输出（`AUDIO_SET_OUTPUT_SRC(signal=33, source=224)` + `AUDIO_SET_DIG_IO(signal=33, mode=2, format=16, operation=256, rate)`）共享同一上游 DSP 音频处理器总线（V102 为 `X[0751]/X[0752]`，V205 为 `X[18FC]/X[18FD]`）。进入 `DISC` / `lowif12` / `IQ` 时两路均保持开启且取消 TEF 芯片内部静音（0 dB），绝不互斥关断另一路。
+- **无 I2S 板级安全保护**：在 `BOARD_HAS_I2S_AUDIO=0` 的板级（`dp666`、`pe5pvb_esp32_ili9341`、`attaky`）上 `s_i2s_output_rate` 为 `0`，且已将 `AUDIO_SET_DIG_IO` 移出无条件执行的 `s_init_tab`；因此不会发送任何 `signal=33` 的 `AUDIO_SET_OUTPUT_SRC` 或 `AUDIO_SET_DIG_IO`，绝不驱动不存在的 I2S 引脚，同时保留模拟 DAC（`signal=128`）直通。在 `headless_esp32s3`（`BOARD_HAS_I2S_AUDIO=1`）上 48 kHz 立体声 I2S 采集与模拟 DAC 同步运行。
 - **立体声 I/Q 保护**：`TEF_ROUTE_MODE_IQ_STEREO` 模式下跳过 `tef6686_set_mono(true)`，避免误将 I/Q 双声道混为单声道。
-- **干净恢复**：退出 `DISC` / `IQ` 回到 `AF` 时，两路同步恢复 `AUDIO_SET_OUTPUT_SRC(33, 224)`、已配置的 `AUDIO_SET_DIG_IO`，以及原音量、specials 和静音状态。
+- **干净恢复**：退出 `DISC` / `IQ` 回到 `AF` 时，同步恢复 `AUDIO_SET_OUTPUT_SRC(128, 224)`、已配置板级的 `AUDIO_SET_OUTPUT_SRC(33, 224)` 与 `AUDIO_SET_DIG_IO`，以及原音量、specials 和静音状态。
 - **3.5mm 模拟孔注意事项**：固件明确区分 TEF6686 内部静音与板级 `BOARD_UI_MUTE_PIN`——`DISC` / `IQ` 期间不会置位 `AUDIO_SET_MUTE=1`，也不会盲目拉低可能与耳放共用的板级功放使能脚。从 3.5mm 耳机孔直取信号时：12 kHz Low-IF 需避开 D 类喇叭功放以防啸叫，40 kHz 立体声 I/Q 需接入立体声 Line-In 并建议在客户端做 I/Q 幅度/相位校准。
