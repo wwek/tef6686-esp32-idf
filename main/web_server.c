@@ -3838,7 +3838,7 @@ static esp_err_t h_post_spectrum_live_iq(httpd_req_t *req)
     cJSON *body = NULL;
     err = read_json_body(req, &body);
     if (err != ESP_OK) {
-        return err;
+        return send_json_error(req, "400 Bad Request", "invalid_json");
     }
 
     cJSON *action_item = cJSON_GetObjectItem(body, "action");
@@ -4020,7 +4020,7 @@ static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
     cJSON *body = NULL;
     err = read_json_body(req, &body);
     if (err != ESP_OK) {
-        return err;
+        return send_json_error(req, "400 Bad Request", "invalid_json");
     }
 
     cJSON *action_item = cJSON_GetObjectItem(body, "action");
@@ -4031,7 +4031,6 @@ static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
     if (strcasecmp(action, "stop") == 0) {
         cJSON_Delete(body);
         tuner_spectrum_sweep_stop();
-    tuner_spectrum_stop_live_iq();
         cJSON *root = cJSON_CreateObject();
         cJSON_AddBoolToObject(root, "ok", true);
         cJSON_AddBoolToObject(root, "running", false);

@@ -351,9 +351,10 @@ static void tef_state_unlock(void)
 
 static void tef_live_iq_stop_locked(void);
 static esp_err_t tef_patch_load_locked(tef_patch_variant_t variant, bool fast);
+static esp_err_t tef_patch_mode_locked(tef_patch_variant_t variant);
 static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
                                     int32_t cw_pitch_hz, bool cw_reverse,
-                                    int32_t rtty_shift_hz);
+                                    int32_t rtty_shift_hz, bool preserve_live_patch);
 
 static void tef_i2c_lock(void)
 {
@@ -1236,7 +1237,7 @@ static esp_err_t tef_patch_load_locked(tef_patch_variant_t variant, bool fast)
         goto out;
     }
     if (s_patch_shared) {
-        err = tef6686_patch_mode(variant);
+        err = tef_patch_mode_locked(variant);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Patch mode init failed: variant=0x%X err=%s",
                      (unsigned)variant, esp_err_to_name(err));
@@ -1701,12 +1702,13 @@ static esp_err_t tef_tune_air_am(uint32_t freq_hz)
 
 static esp_err_t tef_set_freq_fine(unsigned int frequency_khz, uint8_t hundredths,
                                    tef_demod_t demod, bool air, int32_t cw_pitch_hz,
-                                   bool cw_reverse, int32_t rtty_shift_hz)
+                                   bool cw_reverse, int32_t rtty_shift_hz,
+                                   bool preserve_live_patch)
 {
     const bool is_nfm = (demod == TEF_DEMOD_NFM);
     tef_patch_variant_t variant = (air ? TEF_PATCH_AIR : TEF_PATCH_NORMAL) |
                                   (is_nfm ? TEF_PATCH_NFM : TEF_PATCH_SSB);
-    if (tef_live_iq_armed_on_current_patch() &&
+    if ((preserve_live_patch || tef_live_iq_armed_on_current_patch()) &&
         (s_patch_variant & TEF_PATCH_LIVE) != 0 &&
         ((s_patch_variant & ~TEF_PATCH_LIVE) == variant)) {
         variant |= TEF_PATCH_LIVE;
@@ -1831,7 +1833,7 @@ tef_demod_t tef6686_get_demod(void)
 
 static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
                                     int32_t cw_pitch_hz, bool cw_reverse,
-                                    int32_t rtty_shift_hz)
+                                    int32_t rtty_shift_hz, bool preserve_live_patch)
 {
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
@@ -1879,7 +1881,7 @@ static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
     if (freq_hz >= TEF_FREQ_AIR_MIN_HZ && freq_hz <= TEF_FREQ_AIR_MAX_HZ) {
         if (demod == TEF_DEMOD_AM) {
             tef_patch_variant_t air_var = TEF_PATCH_AIR;
-            if (tef_live_iq_armed_on_current_patch() &&
+            if ((preserve_live_patch || tef_live_iq_armed_on_current_patch()) &&
                 s_patch_variant == (TEF_PATCH_AIR | TEF_PATCH_LIVE)) {
                 air_var |= TEF_PATCH_LIVE;
             }
@@ -1907,7 +1909,8 @@ static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
             }
             esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths,
                                               TEF_DEMOD_NFM, true,
-                                              cw_pitch_hz, cw_reverse, rtty_shift_hz);
+                                              cw_pitch_hz, cw_reverse, rtty_shift_hz,
+                                              preserve_live_patch);
             if (err != ESP_OK) {
                 return err;
             }
@@ -1917,7 +1920,8 @@ static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
             }
             esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths,
                                               demod, true,
-                                              cw_pitch_hz, cw_reverse, rtty_shift_hz);
+                                              cw_pitch_hz, cw_reverse, rtty_shift_hz,
+                                              preserve_live_patch);
             if (err != ESP_OK) {
                 return err;
             }
@@ -1942,7 +1946,7 @@ static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
             return ESP_ERR_INVALID_ARG;
         }
         tef_patch_variant_t am_var = TEF_PATCH_NORMAL;
-        if (tef_live_iq_armed_on_current_patch() &&
+        if ((preserve_live_patch || tef_live_iq_armed_on_current_patch()) &&
             s_patch_variant == (TEF_PATCH_NORMAL | TEF_PATCH_LIVE)) {
             am_var |= TEF_PATCH_LIVE;
         }
@@ -1969,7 +1973,8 @@ static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
     }
     uint8_t hundredths = (uint8_t)((freq_hz % 1000U) / 10U);
     esp_err_t err = tef_set_freq_fine((unsigned int)freq_khz, hundredths, demod, false,
-                                      cw_pitch_hz, cw_reverse, rtty_shift_hz);
+                                      cw_pitch_hz, cw_reverse, rtty_shift_hz,
+                                      preserve_live_patch);
     if (err != ESP_OK) {
         return err;
     }
@@ -1988,7 +1993,7 @@ esp_err_t tef6686_tune_hz(uint32_t freq_hz, tef_demod_t demod,
                           int32_t rtty_shift_hz)
 {
     tef_state_lock();
-    esp_err_t err = tef_tune_hz_locked(freq_hz, demod, cw_pitch_hz, cw_reverse, rtty_shift_hz);
+    esp_err_t err = tef_tune_hz_locked(freq_hz, demod, cw_pitch_hz, cw_reverse, rtty_shift_hz, false);
     tef_state_unlock();
     return err;
 }
@@ -2762,7 +2767,7 @@ static esp_err_t tef_live_iq_restore_patch_locked(bool *out_reloaded)
     }
     if (saved_freq_hz > 0U) {
         esp_err_t terr = tef_tune_hz_locked(saved_freq_hz, saved_demod,
-                                            saved_pitch, saved_rev, saved_shift);
+                                            saved_pitch, saved_rev, saved_shift, false);
         if (terr != ESP_OK) {
             ESP_LOGW(TAG, "Live IQ exit re-tune failed (freq=%" PRIu32 " demod=%d): %s",
                      saved_freq_hz, (int)saved_demod, esp_err_to_name(terr));
@@ -2850,10 +2855,17 @@ esp_err_t tef6686_live_iq_capture(bool force_now, tef_live_iq_raw_t *out)
             goto rollback;
         }
         reloaded_for_live = true;
-        err = tef_tune_hz_locked(saved_freq_hz, saved_demod, saved_pitch, saved_rev, saved_shift);
+        err = tef_tune_hz_locked(saved_freq_hz, saved_demod, saved_pitch, saved_rev, saved_shift, true);
         if (err != ESP_OK) {
             s_live_iq_last_error = 1;
             ret = err;
+            goto rollback;
+        }
+        if (s_patch_variant != want_var) {
+            ESP_LOGE(TAG, "Live IQ patch invariant broken after tune: got=0x%X want=0x%X",
+                     (unsigned)s_patch_variant, (unsigned)want_var);
+            s_live_iq_last_error = 1;
+            ret = ESP_ERR_INVALID_STATE;
             goto rollback;
         }
         vTaskDelay(pdMS_TO_TICKS(15) + 1U);
@@ -3199,11 +3211,11 @@ static esp_err_t tef_iq_patch_load_raw(tef_iq_mode_t mode, bool fast)
 
 static esp_err_t tef_iq_rollback_normal(void)
 {
-    esp_err_t err = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+    esp_err_t err = tef_patch_load_locked(TEF_PATCH_NORMAL, true);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "IQ rollback fast NORMAL reload failed (%s), retrying slow",
                  esp_err_to_name(err));
-        err = tef6686_patch_load(TEF_PATCH_NORMAL, false);
+        err = tef_patch_load_locked(TEF_PATCH_NORMAL, false);
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "IQ rollback NORMAL reload failed: %s", esp_err_to_name(err));
@@ -3287,7 +3299,8 @@ static esp_err_t tef_disable_postprocessing_for_raw(tef_audio_route_mode_t route
 
     err = tef6686_set_softmute_fm(false);
     if (err != ESP_OK) return err;
-    err = tef6686_set_softmute_am(false);
+    // Raw write so cached s_softmute_am_value survives IQ/DISC exit restore.
+    err = tef_send_cmd(MOD_AM, RADIO_SET_SOFTMUTE, 2, 0, 250);
     if (err != ESP_OK) return err;
     err = tef6686_set_highcut_max_fm(0, 7000);
     if (err != ESP_OK) return err;
@@ -3581,11 +3594,11 @@ esp_err_t tef6686_iq_poll_ptrs(void)
 
 static esp_err_t tef_disc_rollback_normal(void)
 {
-    esp_err_t err = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+    esp_err_t err = tef_patch_load_locked(TEF_PATCH_NORMAL, true);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "DISC rollback fast NORMAL reload failed (%s), retrying slow",
                  esp_err_to_name(err));
-        err = tef6686_patch_load(TEF_PATCH_NORMAL, false);
+        err = tef_patch_load_locked(TEF_PATCH_NORMAL, false);
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "DISC rollback NORMAL reload failed: %s", esp_err_to_name(err));
@@ -3648,7 +3661,7 @@ static esp_err_t tef_disc_enter_locked(bool use_fm_28k_path, uint16_t am_bw_choi
         goto fail;
     }
     if ((s_patch_variant & TEF_PATCH_POLAR) != 0) {
-        err = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+        err = tef_patch_load_locked(TEF_PATCH_NORMAL, true);
         if (err != ESP_OK) {
             goto fail;
         }
