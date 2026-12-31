@@ -480,30 +480,32 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
     cdc_feed_and_run("@SAM_SIDE,usb\n");
     assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
-    cdc_feed_and_run("@CFG\n");
-    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
-    cdc_feed_and_run("@CFG,ssb_agc\n");
-    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
-    cdc_feed_and_run("@CFG,ssb_agc,bad\n");
-    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
-    cdc_feed_and_run("@CFG,sam_side\n");
-    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
-    cdc_feed_and_run("@CFG,sam_side,bad\n");
-    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
-    cdc_feed_and_run("@CFG,fmsi\n");
-    assert(strcmp(g_tx_buf, "@ERR,unsupported,fmsi\n") == 0);
-    cdc_feed_and_run("@CFG,step,1000\n");
-    assert(strcmp(g_tx_buf, "@ERR,unsupported,step\n") == 0);
     cdc_feed_and_run("@CFG,ssb_agc,fast\n");
-    assert(strcmp(g_tx_buf, "@CFG,ssb_agc,fast\n") == 0);
-    cdc_feed_and_run("@CFG,ssb_agc,slow\n");
-    assert(strcmp(g_tx_buf, "@CFG,ssb_agc,slow\n") == 0);
-    cdc_feed_and_run("@CFG,sam_side,usb\n");
-    assert(strcmp(g_tx_buf, "@CFG,sam_side,usb\n") == 0);
-    cdc_feed_and_run("@CFG,sam_side,lsb\n");
-    assert(strcmp(g_tx_buf, "@CFG,sam_side,lsb\n") == 0);
-    cdc_feed_and_run("@CFG,sam_side,both\n");
-    assert(strcmp(g_tx_buf, "@CFG,sam_side,both\n") == 0);
+    assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
+    cdc_feed_and_run("@OPT\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@OPT,ssb_agc\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@OPT,ssb_agc,bad\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@OPT,sam_side\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@OPT,sam_side,bad\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@OPT,fmsi\n");
+    assert(strcmp(g_tx_buf, "@ERR,unsupported,fmsi\n") == 0);
+    cdc_feed_and_run("@OPT,step,1000\n");
+    assert(strcmp(g_tx_buf, "@ERR,unsupported,step\n") == 0);
+    cdc_feed_and_run("@OPT,ssb_agc,fast\n");
+    assert(strcmp(g_tx_buf, "@OPT,ssb_agc,fast\n") == 0);
+    cdc_feed_and_run("@OPT,ssb_agc,slow\n");
+    assert(strcmp(g_tx_buf, "@OPT,ssb_agc,slow\n") == 0);
+    cdc_feed_and_run("@OPT,sam_side,usb\n");
+    assert(strcmp(g_tx_buf, "@OPT,sam_side,usb\n") == 0);
+    cdc_feed_and_run("@OPT,sam_side,lsb\n");
+    assert(strcmp(g_tx_buf, "@OPT,sam_side,lsb\n") == 0);
+    cdc_feed_and_run("@OPT,sam_side,both\n");
+    assert(strcmp(g_tx_buf, "@OPT,sam_side,both\n") == 0);
 
     /* Overlong line (>= 128 B) rejected explicitly with @ERR,range,line_too_long */
     {
@@ -586,9 +588,9 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
     cdc_feed_and_run("@BW,4000\n");
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
-    cdc_feed_and_run("@CFG,ssb_agc,fast\n");
+    cdc_feed_and_run("@OPT,ssb_agc,fast\n");
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
-    cdc_feed_and_run("@CFG,sam_side,usb\n");
+    cdc_feed_and_run("@OPT,sam_side,usb\n");
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
     /* Unknown/retired commands still return @ERR,unknown during @SIG */
     cdc_feed_and_run("@IQ,off\n");
@@ -679,9 +681,9 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
     cdc_feed_and_run("@BW,4000\n");
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
-    cdc_feed_and_run("@CFG,ssb_agc,fast\n");
+    cdc_feed_and_run("@OPT,ssb_agc,fast\n");
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
-    cdc_feed_and_run("@CFG,sam_side,usb\n");
+    cdc_feed_and_run("@OPT,sam_side,usb\n");
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
     /* Active @SIG bandwidth remains intact in @INFO */
     cdc_feed_and_run("@INFO\n");

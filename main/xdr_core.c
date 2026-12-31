@@ -1128,7 +1128,7 @@ static void ext_handle_bw(xdr_ext_ctx_t *e, const char *arg)
     ext_printf(e, "@BW,%" PRIu32 "\n", effective_hz);
 }
 
-static void ext_handle_cfg(xdr_ext_ctx_t *e, char **tokens, int count)
+static void ext_handle_opt(xdr_ext_ctx_t *e, char **tokens, int count)
 {
     if (count < 2 || count > 3 || !tokens[1][0]) {
         ext_send_error(e, "arg");
@@ -1156,7 +1156,7 @@ static void ext_handle_cfg(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_esp_error(e, err);
             return;
         }
-        ext_printf(e, "@CFG,step,%" PRIu32 "\n", hz);
+        ext_printf(e, "@OPT,step,%" PRIu32 "\n", hz);
     } else if (strcasecmp(key, "mute_tune") == 0) {
         if (!val || (strcmp(val, "0") != 0 && strcmp(val, "1") != 0)) {
             ext_send_error(e, "arg");
@@ -1168,7 +1168,7 @@ static void ext_handle_cfg(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_esp_error(e, err);
             return;
         }
-        ext_printf(e, "@CFG,mute_tune,%d\n", no_mute ? 1 : 0);
+        ext_printf(e, "@OPT,mute_tune,%d\n", no_mute ? 1 : 0);
     } else if (strcasecmp(key, "ssb_agc") == 0) {
         if (!val) {
             ext_send_error(e, "arg");
@@ -1188,7 +1188,7 @@ static void ext_handle_cfg(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_esp_error(e, err);
             return;
         }
-        ext_printf(e, "@CFG,ssb_agc,%s\n", fast ? "fast" : "slow");
+        ext_printf(e, "@OPT,ssb_agc,%s\n", fast ? "fast" : "slow");
     } else if (strcasecmp(key, "sam_side") == 0) {
         if (!val) {
             ext_send_error(e, "arg");
@@ -1207,7 +1207,7 @@ static void ext_handle_cfg(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_esp_error(e, err);
             return;
         }
-        ext_printf(e, "@CFG,sam_side,%s\n", side == 0 ? "both" : side == 1 ? "usb" : "lsb");
+        ext_printf(e, "@OPT,sam_side,%s\n", side == 0 ? "both" : side == 1 ? "usb" : "lsb");
     } else if (strcasecmp(key, "polar") == 0) {
         if (!val) {
             ext_send_error(e, "arg");
@@ -1230,10 +1230,10 @@ static void ext_handle_cfg(xdr_ext_ctx_t *e, char **tokens, int count)
             }
             return;
         }
-        ext_printf(e, "@CFG,polar,%s\n", mode == 0 ? "0" : mode == 1 ? "1" : "mono");
+        ext_printf(e, "@OPT,polar,%s\n", mode == 0 ? "0" : mode == 1 ? "1" : "mono");
     } else if (strcasecmp(key, "fmsi") == 0) {
         if (!val) {
-            ext_printf(e, "@CFG,fmsi,%d\n", tuner_controller_get_fmsi() ? 1 : 0);
+            ext_printf(e, "@OPT,fmsi,%d\n", tuner_controller_get_fmsi() ? 1 : 0);
             return;
         }
         bool enabled;
@@ -1256,7 +1256,7 @@ static void ext_handle_cfg(xdr_ext_ctx_t *e, char **tokens, int count)
             }
             return;
         }
-        ext_printf(e, "@CFG,fmsi,%d\n", enabled ? 1 : 0);
+        ext_printf(e, "@OPT,fmsi,%d\n", enabled ? 1 : 0);
     } else {
         ext_send_error_detail(e, "unsupported", key);
     }
@@ -1589,8 +1589,8 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
     const char *arg = count >= 2 ? tokens[1] : NULL;
 
     // Centralized RBAC gate for all @ commands.
-    // For @CFG,<key>[,<val>], only calls supplying <val> (count >= 3) require TUNER_WRITE.
-    bool perm_is_write = (strcasecmp(cmd, "@CFG") == 0) ? (count >= 3) : (count >= 2);
+    // For @OPT,<key>[,<val>], only calls supplying <val> (count >= 3) require TUNER_WRITE.
+    bool perm_is_write = (strcasecmp(cmd, "@OPT") == 0) ? (count >= 3) : (count >= 2);
     uint8_t req_perm = xdr_ext_required_perm(cmd, perm_is_write);
     if (req_perm == 0U) {
         ext_send_error(e, "unknown");
@@ -1601,7 +1601,7 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
         return;
     }
 
-    const bool is_cfg_fmsi_query = (strcasecmp(cmd, "@CFG") == 0 &&
+    const bool is_opt_fmsi_query = (strcasecmp(cmd, "@OPT") == 0 &&
                                     count == 2 &&
                                     strcasecmp(tokens[1], "fmsi") == 0);
     const bool raw_control_cmd = strcasecmp(cmd, "@SIG") == 0 ||
@@ -1609,7 +1609,7 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
                                  strcasecmp(cmd, "@INFO") == 0 ||
                                  strcasecmp(cmd, "@DIAG") == 0 ||
                                  strcasecmp(cmd, "@MODE") == 0 ||
-                                 is_cfg_fmsi_query;
+                                 is_opt_fmsi_query;
     if (!raw_control_cmd && xdr_raw_mode_active()) {
         ext_send_error(e, "state");
         return;
@@ -1635,8 +1635,8 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
     } else if (strcasecmp(cmd, "@BW") == 0) {
         if (!arg) ext_send_error(e, "range");
         else ext_handle_bw(e, arg);
-    } else if (strcasecmp(cmd, "@CFG") == 0) {
-        ext_handle_cfg(e, tokens, count);
+    } else if (strcasecmp(cmd, "@OPT") == 0) {
+        ext_handle_opt(e, tokens, count);
     } else if (strcasecmp(cmd, "@DECODER") == 0) {
         ext_handle_decoder(e, tokens, count);
     } else {

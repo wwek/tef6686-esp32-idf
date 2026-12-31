@@ -710,7 +710,7 @@ static void handle_ext_line(char *line)
     const bool guarded_in_sig = str_ieq(tok[0], "@BAND") ||
                                 str_ieq(tok[0], "@TUNE") ||
                                 str_ieq(tok[0], "@BW") ||
-                                str_ieq(tok[0], "@CFG");
+                                str_ieq(tok[0], "@OPT");
     if (guarded_in_sig && tef_get_state()->iq_active) {
         ext_err("state");
         return;
@@ -789,7 +789,7 @@ static void handle_ext_line(char *line)
         usb_cdc_putc('\n');
         return;
     }
-    if (str_ieq(tok[0], "@CFG")) {
+    if (str_ieq(tok[0], "@OPT")) {
         if (n < 2U || n > 3U || tok[1][0] == '\0') {
             ext_err("arg");
             return;
@@ -805,7 +805,7 @@ static void handle_ext_line(char *line)
                 return;
             }
             (void)tef_set_ssb_agc_fast(fast);
-            usb_cdc_puts("@CFG,ssb_agc,");
+            usb_cdc_puts("@OPT,ssb_agc,");
             usb_cdc_puts(fast ? "fast\n" : "slow\n");
             return;
         }
@@ -821,7 +821,7 @@ static void handle_ext_line(char *line)
                 ext_err("arg");
                 return;
             }
-            usb_cdc_puts("@CFG,sam_side,");
+            usb_cdc_puts("@OPT,sam_side,");
             usb_cdc_puts(side == 0U ? "both\n" : side == 1U ? "usb\n" : "lsb\n");
             return;
         }
