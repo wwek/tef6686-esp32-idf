@@ -51,7 +51,7 @@ uint8_t xdr_ext_required_perm(const char *cmd, bool has_arg)
     if (strcasecmp(cmd, "@CAP") == 0 || strcasecmp(cmd, "@INFO") == 0) {
         return XDR_PERM_READ;
     }
-    if (strcasecmp(cmd, "@FMSI") == 0) {
+    if (strcasecmp(cmd, "@CFG") == 0) {
         return has_arg ? XDR_PERM_TUNER_WRITE : XDR_PERM_READ;
     }
     if (strcasecmp(cmd, "@SYS") == 0 || strcasecmp(cmd, "@DIAG") == 0) {
@@ -62,11 +62,6 @@ uint8_t xdr_ext_required_perm(const char *cmd, bool has_arg)
         strcasecmp(cmd, "@BAND") == 0 ||
         strcasecmp(cmd, "@TUNE") == 0 ||
         strcasecmp(cmd, "@BW") == 0 ||
-        strcasecmp(cmd, "@STEP") == 0 ||
-        strcasecmp(cmd, "@MUTE_TUNE") == 0 ||
-        strcasecmp(cmd, "@SSB_AGC") == 0 ||
-        strcasecmp(cmd, "@SAM_SIDE") == 0 ||
-        strcasecmp(cmd, "@POLAR") == 0 ||
         strcasecmp(cmd, "@DECODER") == 0) {
         return XDR_PERM_TUNER_WRITE;
     }
