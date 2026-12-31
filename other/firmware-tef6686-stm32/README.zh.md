@@ -57,10 +57,10 @@ other/firmware-tef6686-stm32/
 
 | 变体 | 目标芯片 | 功能集 | `text` | `data` | `bss` | Flash（`text+data` / 65,536 B） | RAM（`data+bss` / 16,384 B） |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **`auto-full`（默认）** | **AUTO（V102 + V205）** | 一份通用固件通吃双芯片：开机 I2C 自动识别 V102/V205 并无缝加载补丁，含 CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 档 AM 滤波 + 全自动极限 IQ（V102 `real_if` / V205 `iq_stereo` draft 且支持安全回退 `lowif12`）+ `S*` 扫频 + `@DIAG` | 53,612 | 56 | 6,152 | **53,668 B（81.89%）**，余 11,868 B | **6,208 B（37.89%）**，余 10,176 B |
-| **`auto-slim`** | **AUTO（V102 + V205）** | 双芯片精简版（`TEF_SLIM_BUILD=1`）：关闭 AIR 与 `@DIAG` 计数器 | 52,004 | 56 | 6,128 | **52,060 B（79.44%）**，余 13,476 B | **6,184 B（37.74%）**，余 10,200 B |
-| **`v205-full`** | V205（F8605） | 单芯片 V205 完整版（极小体积需求保留） | 42,868 | 56 | 6,152 | **42,924 B（65.50%）**，余 22,612 B | **6,208 B（37.89%）**，余 10,176 B |
-| **`v102-full`** | V102（F8602） | 单芯片 V102 完整版（极小体积需求保留） | 43,684 | 56 | 6,152 | **43,740 B（66.74%）**，余 21,796 B | **6,208 B（37.89%）**，余 10,176 B |
+| **`auto-full`（默认）** | **AUTO（V102 + V205）** | 一份通用固件通吃双芯片：开机 I2C 自动识别 V102/V205 并无缝加载补丁，含 CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 档 AM 滤波 + 全自动极限 IQ（V102 `real_if` / V205 `complex_iq` draft 且支持安全回退 `lowif12`）+ `S*` 扫频 + `@DIAG` | 53,652 | 56 | 6,152 | **53,708 B（81.95%）**，余 11,828 B | **6,208 B（37.89%）**，余 10,176 B |
+| **`auto-slim`** | **AUTO（V102 + V205）** | 双芯片精简版（`TEF_SLIM_BUILD=1`）：关闭 AIR 与 `@DIAG` 计数器 | 52,044 | 56 | 6,128 | **52,100 B（79.50%）**，余 13,436 B | **6,184 B（37.74%）**，余 10,200 B |
+| **`v205-full`** | V205（F8605） | 单芯片 V205 完整版（极小体积需求保留） | 42,888 | 56 | 6,152 | **42,944 B（65.53%）**，余 22,592 B | **6,208 B（37.89%）**，余 10,176 B |
+| **`v102-full`** | V102（F8602） | 单芯片 V102 完整版（极小体积需求保留） | 43,724 | 56 | 6,152 | **43,780 B（66.80%）**，余 21,756 B | **6,208 B（37.89%）**，余 10,176 B |
 
 > 通过直引 `components/tef6686/` V102 + V205 双裸补丁（无冗余 24 B I2C 帧头）、<= 49 B 栈缓冲流式分块合并发送器、裸寄存器 I2C1 以及 `-Os -flto` + `hal_conf_extra.h` 裁剪，单份 `auto-full` 固件即可同时装入 V102 与 V205 两套完整 v3.0.0 DSP 补丁，仅占 53.7 KB（剩余 ~11.9 KB Flash）。刷机无需再区分 `v102.bin` 还是 `v205.bin`，同时仍保留单芯片编译开关。
 
@@ -80,6 +80,7 @@ cc -Wall -Wextra -Werror -O2 -DTEF_HOST_TEST=1 -DTEF_PATCH_AUTO=1 \
   other/firmware-tef6686-stm32/test_patch_stream_host.c \
   other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_patch_data.c \
   other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_patch_stream.c \
+  other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_dsp.c \
   other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/xdr_proto.c \
   -o /tmp/test_stm32_patch_auto && /tmp/test_stm32_patch_auto
 
@@ -108,12 +109,12 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/auto-full/tef6
 
 | 命令 | 示例 | 返回与说明 |
 | --- | --- | --- |
-| `@CAP` | `@CAP` | `@CAP,chip=V102\|V205,fw=3.0.0-stm32,patch=auto,bands=fm,oirt,lw,mw,sw,air,demods=wfm,am,usb,lsb,cw,sam,nfm,iq,air=1,am_filters=14,iq=...,iq_fmt=real_if\|iq_stereo,iq_max_bw=17000\|40000,iq_bw=12\|17,iq_draft=0\|1,iq_stereo_draft=0\|1,audio=uac2_48k` |
-| `@INFO` | `@INFO` | `@INFO,chip=V102\|V205,fw=3.0.0-stm32,mode=wfm,freq=87500000,bw=0,patch=0,ssb_agc=slow,iq=off,iq_fmt=real_if\|iq_stereo,iq_max_bw=17000\|40000,iq_bw=0,iq_draft=0\|1,stage=7,i2c_err=ok`（`patch=0` 普通基线、`1` AIR、`2` SSB、`4` NFM、`16` IQ） |
+| `@CAP` | `@CAP` | `@CAP,chip=V102\|V205,fw=3.0.0-stm32,patch=auto,bands=fm,oirt,lw,mw,sw,air,demods=wfm,am,usb,lsb,cw,sam,nfm,iq,air=1,am_filters=14,iq=...,iq_fmt=real_if\|complex_iq,iq_max_bw=17000\|40000,iq_bw=12\|17,iq_draft=0\|1,iq_stereo_draft=0\|1,audio=uac2_48k` |
+| `@INFO` | `@INFO` | `@INFO,chip=V102\|V205,fw=3.0.0-stm32,mode=wfm,freq=87500000,bw=0,patch=0,ssb_agc=slow,iq=off,iq_fmt=real_if\|complex_iq,iq_max_bw=17000\|40000,iq_bw=0,iq_draft=0\|1,stage=7,i2c_err=ok`（`patch=0` 普通基线、`1` AIR、`2` SSB、`4` NFM、`16` IQ） |
 | `@DIAG` | `@DIAG` | 输出 I2C 时钟/错误码/ISR、`PB6/PB7` 电平、总线扫描、TEF 状态与芯片原始 ID、`det=V102\|V205`、`exp=AUTO`（或单芯片 `V102`/`V205`），以及实时音频统计 `i2s_en`、`i2s_ws_to`、`i2s_dma_cnt`、`i2s_peak`、`i2s_ovr`、`uac_alt`、`uac_tx_cnt`、`i2s_pins` |
 | `@BAND,<band>` | `@BAND,AIR`、`@BAND,FM`、`@BAND,SW`、`@BAND,MW` | 支持 `FM`、`OIRT`、`LW`、`MW`（兼容 `AM` 别名）、`SW`、`AIR`，返回 `@BAND,<NAME>,<freq_hz>`（自动退出 IQ） |
 | `@MODE,<demod>` | `@MODE,usb`、`@MODE,lsb`、`@MODE,cw`、`@MODE,sam`、`@MODE,nfm`、`@MODE,wfm`、`@MODE,am` | 切换解调模式并按需热重载 v3.0.0 DSP 补丁，返回 `@MODE,<demod>` |
-| `@MODE,iq[,...]` | `@MODE,iq`、`@MODE,iq,auto`、`@MODE,iq,default`、`@MODE,iq,12`、`@MODE,iq,17`、`@MODE,iq,lowif12[,12\|17]`、`@MODE,iq,off` | 进入/退出 48 kHz UAC2 IQ 输出（`patch=16`）。必须在 AM/LW/MW/SW 频段（`144..27000 kHz`）下调用，否则明确返回 `@ERR,iq_am_band_only`。`@MODE,iq` / `auto` / `default` 自动选择当前芯片极限能力：`V102` 进入单声道 `real_if`（`lowif12`，默认 12 kHz，可选 17 kHz，`draft=0`）；`V205` 进入立体声正交 IQ（`offset` @ 8 kHz，`iq_stereo`，`draft=1`，异常时自动安全回退 `lowif12`）。 |
+| `@MODE,iq[,...]` | `@MODE,iq`、`@MODE,iq,auto`、`@MODE,iq,default`、`@MODE,iq,12`、`@MODE,iq,17`、`@MODE,iq,lowif12[,12\|17]`、`@MODE,iq,off` | 进入/退出 48 kHz UAC2 IQ 输出（`patch=16`）。必须在 AM/LW/MW/SW 频段（`144..27000 kHz`）下调用，否则明确返回 `@ERR,iq_am_band_only`。`@MODE,iq` / `auto` / `default` 自动选择当前芯片极限能力：`V102` 进入单声道 `real_if`（`lowif12`，默认 12 kHz，可选 17 kHz，`draft=0`）；`V205` 进入立体声正交 IQ（`offset` @ 8 kHz，`complex_iq`，`draft=1`，异常时自动安全回退 `lowif12`）。 |
 | `@IQ,<submode>` | `@IQ,lowif12`、`@IQ,lowif12,17`、`@IQ,off` | 直接控制 IQ 模式（同时兼容 `@SIG,<off\|if12\|iq,...>` 别名） |
 | `@TUNE,<hz>` | `@TUNE,7074000`、`@TUNE,118100000` | Hz 级精调（SSB/CW/SAM/NFM 支持 10 Hz 步进），返回 `@TUNE,<freq_hz>` |
 | `@BW,<hz>` | `@BW,2400`、`@BW,114000` | 设定 FM 带宽或就近匹配 14 档 AM 中频滤波器，返回 `@BW,<bw_hz>` |

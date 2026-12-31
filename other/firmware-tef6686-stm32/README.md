@@ -57,10 +57,10 @@ Measured with `arduino-cli` + `STMicroelectronics:stm32 2.12.0` + `xpack-arm-non
 
 | Profile | Chip | Features | `text` | `data` | `bss` | Flash (`text+data` / 65,536 B) | RAM (`data+bss` / 16,384 B) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **`auto-full` (default)** | **AUTO (V102 + V205)** | Single universal firmware: auto-detects V102/V205 via `Get_Identification`, CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 AM filters + Auto-IQ (V102 `real_if` / V205 `iq_stereo` draft with safe `lowif12` fallback) + `S*` scan + `@DIAG` | 53,612 | 56 | 6,152 | **53,668 B (81.89%)**, free 11,868 B | **6,208 B (37.89%)**, free 10,176 B |
-| **`auto-slim`** | **AUTO (V102 + V205)** | Same as `auto-full` minus AIR & `@DIAG` counters (`TEF_SLIM_BUILD=1`) | 52,004 | 56 | 6,128 | **52,060 B (79.44%)**, free 13,476 B | **6,184 B (37.74%)**, free 10,200 B |
-| **`v205-full`** | V205 (F8605) | Single-chip V205 full feature set (for minimal Flash footprint) | 42,868 | 56 | 6,152 | **42,924 B (65.50%)**, free 22,612 B | **6,208 B (37.89%)**, free 10,176 B |
-| **`v102-full`** | V102 (F8602) | Single-chip V102 full feature set (for minimal Flash footprint) | 43,684 | 56 | 6,152 | **43,740 B (66.74%)**, free 21,796 B | **6,208 B (37.89%)**, free 10,176 B |
+| **`auto-full` (default)** | **AUTO (V102 + V205)** | Single universal firmware: auto-detects V102/V205 via `Get_Identification`, CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 AM filters + Auto-IQ (V102 `real_if` / V205 `complex_iq` draft with safe `lowif12` fallback) + `S*` scan + `@DIAG` | 53,652 | 56 | 6,152 | **53,708 B (81.95%)**, free 11,828 B | **6,208 B (37.89%)**, free 10,176 B |
+| **`auto-slim`** | **AUTO (V102 + V205)** | Same as `auto-full` minus AIR & `@DIAG` counters (`TEF_SLIM_BUILD=1`) | 52,044 | 56 | 6,128 | **52,100 B (79.50%)**, free 13,436 B | **6,184 B (37.74%)**, free 10,200 B |
+| **`v205-full`** | V205 (F8605) | Single-chip V205 full feature set (for minimal Flash footprint) | 42,888 | 56 | 6,152 | **42,944 B (65.53%)**, free 22,592 B | **6,208 B (37.89%)**, free 10,176 B |
+| **`v102-full`** | V102 (F8602) | Single-chip V102 full feature set (for minimal Flash footprint) | 43,724 | 56 | 6,152 | **43,780 B (66.80%)**, free 21,756 B | **6,208 B (37.89%)**, free 10,176 B |
 
 > Direct inclusion of raw V102 + V205 payloads from `components/tef6686/`, a <= 49 B stack streaming block merger (`tef6686_patch_stream.c`), bare-metal I2C1, and LTO + HAL trimming fit **both** TEF6686 chip patches and the complete v3.0.0 SSB/CW/SAM/NFM/AIR/IQ DSP stack into 53.7 KB of the 64 KB Flash (~11.9 KB free). Single-chip `v102-full` / `v205-full` profiles remain available via `build.sh`.
 
@@ -80,6 +80,7 @@ cc -Wall -Wextra -Werror -O2 -DTEF_HOST_TEST=1 -DTEF_PATCH_AUTO=1 \
   other/firmware-tef6686-stm32/test_patch_stream_host.c \
   other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_patch_data.c \
   other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_patch_stream.c \
+  other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_dsp.c \
   other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/xdr_proto.c \
   -o /tmp/test_stm32_patch_auto && /tmp/test_stm32_patch_auto
 
@@ -108,12 +109,12 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/auto-full/tef6
 
 | Command | Example | Response / Behavior |
 | --- | --- | --- |
-| `@CAP` | `@CAP` | `@CAP,chip=V102\|V205,fw=3.0.0-stm32,patch=auto,bands=fm,oirt,lw,mw,sw,air,demods=wfm,am,usb,lsb,cw,sam,nfm,iq,air=1,am_filters=14,iq=...,iq_fmt=real_if\|iq_stereo,iq_max_bw=17000\|40000,iq_bw=12\|17,iq_draft=0\|1,iq_stereo_draft=0\|1,audio=uac2_48k` |
-| `@INFO` | `@INFO` | `@INFO,chip=V102\|V205,fw=3.0.0-stm32,mode=wfm,freq=87500000,bw=0,patch=0,ssb_agc=slow,iq=off,iq_fmt=real_if\|iq_stereo,iq_max_bw=17000\|40000,iq_bw=0,iq_draft=0\|1,stage=7,i2c_err=ok` (`patch=0` Normal, `1` AIR, `2` SSB, `4` NFM, `16` IQ) |
+| `@CAP` | `@CAP` | `@CAP,chip=V102\|V205,fw=3.0.0-stm32,patch=auto,bands=fm,oirt,lw,mw,sw,air,demods=wfm,am,usb,lsb,cw,sam,nfm,iq,air=1,am_filters=14,iq=...,iq_fmt=real_if\|complex_iq,iq_max_bw=17000\|40000,iq_bw=12\|17,iq_draft=0\|1,iq_stereo_draft=0\|1,audio=uac2_48k` |
+| `@INFO` | `@INFO` | `@INFO,chip=V102\|V205,fw=3.0.0-stm32,mode=wfm,freq=87500000,bw=0,patch=0,ssb_agc=slow,iq=off,iq_fmt=real_if\|complex_iq,iq_max_bw=17000\|40000,iq_bw=0,iq_draft=0\|1,stage=7,i2c_err=ok` (`patch=0` Normal, `1` AIR, `2` SSB, `4` NFM, `16` IQ) |
 | `@DIAG` | `@DIAG` | I2C clock/error/ISR, `PB6/PB7` levels, bus scan, TEF state/raw ID, `det=V102\|V205`, `exp=AUTO` (or `V102`/`V205`), plus audio counters `i2s_en`, `i2s_ws_to`, `i2s_dma_cnt`, `i2s_peak`, `i2s_ovr`, `uac_alt`, `uac_tx_cnt`, `i2s_pins` |
 | `@BAND,<band>` | `@BAND,AIR`, `@BAND,FM`, `@BAND,SW`, `@BAND,MW` | Supports `FM`, `OIRT`, `LW`, `MW` (`AM` alias), `SW`, `AIR` -> `@BAND,<NAME>,<freq_hz>` (auto-exits IQ) |
 | `@MODE,<demod>` | `@MODE,usb`, `@MODE,lsb`, `@MODE,cw`, `@MODE,sam`, `@MODE,nfm`, `@MODE,wfm`, `@MODE,am` | Switches demodulator & loads v3.0.0 DSP patch as needed -> `@MODE,<demod>` |
-| `@MODE,iq[,...]` | `@MODE,iq`, `@MODE,iq,auto`, `@MODE,iq,default`, `@MODE,iq,12`, `@MODE,iq,17`, `@MODE,iq,lowif12[,12\|17]`, `@MODE,iq,off` | Enters/exits IQ over 48 kHz UAC2 (`patch=16`). Requires AM/LW/MW/SW frequency (`144..27000 kHz`); otherwise replies `@ERR,iq_am_band_only`. `@MODE,iq` / `auto` / `default` automatically selects each chip's maximum capability: `V102` -> `lowif12` (`real_if`, 12 kHz default / 17 kHz optional, `draft=0`); `V205` -> stereo quadrature IQ (`offset` @ 8 kHz, `iq_stereo`, `draft=1`, automatic safe fallback to `lowif12`). |
+| `@MODE,iq[,...]` | `@MODE,iq`, `@MODE,iq,auto`, `@MODE,iq,default`, `@MODE,iq,12`, `@MODE,iq,17`, `@MODE,iq,lowif12[,12\|17]`, `@MODE,iq,off` | Enters/exits IQ over 48 kHz UAC2 (`patch=16`). Requires AM/LW/MW/SW frequency (`144..27000 kHz`); otherwise replies `@ERR,iq_am_band_only`. `@MODE,iq` / `auto` / `default` automatically selects each chip's maximum capability: `V102` -> `lowif12` (`real_if`, 12 kHz default / 17 kHz optional, `draft=0`); `V205` -> stereo quadrature IQ (`offset` @ 8 kHz, `complex_iq`, `draft=1`, automatic safe fallback to `lowif12`). |
 | `@IQ,<submode>` | `@IQ,lowif12`, `@IQ,lowif12,17`, `@IQ,off` | Direct IQ entry/exit (`@IQ,<mode>,fmt=...,fs=48000,center=...,bw=...,draft=...`); `@SIG,<off\|if12\|iq,...>` alias also supported. |
 | `@TUNE,<hz>` | `@TUNE,7074000`, `@TUNE,118100000` | Fine tuning in Hz (10 Hz resolution in SSB/CW/SAM/NFM) -> `@TUNE,<freq_hz>` |
 | `@BW,<hz>` | `@BW,2400`, `@BW,114000` | Sets FM or nearest 14-step AM IF bandwidth -> `@BW,<bw_hz>` |

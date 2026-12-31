@@ -202,10 +202,10 @@ const char *tef_iq_cap_fmt(uint16_t chip_version, bool iq_active, tef_iq_mode_t 
     return "none";
 #else
     if (iq_active) {
-        return (active_mode == TEF_IQ_LOWIF12) ? "real_if" : "iq_stereo";
+        return (active_mode == TEF_IQ_LOWIF12) ? "real_if" : "complex_iq";
     }
     if (chip_version == 205U && tef_patch_stream_has_stereo_iq(205U)) {
-        return "iq_stereo";
+        return "complex_iq";
     }
     if (chip_version == 102U && tef_patch_stream_has_chip(102U)) {
         return "real_if";

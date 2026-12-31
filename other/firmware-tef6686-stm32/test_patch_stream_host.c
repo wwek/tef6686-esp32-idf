@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * STM32F072C8T6 + TEF6686 adaptation and host test by wwek.
  *
- * Host regression test covering:
+ * Host regression test compiling real firmware modules (tef6686_patch_data.c,
+ * tef6686_patch_stream.c, tef6686_dsp.c, xdr_proto.c) to verify:
  *   1. Streaming patch sender parity (24 B slow vs 48 B fast) across V205 + V102
- *   2. AUTO dual-chip identification & same-family fallback selection
- *   3. V102/V205 automatic IQ routing + V205 stereo->lowif12 safe fallback
- *   4. Real xdr_proto.c @CAP, @INFO, @DIAG, and @MODE,iq protocol assertions
- *   5. TEF_RF_SPLIT_HZ == 2300000L regression guard
+ *   2. AUTO dual-chip Get_Identification detection, sw<100 guard, & fallback
+ *   3. Real tef_iq_enter() / tef_iq_enter_auto() hot-switch & failure rollback
+ *      (clearing iq_active/iq_mode/iq_offset_hz/iq_bw_khz/iq_draft cleanly)
+ *   4. V102/V205 automatic IQ routing + V205 stereo->lowif12 safe fallback
+ *   5. Real xdr_proto.c @CAP, @INFO, @DIAG, @IQ, and @MODE,iq protocol assertions
+ *      (including fmt=real_if / fmt=complex_iq ESP32 main-branch compatibility)
+ *   6. TEF_RF_SPLIT_HZ == 2300000L regression guard
  *
  * Build & run (AUTO dual-chip default, plus single-chip V205 and V102):
  *   cc -Wall -Wextra -Werror -O2 -DTEF_HOST_TEST=1 -DTEF_PATCH_AUTO=1 \
@@ -16,6 +20,7 @@
  *      other/firmware-tef6686-stm32/test_patch_stream_host.c \
  *      other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_patch_data.c \
  *      other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_patch_stream.c \
+ *      other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/tef6686_dsp.c \
  *      other/firmware-tef6686-stm32/tef6686-stm32-ssb/src/xdr_proto.c \
  *      -o /tmp/test_stm32_patch_auto && /tmp/test_stm32_patch_auto
  */
@@ -158,21 +163,22 @@ static void check_variant(uint16_t chip, const char *label,
 }
 
 /* =========================================================================
- * Part 2: Minimal host stubs to drive the real xdr_proto.c state machine
+ * Part 2: Simulated TEF6686 I2C + timing + CDC/I2S stubs driving real
+ *         tef6686_dsp.c and xdr_proto.c
  * ========================================================================= */
-static tef_state_t g_mock_st;
-static bool g_fail_stereo_iq = false;
+static uint32_t g_now_ms = 1000;
+static uint32_t g_now_us = 1000000;
+
+void delay(unsigned long ms) { g_now_ms += (uint32_t)ms; g_now_us += (uint32_t)(ms * 1000UL); }
+void delayMicroseconds(unsigned int us) { g_now_us += (uint32_t)us; }
+uint32_t millis(void) { return g_now_ms; }
+uint32_t micros(void) { return g_now_us; }
+
 static char g_rx_buf[256];
 static size_t g_rx_len = 0;
 static size_t g_rx_pos = 0;
 static char g_tx_buf[1024];
 static size_t g_tx_len = 0;
-static uint32_t g_now_ms = 1000;
-
-uint32_t millis(void)
-{
-    return g_now_ms;
-}
 
 static void cdc_reset(void)
 {
@@ -191,23 +197,9 @@ static void cdc_feed_and_run(const char *cmd)
     xdr_proto_loop();
 }
 
-uint8_t usb_cdc_rx_available(void)
-{
-    return (uint8_t)(g_rx_len - g_rx_pos);
-}
-
-uint8_t usb_cdc_rx_read(void)
-{
-    if (g_rx_pos >= g_rx_len) {
-        return 0U;
-    }
-    return (uint8_t)g_rx_buf[g_rx_pos++];
-}
-
-void usb_cdc_rx_flush(void)
-{
-    g_rx_pos = g_rx_len;
-}
+uint8_t usb_cdc_rx_available(void) { return (uint8_t)(g_rx_len - g_rx_pos); }
+uint8_t usb_cdc_rx_read(void) { return (g_rx_pos < g_rx_len) ? (uint8_t)g_rx_buf[g_rx_pos++] : 0U; }
+void usb_cdc_rx_flush(void) { g_rx_pos = g_rx_len; }
 
 void usb_cdc_putc(char c)
 {
@@ -257,130 +249,132 @@ void usb_cdc_put_hex16(uint16_t v)
     usb_cdc_puts(tmp);
 }
 
-/* Stubbed hardware telemetry for @DIAG */
+/* Simulated I2C TEF6686 silicon with deterministic fault injection */
+static uint16_t g_sim_id[3] = {0x0901U, 0x0200U, 0x0500U};
+static uint16_t g_sim_op_state = 1U;
+static uint8_t g_sim_last_cmd_mod = 0U;
+static uint8_t g_sim_last_cmd_id = 0U;
+static uint8_t g_sim_fail_patch_streams = 0U;
+static uint16_t g_sim_fail_mem_addr = 0U;
+static bool g_sim_fail_mem_once = false;
+static bool g_sim_in_patch_download = false;
+
+static void sim_tef_set_chip(uint8_t type, uint8_t var, uint8_t hw, uint8_t sw)
+{
+    g_sim_id[0] = (uint16_t)(((uint16_t)type << 8U) | var);
+    g_sim_id[1] = (uint16_t)((uint16_t)hw << 8U);
+    g_sim_id[2] = (uint16_t)((uint16_t)sw << 8U);
+    g_sim_op_state = 0U;
+    g_sim_fail_patch_streams = 0U;
+    g_sim_fail_mem_addr = 0U;
+    g_sim_fail_mem_once = false;
+    g_sim_in_patch_download = false;
+}
+
+void stm32_i2c_init(uint32_t clock_hz) { (void)clock_hz; }
+void stm32_i2c_recover(void) {}
+bool stm32_i2c_probe(uint8_t addr7) { return addr7 == TEF_I2C_ADDR7; }
+bool stm32_i2c_scan_probe(uint8_t addr7) { return addr7 == TEF_I2C_ADDR7; }
 uint32_t stm32_i2c_clock_hz(void) { return 100000UL; }
 stm32_i2c_err_t stm32_i2c_last_err(void) { return STM32_I2C_OK; }
 uint32_t stm32_i2c_last_isr(void) { return 0U; }
 const char *stm32_i2c_err_name(stm32_i2c_err_t err) { (void)err; return "ok"; }
 uint8_t stm32_i2c_read_scl(void) { return 1U; }
 uint8_t stm32_i2c_read_sda(void) { return 1U; }
-bool stm32_i2c_scan_probe(uint8_t addr7) { return addr7 == 0x64U; }
+
+bool stm32_i2c_write(uint8_t addr7, const uint8_t *data, uint16_t len)
+{
+    if (addr7 != TEF_I2C_ADDR7 || !data || len == 0U) {
+        return false;
+    }
+    /* Track patch stream reset + 0x1B payload block fault injection */
+    if (len == 5U && data[0] == 0x1EU && data[1] == 0x5AU) {
+        g_sim_op_state = 0U;
+        g_sim_in_patch_download = true;
+        return true;
+    }
+    if (data[0] == 0x1BU && g_sim_in_patch_download && g_sim_fail_patch_streams > 0U) {
+        g_sim_fail_patch_streams--;
+        g_sim_in_patch_download = false;
+        return false;
+    }
+    /* Track tef_write_mem (0xFA 0x02 0x01 0x00 0x00 addrH addrL valH valL) */
+    if (len == 9U && data[0] == 0xFAU && data[1] == 0x02U) {
+        uint16_t mem_addr = (uint16_t)(((uint16_t)data[5] << 8U) | data[6]);
+        if (g_sim_fail_mem_addr != 0U && mem_addr == g_sim_fail_mem_addr) {
+            if (g_sim_fail_mem_once) {
+                g_sim_fail_mem_addr = 0U;
+                g_sim_fail_mem_once = false;
+            }
+            return false;
+        }
+        return true;
+    }
+    if (len == 3U && data[0] == 0x14U && data[1] == 0x00U && data[2] == 0x01U) {
+        g_sim_op_state = 1U;
+        g_sim_in_patch_download = false;
+        return true;
+    }
+    if (len >= 3U && data[0] == 64U) {
+        g_sim_last_cmd_mod = data[0];
+        g_sim_last_cmd_id = data[1];
+        if (data[1] == 5U && len >= 5U) {
+            g_sim_op_state = 2U; /* APPL_ACTIVATE */
+        } else if (data[1] == 1U && len >= 5U) {
+            uint16_t mode = (uint16_t)(((uint16_t)data[3] << 8U) | data[4]);
+            g_sim_op_state = (mode == 0U) ? 3U : 2U;
+        }
+        return true;
+    }
+    if (len >= 3U) {
+        g_sim_last_cmd_mod = data[0];
+        g_sim_last_cmd_id = data[1];
+    }
+    return true;
+}
+
+bool stm32_i2c_read(uint8_t addr7, uint8_t *data, uint16_t len)
+{
+    if (addr7 != TEF_I2C_ADDR7 || !data || len == 0U) {
+        return false;
+    }
+    memset(data, 0, len);
+    if (g_sim_last_cmd_mod == 64U && g_sim_last_cmd_id == 128U && len == 2U) {
+        data[0] = (uint8_t)(g_sim_op_state >> 8U);
+        data[1] = (uint8_t)(g_sim_op_state & 0xFFU);
+        return true;
+    }
+    if (g_sim_last_cmd_mod == 64U && g_sim_last_cmd_id == 130U && len == 6U) {
+        for (uint8_t i = 0; i < 3U; i++) {
+            data[i * 2U] = (uint8_t)(g_sim_id[i] >> 8U);
+            data[i * 2U + 1U] = (uint8_t)(g_sim_id[i] & 0xFFU);
+        }
+        return true;
+    }
+    if ((g_sim_last_cmd_mod == 32U || g_sim_last_cmd_mod == 33U) &&
+        g_sim_last_cmd_id == 128U && len >= 2U) {
+        /* Keep periodic xdr_proto_loop() quality push quiet while testing @ replies. */
+        data[0] = 0xFFU;
+        data[1] = 0xFAU;
+        return true;
+    }
+    return true;
+}
+
+bool stm32_i2s_start(void) { return true; }
+void stm32_i2s_stop(void) {}
+void stm32_i2s_loop(void) {}
+void stm32_i2s_request_restart(void) {}
 void stm32_i2s_get_diag(stm32_i2s_diag_t *out) { memset(out, 0, sizeof(*out)); out->started = true; }
 void stm32_i2s_print_diag(void) {}
 
-/* Stubbed TEF6686 driver hooks exercising real tef_iq_plan_auto & patch rules */
-const tef_state_t *tef_get_state(void) { return &g_mock_st; }
-void tef_poll(void) {}
-void tef_reset_rds(void) {}
-bool tef_is_muted(void) { return false; }
-bool tef_set_mute(bool muted) { (void)muted; return true; }
-bool tef_set_bandwidth_hz(uint32_t bw_hz) { g_mock_st.bw_hz = bw_hz; return true; }
-bool tef_set_am_filter(uint8_t c) { g_mock_st.am_filter_choice = c; return c >= 1U && c <= 14U; }
-bool tef_set_deemphasis(uint8_t m) { (void)m; return true; }
-bool tef_set_agc(uint8_t l) { (void)l; return true; }
-bool tef_set_attenuation(uint8_t db) { (void)db; return true; }
-bool tef_set_volume(uint8_t pct) { (void)pct; return true; }
-bool tef_set_output_mode(uint8_t m) { (void)m; return true; }
-bool tef_set_ims_eq(bool e, bool i) { (void)e; (void)i; return true; }
-bool tef_set_ssb_agc_fast(bool f) { g_mock_st.ssb_agc_fast = f; return true; }
-bool tef_set_sam_side(uint8_t s) { g_mock_st.sam_side = s; return s <= 2U; }
-bool tef_set_cw_narrow(bool on) { g_mock_st.cw_narrow = on; return true; }
-bool tef_read_quality(tef_quality_t *out) { (void)out; return false; }
-bool tef_read_rds(tef_rds_t *out) { (void)out; return false; }
-
-bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
+static void boot_sim_chip(uint8_t hw, uint8_t sw)
 {
-    g_mock_st.freq_hz = freq_hz;
-    g_mock_st.demod = demod;
-    return true;
-}
-
-bool tef_tune_scan_khz(uint32_t freq_khz, tef_demod_t demod)
-{
-    return tef_tune_hz(freq_khz * 1000UL, demod);
-}
-
-bool tef_set_demod(tef_demod_t demod)
-{
-    g_mock_st.demod = demod;
-    return true;
-}
-
-const char *tef_demod_name(tef_demod_t demod)
-{
-    static const char *const names[] = {"wfm", "am", "usb", "lsb", "cw", "sam", "nfm"};
-    return ((unsigned)demod <= (unsigned)TEF_DEMOD_NFM) ? names[(unsigned)demod] : "unknown";
-}
-
-const char *tef_iq_mode_name(tef_iq_mode_t mode)
-{
-    static const char *const names[] = {"off", "lowif12", "offset", "iq0"};
-    return ((unsigned)mode <= (unsigned)TEF_IQ_ZERO_IF) ? names[(unsigned)mode] : "off";
-}
-
-bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
-{
-    if (!g_mock_st.initialized) return false;
-    if (mode != TEF_IQ_LOWIF12 && !tef_patch_stream_has_stereo_iq(g_mock_st.chip_version)) {
-        return false;
-    }
-    if (mode != TEF_IQ_LOWIF12 && g_fail_stereo_iq) {
-        return false;
-    }
-    /* Prove real streaming patch layer succeeds for this chip + IQ mode. */
-    cap_reset();
-    if (!tef_patch_stream_send_chip(g_mock_st.chip_version, TEF_PATCH_IQ, mode,
-                                    true, cap_write, cap_delay)) {
-        return false;
-    }
-    g_mock_st.iq_active = true;
-    g_mock_st.iq_mode = mode;
-    g_mock_st.iq_offset_hz = offset_hz;
-    g_mock_st.iq_bw_khz = (bw_khz == 17U) ? 17U : 12U;
-    g_mock_st.iq_draft = (mode != TEF_IQ_LOWIF12);
-    g_mock_st.patch_variant = TEF_PATCH_IQ;
-    return true;
-}
-
-bool tef_iq_enter_auto(uint8_t req_bw_khz)
-{
-    tef_iq_plan_t plan;
-    if (!tef_iq_plan_auto(g_mock_st.chip_version, req_bw_khz, true, &plan)) {
-        return false;
-    }
-    if (tef_iq_enter(plan.mode, plan.offset_hz, plan.bw_khz)) {
-        return true;
-    }
-    if (plan.mode != TEF_IQ_LOWIF12 &&
-        tef_iq_plan_auto(g_mock_st.chip_version, req_bw_khz, false, &plan)) {
-        return tef_iq_enter(plan.mode, plan.offset_hz, plan.bw_khz);
-    }
-    return false;
-}
-
-bool tef_iq_exit(void)
-{
-    g_mock_st.iq_active = false;
-    g_mock_st.iq_mode = TEF_IQ_OFF;
-    g_mock_st.iq_offset_hz = 0;
-    g_mock_st.iq_bw_khz = 0;
-    g_mock_st.iq_draft = false;
-    g_mock_st.patch_variant = TEF_PATCH_NORMAL;
-    return true;
-}
-
-static void init_mock_chip(uint16_t det_ver)
-{
-    memset(&g_mock_st, 0, sizeof(g_mock_st));
-    g_fail_stereo_iq = false;
-    g_mock_st.detected_chip_version = det_ver;
-    g_mock_st.chip_version = tef_patch_resolve_chip(det_ver, &g_mock_st.chip_fallback);
-    g_mock_st.initialized = (g_mock_st.chip_version != 0U);
-    g_mock_st.init_stage = 7U;
-    g_mock_st.demod = TEF_DEMOD_AM;
-    g_mock_st.freq_hz = 7050000UL;
-    g_mock_st.bw_hz = 4000UL;
+    sim_tef_set_chip(9U, 1U, hw, sw);
+    tef_setup();
     xdr_proto_init();
+    assert(tef_start());
+    assert(tef_tune_hz(7050000UL, TEF_DEMOD_AM));
 }
 
 static void test_chip_resolution(void)
@@ -407,14 +401,21 @@ static void test_chip_resolution(void)
 
     assert(tef_patch_resolve_chip(0U, &fb) == 0U);
     assert(tef_patch_resolve_chip(999U, &fb) == 0U);
-    printf("[PASS] Chip AUTO detection & same-family fallback selection\n");
+
+    /* Guard against malformed I2C sw >= 100 overflowing hw=1 into 205 */
+    sim_tef_set_chip(9U, 1U, 1U, 105U);
+    tef_setup();
+    assert(!tef_start());
+    assert(tef_get_state()->detected_chip_version == 0U);
+    assert(tef_get_state()->chip_version == 0U);
+    printf("[PASS] Chip AUTO detection, sw<100 guard, & same-family fallback selection\n");
 }
 
-static void test_protocol_and_auto_iq(void)
+static void test_protocol_auto_iq_and_rollback(void)
 {
 #if TEF_PATCH_AUTO
     /* Before boot detection, @CAP reports chip=AUTO,patch=auto and @DIAG reports exp=AUTO */
-    memset(&g_mock_st, 0, sizeof(g_mock_st));
+    tef_setup();
     xdr_proto_init();
     cdc_feed_and_run("@CAP\n");
     assert(strstr(g_tx_buf, "@CAP,chip=AUTO,fw=3.0.0-stm32,patch=auto,") != NULL);
@@ -425,7 +426,7 @@ static void test_protocol_and_auto_iq(void)
 #endif
 
 #if TEF_CHIP_V102
-    init_mock_chip(102U);
+    boot_sim_chip(1U, 2U);
     cdc_feed_and_run("@CAP\n");
     assert(strstr(g_tx_buf, "@CAP,chip=V102,fw=3.0.0-stm32,") != NULL);
     assert(strstr(g_tx_buf, ",iq=lowif12,iq_fmt=real_if,iq_max_bw=17000,iq_bw=12|17,iq_draft=0,") != NULL);
@@ -458,21 +459,43 @@ static void test_protocol_and_auto_iq(void)
     assert(strstr(g_tx_buf, "@MODE,iq,17,mode=lowif12,fmt=real_if,fs=48000,center=12000,bw=17000,draft=0\n") != NULL);
     cdc_feed_and_run("@MODE,iq,offset\n");
     assert(strcmp(g_tx_buf, "@ERR,unsupported\n") == 0);
+
+    /* P1-1 regression (V102 hot-switch failure rollback): inject write_mem failure on CELL_SHIFT (0x07F9) */
+    g_sim_fail_mem_addr = 0x07F9U;
+    g_sim_fail_mem_once = true;
+    cdc_feed_and_run("@MODE,iq,12\n");
+    assert(strcmp(g_tx_buf, "@ERR,hw\n") == 0);
+    {
+        const tef_state_t *st = tef_get_state();
+        assert(!st->iq_active);
+        assert(st->iq_mode == TEF_IQ_OFF);
+        assert(st->iq_offset_hz == 0);
+        assert(st->iq_bw_khz == 0);
+        assert(!st->iq_draft);
+        assert(st->patch_variant == TEF_PATCH_NORMAL);
+    }
+    cdc_feed_and_run("@INFO\n");
+    assert(strstr(g_tx_buf, ",patch=0,") != NULL);
+    assert(strstr(g_tx_buf, ",iq=off,iq_fmt=real_if,iq_max_bw=17000,iq_bw=0,iq_draft=0,") != NULL);
+
+    /* Re-enter IQ and cleanly exit via @MODE,iq,off */
+    cdc_feed_and_run("@MODE,iq\n");
+    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=lowif12,fmt=real_if,") != NULL);
     cdc_feed_and_run("@MODE,iq,off\n");
     assert(strcmp(g_tx_buf, "@MODE,am\n") == 0);
-    printf("[PASS] V102 @CAP/@INFO/@DIAG and auto-IQ (real_if 12/17 kHz)\n");
+    printf("[PASS] V102 @CAP/@INFO/@DIAG, auto-IQ (real_if), and P1-1 failure rollback\n");
 #endif
 
 #if TEF_CHIP_V205
-    init_mock_chip(205U);
+    boot_sim_chip(2U, 5U);
     cdc_feed_and_run("@CAP\n");
     assert(strstr(g_tx_buf, "@CAP,chip=V205,fw=3.0.0-stm32,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=lowif12|offset|iq0,iq_fmt=iq_stereo,iq_max_bw=40000,iq_bw=12|17,iq_draft=1,") != NULL);
+    assert(strstr(g_tx_buf, ",iq=lowif12|offset|iq0,iq_fmt=complex_iq,iq_max_bw=40000,iq_bw=12|17,iq_draft=1,") != NULL);
 
     cdc_feed_and_run("@INFO\n");
     assert(strstr(g_tx_buf, "@INFO,chip=V205,fw=3.0.0-stm32,") != NULL);
     assert(strstr(g_tx_buf, ",patch=0,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=off,iq_fmt=iq_stereo,iq_max_bw=40000,iq_bw=0,iq_draft=1,") != NULL);
+    assert(strstr(g_tx_buf, ",iq=off,iq_fmt=complex_iq,iq_max_bw=40000,iq_bw=0,iq_draft=1,") != NULL);
 
     cdc_feed_and_run("@DIAG\n");
     assert(strstr(g_tx_buf, ",det=V205,") != NULL);
@@ -482,17 +505,20 @@ static void test_protocol_and_auto_iq(void)
     assert(strstr(g_tx_buf, ",exp=V205,") != NULL);
 #endif
 
-    /* V205 @MODE,iq / auto / default -> stereo quadrature IQ (draft=1, 17 kHz default) */
+    /* P1-2 regression: V205 @MODE,iq / auto / default / @IQ,offset emit fmt=complex_iq (ESP32 parity) */
     cdc_feed_and_run("@MODE,iq\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=offset,fmt=iq_stereo,fs=48000,center=8000,bw=17000,draft=1\n") != NULL);
+    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=offset,fmt=complex_iq,fs=48000,center=8000,bw=17000,draft=1\n") != NULL);
     cdc_feed_and_run("@INFO\n");
     assert(strstr(g_tx_buf, ",patch=16,") != NULL);
-    assert(strstr(g_tx_buf, ",iq=offset,iq_fmt=iq_stereo,iq_max_bw=40000,iq_bw=17000,iq_draft=1,") != NULL);
+    assert(strstr(g_tx_buf, ",iq=offset,iq_fmt=complex_iq,iq_max_bw=40000,iq_bw=17000,iq_draft=1,") != NULL);
+
+    cdc_feed_and_run("@IQ,offset,8000,12\n");
+    assert(strstr(g_tx_buf, "@IQ,offset,fmt=complex_iq,fs=48000,center=8000,bw=12000,draft=1\n") != NULL);
 
     cdc_feed_and_run("@MODE,iq,auto,12\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=offset,fmt=iq_stereo,fs=48000,center=8000,bw=12000,draft=1\n") != NULL);
+    assert(strstr(g_tx_buf, "@MODE,iq,12,mode=offset,fmt=complex_iq,fs=48000,center=8000,bw=12000,draft=1\n") != NULL);
     cdc_feed_and_run("@MODE,iq,default\n");
-    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=offset,fmt=iq_stereo,fs=48000,center=8000,bw=17000,draft=1\n") != NULL);
+    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=offset,fmt=complex_iq,fs=48000,center=8000,bw=17000,draft=1\n") != NULL);
 
     /* Explicit lowif12 stays real_if, draft=0 even on V205 */
     cdc_feed_and_run("@MODE,iq,lowif12,12\n");
@@ -500,17 +526,46 @@ static void test_protocol_and_auto_iq(void)
     cdc_feed_and_run("@INFO\n");
     assert(strstr(g_tx_buf, ",iq=lowif12,iq_fmt=real_if,iq_max_bw=40000,iq_bw=12000,iq_draft=0,") != NULL);
 
-    /* V205 stereo overlay failure -> safe automatic fallback to lowif12 (draft=0) */
-    g_fail_stereo_iq = true;
+    /* V205 stereo overlay failure -> safe automatic fallback to lowif12 (draft=0):
+     * fail CELL_IQ_OUT_L write (0x18FC ptr write after stereo load, or 0x17B9 shift write once). */
+    g_sim_fail_mem_addr = 0x17B9U; /* V205 CELL_SHIFT fails once on stereo attempt, succeeds on lowif12 fallback */
+    g_sim_fail_mem_once = true;
     cdc_feed_and_run("@MODE,iq,auto\n");
     assert(strstr(g_tx_buf, "@MODE,iq,12,mode=lowif12,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") != NULL);
     cdc_feed_and_run("@INFO\n");
+    assert(strstr(g_tx_buf, ",patch=16,") != NULL);
     assert(strstr(g_tx_buf, ",iq=lowif12,iq_fmt=real_if,iq_max_bw=40000,iq_bw=12000,iq_draft=0,") != NULL);
-    g_fail_stereo_iq = false;
 
+    /* P1-1 regression (V205 hot-switch + auto fallback BOTH fail during patch load):
+     * fail 5 consecutive 0x1B patch streams:
+     *   attempt 1 (stereo): fast fail + slow fail (2) + NORMAL rollback fail (1) = 3,
+     *   attempt 2 (lowif12): fast fail + slow fail (2) = 5,
+     *   final NORMAL rollback succeeds (6th stream).
+     * Verify zero dirty IQ state remains and subsequent @IQ,off stays clean. */
+    g_sim_fail_patch_streams = 5U;
+    cdc_feed_and_run("@MODE,iq,auto\n");
+    assert(strcmp(g_tx_buf, "@ERR,hw\n") == 0);
+    {
+        const tef_state_t *st = tef_get_state();
+        assert(!st->iq_active);
+        assert(st->iq_mode == TEF_IQ_OFF);
+        assert(st->iq_offset_hz == 0);
+        assert(st->iq_bw_khz == 0);
+        assert(!st->iq_draft);
+        assert(st->patch_variant == TEF_PATCH_NORMAL);
+    }
+    cdc_feed_and_run("@INFO\n");
+    assert(strstr(g_tx_buf, ",patch=0,") != NULL);
+    assert(strstr(g_tx_buf, ",iq=off,iq_fmt=complex_iq,iq_max_bw=40000,iq_bw=0,iq_draft=1,") != NULL);
+    cdc_feed_and_run("@IQ,off\n");
+    assert(strcmp(g_tx_buf, "@IQ,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+
+    /* Re-enter stereo IQ and cleanly exit via @MODE,iq,off */
+    cdc_feed_and_run("@MODE,iq\n");
+    assert(strstr(g_tx_buf, "@MODE,iq,17,mode=offset,fmt=complex_iq,") != NULL);
     cdc_feed_and_run("@MODE,iq,off\n");
     assert(strcmp(g_tx_buf, "@MODE,am\n") == 0);
-    printf("[PASS] V205 @CAP/@INFO/@DIAG, auto-IQ stereo + safe lowif12 fallback\n");
+    printf("[PASS] V205 @CAP/@INFO/@DIAG (complex_iq), auto-IQ fallback, and P1-1 double-fail rollback\n");
 #endif
 }
 
@@ -550,6 +605,6 @@ int main(void)
 #endif
 
     test_chip_resolution();
-    test_protocol_and_auto_iq();
+    test_protocol_auto_iq_and_rollback();
     return 0;
 }

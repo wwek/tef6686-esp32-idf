@@ -9,7 +9,14 @@
 #include "tef6686_patch_data.h"
 #include "stm32_i2c.h"
 #include "stm32_i2s.h"
+#ifndef TEF_HOST_TEST
 #include <Arduino.h>
+#else
+extern void delay(unsigned long ms);
+extern void delayMicroseconds(unsigned int us);
+extern uint32_t millis(void);
+extern uint32_t micros(void);
+#endif
 #include <string.h>
 
 /* TEF6686 module & command IDs */
@@ -775,7 +782,9 @@ bool tef_start(void)
             var = (uint8_t)(id[0] & 0xFFU);
             uint8_t hw = (uint8_t)(id[1] >> 8U);
             uint8_t sw = (uint8_t)(id[2] >> 8U);
-            det_ver = (type == 9U || type == 7U) ? (uint16_t)(100U * hw + sw) : 0U;
+            det_ver = ((type == 9U || type == 7U) && sw < 100U)
+                          ? (uint16_t)(100U * hw + sw)
+                          : 0U;
             if (det_ver != 0U) {
                 break;
             }
@@ -1408,6 +1417,15 @@ static bool tef_disable_postprocessing_raw(bool stereo_iq)
     return ok;
 }
 
+static void tef_iq_clear_state(void)
+{
+    s_st.iq_active = false;
+    s_st.iq_mode = TEF_IQ_OFF;
+    s_st.iq_offset_hz = 0;
+    s_st.iq_bw_khz = 0;
+    s_st.iq_draft = false;
+}
+
 static bool tef_set_audio_ptrs(uint16_t left, uint16_t right)
 {
     const tef_chip_cells_t *c = chip_cells();
@@ -1453,6 +1471,7 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     int32_t shift = (int32_t)(((int64_t)eff * 65536LL) / (int64_t)TEF_DSP_SAMPLE_RATE);
 
     if (!tef_load_image(TEF_PATCH_IQ, mode, true)) {
+        tef_iq_clear_state();
         (void)tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false);
         return false;
     }
@@ -1486,6 +1505,8 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     }
 
     if (!ok) {
+        tef_iq_clear_state();
+        (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
         (void)tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false);
         return false;
     }
@@ -1518,16 +1539,13 @@ bool tef_iq_enter_auto(uint8_t req_bw_khz)
 bool tef_iq_exit(void)
 {
     if (!s_st.iq_active) {
+        tef_iq_clear_state();
         return true;
     }
     const tef_chip_cells_t *c = chip_cells();
-    s_st.iq_active = false;
+    tef_iq_clear_state();
     (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
     bool ok = tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, true);
-    s_st.iq_mode = TEF_IQ_OFF;
-    s_st.iq_offset_hz = 0;
-    s_st.iq_bw_khz = 0;
-    s_st.iq_draft = false;
     if (ok) {
         (void)tef_tune_hz(s_st.freq_hz, TEF_DEMOD_AM);
     }
