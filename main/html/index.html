@@ -108,12 +108,111 @@ border-radius:0;
 background:var(--inst-screen);
 }
 .spec-stack .spec-wf-wrap{
+position:relative;
 margin-top:0;
 border:0;
 border-top:1px solid var(--inst-border);
 border-radius:0;
 background:#05080d;
 }
+.spec-stack .spec-wf-canvas{
+cursor:crosshair;
+touch-action:pan-y;
+}
+.spec-wf-crosshair{
+position:absolute;
+top:0;
+bottom:0;
+width:1px;
+background:rgba(248,250,252,.58);
+box-shadow:0 0 4px rgba(56,189,248,.45);
+pointer-events:none;
+z-index:3;
+}
+.spec-wf-readout{
+position:absolute;
+top:5px;
+transform:translateX(-50%);
+padding:2px 7px;
+border-radius:4px;
+border:1px solid rgba(56,189,248,.55);
+background:rgba(8,12,18,.9);
+color:var(--inst-freq);
+font-family:var(--font-mono);
+font-size:.69rem;
+font-weight:600;
+line-height:1.25;
+white-space:nowrap;
+pointer-events:none;
+z-index:4;
+font-variant-numeric:tabular-nums;
+}
+/* Tight waterfall-hugging one-hand tuning strip */
+.spec-tune-bar{
+display:grid;
+grid-template-columns:44px minmax(0,1fr) auto 44px;
+gap:5px;
+align-items:center;
+padding:5px 6px;
+border-top:1px solid var(--inst-border);
+background:#0c131d;
+}
+.spec-tune-btn{
+display:inline-flex;
+align-items:center;
+justify-content:center;
+padding:0;
+min-height:34px;
+border-radius:var(--radius-sm);
+border:1px solid var(--inst-border);
+background:var(--inst-card-alt);
+color:var(--inst-freq);
+font-family:var(--font-mono);
+font-size:1.1rem;
+font-weight:700;
+box-shadow:none;
+touch-action:manipulation;
+}
+.spec-tune-btn:hover{border-color:var(--inst-accent);background:rgba(56,189,248,.16)}
+.spec-tune-freq{
+display:inline-flex;
+align-items:center;
+justify-content:center;
+gap:6px;
+min-width:0;
+min-height:34px;
+padding:2px 10px;
+border-radius:var(--radius-sm);
+border:1px solid var(--inst-border);
+background:var(--inst-screen);
+color:var(--inst-freq);
+font-family:var(--font-mono);
+font-size:.86rem;
+font-weight:700;
+box-shadow:none;
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+font-variant-numeric:tabular-nums;
+touch-action:manipulation;
+}
+.spec-tune-freq:hover{border-color:var(--inst-accent)}
+.spec-tune-freq small{color:var(--inst-accent);font-size:.72rem;font-weight:600}
+.spec-tune-step{
+min-height:34px;
+padding:2px 9px;
+border-radius:var(--radius-sm);
+border:1px solid rgba(56,189,248,.45);
+background:rgba(56,189,248,.1);
+color:var(--inst-accent);
+font-family:var(--font-mono);
+font-size:.74rem;
+font-weight:600;
+box-shadow:none;
+white-space:nowrap;
+touch-action:manipulation;
+}
+.spec-tune-step:hover{background:rgba(56,189,248,.22);border-color:var(--inst-accent)}
 .spec-canvas-wrap.is-empty{min-height:220px}
 /* Inline Live IQ empty / auth / unsupported overlay */
 .live-iq-empty{
@@ -283,8 +382,9 @@ align-items:center;
 .wrap.wrap-status .presets-chips{max-height:36px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
 .wrap.wrap-status .presets-chips.expanded{max-height:190px;flex-wrap:wrap;overflow-y:auto}
 .wrap.wrap-status .hero-hint,.wrap.wrap-status #tuneMsg{grid-column:1/-1;text-align:left}
-.wrap.wrap-status #spectrumCard .spec-canvas{height:232px}
+.wrap.wrap-status #spectrumCard .spec-canvas{height:216px}
 .wrap.wrap-status #spectrumCard .spec-wf-canvas{height:148px}
+.wrap.wrap-status .spec-tune-bar{grid-template-columns:40px minmax(0,1fr) auto 40px;padding:4px 6px}
 .wrap.wrap-status #signalCard{gap:7px;padding:10px 12px}
 .wrap.wrap-status #signalCard .quality{grid-template-columns:repeat(4,minmax(0,1fr))}
 .wrap.wrap-status #audioCard{padding:10px 12px;gap:7px}
@@ -465,9 +565,23 @@ padding:2px 0;
 .wrap.wrap-status #specBadge{flex:0 0 auto}
 .wrap.wrap-status #spectrumCard .spec-controls{gap:5px;align-items:center}
 .wrap.wrap-status .spec-est-note{flex:0 0 auto;margin-left:0}
-.wrap.wrap-status #spectrumCard .spec-canvas{height:152px}
-.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:106px}
-.spec-canvas-wrap.is-empty{min-height:244px}
+.wrap.wrap-status #spectrumCard .spec-canvas{height:136px}
+.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:112px}
+.wrap.wrap-status .spec-tune-bar{grid-template-columns:48px minmax(0,1fr) auto 48px;gap:5px;padding:5px}
+.wrap.wrap-status .spec-tune-btn,
+.wrap.wrap-status .spec-tune-freq,
+.wrap.wrap-status .spec-tune-step{min-height:44px}
+.wrap.wrap-status .presets-bar{display:none}
+.wrap.wrap-status .hero-row{padding:4px 5px;gap:4px 5px}
+.wrap.wrap-status .freq{font-size:clamp(1.9rem,9.2vw,2.35rem);padding:1px 4px}
+.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.55rem,7.2vw,1.95rem)}
+.wrap.wrap-status .hero-pills{gap:4px}
+.wrap.wrap-status .hero-pills .pill{padding:1px 6px;font-size:.66rem}
+.wrap.wrap-status .hero-pills .preset-star-btn{min-height:36px;padding:2px 9px;font-size:.7rem}
+.wrap.wrap-status .hero-context{padding-top:4px}
+.wrap.wrap-status .hero-context.ctx-collapsed .ctx-toggle-btn{min-height:36px;padding:2px 9px}
+.wrap.wrap-status .band-btn,.wrap.wrap-status .mode-bar .mode-btn,.wrap.wrap-status .step-mark{min-height:44px}
+.spec-canvas-wrap.is-empty{min-height:236px}
 .live-iq-empty{padding:12px 10px;gap:8px}
 .live-iq-empty-title{font-size:.88rem}
 .live-iq-empty-desc{font-size:.74rem}
@@ -890,11 +1004,19 @@ padding:2px 0;
 </div>
 <div class="spec-stack" id="specStack">
 <div class="spec-canvas-wrap" id="specCanvasWrap">
-<canvas class="spec-canvas" id="specCanvas" width="880" height="232"></canvas>
+<canvas class="spec-canvas" id="specCanvas" width="880" height="216"></canvas>
 <div class="live-iq-empty hidden" id="liveIqEmptyState" role="status" aria-live="polite"></div>
 </div>
 <div class="spec-wf-wrap" id="specWfWrap">
 <canvas class="spec-wf-canvas" id="specWfCanvas" width="880" height="148"></canvas>
+<div class="spec-wf-crosshair hidden" id="specWfCrosshair" aria-hidden="true"></div>
+<div class="spec-wf-readout hidden" id="specWfReadout" aria-hidden="true"></div>
+</div>
+<div class="spec-tune-bar" id="specTuneBar" aria-label="Spectrum direct tuning controls">
+<button class="spec-tune-btn" id="specTuneDownBtn" type="button" aria-label="Step down">−</button>
+<button class="spec-tune-freq" id="specTuneFreqBtn" type="button" title="Direct frequency entry"><span id="specTuneFreqVal">--</span><small id="specTuneFreqUnit">MHz</small></button>
+<button class="spec-tune-step" id="specTuneStepBtn" type="button" title="Cycle tuning step">50k</button>
+<button class="spec-tune-btn" id="specTuneUpBtn" type="button" aria-label="Step up">+</button>
 </div>
 </div>
 <div id="specMpxDetails">
@@ -1210,6 +1332,7 @@ const shown=fmtFreq(effectiveFreqHz(),currentBand,currentDemod);
 if(num)num.textContent=shown;
 if(unit)unit.textContent=unitFor(currentBand);
 if(freqEl){freqEl.classList.toggle('empty',shown==='--');freqEl.classList.toggle('freq-compact',shown!=='--'&&shown.length>6);}
+if(typeof specUpdateTuneBar==='function')specUpdateTuneBar();
 }
 function seekSupportedBand(band){return band==='FM'||band==='LW'||band==='MW'||band==='SW';}
 function updateSeekButtons(){
@@ -1378,6 +1501,7 @@ if(nmtEl){
 const nmt=!!(currentExt&&(currentExt.no_mute_tuning??currentExt.mute_while_tuning===false));
 nmtEl.classList.toggle('hidden',!(nmt&&lastV3RawMode==='off'));
 }
+if(typeof specUpdateTuneBar==='function')specUpdateTuneBar();
 }
 function updateQuality(d){
 if(!d)return;
@@ -3066,7 +3190,7 @@ let specMode='mpx';
 let mpxRunning=false,mpxInFlight=false,mpxTimer=null,mpxResetNext=false;
 let liveRunning=false,liveInFlight=false,liveTimer=null,liveResetNext=false;
 let liveZoom=0,liveTheme=1,liveLastData=null,liveLastError='',livePendingSince=0,liveSwitchBusy=false;
-let ctxUserToggled=false,ctxManualOpen=false;
+let ctxUserToggled=false,ctxManualOpen=false,specLastTouchTuneAt=0;
 let mpxPeakHold=false,mpxPeakBins=null,mpxLastData=null,mpxLastRange=60,mpxMaxDevKhz10=0,mpxLastFreqHz=0;
 let mpxWaterfallOn=true,mpxAvgDbBins=null,mpxSmoothMode=0,mpxSmoothBins=null;
 let mpxDevHist=[0,0,0,0,0],mpxDevHistN=0;
@@ -4112,6 +4236,98 @@ leftHz=-spanHz/2;
 }
 return {spanHz,centerHz,dialHz,leftHz};
 }
+function specLiveFreqFromX(localX,width,d){
+if(!d||!Number.isFinite(localX)||!Number.isFinite(width)||width<=50)return null;
+const padL=40,padR=10,pw=Math.max(10,width-padL-padR);
+if(localX<padL||localX>padL+pw)return null;
+const {spanHz,centerHz,dialHz,leftHz}=specLiveBounds(d);
+const frac=(localX-padL)/pw;
+const rawHz=leftHz+frac*spanHz;
+return {rawHz,dialHz,centerHz,spanHz,leftHz,frac,padL,pw};
+}
+function specLiveSnapHz(rawHz,band,demod,stepHz){
+if(!Number.isFinite(rawHz))return 0;
+const b=band||'MW';
+const d=String(demod||'am').toLowerCase();
+const isFine=(d==='usb'||d==='lsb'||d==='cw'||d==='rtty'||d==='psk');
+let snap=1000;
+if(isFine){
+snap=(stepHz===10||stepHz===100||stepHz===1000)?stepHz:100;
+}else if(b==='AIR'){
+if(stepHz===8330||stepHz===8333)snap=25000/3;
+else if(stepHz===12500||stepHz===1000||stepHz===100)snap=stepHz;
+else snap=25000;
+}else if(Number.isFinite(stepHz)&&stepHz>=100&&stepHz<=10000){
+snap=stepHz;
+}
+let out=Math.round(rawHz/snap)*snap;
+if(b==='AIR'&&(stepHz===8330||stepHz===8333))out=Math.round(out/10)*10;
+else out=Math.round(out);
+const lim=(typeof BAND_RANGE_HZ!=='undefined'&&BAND_RANGE_HZ[b])?BAND_RANGE_HZ[b]:null;
+if(lim)out=Math.max(lim[0],Math.min(lim[1],out));
+return out;
+}
+function specComputeLiveTuneHz(localX,width,d,band,demod,stepHz){
+const info=specLiveFreqFromX(localX,width,d);
+if(!info)return null;
+const targetHz=specLiveSnapHz(info.rawHz,band,demod,stepHz);
+if(!(targetHz>0))return null;
+return {targetHz,rawHz:info.rawHz,dialHz:info.dialHz,deltaHz:targetHz-info.dialHz,spanHz:info.spanHz,leftHz:info.leftHz};
+}
+function specFormatStepLabel(s){
+if(!s)return '--';
+return s===8330?'8.33k':s===12500?'12.5k':s>=1000?(s/1000)+'k':s+'Hz';
+}
+function specUpdateTuneBar(){
+const valEl=document.getElementById('specTuneFreqVal');
+const unitEl=document.getElementById('specTuneFreqUnit');
+const stepEl=document.getElementById('specTuneStepBtn');
+if(valEl)valEl.textContent=fmtFreq(effectiveFreqHz(),currentBand,currentDemod);
+if(unitEl)unitEl.textContent=unitFor(currentBand);
+if(stepEl)stepEl.textContent=specFormatStepLabel(currentStepHz);
+}
+function specHideWfCrosshair(){
+const ch=document.getElementById('specWfCrosshair');
+const ro=document.getElementById('specWfReadout');
+if(ch)ch.classList.add('hidden');
+if(ro)ro.classList.add('hidden');
+}
+function specUpdateWfCrosshair(localX,sourceCanvas){
+const ch=document.getElementById('specWfCrosshair');
+const ro=document.getElementById('specWfReadout');
+const wf=document.getElementById('specWfCanvas');
+if(!ch||!ro||!wf||!sourceCanvas||wf.classList.contains('hidden'))return;
+const w=sourceCanvas.getBoundingClientRect().width||sourceCanvas.clientWidth||880;
+const wfWrap=document.getElementById('specWfWrap');
+if(wfWrap&&wfWrap.classList.contains('hidden')){specHideWfCrosshair();return;}
+const padL=40,padR=10,pw=Math.max(10,w-padL-padR);
+if(localX<padL||localX>padL+pw){specHideWfCrosshair();return;}
+let label='';
+if(specMode==='live'&&liveLastData){
+const info=specComputeLiveTuneHz(localX,w,liveLastData,currentBand,currentDemod,currentStepHz);
+if(info){
+const isFine=(currentDemod==='usb'||currentDemod==='lsb'||currentDemod==='cw'||currentDemod==='rtty'||currentDemod==='psk');
+const dKhz=info.deltaHz/1000;
+const sign=dKhz>=0?'+':'';
+label=(info.targetHz/1000).toFixed(isFine?2:1)+' kHz ('+sign+dKhz.toFixed(isFine?2:1)+')';
+}
+}else if(specMode==='sweep'&&sweepLastData&&sweepLastData.total&&sweepLastData.end_khz>sweepLastData.start_khz){
+const frac=(localX-padL)/pw;
+const rawKhz=sweepLastData.start_khz+frac*(sweepLastData.end_khz-sweepLastData.start_khz);
+label=specFormatFreq(sweepLastData.band,rawKhz);
+}else if(specMode==='mpx'&&mpxLastData){
+const maxK=mpxIsOirtPolar(mpxLastData)?78:75;
+const khz=((localX-padL)/pw)*maxK;
+label=khz.toFixed(1)+' kHz';
+}
+if(!label){specHideWfCrosshair();return;}
+ch.style.left=localX+'px';
+ch.classList.remove('hidden');
+const clampedX=Math.max(66,Math.min(w-66,localX));
+ro.style.left=clampedX+'px';
+ro.textContent=label;
+ro.classList.remove('hidden');
+}
 function specDrawLive(){
 const g=specPrepCanvas();
 if(!g)return;
@@ -4853,13 +5069,57 @@ specWfClear();
 specUpdateButtons();
 specRedrawCurrent();
 }
-async function specClickTune(clientX){
-if(specMode!=='sweep'||!sweepLastData||!sweepLastData.total||sweepLastData.end_khz<=sweepLastData.start_khz)return;
-const canvas=document.getElementById('specCanvas');
+async function specClickTune(clientX,sourceCanvas){
+const canvas=sourceCanvas||document.getElementById('specCanvas');
 if(!canvas)return;
 const rect=canvas.getBoundingClientRect();
+const localX=clientX-rect.left;
+if(specMode==='live'){
+if(!liveLastData||!liveIqIsModeSupported())return;
+const hit=specComputeLiveTuneHz(localX,rect.width,liveLastData,currentBand,currentDemod,currentStepHz);
+if(!hit)return;
+if(!window.AuthBar||!AuthBar.getToken()){
+pendingLiveAction=()=>specClickTune(clientX,canvas);
+if(window.AuthBar)AuthBar.showLogin(window.location.href,tr('tune_login_required'));
+setMsgKey('specMsg','tune_login_required',null,'warn');
+renderLiveIqEmptyState();
+return;
+}
+const targetHz=hit.targetHz;
+const zh=liveIqZh();
+const isFine=(currentDemod==='usb'||currentDemod==='lsb'||currentDemod==='cw'||currentDemod==='rtty'||currentDemod==='psk');
+const label=(targetHz/1000).toFixed(isFine?2:1)+' kHz';
+// Optimistically move the dial marker on the current frame without shifting the trace until the next frame arrives.
+if(liveLastData){
+if(!Number.isFinite(liveLastData.view_start_hz)){
+liveLastData.view_start_hz=hit.leftHz;
+liveLastData.span_hz=hit.spanHz;
+}
+liveLastData.dial_hz=targetHz;
+}
+currentFreqHz=targetHz;
+currentFreqKhz=Math.round(targetHz/1000);
+if(!freqEditing)updateFreqDisplay();
+specDrawLive();
+try{
+const d=await AuthBar.apiPost('/api/tuner-ext',{freq_hz:targetHz},true);
+applyExtState(d);
+updateBandButtons();
+updateV3UI();
+const el=document.getElementById('specMsg');
+if(el){el.textContent=(zh?'已调谐 ':'Tuned ')+label;el.className='msg ok';}
+poll();
+specDrawLive();
+}catch(e){
+if(AuthBar.handleAuthError(e)){renderLiveIqEmptyState();return;}
+setMsgKey('specMsg','spec_err',{err:(e&&e.message)||'tune failed'},'err');
+poll();
+}
+return;
+}
+if(specMode!=='sweep'||!sweepLastData||!sweepLastData.total||sweepLastData.end_khz<=sweepLastData.start_khz)return;
 const padL=40,padR=10,pw=rect.width-padL-padR;
-const x=clientX-rect.left;
+const x=localX;
 if(x<padL||x>padL+pw)return;
 const frac=(x-padL)/pw;
 const rawKhz=sweepLastData.start_khz+frac*(sweepLastData.end_khz-sweepLastData.start_khz);
@@ -4870,7 +5130,7 @@ const snapStep=isFm?(band==='OIRT'?30:100):isAir?25:(band==='SW'?5:9);
 const snappedKhz=Math.max(sweepLastData.start_khz,Math.min(sweepLastData.end_khz,Math.round(rawKhz/snapStep)*snapStep));
 if(sweepAuto){sweepAuto=false;if(sweepAutoTimer){clearTimeout(sweepAutoTimer);sweepAutoTimer=null;}}
 if(!AuthBar.getToken()){
-pendingSweepAction=()=>specClickTune(clientX);
+pendingSweepAction=()=>specClickTune(clientX,canvas);
 AuthBar.showLogin(window.location.href,tr('tune_login_required'));
 setMsgKey('specMsg','tune_login_required',null,'warn');
 return;
@@ -4891,6 +5151,49 @@ specDrawSweep();
 if(AuthBar.handleAuthError(e))return;
 setMsgKey('specMsg','spec_err',{err:(e&&e.message)||'tune failed'},'err');
 }
+}
+function bindCanvasTuneEvents(canvas){
+if(!canvas)return;
+let touchState=null;
+canvas.addEventListener('mousemove',e=>{
+const rect=canvas.getBoundingClientRect();
+specHoverX=e.clientX-rect.left;
+specUpdateWfCrosshair(specHoverX,canvas);
+if(specMode==='live'||specMode==='sweep'||specMode==='mpx')specRedrawCurrent();
+});
+canvas.addEventListener('mouseleave',()=>{
+specHoverX=-1;
+text('specCursor','');
+specHideWfCrosshair();
+specRedrawCurrent();
+});
+canvas.addEventListener('click',e=>{
+if(Date.now()-specLastTouchTuneAt<600)return;
+specClickTune(e.clientX,canvas);
+});
+canvas.addEventListener('touchstart',e=>{
+if(!e.touches||e.touches.length!==1){touchState=null;return;}
+const t=e.touches[0];
+touchState={x:t.clientX,y:t.clientY,t:Date.now(),moved:false};
+},{passive:true});
+canvas.addEventListener('touchmove',e=>{
+if(!touchState||!e.touches||e.touches.length!==1){touchState=null;return;}
+const t=e.touches[0];
+if(Math.abs(t.clientX-touchState.x)>10||Math.abs(t.clientY-touchState.y)>10){
+touchState.moved=true;
+}
+},{passive:true});
+canvas.addEventListener('touchend',e=>{
+if(!touchState)return;
+const st=touchState;
+touchState=null;
+if(st.moved||Date.now()-st.t>450)return;
+const t=(e.changedTouches&&e.changedTouches[0])||null;
+if(!t)return;
+specLastTouchTuneAt=Date.now();
+specClickTune(t.clientX,canvas);
+},{passive:true});
+canvas.addEventListener('touchcancel',()=>{touchState=null;},{passive:true});
 }
 (function initSpectrumUI(){
 specPopulateSwBands();
@@ -4925,16 +5228,34 @@ bind('specSweepAutoBtn','click',()=>{if(sweepAuto){specStopSweep();}else{sweepAu
 bind('specSweepStopBtn','click',()=>specStopSweep());
 bind('specSweepScaleBtn','click',()=>{sweepAutoScale=!sweepAutoScale;specUpdateButtons();specDrawSweep();});
 bind('specSweepHoldBtn','click',()=>{sweepPeakHold=!sweepPeakHold;if(sweepPeakHold&&sweepLastData&&Array.isArray(sweepLastData.levels))sweepPeakLevels=sweepLastData.levels.slice();specUpdateButtons();specDrawSweep();});
-const canvas=document.getElementById('specCanvas');
-if(canvas){
-canvas.addEventListener('mousemove',e=>{
-const rect=canvas.getBoundingClientRect();
-specHoverX=e.clientX-rect.left;
-specRedrawCurrent();
+bind('specTuneDownBtn','click',()=>stepTune(-1));
+bind('specTuneUpBtn','click',()=>stepTune(1));
+bind('specTuneFreqBtn','click',()=>{
+const f=document.getElementById('freq');
+if(f&&f.scrollIntoView)f.scrollIntoView({behavior:'smooth',block:'center'});
+beginFreqEdit();
 });
-canvas.addEventListener('mouseleave',()=>{specHoverX=-1;text('specCursor','');specRedrawCurrent();});
-canvas.addEventListener('click',e=>specClickTune(e.clientX));
+bind('specTuneStepBtn','click',()=>{
+const c=stepsForBandMode(currentBand,currentDemod);
+if(!c||!Array.isArray(c.list)||!c.list.length)return;
+const idx=c.list.indexOf(currentStepHz);
+const next=c.list[(idx+1)%c.list.length];
+currentStepHz=next;
+renderStepRuler(currentBand,currentDemod);
+updateInstBar();
+if(window.AuthBar&&AuthBar.getToken()&&lastV3RawMode==='off'){
+const bStep=backendStepFor(currentStepHz,currentBand,currentDemod);
+const curExtStep=normExtStep(currentExt&&currentExt.step_hz);
+if(bStep!==curExtStep){
+lastBackendStepHz=bStep;
+if(currentExt)currentExt.step_hz=bStep;
+AuthBar.apiPost('/api/tuner-ext',{step_hz:bStep},true).catch(()=>{});
 }
+}
+});
+bindCanvasTuneEvents(document.getElementById('specCanvas'));
+bindCanvasTuneEvents(document.getElementById('specWfCanvas'));
+specUpdateTuneBar();
 window.addEventListener('resize',()=>{syncMobileCtxCollapse();specRedrawCurrent();drawAudioWave();});
 window.addEventListener('pagehide',()=>{
 if(liveRunning&&window.AuthBar&&AuthBar.getToken()){
