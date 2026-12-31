@@ -3,7 +3,7 @@
 [English](DIY_ANALOG_ADC.md) | **简体中文**
 
 > **何时需要阅读本指南？**
-> 主流 `headless_esp32s3` 方案直接连接 **NXP TEF6686** 原生数字 I2S 引脚（默认 `tef-digital-i2s`）。**仅当你手上的 TEF6686 裸模组未引出数字 I2S 引脚、只有模拟 `L/R` 音频输出**，且希望通过外置 **PCM1808** 模拟 ADC 采集音频并转发至 ESP32-S3 USB UAC / 网络音频流时，才需要参考本文。
+> 主流 `headless_esp32s3` 与 `display_esp32s3` 方案直接连接 **NXP TEF6686** 原生数字 I2S 引脚（默认 `tef-digital-i2s`）。**仅当你手上的 TEF6686 裸模组未引出数字 I2S 引脚、只有模拟 `L/R` 音频输出**，且希望通过外置 **PCM1808** 模拟 ADC 采集音频并转发至 ESP32-S3 USB UAC / 网络音频流时，才需要参考本文。`headless_esp32s3` 与 `display_esp32s3` 共享完全一致的 I2S/I2C 引脚定义（`WS=4`、`BCLK=5`、`DATA=6`、`MCLK=7`、`SDA=8`、`SCL=9`）。
 
 ---
 

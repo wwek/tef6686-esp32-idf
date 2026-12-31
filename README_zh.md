@@ -22,8 +22,8 @@
 | **信号与 DSP 处理** | 自动/手动 IF 带宽、自定义 FM/AM 滤波器、去加重（`50/75 us`）、RF AGC、iMS 多径抑制、信道 EQ、FMSI、软静音、FM 峰值频偏与 MPX 频谱采集 |
 | **完整 RDS / RBDS** | `PI`、`PS`、`RadioText (RT)` 滚动显示、`PTY` / `PTYN`、`TP` / `TA` / `M/S`（音乐/语音）、`CT` 时钟及 `AF` 备选频点计数 |
 | **远程控制协议** | USB CDC / `xdrd` 兼容 TCP（`:7373`）/ BLE SPP 承载 `XDR-GTK` 与 V3 `@` 扩展指令；内嵌响应式 Web 控制台与 REST API |
-| **音频通路** | `headless_esp32s3`：TEF668x 原生数字 I2S -> USB-C UAC（48 kHz 16-bit 立体声）+ WebSocket / RTP / RTSP；`pe5pvb_esp32_ili9341` 与 `dp666`：TEF668x 模拟 L/R 直出 + 硬件功放静音控制 |
-| **四层解耦本地精密仪器 UI** | 原生 `esp_lcd` ILI9341 320×240 显示抽象（`ui_display_ops_t` + 乒乓双缓冲 DMA 同步）、语义化输入事件（`ui_action_t`）、跨板级共享 `ui_presenter` + `ui_layout_320x240`、顶栏 UTC 时钟与共享 I2C RTC 自动探测（`PCF8563` / `DS3231` / `RX8010SJ`）、本地音量调节与静音、可配自动息屏休眠/首下仅唤醒（Off/30s/60s/5m）、DP-666 PCA9555 数字键盘直输频率、16 槽位 NVS 收藏台、本地实时频谱扫描、设置菜单 |
+| **音频通路** | `headless_esp32s3` 与 `display_esp32s3`：TEF668x 原生数字 I2S -> USB-C UAC（48 kHz 16-bit 立体声）+ WebSocket / RTP / RTSP（`display_esp32s3` 同时支持功放静音脚 GPIO 42）；`pe5pvb_esp32_ili9341` 与 `dp666`：TEF668x 模拟 L/R 直出 + 硬件功放静音控制 |
+| **四层解耦本地精密仪器 UI** | 原生 `esp_lcd` ILI9341 与 ST7789 320×240 显示抽象（`ui_display_ops_t` + 乒乓双缓冲 DMA 同步）、语义化输入事件（`ui_action_t`）、跨板级共享 `ui_presenter` + `ui_layout_320x240`、顶栏 UTC 时钟与共享 I2C RTC 自动探测（`PCF8563` / `DS3231` / `RX8010SJ`）、本地音量调节与静音、可配自动息屏休眠/首下仅唤醒（Off/30s/60s/5m）、DP-666 PCA9555 数字键盘直输频率、16 槽位 NVS 收藏台、本地实时频谱扫描、设置菜单 |
 | **双控无缝共存** | 本地旋钮/按键/数字键盘与通过 USB / XDR-TCP（`TEFDeck`）/ Web UI 发来的远程指令共享同一线程安全 `tuner_controller` 状态源，任意一端改频/改带宽/调音量/静音均实时双向同步，零死锁 |
 
 ---
@@ -66,11 +66,13 @@
 | 板级 ID (`BOARD`) | 主控芯片 (MCU) | 屏幕 | 本地输入 | 音频通路 | 通信与控制 | 一行编译命令 | 当前状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `headless_esp32s3`（[详细说明](boards/headless_esp32s3/README.md)） | ESP32-S3（`N16R8` 16MB / `--flash8m` `N8R8` 8MB，8MB PSRAM） | 无（Headless） | 无 | TEF668x 数字 I2S -> USB-C UAC、RTP、RTSP、WS | USB CDC、Wi-Fi Web UI、XDR-TCP、BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **验证阶段（Experimental / Verification）** |
+| `display_esp32s3`（[完整接线指南](boards/display_esp32s3/README.zh.md)） | ESP32-S3（`N16R8` 16MB Flash + 8MB Octal PSRAM） | ST7789（默认）/ ILI9341 320×240 SPI TFT + PWM 背光 | EC11 旋转编码器 + 6 按键（BAND/MODE/BW/MENU/VOL-/VOL+）+ 功放静音 | TEF668x 数字 I2S -> USB-C UAC、RTP、RTSP、WS（兼容 `headless_esp32s3`） | 本地精密仪器 UI、USB CDC/UAC、Wi-Fi Web UI、XDR-TCP、BLE SPP | `./scripts/build_board.sh display_esp32s3` | **实验性 · 已编译验证，待真机实测** |
 | `pe5pvb_esp32_ili9341` | ESP32（`WROOM-32`，4MB Flash，无需 PSRAM） | ILI9341 320×240 SPI TFT + PWM 背光 | 四倍频旋转编码器 + 4 按键（ENC/BAND/BW/MODE）+ 电池 ADC | TEF 模拟 L/R 直出 + 功放静音 GPIO | 本地精密仪器 UI、Wi-Fi Web UI、XDR-TCP（`TEFDeck`） | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **验证阶段 · 待实板测试** |
 | `dp666` | ESP32（Deepelec DP-666，4MB Flash） | ILI9341 320×240 SPI TFT（反色 `INVON`、180°）+ PWM 背光 | 反转旋转编码器 + 4 按键 + PCA9555 I2C 12 键数字键盘 + 电池 ADC | TEF 模拟 L/R 直出 + 功放静音 GPIO | 本地精密仪器 UI、Wi-Fi Web UI、XDR-TCP（`TEFDeck`） | `./scripts/build_board.sh dp666` | **验证阶段 · 待实板测试** |
-| `esp32s3_st7789` / `esp32_oled_ssd1306` | ESP32-S3 / ESP32（通用彩屏 / 极简 OLED 衍生板） | ST7789（320×240 / 240×240）或 SSD1306（128×64 OLED） | 编码器 / 按键 / I2C 键盘 | 模拟 / I2S | 本地 UI、USB/Wi-Fi Web UI、XDR-TCP | *规划中* | **规划中（Planned）** |
+| `attaky`（[说明](boards/attaky/README.md)） | ESP32-S3（Attaky Radio 系列，16MB Flash） | ST7789 320×240 SPI TFT + PWM 背光 | AW9523 I2C 8 键 + FT6636 电容触摸 + BW 直连按键 | 模拟 L/R | 本地精密仪器 UI、Wi-Fi Web UI、XDR-TCP | `./scripts/build_board.sh attaky` | **实验性 · 已编译验证，待真机实测** |
+| `esp32_oled_ssd1306` | ESP32（极简 OLED 衍生板） | SSD1306（128×64 OLED） | 编码器 / 按键 | 模拟 / I2S | 本地 UI、Wi-Fi Web UI、XDR-TCP | *规划中* | **规划中（Planned）** |
 
-> **适配范围与验证说明**：当前所有板级均处于早期开发与实验验证阶段。`headless_esp32s3` 正在实板持续验证中；`pe5pvb_esp32_ili9341` 与 `dp666` 已通过 `ESP-IDF v5.3.1 (esp32)` 全量编译产出 `.bin` 并通过全套 Host 单元测试，尚待实板硬件联调。封闭非 ESP32 硬件架构的商业整机（如 Qodosen DX-286 / SR-286）因主控方案不同，不在本固件支持范围内。
+> **适配范围与验证说明**：当前所有板级均处于早期开发与实验验证阶段。`headless_esp32s3` 正在实板持续验证中；`display_esp32s3`、`pe5pvb_esp32_ili9341`、`dp666` 与 `attaky` 已通过 `ESP-IDF v5.3.1` 全量编译产出 `.bin` 并通过全套 Host 单元测试，尚待实板硬件联调（**Experimental / Untested**）。封闭非 ESP32 硬件架构的商业整机（如 Qodosen DX-286 / SR-286）因主控方案不同，不在本固件支持范围内。
 
 ---
 
@@ -87,6 +89,9 @@
 # 无头板 ESP32-S3（默认 16MB N16R8；8MB N8R8 加 --flash8m）
 ./scripts/build_board.sh headless_esp32s3
 
+# 带屏全能板 ESP32-S3 N16R8（ST7789/ILI9341 320x240 + EC11 + I2S + USB CDC/UAC）
+./scripts/build_board.sh display_esp32s3
+
 # 经典 PE5PVB 兼容带屏带按键板 ESP32 + ILI9341 320x240
 ./scripts/build_board.sh pe5pvb_esp32_ili9341
 
@@ -98,6 +103,7 @@
 
 ```bash
 idf.py -DBOARD=headless_esp32s3 -B build/headless_esp32s3 -DSDKCONFIG=sdkconfig.headless_esp32s3 build flash
+idf.py -DBOARD=display_esp32s3 -B build/display_esp32s3 -DSDKCONFIG=sdkconfig.display_esp32s3 build flash
 idf.py -DBOARD=pe5pvb_esp32_ili9341 -B build/pe5pvb_esp32_ili9341 -DSDKCONFIG=sdkconfig.pe5pvb_esp32_ili9341 build flash
 idf.py -DBOARD=dp666 -B build/dp666 -DSDKCONFIG=sdkconfig.dp666 build flash
 ```
@@ -118,7 +124,21 @@ idf.py -DBOARD=dp666 -B build/dp666 -DSDKCONFIG=sdkconfig.dp666 build flash
 
 > 如果你的 TEF668x 裸模组未引出数字 I2S 引脚，需要通过外置 PCM1808 模拟 ADC 采集音频，请参见独立指南：[docs/DIY_ANALOG_ADC.zh.md](docs/DIY_ANALOG_ADC.zh.md)（[English](docs/DIY_ANALOG_ADC.md)）。
 
-### 2. `pe5pvb_esp32_ili9341` 与 `dp666`（经典 ESP32，对标上游参考接线）
+### 2. `display_esp32s3`（ESP32-S3 N16R8 带屏全能板，实验性 / 待真机实测）
+
+与 `headless_esp32s3` 保持 100% 兼容的 I2C / I2S / 原生 USB-C 引脚，并额外规划零冲突的 320×240 SPI 彩屏（默认 ST7789，可通过 `CONFIG_TEF_UI_PANEL_ST7789=n` 切换 ILI9341）、EC11 编码器、6 颗实体按键与功放静音脚——完整接线与避坑说明请见 [boards/display_esp32s3/README.zh.md](boards/display_esp32s3/README.zh.md)（[English](boards/display_esp32s3/README.md)）：
+
+| 功能 | ESP32-S3 GPIO | 说明 |
+| --- | --- | --- |
+| I2S WS / BCLK / DATA / MCLK | `GPIO 4` / `5` / `6` / `7` | 与 `headless_esp32s3` 100% 兼容（`MCLK` 供可选外置 ADC 使用） |
+| 共享 I2C SDA / SCL | `GPIO 8` / `9` | TEF6686 + 可选外置 RTC（`PCF8563`/`DS3231`/`RX8010SJ`）/ PCA9555 |
+| 原生 USB-C D- / D+ | `GPIO 19` / `20` | USB-C 复合设备（CDC 串口 + UAC 声卡） |
+| 320×240 SPI 彩屏（`SPI2`/FSPI） | `CS=10`、`MOSI=11`、`SCLK=12`、`DC=13`、`RST=14`、`BL=21` | 默认 ST7789（`CONFIG_TEF_UI_PANEL_ST7789=y`）；改 `=n` 切 ILI9341 |
+| EC11 编码器 A / B / SW | `GPIO 15` / `16` / `17` | IRAM 中断四倍频编码器 + 按压键 |
+| 实体功能按键 | `BAND=1`、`MODE=2`、`BW=38`、`MENU/BACK=39`、`VOL-=40`、`VOL+=41` | 低电平有效、内部上拉（`GPIO 39–42` 为外部 JTAG 脚，详见板级文档） |
+| 功放静音控制 (`MUTE_CTRL`) | `GPIO 42` | 高电平工作、低电平静音（建议外接 10 kΩ 对地下拉防开机爆音） |
+
+### 3. `pe5pvb_esp32_ili9341` 与 `dp666`（经典 ESP32，对标上游参考接线）
 
 | 功能 | ESP32 GPIO | 说明 |
 | --- | --- | --- |
@@ -177,6 +197,7 @@ cc -Wall -Wextra -Werror -O2 -Imain \
 
 - 4 层解耦架构与新板级移植指南：[docs/ARCHITECTURE.zh.md](docs/ARCHITECTURE.zh.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - 无头 ESP32-S3 板级说明：[boards/headless_esp32s3/README.md](boards/headless_esp32s3/README.md)
+- 带屏全能板 ESP32-S3 完整接线指南：[boards/display_esp32s3/README.zh.md](boards/display_esp32s3/README.zh.md) | [boards/display_esp32s3/README.md](boards/display_esp32s3/README.md)
 - 裸模组 DIY 外置 PCM1808 模拟 ADC 指南：[docs/DIY_ANALOG_ADC.zh.md](docs/DIY_ANALOG_ADC.zh.md) | [docs/DIY_ANALOG_ADC.md](docs/DIY_ANALOG_ADC.md)
 - 安全策略与网络暴露边界：[SECURITY.zh.md](SECURITY.zh.md) | [SECURITY.md](SECURITY.md)
 - 版本更新日志：[CHANGELOG_zh.md](CHANGELOG_zh.md) | [CHANGELOG.md](CHANGELOG.md)

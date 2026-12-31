@@ -25,6 +25,10 @@
 #define BOARD_ID_STR            "attaky"
 #define BOARD_DISPLAY_NAME      "Attaky ESP32-S3"
 #define BOARD_MCU_NAME          "ESP32-S3"
+#elif defined(CONFIG_TEF_BOARD_DISPLAY_ESP32S3)
+#define BOARD_ID_STR            "display_esp32s3"
+#define BOARD_DISPLAY_NAME      "Display ESP32-S3"
+#define BOARD_MCU_NAME          "ESP32-S3"
 #else
 #define BOARD_ID_STR            "headless_esp32s3"
 #define BOARD_DISPLAY_NAME      "Headless ESP32-S3"
@@ -126,6 +130,15 @@
 #ifndef CONFIG_TEF_UI_BTN_MODE_PIN
 #define CONFIG_TEF_UI_BTN_MODE_PIN      26
 #endif
+#ifndef CONFIG_TEF_UI_BTN_MENU_PIN
+#define CONFIG_TEF_UI_BTN_MENU_PIN      -1
+#endif
+#ifndef CONFIG_TEF_UI_BTN_VOL_DOWN_PIN
+#define CONFIG_TEF_UI_BTN_VOL_DOWN_PIN  -1
+#endif
+#ifndef CONFIG_TEF_UI_BTN_VOL_UP_PIN
+#define CONFIG_TEF_UI_BTN_VOL_UP_PIN    -1
+#endif
 #ifndef CONFIG_TEF_UI_BAT_ADC_PIN
 #define CONFIG_TEF_UI_BAT_ADC_PIN       13
 #endif
@@ -161,6 +174,9 @@
 #define BOARD_UI_BTN_BAND_PIN       CONFIG_TEF_UI_BTN_BAND_PIN
 #define BOARD_UI_BTN_BW_PIN         CONFIG_TEF_UI_BTN_BW_PIN
 #define BOARD_UI_BTN_MODE_PIN       CONFIG_TEF_UI_BTN_MODE_PIN
+#define BOARD_UI_BTN_MENU_PIN       CONFIG_TEF_UI_BTN_MENU_PIN
+#define BOARD_UI_BTN_VOL_DOWN_PIN   CONFIG_TEF_UI_BTN_VOL_DOWN_PIN
+#define BOARD_UI_BTN_VOL_UP_PIN     CONFIG_TEF_UI_BTN_VOL_UP_PIN
 #define BOARD_UI_BAT_ADC_PIN        CONFIG_TEF_UI_BAT_ADC_PIN
 #define BOARD_UI_EXT_IRQ_PIN        CONFIG_TEF_UI_EXT_IRQ_PIN
 
@@ -269,6 +285,9 @@ static inline i2s_board_pin_policy_t board_bsp_get_i2s_pin_policy(void)
     board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_BAND_PIN);
     board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_BW_PIN);
     board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_MODE_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_MENU_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_VOL_DOWN_PIN);
+    board_bsp_add_reserved_pin(&p, BOARD_UI_BTN_VOL_UP_PIN);
     board_bsp_add_reserved_pin(&p, BOARD_UI_BAT_ADC_PIN);
     board_bsp_add_reserved_pin(&p, BOARD_UI_EXT_IRQ_PIN);
 #endif

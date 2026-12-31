@@ -61,6 +61,7 @@ static esp_lcd_panel_io_handle_t s_io;
 static SemaphoreHandle_t s_tx_done_sem;
 static volatile bool s_tx_inflight;
 static bool s_bl_ready;
+static bool s_mute_ready;
 static bool s_sleeping;
 
 typedef struct {
@@ -153,6 +154,25 @@ static void init_backlight_pwm(uint8_t pct)
     (void)st_set_backlight(pct);
 }
 
+static void init_mute_pin(void)
+{
+    if (BOARD_UI_MUTE_PIN < 0) {
+        return;
+    }
+    gpio_config_t io_cfg = {
+        .pin_bit_mask = (1ULL << (uint32_t)BOARD_UI_MUTE_PIN),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    if (gpio_config(&io_cfg) == ESP_OK) {
+        s_mute_ready = true;
+        // High = active / unmuted, matching ILI9341 board convention.
+        gpio_set_level((gpio_num_t)BOARD_UI_MUTE_PIN, 1);
+    }
+}
+
 static void st_wait_done(void)
 {
     if (!s_tx_inflight || s_tx_done_sem == NULL) {
@@ -176,6 +196,8 @@ static esp_err_t st_set_rotation(uint8_t rotation)
 
 static esp_err_t st_init(uint8_t rotation, uint8_t backlight_pct)
 {
+    init_mute_pin();
+
     spi_host_device_t host = (BOARD_UI_SPI_HOST == 1) ? SPI2_HOST : SPI3_HOST;
     spi_bus_config_t bus_cfg = {
         .mosi_io_num = BOARD_UI_TFT_MOSI_PIN,
@@ -341,7 +363,10 @@ static esp_err_t st_wake(uint8_t backlight_pct)
 
 static void st_set_amp_mute(bool muted)
 {
-    (void)muted;
+    if (!s_mute_ready) {
+        return;
+    }
+    gpio_set_level((gpio_num_t)BOARD_UI_MUTE_PIN, muted ? 0 : 1);
 }
 
 static void st_deinit(void)

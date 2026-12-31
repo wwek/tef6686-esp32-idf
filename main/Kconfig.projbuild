@@ -24,6 +24,10 @@ config TEF_BOARD_ATTAKY
     bool "attaky (Attaky ESP32-S3 + ST7789 + AW9523 + FT6636 Touch, Experimental)"
     depends on IDF_TARGET_ESP32S3
 
+config TEF_BOARD_DISPLAY_ESP32S3
+    bool "display_esp32s3 (ESP32-S3 N16R8 + ST7789/ILI9341 320x240 + I2S + USB CDC/UAC + EC11, Experimental)"
+    depends on IDF_TARGET_ESP32S3
+
 endchoice
 
 config TEF_UI_PANEL_ST7789
@@ -130,6 +134,18 @@ config TEF_UI_BTN_BW_PIN
 config TEF_UI_BTN_MODE_PIN
     int "MODE button GPIO (-1 if unused)"
     default 26
+
+config TEF_UI_BTN_MENU_PIN
+    int "MENU/BACK button GPIO (-1 if unused)"
+    default -1
+
+config TEF_UI_BTN_VOL_DOWN_PIN
+    int "Volume Down button GPIO (-1 if unused)"
+    default -1
+
+config TEF_UI_BTN_VOL_UP_PIN
+    int "Volume Up button GPIO (-1 if unused)"
+    default -1
 
 config TEF_UI_BAT_ADC_PIN
     int "Battery voltage divider ADC GPIO (-1 if unused)"

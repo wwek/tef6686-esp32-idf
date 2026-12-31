@@ -117,6 +117,9 @@ if(CONFIG_TEF_UI_ENABLED)
     elseif(CONFIG_TEF_BOARD_ATTAKY)
         list(APPEND MAIN_SRCS "../boards/attaky/board_input_attaky.c")
         list(APPEND MAIN_INCLUDE_DIRS "../boards/attaky")
+    elseif(CONFIG_TEF_BOARD_DISPLAY_ESP32S3)
+        list(APPEND MAIN_SRCS "../boards/display_esp32s3/board_input_display_s3.c")
+        list(APPEND MAIN_INCLUDE_DIRS "../boards/display_esp32s3")
     endif()
     list(APPEND MAIN_REQUIRES
         esp_lcd

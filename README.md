@@ -22,8 +22,8 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686** tuners (har
 | **DSP & Signal Processing** | Auto/manual IF bandwidths, custom FM/AM filters, De-emphasis (`50/75 us`), RF AGC, iMS multipath suppression, Channel EQ, FMSI, soft-mute, FM peak deviation & MPX spectrum |
 | **RDS / RBDS Decoding** | `PI`, `PS`, scrolling `RadioText (RT)`, `PTY` / `PTYN`, `TP` / `TA` / `M/S`, `CT`, and `AF` alternative-frequency counter |
 | **Remote Control Protocols** | `XDR-GTK` over USB CDC / `xdrd`-compatible TCP (`:7373`) / BLE SPP, V3 `@`-prefixed extended protocol, embedded responsive Web UI & REST API |
-| **Audio Paths** | `headless_esp32s3`: TEF668x native digital I2S -> USB-C UAC 48 kHz 16-bit stereo + WebSocket / RTP / RTSP; `pe5pvb_esp32_ili9341` & `dp666`: Direct TEF668x analog L/R output with hardware amp mute control |
-| **4-Layer Local Instrument UI** | Native `esp_lcd` ILI9341 320×240 driver (`ui_display_ops_t`, ping-pong DMA sync), semantic input actions (`ui_action_t`), shared `ui_presenter` + `ui_layout_320x240`, top-bar UTC clock + shared-I2C RTC auto-detection (`PCF8563` / `DS3231` / `RX8010SJ`), local volume control + mute, configurable auto-sleep/wake (Off/30s/60s/5m), DP-666 PCA9555 direct numeric frequency entry, 16-slot NVS presets, live band spectrum sweep, and settings menu |
+| **Audio Paths** | `headless_esp32s3` & `display_esp32s3`: TEF668x native digital I2S -> USB-C UAC 48 kHz 16-bit stereo + WebSocket / RTP / RTSP (`display_esp32s3` also drives amp mute GPIO 42); `pe5pvb_esp32_ili9341` & `dp666`: Direct TEF668x analog L/R output with hardware amp mute control |
+| **4-Layer Local Instrument UI** | Native `esp_lcd` ILI9341 & ST7789 320×240 drivers (`ui_display_ops_t`, ping-pong DMA sync), semantic input actions (`ui_action_t`), shared `ui_presenter` + `ui_layout_320x240`, top-bar UTC clock + shared-I2C RTC auto-detection (`PCF8563` / `DS3231` / `RX8010SJ`), local volume control + mute, configurable auto-sleep/wake (Off/30s/60s/5m), DP-666 PCA9555 direct numeric frequency entry, 16-slot NVS presets, live band spectrum sweep, and settings menu |
 | **Dual-Control Sync** | Local rotary/buttons/keypad and remote `TEFDeck` / `xdr-gtk` / Web UI share one thread-safe `tuner_controller` state source — changes on either side sync immediately without deadlocks |
 
 ---
@@ -66,11 +66,13 @@ Select a board profile via `-DBOARD=<board_id>` or `./scripts/build_board.sh <bo
 | Board ID | MCU | Display | Local Input | Audio Path | Comms & Control | One-Line Build Command | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `headless_esp32s3` ([Guide](boards/headless_esp32s3/README.md)) | ESP32-S3 (`N16R8` 16MB / `--flash8m` `N8R8` 8MB, 8MB PSRAM) | None (Headless) | None | TEF668x digital I2S -> USB-C UAC, RTP, RTSP, WS | USB CDC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh headless_esp32s3` | **Experimental / Verification** |
+| `display_esp32s3` ([Wiring Guide](boards/display_esp32s3/README.md)) | ESP32-S3 (`N16R8` 16MB Flash + 8MB Octal PSRAM) | ST7789 (default) or ILI9341 320×240 SPI TFT + PWM Backlight | EC11 Rotary Encoder + 6 Buttons (BAND/MODE/BW/MENU/VOL-/VOL+) + Amp Mute | TEF668x digital I2S -> USB-C UAC, RTP, RTSP, WS (+ optional analog amp mute) | Local TFT UI, USB CDC/UAC, Wi-Fi Web UI, XDR-TCP, BLE SPP | `./scripts/build_board.sh display_esp32s3` | **Experimental / Build Verified, Pending Hardware Test** |
 | `pe5pvb_esp32_ili9341` | ESP32 (`WROOM-32`, 4MB Flash, no PSRAM required) | ILI9341 320×240 SPI TFT + PWM Backlight | Quadrature Rotary Encoder + 4 Buttons (ENC/BAND/BW/MODE) + Battery ADC | Analog L/R out + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh pe5pvb_esp32_ili9341` | **Experimental / Build Verified, Pending Hardware Test** |
 | `dp666` | ESP32 (Deepelec DP-666, 4MB Flash) | ILI9341 320×240 SPI TFT (`INVON`, 180°) + PWM Backlight | Rotary Encoder (inverted) + 4 Buttons + PCA9555 I2C 12-Key Numeric Keypad + Battery ADC | Analog L/R + Amp Mute/Standby GPIO | Local TFT UI, Wi-Fi Web UI, XDR-TCP (`TEFDeck`) | `./scripts/build_board.sh dp666` | **Experimental / Build Verified, Pending Hardware Test** |
-| `esp32s3_st7789` / `esp32_oled_ssd1306` | ESP32-S3 / ESP32 (Custom & Compact Builds) | ST7789 (320×240 / 240×240) or SSD1306 (128×64 OLED) | Encoder / Buttons / I2C Keypad | Analog / I2S | Local UI, USB/Wi-Fi Web UI, XDR-TCP | *Upcoming* | **Planned** |
+| `attaky` ([Guide](boards/attaky/README.md)) | ESP32-S3 (Attaky Radio Series, 16MB Flash) | ST7789 320×240 SPI TFT + PWM Backlight | AW9523 I2C 8-Key Matrix + FT6636 Capacitive Touch + Direct BW Button | Analog L/R | Local TFT UI, Wi-Fi Web UI, XDR-TCP | `./scripts/build_board.sh attaky` | **Experimental / Build Verified, Pending Hardware Test** |
+| `esp32_oled_ssd1306` | ESP32 (Compact OLED Builds) | SSD1306 (128×64 OLED) | Encoder / Buttons | Analog / I2S | Local UI, Wi-Fi Web UI, XDR-TCP | *Upcoming* | **Planned** |
 
-> **Scope & verification note**: All supported targets are currently in early preview and verification. `headless_esp32s3` is undergoing active bench verification; `pe5pvb_esp32_ili9341` and `dp666` compile cleanly under ESP-IDF v5.3.1 (`esp32`) with host unit tests and await physical hardware testing. Closed non-ESP32 commercial receivers (such as Qodosen DX-286 / SR-286) use a different MCU and hardware architecture and are out of scope for this firmware.
+> **Scope & verification note**: All supported targets are currently in early preview and verification. `headless_esp32s3` is undergoing active bench verification; `display_esp32s3`, `pe5pvb_esp32_ili9341`, `dp666`, and `attaky` compile cleanly under ESP-IDF v5.3.1 with host unit tests and await physical hardware testing (**Experimental / Untested**). Closed non-ESP32 commercial receivers (such as Qodosen DX-286 / SR-286) use a different MCU and hardware architecture and are out of scope for this firmware.
 
 ---
 
@@ -87,6 +89,9 @@ Select a board profile via `-DBOARD=<board_id>` or `./scripts/build_board.sh <bo
 # Headless ESP32-S3 (16MB N16R8; add --flash8m for 8MB N8R8)
 ./scripts/build_board.sh headless_esp32s3
 
+# All-in-one ESP32-S3 N16R8 + ST7789/ILI9341 320x240 + EC11 + I2S + USB CDC/UAC
+./scripts/build_board.sh display_esp32s3
+
 # PE5PVB-compatible ESP32 + ILI9341 320x240 display + encoder + buttons
 ./scripts/build_board.sh pe5pvb_esp32_ili9341
 
@@ -98,6 +103,7 @@ Or invoke `idf.py` directly with `-DBOARD=<board_id>`:
 
 ```bash
 idf.py -DBOARD=headless_esp32s3 -B build/headless_esp32s3 -DSDKCONFIG=sdkconfig.headless_esp32s3 build flash
+idf.py -DBOARD=display_esp32s3 -B build/display_esp32s3 -DSDKCONFIG=sdkconfig.display_esp32s3 build flash
 idf.py -DBOARD=pe5pvb_esp32_ili9341 -B build/pe5pvb_esp32_ili9341 -DSDKCONFIG=sdkconfig.pe5pvb_esp32_ili9341 build flash
 idf.py -DBOARD=dp666 -B build/dp666 -DSDKCONFIG=sdkconfig.dp666 build flash
 ```
@@ -118,7 +124,21 @@ Each board build produces standalone `app.bin` and merged single-file `flash.bin
 
 > Building with a bare TEF668x module that lacks digital I2S breakout pins? See the standalone external analog ADC DIY guide: [docs/DIY_ANALOG_ADC.md](docs/DIY_ANALOG_ADC.md) ([中文](docs/DIY_ANALOG_ADC.zh.md)).
 
-### 2. `pe5pvb_esp32_ili9341` & `dp666` (Classic ESP32, Upstream Reference Pinout)
+### 2. `display_esp32s3` (ESP32-S3 N16R8, All-in-One Display + USB/I2S, Experimental / Untested)
+
+100% I2C / I2S / USB-C pin-compatible with `headless_esp32s3`, plus a zero-conflict 320×240 SPI TFT (ST7789 default, switchable to ILI9341 via `CONFIG_TEF_UI_PANEL_ST7789=n`), EC11 encoder, 6 buttons, and amp mute control — see the full wiring & pitfall guide in [boards/display_esp32s3/README.md](boards/display_esp32s3/README.md) ([中文](boards/display_esp32s3/README.zh.md)):
+
+| Function | ESP32-S3 GPIO | Notes |
+| --- | --- | --- |
+| I2S WS / BCLK / DATA / MCLK | `GPIO 4` / `5` / `6` / `7` | 100% compatible with `headless_esp32s3` (`MCLK` for optional external ADC) |
+| Shared I2C SDA / SCL | `GPIO 8` / `9` | TEF6686 + optional external RTC (`PCF8563`/`DS3231`/`RX8010SJ`) / PCA9555 |
+| Native USB-C D- / D+ | `GPIO 19` / `20` | Composite CDC + UAC audio |
+| 320×240 SPI TFT (`SPI2`/FSPI) | `CS=10`, `MOSI=11`, `SCLK=12`, `DC=13`, `RST=14`, `BL=21` | ST7789 default (`CONFIG_TEF_UI_PANEL_ST7789=y`); set `=n` for ILI9341 |
+| EC11 Rotary A / B / SW | `GPIO 15` / `16` / `17` | IRAM ISR quadrature encoder + push switch |
+| Tactile Buttons | `BAND=1`, `MODE=2`, `BW=38`, `MENU/BACK=39`, `VOL-=40`, `VOL+=41` | Active-low, internal pull-up (`GPIO 39–42` are external JTAG pins; see board README) |
+| Amp Mute (`MUTE_CTRL`) | `GPIO 42` | High = Active, Low = Muted (add 10 kΩ pull-down on amp mute line) |
+
+### 3. `pe5pvb_esp32_ili9341` & `dp666` (Classic ESP32, Upstream Reference Pinout)
 
 | Function | ESP32 GPIO | Target / Notes |
 | --- | --- | --- |
@@ -177,6 +197,7 @@ cc -Wall -Wextra -Werror -O2 -Imain \
 
 - Architecture (4-layer decoupling & board porting guide): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | [docs/ARCHITECTURE.zh.md](docs/ARCHITECTURE.zh.md)
 - Headless ESP32-S3 Board Guide: [boards/headless_esp32s3/README.md](boards/headless_esp32s3/README.md)
+- Display ESP32-S3 All-in-One Wiring Guide: [boards/display_esp32s3/README.md](boards/display_esp32s3/README.md) | [boards/display_esp32s3/README.zh.md](boards/display_esp32s3/README.zh.md)
 - Bare-Module DIY External PCM1808 Analog ADC Guide: [docs/DIY_ANALOG_ADC.md](docs/DIY_ANALOG_ADC.md) | [docs/DIY_ANALOG_ADC.zh.md](docs/DIY_ANALOG_ADC.zh.md)
 - Security policy & network exposure boundaries: [SECURITY.md](SECURITY.md) | [SECURITY.zh.md](SECURITY.zh.md)
 - Release history & upcoming changes: [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG_zh.md](CHANGELOG_zh.md)
@@ -185,11 +206,11 @@ cc -Wall -Wextra -Werror -O2 -Imain \
 
 ## Repository Layout
 
-- `boards/` — Per-board `board.cmake`, `sdkconfig.defaults`, partition tables, board-specific HAL, and per-board docs (`headless_esp32s3`, `pe5pvb_esp32_ili9341`, `dp666`)
+- `boards/` — Per-board `board.cmake`, `sdkconfig.defaults`, partition tables, board-specific HAL, and per-board docs (`headless_esp32s3`, `display_esp32s3`, `pe5pvb_esp32_ili9341`, `dp666`, `attaky`)
 - `components/tef6686/` — Native ESP-IDF TEF668x I2C driver, V102/V205 patches, crystal config, IQ/DISC/FMSI support
 - `components/tuner_frontend/` — Unified `tuner_controller`, RDS decoder, spectrum sweep, CW/RTTY/PSK decoder, I2S/UAC/RTP/RTSP audio pipeline
 - `main/` — Application entry, `board_config.h`, NVS `app_settings`, Wi-Fi/HTTP server, XDR core & transports (`usb`, `ble`, `tcp`)
-- `main/ui/` — 4-layer local UI stack (`ui_display.h`, `ui_display_ili9341.c`, `ui_action.h`, `ui_input.*`, `ui_presenter.*`, `ui_layout_320x240.c`, `ui_app.c`; compiled only when `CONFIG_TEF_UI_ENABLED=y`)
+- `main/ui/` — 4-layer local UI stack (`ui_display.h`, `ui_display_ili9341.c`, `ui_display_st7789.c`, `ui_action.h`, `ui_input.*`, `ui_presenter.*`, `ui_layout_320x240.c`, `ui_app.c`; compiled only when `CONFIG_TEF_UI_ENABLED=y`)
 - `scripts/` — Multi-board build scripts (`build_board.sh`, `build_firmware.sh`), release note extractor, and automated verification suites
 - `host/` — Python CLI (`tef_control.py`) and RTP audio test utilities (`rtp-test.py`, `rtp-listen.sh`, `tef.sdp`)
 - `other/` — Legacy Arduino Nano reference sketches (`other/firmware-arduino-nano/`)
