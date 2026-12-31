@@ -1,3 +1,9 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  Bare-metal STM32F072 I2C1 Master driver for TEF6686 (PB6/PB7, AF1).
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #include "stm32_i2c.h"
 #include <stm32f0xx.h>
 

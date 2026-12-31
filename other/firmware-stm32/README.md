@@ -59,10 +59,10 @@ Measured with `arduino-cli` + `STMicroelectronics:stm32 2.12.0` +
 | Profile | Chip | Feature Set | `text` | `data` | `bss` | Flash (`text+data`) | Flash Free | RAM (`data+bss`) | RAM Free |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
 | Baseline (`FM-DX-Tuner`) | V102+V205 | FM/AM only (no SSB/IQ) | 64,260 | 200 | 7,664 | 64,460 B (98.36%) | 1,076 B | 7,864 B (48.00%) | 8,520 B |
-| **`v205-full`** | **V205** | CDC + UAC2 48k I2S + SSB/CW/SAM/NFM + AIR + 14 AM filters + LOWIF12 + 232 B Stereo IQ + Diag | 37,500 | 52 | 5,764 | **37,552 B (57.30%)** | **27,984 B** | **5,816 B (35.50%)** | **10,568 B** |
-| **`v205-slim`** | **V205** | CDC + UAC2 48k I2S + SSB/CW/SAM/NFM + 14 AM filters + LOWIF12 + 232 B Stereo IQ (no AIR/Diag) | 36,804 | 52 | 5,740 | **36,856 B (56.24%)** | **28,680 B** | **5,792 B (35.35%)** | **10,592 B** |
-| **`v102-full`** | **V102** | CDC + UAC2 48k I2S + SSB/CW/SAM/NFM + AIR + 14 AM filters + LOWIF12 + Diag | 38,500 | 52 | 5,764 | **38,552 B (58.83%)** | **26,984 B** | **5,816 B (35.50%)** | **10,568 B** |
-| **`v102-slim`** | **V102** | CDC + UAC2 48k I2S + SSB/CW/SAM/NFM + 14 AM filters + LOWIF12 (no AIR/Diag) | 37,728 | 52 | 5,740 | **37,780 B (57.65%)** | **27,756 B** | **5,792 B (35.35%)** | **10,592 B** |
+| **`v205-full`** | **V205** | CDC + UAC2 48k I2S + SSB/CW/SAM/NFM + AIR + 14 AM filters + LOWIF12 + 232 B Stereo IQ + Diag | 37,508 | 48 | 6,088 | **37,556 B (57.31%)** | **27,980 B** | **6,136 B (37.45%)** | **10,248 B** |
+| **`v205-slim`** | **V205** | CDC + UAC2 48k I2S + SSB/CW/SAM/NFM + 14 AM filters + LOWIF12 + 232 B Stereo IQ (no AIR/Diag) | 36,880 | 48 | 6,064 | **36,928 B (56.35%)** | **28,608 B** | **6,112 B (37.30%)** | **10,272 B** |
+| **`v102-full`** | **V102** | CDC + UAC2 48k I2S + SSB/CW/SAM/NFM + AIR + 14 AM filters + LOWIF12 + Diag | 38,536 | 48 | 6,088 | **38,584 B (58.87%)** | **26,952 B** | **6,136 B (37.45%)** | **10,248 B** |
+| **`v102-slim`** | **V102** | CDC + UAC2 48k I2S + SSB/CW/SAM/NFM + 14 AM filters + LOWIF12 (no AIR/Diag) | 37,804 | 48 | 6,064 | **37,852 B (57.76%)** | **27,684 B** | **6,112 B (37.30%)** | **10,272 B** |
 
 ## Build & Verification Commands
 
@@ -98,7 +98,7 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-stm32/build/v205-full/tef6686-stm3
 
 ## Control Protocol Summary
 
-- **Legacy XDR-GTK**: `x`, `X`, `M0/M1`, `T<khz>`, `D<0..2>`, `A<0..3>`, `V<att>`, `W<hz>`, `Y<0..100>`, `Q<val>`, `B<0..2>`, `G<eq><ims>`, `G?`, `G?i`, `G?s`.
+- **Legacy XDR-GTK**: `x`, `X`, `M0/M1`, `T<khz>` (auto-switches WFM/AM/Airband), `D<0..2>`, `A<0..3>`, `V<att>`, `W<hz>`, `Y<0..100>`, `Q<val>`, `B<0..2>`, `G<eq><ims>`, `G?`, `G?i`, `G?s`. Note: spectrum scan (`S`) is intentionally omitted in this build.
 - **Extended `@` commands (aligned with main ESP-IDF firmware)**:
   - `@CAP`, `@INFO`
   - `@MODE,<wfm|am|usb|lsb|cw|sam|nfm>`

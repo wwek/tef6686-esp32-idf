@@ -1,3 +1,9 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  TEF6686 Headless STM32F072C8T6 Firmware (PE5PVB v3.0.0 SSB/IQ DSP)
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #include "xdr_proto.h"
 #include "tef6686_dsp.h"
 #include "stm32_usb_cdc.h"
@@ -372,6 +378,11 @@ static void handle_xdr_line(char *line)
                 } else if (u >= 144UL && u <= 27000UL && d == TEF_DEMOD_WFM) {
                     d = TEF_DEMOD_AM;
                 }
+#if TEF_ENABLE_AIR
+                else if (u > 108000UL && u <= 138000UL && d == TEF_DEMOD_WFM) {
+                    d = TEF_DEMOD_AM;
+                }
+#endif
                 if (tef_tune_hz(u * 1000UL, d)) {
                     tef_reset_rds();
                     usb_cdc_putc('T');

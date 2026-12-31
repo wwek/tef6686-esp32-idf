@@ -1,3 +1,7 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #ifndef TEF_STM32_I2S_H
 #define TEF_STM32_I2S_H
 

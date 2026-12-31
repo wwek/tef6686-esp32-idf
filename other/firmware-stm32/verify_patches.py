@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# STM32F072C8T6 + TEF6686 patch parity verifier by wwek.
 """Generate and byte-verify STM32 TEF6686 v3.0.0 patch tables against
 components/tef6686/tef6686_patch_*.h, tef6686_patch.c, and tef6686_iq_patch.c.
 

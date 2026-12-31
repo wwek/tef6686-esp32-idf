@@ -1,3 +1,8 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #ifndef HAL_CONF_EXTRA_H
 #define HAL_CONF_EXTRA_H
 

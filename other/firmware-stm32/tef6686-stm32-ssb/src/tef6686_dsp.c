@@ -1,3 +1,10 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  TEF6686 v3.0.0 Unlocked DSP Driver (WFM/AM/USB/LSB/CW/SAM/NFM/AIR/IQ).
+ *  Ported from PE5PVB/TEF6686_ESP32 v3.0.0 and tef6686-esp32-idf.
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #include "tef6686_dsp.h"
 #include "tef6686_patch_data.h"
 #include "stm32_i2c.h"

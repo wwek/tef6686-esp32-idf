@@ -1,3 +1,9 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  Canonical single-chip TEF6686 patch data wrapper.
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #include "tef6686_patch_data.h"
 
 /* Include the exact canonical raw factory patch payloads directly from

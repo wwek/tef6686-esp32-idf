@@ -1,4 +1,7 @@
-/* Host regression test proving byte-for-byte parity between the STM32
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * STM32F072C8T6 + TEF6686 adaptation and host test by wwek.
+ *
+ * Host regression test proving byte-for-byte parity between the STM32
  * streaming patch sender (tef6686_patch_stream.c) and the canonical
  * components/tef6686/tef6686_patch.c + tef6686_iq_patch.c reference.
  *

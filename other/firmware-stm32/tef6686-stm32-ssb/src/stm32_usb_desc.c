@@ -1,3 +1,10 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  TEF6686 Headless STM32F072C8T6 Firmware (PE5PVB v3.0.0 SSB/IQ DSP)
+ *  Derived from FM-DX Tuner (Copyright (C) 2024-2025 Konrad Kosmatka).
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #include <stdbool.h>
 #include <string.h>
 #include "../Config.h"

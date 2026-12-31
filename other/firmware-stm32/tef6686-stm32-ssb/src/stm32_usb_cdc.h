@@ -1,3 +1,10 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  TEF6686 Headless STM32F072C8T6 Firmware (PE5PVB v3.0.0 SSB/IQ DSP)
+ *  Derived from FM-DX Tuner (Copyright (C) 2024-2025 Konrad Kosmatka).
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #ifndef TEF_STM32_USB_CDC_H
 #define TEF_STM32_USB_CDC_H
 
@@ -14,8 +21,8 @@ uint8_t usb_cdc_rx_available(void);
 uint8_t usb_cdc_rx_read(void);
 void usb_cdc_rx_flush(void);
 
-uint8_t usb_cdc_tx_available(void);
-uint8_t usb_cdc_tx_pop(void);
+uint16_t usb_cdc_tx_available(void);
+bool usb_cdc_tx_drain(void);
 
 void usb_cdc_putc(char c);
 void usb_cdc_puts(const char *s);

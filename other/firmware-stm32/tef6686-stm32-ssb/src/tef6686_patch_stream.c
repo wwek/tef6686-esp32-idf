@@ -1,3 +1,10 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  TEF6686 Headless STM32F072C8T6 Firmware (PE5PVB v3.0.0 SSB/IQ DSP)
+ *  Ported from PE5PVB/TEF6686_ESP32 v3.0.0 and tef6686-esp32-idf.
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #include "tef6686_patch_stream.h"
 #include "tef6686_patch_data.h"
 #include <string.h>
@@ -45,7 +52,7 @@ static bool send_blocks(const uint8_t *factory, size_t factory_size,
                         uint16_t block_bytes,
                         tef_stream_write_fn write_fn)
 {
-    /* Stack buffer is strictly bounded to 97 bytes (1-byte 0x1B header + <=96 B payload). */
+    /* Stack buffer is strictly bounded to 49 bytes (1-byte 0x1B header + <=48 B payload). */
     uint8_t buf[TEF_BLOCK_FAST_BYTES + 1U];
     const uint16_t total_bytes = (uint16_t)(total_items * item_size);
 

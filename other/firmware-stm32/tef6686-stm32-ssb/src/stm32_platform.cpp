@@ -1,9 +1,36 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  TEF6686 Headless STM32F072C8T6 Firmware (PE5PVB v3.0.0 SSB/IQ DSP)
+ *  Derived from FM-DX Tuner (Copyright (C) 2024-2025 Konrad Kosmatka).
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #include "stm32_platform.h"
 #include "stm32_usb_cdc.h"
 #include "../Config.h"
 #include <Arduino.h>
 #include <stm32f0xx_hal.h>
 #include <tusb.h>
+
+/* Magic tag stored in RTC->BKP0R across software reset to enter ROM DFU cleanly
+ * in Thread mode rather than jumping directly from PendSV_Handler. */
+#define BOOT_DFU_MAGIC 0x54454642UL
+
+static void jump_to_rom_dfu_thread_mode(void)
+{
+    SysTick->CTRL = 0;
+    SysTick->LOAD = 0;
+    SysTick->VAL = 0;
+
+    __HAL_SYSCFG_REMAPMEMORY_SYSTEMFLASH();
+
+    const uint32_t addr = 0x1FFFC800UL;
+    __set_MSP(*(volatile uint32_t *)addr);
+    void (*bootloader)(void) = (void (*)(void))(*(volatile uint32_t *)(addr + 4UL));
+    bootloader();
+    while (1) {
+    }
+}
 
 void stm32_platform_setup(void)
 {
@@ -44,27 +71,16 @@ size_t stm32_read_serial_number(uint16_t *out)
     return 24U;
 }
 
+/* Safe from both Thread mode and PendSV Handler mode: arm RTC backup magic and
+ * perform NVIC_SystemReset() so SystemClock_Config() enters ROM DFU in Thread mode. */
 void stm32_enter_bootloader(void)
 {
     tud_disconnect();
-
-    NVIC->ICER[0] = 0xFFFFFFFFUL;
-    RCC->APB1ENR = 0;
-    RCC->APB2ENR = 0;
-    RCC->AHBENR = RCC_AHBENR_SRAMEN | RCC_AHBENR_FLITFEN;
-
-    HAL_RCC_DeInit();
-
-    SysTick->CTRL = 0;
-    SysTick->LOAD = 0;
-    SysTick->VAL = 0;
-
-    __HAL_SYSCFG_REMAPMEMORY_SYSTEMFLASH();
-
-    const uint32_t addr = 0x1FFFC800UL;
-    __set_MSP(*(uint32_t *)addr);
-    void (*bootloader)(void) = (void (*)(void))(*((uint32_t *)(addr + 4UL)));
-    bootloader();
+    RCC->APB1ENR |= RCC_APB1ENR_PWREN;
+    PWR->CR |= PWR_CR_DBP;
+    RTC->BKP0R = BOOT_DFU_MAGIC;
+    __DSB();
+    NVIC_SystemReset();
     while (1) {
     }
 }
@@ -79,22 +95,23 @@ extern "C" void PendSV_Handler(void)
 {
     tud_task_ext(0, true);
 
-    if (usb_cdc_tx_available()) {
-        while (usb_cdc_tx_available()) {
-            uint8_t v = usb_cdc_tx_pop();
-            tud_cdc_n_write_char(0, (char)v);
-            if (v == '\n') {
-                tud_cdc_n_write_flush(0);
-            }
-        }
-        tud_cdc_n_write_flush(0);
+    if (usb_cdc_tx_drain()) {
         tud_task_ext(0, true);
     }
 }
 
 extern "C" void SystemClock_Config(void)
 {
-    RCC_OscInitTypeDef osc = {0};
+    /* Early Thread-mode check right after software reset for DFU bootloader entry. */
+    RCC->APB1ENR |= RCC_APB1ENR_PWREN;
+    if (RTC->BKP0R == BOOT_DFU_MAGIC) {
+        PWR->CR |= PWR_CR_DBP;
+        RTC->BKP0R = 0U;
+        __DSB();
+        jump_to_rom_dfu_thread_mode();
+    }
+
+    RCC_OscInitTypeDef osc{};
 #if STM32_USE_INTERNAL_CLOCK
     osc.OscillatorType = RCC_OSCILLATORTYPE_HSI | RCC_OSCILLATORTYPE_HSI48;
     osc.HSIState = RCC_HSI_ON;
@@ -115,7 +132,7 @@ extern "C" void SystemClock_Config(void)
         Error_Handler();
     }
 
-    RCC_ClkInitTypeDef clk = {0};
+    RCC_ClkInitTypeDef clk{};
     clk.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1;
     clk.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
     clk.AHBCLKDivider = RCC_SYSCLK_DIV1;
@@ -125,7 +142,7 @@ extern "C" void SystemClock_Config(void)
         Error_Handler();
     }
 
-    RCC_PeriphCLKInitTypeDef periph = {0};
+    RCC_PeriphCLKInitTypeDef periph{};
     periph.PeriphClockSelection = RCC_PERIPHCLK_USB;
     periph.UsbClockSelection = STM32_USE_INTERNAL_CLOCK ? RCC_USBCLKSOURCE_HSI48 : RCC_USBCLKSOURCE_PLL;
 
@@ -134,7 +151,7 @@ extern "C" void SystemClock_Config(void)
     }
 
 #if STM32_USE_INTERNAL_CLOCK
-    RCC_CRSInitTypeDef crs = {0};
+    RCC_CRSInitTypeDef crs{};
     crs.Prescaler = RCC_CRS_SYNC_DIV1;
     crs.Source = RCC_CRS_SYNC_SOURCE_USB;
     crs.Polarity = RCC_CRS_SYNC_POLARITY_RISING;

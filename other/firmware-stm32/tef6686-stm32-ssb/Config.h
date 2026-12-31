@@ -1,3 +1,9 @@
+/*  SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *  TEF6686 Headless STM32F072C8T6 Firmware (PE5PVB v3.0.0 SSB/IQ DSP)
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ */
+
 #ifndef TEF_STM32_CONFIG_H
 #define TEF_STM32_CONFIG_H
 
@@ -53,23 +59,17 @@
 #define TEF_ENABLE_SAM_FOLLOW 1
 #endif
 
-/* Enable XDR-GTK spectrum scan command (S) and diagnostic helpers */
-#ifndef TEF_ENABLE_SCAN
-#define TEF_ENABLE_SCAN 1
-#endif
-
+/* Enable diagnostic helpers (G?, G?i, G?s) */
 #ifndef TEF_ENABLE_DIAG
 #define TEF_ENABLE_DIAG 1
 #endif
 
-/* Slim profile disables optional scan/diag/air while keeping CDC+UAC2+SSB+IQ */
+/* Slim profile disables optional diag/air while keeping CDC+UAC2+SSB+IQ */
 #ifndef TEF_SLIM_BUILD
 #define TEF_SLIM_BUILD 0
 #endif
 
 #if TEF_SLIM_BUILD
-#undef TEF_ENABLE_SCAN
-#define TEF_ENABLE_SCAN 0
 #undef TEF_ENABLE_DIAG
 #define TEF_ENABLE_DIAG 0
 #undef TEF_ENABLE_AIR

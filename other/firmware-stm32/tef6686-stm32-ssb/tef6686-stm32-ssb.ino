@@ -1,11 +1,15 @@
 /*  SPDX-License-Identifier: GPL-3.0-or-later
  *
  *  TEF6686 Headless STM32F072C8T6 Firmware with PE5PVB v3.0.0 SSB/CW/SAM/NFM + IQ DSP
- *  - USB CDC (XDR-GTK + @ extended protocol)
+ *  Derived from FM-DX Tuner (Copyright (C) 2023-2025 Konrad Kosmatka) and
+ *  PE5PVB/TEF6686_ESP32 v3.0.0.
+ *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
+ *
+ *  - USB CDC (XDR-GTK + @ extended protocol, flow-controlled 256 B TX ring)
  *  - USB UAC2 48 kHz 16-bit stereo audio over SPI1 I2S Slave (PA4/PA5/PA7)
  *  - Bare-metal I2C1 Master on PB6/PB7 (AF1)
  *  - Single-chip compile-time patch selection (TEF_CHIP_V205 or TEF_CHIP_V102)
- *    with <= 97 B stack streaming patch sender (zero 6 KB RAM buffer)
+ *    with <= 49 B stack buffer streaming patch sender (zero 6 KB RAM buffer)
  */
 
 #include "Config.h"
