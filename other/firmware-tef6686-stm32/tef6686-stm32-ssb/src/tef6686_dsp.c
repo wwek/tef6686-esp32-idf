@@ -921,6 +921,35 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
     return true;
 }
 
+bool tef_tune_scan_khz(uint32_t freq_khz, tef_demod_t demod)
+{
+    if (!s_st.initialized || s_st.iq_active) {
+        return false;
+    }
+    /* Fast Jump tune (mode=4) when stepping within WFM NORMAL patch. */
+    if (demod == TEF_DEMOD_WFM && s_st.demod == TEF_DEMOD_WFM &&
+        s_st.patch_variant == TEF_PATCH_NORMAL && !s_st.patch_shared) {
+        uint32_t min_khz = (TEF_CHIP_VERSION == 205U) ? 64000UL : 65000UL;
+        if (freq_khz < min_khz || freq_khz > 108000UL) {
+            return false;
+        }
+        uint8_t rem_khz = (uint8_t)(freq_khz % 10UL);
+        if (!s_fm_khz_valid || s_fm_khz != rem_khz) {
+            if (!tef_write_mem(CELL_FM_KHZ, rem_khz, true)) {
+                return false;
+            }
+            s_fm_khz = rem_khz;
+            s_fm_khz_valid = true;
+        }
+        if (!cmd2(MOD_FM, CMD_TUNE_TO, 4U, (uint16_t)(freq_khz / 10UL))) {
+            return false;
+        }
+        s_st.freq_hz = freq_khz * 1000UL;
+        return true;
+    }
+    return tef_tune_hz(freq_khz * 1000UL, demod);
+}
+
 bool tef_set_demod(tef_demod_t demod)
 {
     if (!s_st.initialized || s_st.iq_active) {
@@ -1021,6 +1050,19 @@ bool tef_set_bandwidth_hz(uint32_t bw_hz)
         return true;
     }
 
+    if (bw_hz == 0UL) {
+        /* Standard XDR W0 (auto/default) on non-WFM bands: map to a sensible
+         * demod-specific default instead of collapsing to the narrowest 1800 Hz filter. */
+        if (s_st.demod == TEF_DEMOD_NFM) {
+            bw_hz = 12000UL;
+        } else if (s_st.demod == TEF_DEMOD_USB || s_st.demod == TEF_DEMOD_LSB ||
+                   s_st.demod == TEF_DEMOD_CW) {
+            bw_hz = 3000UL;
+        } else {
+            bw_hz = 4000UL;
+        }
+    }
+
 #if TEF_ENABLE_AM_FILTERS
     uint8_t best = 1U;
     uint32_t best_diff = 0xFFFFFFFFUL;
@@ -1085,6 +1127,11 @@ bool tef_set_mute(bool muted)
 {
     s_muted = muted;
     return cmd1(MOD_AUDIO, AUD_SET_MUTE, muted ? 1U : 0U);
+}
+
+bool tef_is_muted(void)
+{
+    return s_muted;
 }
 
 bool tef_set_output_mode(uint8_t mode)

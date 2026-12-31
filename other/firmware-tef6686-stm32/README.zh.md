@@ -57,10 +57,10 @@ other/firmware-tef6686-stm32/
 
 | 变体 | 目标芯片 | 功能集 | `text` | `data` | `bss` | Flash（`text+data` / 65,536 B） | RAM（`data+bss` / 16,384 B） |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **`v205-full`** | V205（F8605） | CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + 航空波段 AIR + 14 档 AM 滤波 + LOWIF12 + 立体声 IQ（draft）+ `@DIAG` | 40,208 | 56 | 6,096 | **40,264 B（61.44%）**，余 25,272 B | **6,152 B（37.55%）**，余 10,232 B |
-| **`v205-slim`** | V205（F8605） | 精简版（`TEF_SLIM_BUILD=1`）：保留 CDC + UAC2 + SSB/CW/SAM/NFM + 14 档 AM + IQ，关闭 AIR 与 `@DIAG` 计数器 | 39,236 | 56 | 6,080 | **39,292 B（59.95%）**，余 26,244 B | **6,136 B（37.45%）**，余 10,248 B |
-| **`v102-full`** | V102（F8602） | CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + 航空波段 AIR + 14 档 AM 滤波 + LOWIF12 + `@DIAG` | 41,196 | 56 | 6,096 | **41,252 B（62.95%）**，余 24,284 B | **6,152 B（37.55%）**，余 10,232 B |
-| **`v102-slim`** | V102（F8602） | 精简版（`TEF_SLIM_BUILD=1`）：保留 CDC + UAC2 + SSB/CW/SAM/NFM + 14 档 AM + LOWIF12，关闭 AIR 与 `@DIAG` 计数器 | 40,136 | 56 | 6,080 | **40,192 B（61.33%）**，余 25,344 B | **6,136 B（37.45%）**，余 10,248 B |
+| **`v205-full`** | V205（F8605） | CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + 航空波段 AIR + 14 档 AM 滤波 + LOWIF12 + 立体声 IQ（draft）+ `S*` 扫频 + `@DIAG` | 41,572 | 56 | 6,152 | **41,628 B（63.52%）**，余 23,908 B | **6,208 B（37.89%）**，余 10,176 B |
+| **`v205-slim`** | V205（F8605） | 精简版（`TEF_SLIM_BUILD=1`）：保留 CDC + UAC2 + SSB/CW/SAM/NFM + 14 档 AM + IQ + `S*` 扫频，关闭 AIR 与 `@DIAG` 计数器 | 40,452 | 56 | 6,128 | **40,508 B（61.81%）**，余 25,028 B | **6,184 B（37.74%）**，余 10,200 B |
+| **`v102-full`** | V102（F8602） | CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + 航空波段 AIR + 14 档 AM 滤波 + LOWIF12 + `S*` 扫频 + `@DIAG` | 42,576 | 56 | 6,152 | **42,632 B（65.05%）**，余 22,904 B | **6,208 B（37.89%）**，余 10,176 B |
+| **`v102-slim`** | V102（F8602） | 精简版（`TEF_SLIM_BUILD=1`）：保留 CDC + UAC2 + SSB/CW/SAM/NFM + 14 档 AM + LOWIF12 + `S*` 扫频，关闭 AIR 与 `@DIAG` 计数器 | 41,352 | 56 | 6,128 | **41,408 B（63.18%）**，余 24,128 B | **6,184 B（37.74%）**，余 10,200 B |
 
 > 通过单芯片编译宏二选一、直引 `components/tef6686/` 裸补丁（无冗余 24 B I2C 帧头）、<= 49 B 栈缓冲流式分块合并发送器、裸寄存器 I2C1、以及 `-Os -flto` + `hal_conf_extra.h` 裁剪，相比双补丁旧版纯 FM 固件反省 ~23 KB Flash，同时塞入完整 v3.0.0 SSB/CW/SAM/NFM/AIR/IQ DSP。
 
@@ -109,7 +109,8 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/v102-full/tef6
 - 会话：`x`（启动并初始化 TEF6686，成功回 `OK`，失败回 `E_INIT`）、`X`（休眠退出）
 - 调谐与模式：`M0`（WFM）、`M1`（AM）、`T<khz>`（若处于 IQ 模式自动退出后调谐；按频段自动切 WFM / AM / 航空波段）
 - 射频与音频：`D<0..2>`（去加重 50us/75us/关）、`A<0..3>`（RF AGC）、`V<att_db>`（衰减）、`W<bw_hz>`（带宽）、`Y<0..100>`（音量）、`Q<val>`（静噪）、`B<0..2>`（立体声/单声道/MPX）
-- **现代 `fm-dx-webserver` 默认语义**：`G<eq><ims>`（cEQ 与 iMS 开关，如 `G11`）、`Z<0..3>`（单 SMA 天线协议占位回显），以及诊断快捷命令 `G?`（`@INFO`）、`G?i`（`DI2S`）、`G?s`（`DSCAN`）。本固件省略频谱扫描 `S`。
+- **标准频谱扫描（`S*`）**：支持 `Sa<起频kHz>`、`Sb<止频kHz>`、`Sc<步进kHz>`、`Sw<带宽Hz>`、`Sz<天线>`（占位）、`S`（单次扫频）、`Sm`（连续扫频），输出标准 XDR 单行格式 `U<f1>=<dbf1>,<f2>=<dbf2>,...\n`；收到任意新命令自动中止扫频并恢复原频点、带宽与静音状态。
+- **现代 `fm-dx-webserver` 默认语义**：`G<eq><ims>`（严格 2 位 `G00..G11` 控制 cEQ 与 iMS）、`Z<0..3>`（单 SMA 天线协议占位回显），以及诊断快捷命令 `G?`（`@INFO`）、`G?i`（`DI2S`）、`G?s`（`DSCAN`）。
 
 ### 扩展 `@` 命令（与 `TEFDeck` 及主仓 ESP-IDF 对齐）
 
