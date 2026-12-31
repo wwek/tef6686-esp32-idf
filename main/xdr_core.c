@@ -19,6 +19,7 @@
 #include "tef6686.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
+#include "tuner_rules.h"
 #include "tuner_spectrum.h"
 #include "version.h"
 #include "wifi_manager.h"
@@ -1009,7 +1010,12 @@ static void ext_handle_mode(xdr_ext_ctx_t *e, char **tokens, int count)
     // app_settings_set_ext_demod() exits active @SIG baseband mode before switching demod.
     esp_err_t err = app_settings_set_ext_demod(demod);
     if (err != ESP_OK) {
-        ext_send_esp_error(e, err);
+        if (err == ESP_ERR_NOT_SUPPORTED) {
+            // Demodulator is implemented, but disallowed on the active band (e.g. NFM/SSB on FM).
+            ext_send_error_detail(e, "band", "demod_band_mismatch");
+        } else {
+            ext_send_esp_error(e, err);
+        }
         return;
     }
     if (was_raw && !xdr_raw_mode_active()) {
@@ -1545,6 +1551,28 @@ static void ext_handle_sig(xdr_ext_ctx_t *e, char **tokens, int count)
         if (!abort_active_scan_and_wait(&aborted) || !tuner_controller_abort_seek()) {
             ext_send_error(e, "busy");
             return;
+        }
+        // Distinguish band mismatch from frequency alignment / invalid range.
+        bool fm_path = (profile == TUNER_DISC_PROFILE_FM28 ||
+                        profile == TUNER_DISC_PROFILE_FM32 ||
+                        profile == TUNER_DISC_PROFILE_FM36 ||
+                        profile == TUNER_DISC_PROFILE_FM42 ||
+                        profile == TUNER_DISC_PROFILE_FM48);
+        tuner_ext_state_t ext_state = {0};
+        tuner_controller_get_ext_state(&ext_state);
+        uint32_t freq_hz = ext_state.freq_hz;
+        if (fm_path) {
+            if (freq_hz < TUNER_RULE_FM_MIN_HZ || freq_hz > TUNER_RULE_FM_MAX_HZ) {
+                ext_send_error_detail(e, "band", "disc_fm_only");
+                return;
+            }
+        } else {
+            bool in_am = (freq_hz >= TUNER_RULE_AM_MIN_HZ && freq_hz <= TUNER_RULE_AM_MAX_HZ);
+            bool in_air = (freq_hz >= TUNER_RULE_AIR_MIN_HZ && freq_hz <= TUNER_RULE_AIR_MAX_HZ);
+            if (!in_am && !in_air) {
+                ext_send_error_detail(e, "band", "disc_am_only");
+                return;
+            }
         }
         esp_err_t err = tuner_controller_set_disc_profile(profile);
         if (err != ESP_OK) {

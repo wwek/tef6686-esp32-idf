@@ -174,16 +174,33 @@ void delayMicroseconds(unsigned int us) { g_now_us += (uint32_t)us; }
 uint32_t millis(void) { return g_now_ms; }
 uint32_t micros(void) { return g_now_us; }
 
-static char g_rx_buf[256];
-static size_t g_rx_len = 0;
-static size_t g_rx_pos = 0;
+static char g_rx_fifo[1024];
+static size_t g_rx_fifo_len = 0;
+static size_t g_rx_fifo_pos = 0;
+static uint8_t g_rx_ring[128];
+static uint8_t g_rx_ring_head = 0;
+static uint8_t g_rx_ring_tail = 0;
 static char g_tx_buf[1024];
 static size_t g_tx_len = 0;
 
+static void rx_ring_pump(void)
+{
+    while (g_rx_fifo_pos < g_rx_fifo_len) {
+        uint8_t next = (uint8_t)((g_rx_ring_head + 1U) & 127U);
+        if (next == g_rx_ring_tail) {
+            break;
+        }
+        g_rx_ring[g_rx_ring_head] = (uint8_t)g_rx_fifo[g_rx_fifo_pos++];
+        g_rx_ring_head = next;
+    }
+}
+
 static void cdc_reset(void)
 {
-    g_rx_len = 0;
-    g_rx_pos = 0;
+    g_rx_fifo_len = 0;
+    g_rx_fifo_pos = 0;
+    g_rx_ring_head = 0;
+    g_rx_ring_tail = 0;
     g_tx_len = 0;
     g_tx_buf[0] = '\0';
 }
@@ -191,15 +208,48 @@ static void cdc_reset(void)
 static void cdc_feed_and_run(const char *cmd)
 {
     cdc_reset();
-    g_rx_len = strlen(cmd);
-    assert(g_rx_len < sizeof(g_rx_buf));
-    memcpy(g_rx_buf, cmd, g_rx_len);
+    g_rx_fifo_len = strlen(cmd);
+    assert(g_rx_fifo_len < sizeof(g_rx_fifo));
+    memcpy(g_rx_fifo, cmd, g_rx_fifo_len);
+    rx_ring_pump();
     xdr_proto_loop();
 }
 
-uint8_t usb_cdc_rx_available(void) { return (uint8_t)(g_rx_len - g_rx_pos); }
-uint8_t usb_cdc_rx_read(void) { return (g_rx_pos < g_rx_len) ? (uint8_t)g_rx_buf[g_rx_pos++] : 0U; }
-void usb_cdc_rx_flush(void) { g_rx_pos = g_rx_len; }
+uint8_t usb_cdc_rx_available(void)
+{
+    uint8_t avail = (uint8_t)((g_rx_ring_head - g_rx_ring_tail) & 127U);
+    if (avail == 0U && g_rx_fifo_pos < g_rx_fifo_len) {
+        rx_ring_pump();
+        avail = (uint8_t)((g_rx_ring_head - g_rx_ring_tail) & 127U);
+    }
+    return avail;
+}
+
+uint8_t usb_cdc_rx_read(void)
+{
+    if (g_rx_ring_head == g_rx_ring_tail) {
+        return 0U;
+    }
+    uint8_t v = g_rx_ring[g_rx_ring_tail];
+    g_rx_ring_tail = (uint8_t)((g_rx_ring_tail + 1U) & 127U);
+    if (g_rx_fifo_pos < g_rx_fifo_len) {
+        rx_ring_pump();
+    }
+    return v;
+}
+
+void usb_cdc_rx_flush(void)
+{
+    g_rx_ring_tail = g_rx_ring_head;
+    if (g_rx_fifo_pos < g_rx_fifo_len) {
+        rx_ring_pump();
+    }
+}
+
+void usb_cdc_rx_pump(void)
+{
+    rx_ring_pump();
+}
 
 void usb_cdc_putc(char c)
 {
@@ -509,12 +559,42 @@ static void test_protocol_auto_iq_and_rollback(void)
 
     /* Overlong line (>= 128 B) rejected explicitly with @ERR,range,line_too_long */
     {
-        char big[140];
-        memset(big, 'A', 135);
-        big[135] = '\n';
-        big[136] = '\0';
-        cdc_feed_and_run(big);
-        assert(strcmp(g_tx_buf, "@ERR,range,line_too_long\n") == 0);
+        size_t test_lens[] = {127, 128, 129, 256, 259};
+        const char *eols[] = {"\n", "\r\n"};
+        for (size_t ei = 0; ei < 2U; ei++) {
+            const char *eol = eols[ei];
+            size_t eol_len = strlen(eol);
+            for (size_t i = 0; i < sizeof(test_lens) / sizeof(test_lens[0]); i++) {
+                size_t len = test_lens[i];
+                char big[512];
+                memset(big, 'u', len);
+                memcpy(big + len, eol, eol_len + 1U);
+                cdc_feed_and_run(big);
+                if (len <= 127U) {
+                    assert(g_tx_buf[0] == '\0');
+                } else {
+                    assert(strcmp(g_tx_buf, "@ERR,range,line_too_long\n") == 0);
+                }
+                /* Immediate next command must succeed cleanly without delayed errors. */
+                cdc_feed_and_run("x\n");
+                assert(strncmp(g_tx_buf, "\nOK\nT", 5) == 0);
+            }
+            for (size_t len = 300U; len <= 330U; len++) {
+                char big[512];
+                memset(big, 'u', len);
+                memcpy(big + len, eol, eol_len + 1U);
+                cdc_feed_and_run(big);
+                assert(strcmp(g_tx_buf, "@ERR,range,line_too_long\n") == 0);
+                cdc_feed_and_run("x\n");
+                assert(strncmp(g_tx_buf, "\nOK\nT", 5) == 0);
+            }
+        }
+        /* Pipelined overlong line followed immediately by x\n in one RX burst. */
+        char combo[512];
+        memset(combo, 'u', 310U);
+        memcpy(combo + 310U, "\r\nx\n", 5U);
+        cdc_feed_and_run(combo);
+        assert(strncmp(g_tx_buf, "@ERR,range,line_too_long\n\nOK\nT", 30) == 0);
     }
 
     /* Full unlocked frequency range on @TUNE (AM 5k..32.766M, FM 46M..327.1M) */
@@ -561,6 +641,18 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "I100\n") == 0);
     cdc_feed_and_run("I30\n");
     assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("I1001\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("Iabc\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("I\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("I31\n");
+    assert(strcmp(g_tx_buf, "I31\n") == 0);
+    cdc_feed_and_run("I1000\n");
+    assert(strcmp(g_tx_buf, "I1000\n") == 0);
+    cdc_feed_and_run("I100\n");
+    assert(strcmp(g_tx_buf, "I100\n") == 0);
     cdc_feed_and_run("V101\n");
     assert(g_tx_buf[0] == '\0');
     cdc_feed_and_run("V18\n");
@@ -631,8 +723,9 @@ static void test_protocol_auto_iq_and_rollback(void)
 
     /* xdr_proto_hello() must not flush pipelined @CAP from RX buffer */
     cdc_reset();
-    memcpy(g_rx_buf, "@CAP\n", 5);
-    g_rx_len = 5;
+    memcpy(g_rx_fifo, "@CAP\n", 5);
+    g_rx_fifo_len = 5;
+    rx_ring_pump();
     xdr_proto_hello();
     assert(strstr(g_tx_buf, "\nOK\n") != NULL);
     assert(usb_cdc_rx_available() == 5U);

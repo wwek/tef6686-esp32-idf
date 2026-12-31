@@ -261,3 +261,25 @@ tuner_fm_bw_plan_t tuner_rule_plan_fm_bw_restore(uint16_t fm_custom_bw_khz,
 
     return plan;
 }
+
+bool tuner_rule_polar_allowed(bool polar_supported,
+                              bool oirt_only,
+                              uint32_t polar_max_khz,
+                              int band,
+                              int demod,
+                              uint32_t freq_hz)
+{
+    if (!polar_supported) {
+        return false;
+    }
+    if (demod != TUNER_RULE_DEMOD_WFM) {
+        return false;
+    }
+    if (band != TUNER_RULE_BAND_FM && band != TUNER_RULE_BAND_OIRT) {
+        return false;
+    }
+    if (oirt_only && freq_hz > polar_max_khz * 1000U) {
+        return false;
+    }
+    return true;
+}

@@ -94,6 +94,7 @@ extern "C" void USB_IRQHandler(void)
 extern "C" void PendSV_Handler(void)
 {
     tud_task_ext(0, true);
+    usb_cdc_rx_pump();
 
     if (usb_cdc_tx_drain()) {
         tud_task_ext(0, true);

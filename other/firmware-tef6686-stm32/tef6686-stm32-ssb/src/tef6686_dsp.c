@@ -1407,14 +1407,9 @@ static bool tef_disable_postprocessing_raw(bool stereo_iq)
     ok = ok && cmd2(MOD_AUDIO, AUD_SET_ANA_OUT, TEF_AUDIO_SIG_DAC_LR, 1U);
     ok = ok && cmd2(MOD_AUDIO, AUD_SET_OUTPUT_SRC, TEF_AUDIO_SIG_DAC_LR, TEF_AUDIO_SRC_DSP);
 #if AUDIO_I2S_ENABLED
+    /* AUD_SET_DIG_IO is already configured by tef_load_image() -> tef_apply_audio_route()
+     * before stm32_i2s_start(); avoid re-issuing it here while SPI1 I2S RX is active. */
     ok = ok && cmd2(MOD_AUDIO, AUD_SET_OUTPUT_SRC, TEF_AUDIO_SIG_IIS_SD_1, TEF_AUDIO_SRC_DSP);
-    {
-        uint16_t dig[5] = {
-            TEF_AUDIO_SIG_IIS_SD_1, 2U, 16U,
-            (uint16_t)(AUDIO_I2S_MASTER ? 256U : 0U), 4800U
-        };
-        ok = ok && tef_cmd_write(MOD_AUDIO, AUD_SET_DIG_IO, 5U, dig);
-    }
 #endif
     ok = ok && cmd1(MOD_AUDIO, AUD_SET_VOLUME, 0);
     ok = ok && cmd1(MOD_AUDIO, AUD_SET_MUTE, 0);

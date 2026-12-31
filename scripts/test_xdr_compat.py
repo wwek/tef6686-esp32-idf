@@ -338,6 +338,15 @@ int main(void) {
     // 1e) feat= includes cw_narrow when SSB/CW supported (P2-2)
     MUST(strstr(lines[1], "cw_narrow") != NULL);
 
+    // 8) Layer A I<31..1000> strict interval validation
+    int32_t iv = 0;
+    MUST(!xdr_parse_strict_i32("30", false, 31, 1000, &iv));
+    MUST(xdr_parse_strict_i32("31", false, 31, 1000, &iv) && iv == 31);
+    MUST(xdr_parse_strict_i32("1000", false, 31, 1000, &iv) && iv == 1000);
+    MUST(!xdr_parse_strict_i32("1001", false, 31, 1000, &iv));
+    MUST(!xdr_parse_strict_i32("abc", false, 31, 1000, &iv));
+    MUST(!xdr_parse_strict_i32("", false, 31, 1000, &iv));
+
     return 0;
 }
 '''
@@ -650,6 +659,9 @@ def static_checks(checker):
                   and 'tuner_demod_from_name' in mode_fn,
                   "xdr_core: @MODE is pure demod (iq/disc removed)")
     checker.check('ext_send_error_detail(e, "band", "iq_am_band_only")' in core
+                  and 'ext_send_error_detail(e, "band", "disc_fm_only")' in core
+                  and 'ext_send_error_detail(e, "band", "disc_am_only")' in core
+                  and 'ext_send_error_detail(e, "band", "demod_band_mismatch")' in core
                   and 'ext_send_error_detail(e, "unsupported", "chip")' in core
                   and 'ext_send_error_detail(e, "unsupported", "profile")' in core
                   and 'ext_send_error_detail(e, "failed", "nomem")' in core,

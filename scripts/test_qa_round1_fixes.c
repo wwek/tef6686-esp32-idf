@@ -297,6 +297,32 @@ static void test_p1_4_strict_bounds(void)
     CHECK(!tuner_rule_am_bw_khz_valid(999U));
 }
 
+// P2-E: Polar stereo eligibility (V102 OIRT <= 74 MHz vs V205 full WFM FM/OIRT)
+static void test_p2_e_polar_allowed(void)
+{
+    // V102: allowed on WFM OIRT/FM at <= 74 MHz, disallowed above 74 MHz
+    CHECK(tuner_rule_polar_allowed(true, true, 74000U,
+                                   TUNER_RULE_BAND_OIRT, TUNER_RULE_DEMOD_WFM, 70000000U));
+    CHECK(tuner_rule_polar_allowed(true, true, 74000U,
+                                   TUNER_RULE_BAND_OIRT, TUNER_RULE_DEMOD_WFM, 74000000U));
+    CHECK(!tuner_rule_polar_allowed(true, true, 74000U,
+                                    TUNER_RULE_BAND_FM, TUNER_RULE_DEMOD_WFM, 74001000U));
+    CHECK(!tuner_rule_polar_allowed(true, true, 74000U,
+                                    TUNER_RULE_BAND_FM, TUNER_RULE_DEMOD_WFM, 97500000U));
+    // V205: allowed across WFM FM/OIRT
+    CHECK(tuner_rule_polar_allowed(true, false, 108000U,
+                                   TUNER_RULE_BAND_FM, TUNER_RULE_DEMOD_WFM, 97500000U));
+    // Disallowed when unsupported, non-WFM, or non-FM/OIRT band
+    CHECK(!tuner_rule_polar_allowed(false, false, 108000U,
+                                    TUNER_RULE_BAND_FM, TUNER_RULE_DEMOD_WFM, 70000000U));
+    CHECK(!tuner_rule_polar_allowed(true, false, 108000U,
+                                    TUNER_RULE_BAND_FM, TUNER_RULE_DEMOD_AM, 70000000U));
+    CHECK(!tuner_rule_polar_allowed(true, false, 108000U,
+                                    TUNER_RULE_BAND_AIR, TUNER_RULE_DEMOD_WFM, 118000000U));
+    CHECK(!tuner_rule_polar_allowed(true, false, 108000U,
+                                    TUNER_RULE_BAND_MW, TUNER_RULE_DEMOD_WFM, 999000U));
+}
+
 int main(void)
 {
     test_p0_1_xdr_line_framer();
@@ -305,6 +331,7 @@ int main(void)
     test_p1_2_demod_state_machine();
     test_p1_3_fm_auto_bw_restore();
     test_p1_4_strict_bounds();
+    test_p2_e_polar_allowed();
 
     printf("test_qa_round1_fixes: %d passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;

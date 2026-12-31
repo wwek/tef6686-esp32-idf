@@ -106,3 +106,12 @@ typedef struct {
 
 tuner_fm_bw_plan_t tuner_rule_plan_fm_bw_restore(uint16_t fm_custom_bw_khz,
                                                  uint16_t legacy_fm_bw_khz);
+
+// Polar stereo eligibility guard. On V102 (oirt_only=true), polar stereo is
+// only valid on WFM FM/OIRT at or below polar_max_khz (74 MHz).
+bool tuner_rule_polar_allowed(bool polar_supported,
+                              bool oirt_only,
+                              uint32_t polar_max_khz,
+                              int band,
+                              int demod,
+                              uint32_t freq_hz);

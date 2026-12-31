@@ -1461,6 +1461,50 @@ static uint32_t resolve_legacy_switch_freq_khz(const band_profile_t *profile, te
     return current_freq_khz;
 }
 
+static esp_err_t clear_polar_if_disallowed(tef_band_t target_band,
+                                           tef_demod_t demod,
+                                           uint32_t freq_hz)
+{
+    bool polar_was_active;
+    uint8_t polar_mode;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    polar_was_active = s_polar_active;
+    polar_mode = s_ext_settings.polar_mode;
+    xSemaphoreGive(s_state_mutex);
+
+    if (!polar_was_active && polar_mode == 0U) {
+        return ESP_OK;
+    }
+
+    tef_capabilities_t caps = {0};
+    if (tef6686_get_capabilities(&caps) != ESP_OK) {
+        return ESP_OK;
+    }
+
+    if (tuner_rule_polar_allowed(caps.supports_polar_stereo,
+                                 caps.polar_stereo_oirt_only,
+                                 caps.polar_stereo_max_khz,
+                                 (int)target_band,
+                                 (int)demod,
+                                 freq_hz)) {
+        return ESP_OK;
+    }
+
+    if (polar_was_active) {
+        esp_err_t perr = tef6686_patch_load(TEF_PATCH_NORMAL, true);
+        if (perr != ESP_OK) {
+            return perr;
+        }
+    }
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_polar_active = false;
+    s_polar_locked = false;
+    s_ext_settings.polar_mode = 0;
+    xSemaphoreGive(s_state_mutex);
+    return ESP_OK;
+}
+
 static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq_khz)
 {
     const band_profile_t *profile = band_profile_for(band);
@@ -1473,22 +1517,11 @@ static esp_err_t switch_to_band_internal(tef_band_t band, uint32_t *applied_freq
 
     current_freq_khz = resolve_legacy_switch_freq_khz(profile, band);
 
-    if (!band_is_fm(band)) {
-        bool polar_was_active;
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        polar_was_active = s_polar_active;
-        xSemaphoreGive(s_state_mutex);
-        if (polar_was_active) {
-            esp_err_t perr = tef6686_patch_load(TEF_PATCH_NORMAL, true);
-            if (perr != ESP_OK) {
-                return perr;
-            }
-            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-            s_polar_active = false;
-            s_polar_locked = false;
-            s_ext_settings.polar_mode = 0;
-            xSemaphoreGive(s_state_mutex);
-        }
+    esp_err_t perr = clear_polar_if_disallowed(band,
+                                               band_is_fm(band) ? TEF_DEMOD_WFM : TEF_DEMOD_AM,
+                                               current_freq_khz * 1000U);
+    if (perr != ESP_OK) {
+        return perr;
     }
 
     if (band_is_fm(band)) {
@@ -1900,27 +1933,9 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
         return ESP_ERR_TIMEOUT;
     }
 
-    bool polar_was_active;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    polar_was_active = s_polar_active;
-    xSemaphoreGive(s_state_mutex);
-    if (polar_was_active) {
-        tef_capabilities_t caps = {0};
-        if (tef6686_get_capabilities(&caps) == ESP_OK) {
-            bool must_exit_polar = caps.polar_stereo_oirt_only &&
-                                   freq_khz > caps.polar_stereo_max_khz;
-            if (must_exit_polar) {
-                esp_err_t perr = tef6686_patch_load(TEF_PATCH_NORMAL, true);
-                if (perr != ESP_OK) {
-                    return perr;
-                }
-                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-                s_polar_active = false;
-                s_polar_locked = false;
-                s_ext_settings.polar_mode = 0;
-                xSemaphoreGive(s_state_mutex);
-            }
-        }
+    esp_err_t perr = clear_polar_if_disallowed(TEF_BAND_FM, TEF_DEMOD_WFM, freq_khz * 1000U);
+    if (perr != ESP_OK) {
+        return perr;
     }
 
     esp_err_t err = tef6686_tune_fm(freq_khz);
@@ -1955,20 +1970,11 @@ esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
         return ESP_ERR_TIMEOUT;
     }
 
-    bool polar_was_active;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    polar_was_active = s_polar_active;
-    xSemaphoreGive(s_state_mutex);
-    if (polar_was_active) {
-        esp_err_t perr = tef6686_patch_load(TEF_PATCH_NORMAL, true);
-        if (perr != ESP_OK) {
-            return perr;
-        }
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        s_polar_active = false;
-        s_polar_locked = false;
-        s_ext_settings.polar_mode = 0;
-        xSemaphoreGive(s_state_mutex);
+    esp_err_t perr = clear_polar_if_disallowed(infer_am_band_from_freq(freq_khz),
+                                               TEF_DEMOD_AM,
+                                               freq_khz * 1000U);
+    if (perr != ESP_OK) {
+        return perr;
     }
 
     esp_err_t err = tef6686_tune_am(freq_khz);
@@ -2665,22 +2671,9 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod,
         }
     }
 
-    bool disable_polar = false;
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    if (s_polar_active && (demod != TEF_DEMOD_WFM || target_band == TEF_BAND_AIR)) {
-        disable_polar = true;
-    }
-    xSemaphoreGive(s_state_mutex);
-    if (disable_polar) {
-        esp_err_t perr = tef6686_patch_load(TEF_PATCH_NORMAL, true);
-        if (perr != ESP_OK) {
-            return perr;
-        }
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        s_polar_active = false;
-        s_polar_locked = false;
-        s_ext_settings.polar_mode = 0;
-        xSemaphoreGive(s_state_mutex);
+    esp_err_t perr = clear_polar_if_disallowed(target_band, demod, freq_hz);
+    if (perr != ESP_OK) {
+        return perr;
     }
 
     int32_t pitch_hz = 0;
@@ -3102,10 +3095,12 @@ esp_err_t tuner_controller_set_polar_mode(uint8_t mode)
     if (demod != TEF_DEMOD_WFM) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (band != TEF_BAND_FM && band != TEF_BAND_OIRT) {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    if (caps.polar_stereo_oirt_only && freq_hz > caps.polar_stereo_max_khz * 1000U) {
+    if (!tuner_rule_polar_allowed(caps.supports_polar_stereo,
+                                  caps.polar_stereo_oirt_only,
+                                  caps.polar_stereo_max_khz,
+                                  (int)band,
+                                  (int)demod,
+                                  freq_hz)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
 

@@ -20,6 +20,7 @@ extern "C" {
 uint8_t usb_cdc_rx_available(void);
 uint8_t usb_cdc_rx_read(void);
 void usb_cdc_rx_flush(void);
+void usb_cdc_rx_pump(void);
 
 uint16_t usb_cdc_tx_available(void);
 bool usb_cdc_tx_drain(void);
