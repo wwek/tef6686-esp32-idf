@@ -490,16 +490,14 @@ justify-content:center;
 }
 .inst-bar{
 margin-bottom:4px;
-padding:3px 6px;
-gap:4px;
-flex-wrap:nowrap;
-overflow-x:auto;
--webkit-overflow-scrolling:touch;
-scrollbar-width:none;
+padding:2px 5px;
+gap:3px;
+flex-wrap:wrap;
+justify-content:flex-start;
 max-width:100%;
 }
-.inst-bar::-webkit-scrollbar{display:none}
-.inst-chip{font-size:.68rem;padding:1px 5px}
+.inst-bar-group{display:flex;align-items:center;gap:3px;flex-wrap:nowrap}
+.inst-chip{font-size:.61rem;padding:1px 4px;border-radius:3px}
 .wrap.wrap-status main.grid{
 display:grid;
 grid-template-columns:minmax(0,1fr);
@@ -544,6 +542,11 @@ padding-bottom:1px;
 .wrap.wrap-status .presets-chips::-webkit-scrollbar,
 .wrap.wrap-status .spec-tabs::-webkit-scrollbar,
 .wrap.wrap-status .spec-controls::-webkit-scrollbar{display:none}
+.wrap.wrap-status .mode-bar{
+-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent 100%);
+mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent 100%);
+padding-right:18px;
+}
 .wrap.wrap-status .band-btn,
 .wrap.wrap-status .mode-btn,
 .wrap.wrap-status .step-mark,
@@ -567,18 +570,23 @@ min-width:44px;
 .wrap.wrap-status .step-mark{padding:6px 10px;min-width:46px}
 .wrap.wrap-status .hero-row{
 display:grid;
-grid-template-columns:repeat(4,minmax(0,1fr));
-gap:4px;
+grid-template-columns:48px minmax(0,1fr) 48px;
+align-items:center;
+gap:6px;
 padding:4px 5px;
 }
+.wrap.wrap-status .hero-row #tuneDownBtn,
+.wrap.wrap-status .hero-row #tuneUpBtn{display:none}
 .wrap.wrap-status .hero-row .freq-wrap{
-grid-column:1/-1;
-order:-1;
+grid-column:2;
+order:0;
 padding:0;
 }
-.wrap.wrap-status .freq{font-size:clamp(1.85rem,9vw,2.3rem);padding:0 4px;line-height:1.05}
-.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.55rem,7.2vw,1.95rem)}
-.wrap.wrap-status .hero-row .tune-btn{width:100%;height:44px;min-height:44px;font-size:1.15rem}
+.wrap.wrap-status .hero-row #seekDownBtn{grid-column:1;order:-1}
+.wrap.wrap-status .hero-row #seekUpBtn{grid-column:3;order:1}
+.wrap.wrap-status .freq{font-size:clamp(1.75rem,8.4vw,2.2rem);padding:0 2px;line-height:1.05}
+.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.45rem,6.6vw,1.85rem)}
+.wrap.wrap-status .hero-row .tune-btn{width:48px;height:44px;min-height:44px;font-size:1.1rem}
 .wrap.wrap-status .hero-pills{justify-content:center;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 .wrap.wrap-status .hero-pills::-webkit-scrollbar{display:none}
 .wrap.wrap-status .hero-pills .pill{padding:1px 6px;font-size:.66rem;flex:0 0 auto}
@@ -603,8 +611,8 @@ padding:0;
 .wrap.wrap-status #specBadge{flex:0 0 auto}
 .wrap.wrap-status #spectrumCard .spec-controls{gap:4px;align-items:center}
 .wrap.wrap-status .spec-est-note{display:none}
-.wrap.wrap-status #spectrumCard .spec-canvas{height:132px}
-.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:104px}
+.wrap.wrap-status #spectrumCard .spec-canvas{height:140px}
+.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:146px}
 .wrap.wrap-status .spec-tune-bar{grid-template-columns:48px minmax(0,1fr) minmax(52px,auto) 48px;gap:4px;padding:4px}
 .wrap.wrap-status .spec-tune-btn,
 .wrap.wrap-status .spec-tune-freq,
@@ -4280,9 +4288,13 @@ leftHz=-spanHz/2;
 }
 return {spanHz,centerHz,dialHz,leftHz};
 }
+function specLivePadX(width){
+return width<=520?{padL:8,padR:8}:{padL:40,padR:10};
+}
 function specLiveFreqFromX(localX,width,d){
-if(!d||!Number.isFinite(localX)||!Number.isFinite(width)||width<=50)return null;
-const padL=40,padR=10,pw=Math.max(10,width-padL-padR);
+if(!d||!Number.isFinite(localX)||!Number.isFinite(width)||width<=40)return null;
+const {padL,padR}=specLivePadX(width);
+const pw=Math.max(10,width-padL-padR);
 if(localX<padL||localX>padL+pw)return null;
 const {spanHz,centerHz,dialHz,leftHz}=specLiveBounds(d);
 const frac=(localX-padL)/pw;
@@ -4344,7 +4356,8 @@ if(!ch||!ro||!wf||!sourceCanvas||wf.classList.contains('hidden'))return;
 const w=sourceCanvas.getBoundingClientRect().width||sourceCanvas.clientWidth||880;
 const wfWrap=document.getElementById('specWfWrap');
 if(wfWrap&&wfWrap.classList.contains('hidden')){specHideWfCrosshair();return;}
-const padL=40,padR=10,pw=Math.max(10,w-padL-padR);
+const pads=(specMode==='live')?specLivePadX(w):{padL:40,padR:10};
+const padL=pads.padL,padR=pads.padR,pw=Math.max(10,w-padL-padR);
 if(localX<padL||localX>padL+pw){specHideWfCrosshair();return;}
 let label='';
 if(specMode==='live'&&liveLastData){
@@ -4377,7 +4390,8 @@ const g=specPrepCanvas();
 if(!g)return;
 const {ctx,w,h}=g;
 ctx.textBaseline='alphabetic';
-const padL=40,padR=10,padT=18,padB=22;
+const {padL,padR}=specLivePadX(w);
+const padT=18,padB=22;
 const pw=Math.max(20,w-padL-padR),ph=Math.max(20,h-padT-padB);
 const bg=liveTheme===0?'#f6f1e7':(liveTheme===2?'#110a07':'#060d18');
 const gridCol=liveTheme===0?'rgba(80,60,40,0.16)':'rgba(120,160,220,0.16)';
@@ -4454,7 +4468,8 @@ if(c0){c0.fillStyle=liveTheme===0?'#f6f1e7':'#05080d';c0.fillRect(0,0,cw,ch);}
 }
 const ctx=canvas.getContext('2d');
 if(!ctx)return;
-const padL=40,padR=10,pw=Math.max(10,cw-padL-padR);
+const {padL,padR}=specLivePadX(cw);
+const pw=Math.max(10,cw-padL-padR);
 const rowH=2;
 ctx.drawImage(canvas,0,0,cw,ch-rowH,0,rowH,cw,ch-rowH);
 ctx.fillStyle=liveTheme===0?'#f6f1e7':'#05080d';
