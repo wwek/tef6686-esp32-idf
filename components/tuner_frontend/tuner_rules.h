@@ -75,7 +75,7 @@ bool tuner_rule_am_freq_khz_valid(uint32_t freq_khz);
 bool tuner_rule_ext_freq_in_range(uint32_t freq_hz, int demod);
 
 // Infer target band for a validated (freq_hz, demod) pair.
-// WFM never maps to AIR; AIR is exclusively AM/SAM/NFM in 108..137 MHz.
+// WFM never maps to AIR; AIR is exclusively AM/SAM/NFM in 108..327.1 MHz.
 int tuner_rule_infer_band(uint32_t freq_hz, int demod);
 
 // Resolve a demodulator-only switch (without explicit band/frequency).

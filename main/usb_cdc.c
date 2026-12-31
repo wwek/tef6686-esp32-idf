@@ -10,7 +10,8 @@
 
 static const char *TAG = "usb_cdc";
 
-static xdr_line_framer_t s_rx_framer;
+static xdr_line_framer_t s_rx_framer = { .keep_dropping_on_flood = true };
+static portMUX_TYPE s_rx_framer_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_connected;
 static bool s_line_seen;
 
@@ -26,7 +27,9 @@ static void cdc_line_state_cb(int itf, cdcacm_event_t *event)
     s_connected = dtr || rts;
     if (!s_connected) {
         s_line_seen = false;
+        taskENTER_CRITICAL(&s_rx_framer_mux);
         xdr_line_framer_reset(&s_rx_framer);
+        taskEXIT_CRITICAL(&s_rx_framer_mux);
     }
     ESP_LOGI(TAG, "Line state: DTR=%d RTS=%d connected=%d", dtr, rts, s_connected);
 }
@@ -94,8 +97,10 @@ int usb_cdc_read_line(char *buf, int buf_size)
         s_line_seen = true;
         s_connected = true;
 
+        taskENTER_CRITICAL(&s_rx_framer_mux);
         xdr_line_result_t res = xdr_line_framer_push(&s_rx_framer, (char)byte,
                                                      buf, (size_t)buf_size);
+        taskEXIT_CRITICAL(&s_rx_framer_mux);
         if (res == XDR_LINE_READY) {
             return (int)strlen(buf);
         }

@@ -842,8 +842,9 @@ void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out)
     out->iq_zero_if = have_iq && iq.zero_if_supported;
     out->iq_draft_q = have_iq && iq.stereo_modes_draft_on_silicon;
 
+    bool wifi_on = (wifi_manager_get_mode() != WIFI_MGR_MODE_OFF);
     bool net_audio_avail = out->has_i2s && wifi_manager_is_enabled();
-    out->http_port = 80U;
+    out->http_port = wifi_on ? 80U : 0U;
     out->audio_http = net_audio_avail ? "/audio" : "";
     out->audio_ws = net_audio_avail ? "/ws/audio" : "";
     out->rtsp_port = (net_audio_avail && dev.rtsp_enabled)
@@ -1670,15 +1671,13 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
         return;
     }
 
-    const bool is_opt_fmsi_query = (strcasecmp(cmd, "@OPT") == 0 &&
-                                    count == 2 &&
-                                    strcasecmp(tokens[1], "fmsi") == 0);
+    const bool is_opt_query = (strcasecmp(cmd, "@OPT") == 0 && count == 2);
     const bool raw_control_cmd = strcasecmp(cmd, "@SIG") == 0 ||
                                  strcasecmp(cmd, "@CAP") == 0 ||
                                  strcasecmp(cmd, "@INFO") == 0 ||
                                  strcasecmp(cmd, "@DIAG") == 0 ||
                                  strcasecmp(cmd, "@MODE") == 0 ||
-                                 is_opt_fmsi_query;
+                                 is_opt_query;
     if (!raw_control_cmd && xdr_raw_mode_active()) {
         ext_send_error(e, "state");
         return;
@@ -2077,7 +2076,8 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
                 err = app_settings_set_bandwidth_fm(bandwidth_khz);
             }
         } else if (bandwidth_khz == 0U || am_bandwidth_valid(bandwidth_khz)) {
-            err = app_settings_set_bandwidth_am(bandwidth_khz);
+            uint16_t am_bw = (bandwidth_khz == 0U) ? 4U : bandwidth_khz;
+            err = app_settings_set_bandwidth_am(am_bw);
         }
         if (err == ESP_OK) {
             char resp[16];

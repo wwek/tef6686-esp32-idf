@@ -234,7 +234,9 @@ static uint8_t s_am_slot_last = 0;
 static uint8_t s_volume_pct = 100;
 static bool s_muted = false;
 static uint32_t s_last_sam_ms = 0;
+#if TEF_ENABLE_IQ
 static uint32_t s_last_iq_ptr_ms = 0;
+#endif
 
 static const tef_chip_cells_t *chip_cells(void)
 {
@@ -1129,7 +1131,7 @@ bool tef_set_am_filter(uint8_t choice)
 
 bool tef_set_bandwidth_hz(uint32_t bw_hz)
 {
-    if (!s_st.initialized) {
+    if (!s_st.initialized || s_st.iq_active) {
         return false;
     }
     if (s_st.demod == TEF_DEMOD_WFM) {
@@ -1423,6 +1425,7 @@ static bool s_iq_saved_valid = false;
 static uint32_t s_iq_saved_freq_hz = 0UL;
 static tef_demod_t s_iq_saved_demod = TEF_DEMOD_AM;
 static uint32_t s_iq_saved_bw_hz = 0UL;
+static bool s_iq_saved_cw_narrow = false;
 
 static void tef_iq_clear_state(void)
 {
@@ -1449,10 +1452,18 @@ static void tef_iq_restore_saved(void)
     uint32_t freq_hz = s_iq_saved_freq_hz;
     tef_demod_t demod = s_iq_saved_demod;
     uint32_t bw_hz = s_iq_saved_bw_hz;
+    bool cw_narrow = s_iq_saved_cw_narrow;
     s_iq_saved_valid = false;
     (void)tef_tune_hz(freq_hz, demod);
     if (bw_hz > 0UL) {
         (void)tef_set_bandwidth_hz(bw_hz);
+    } else if (demod == TEF_DEMOD_WFM) {
+        (void)tef_set_bandwidth_hz(0UL);
+    } else {
+        s_st.bw_hz = 0UL;
+    }
+    if (demod == TEF_DEMOD_CW || cw_narrow) {
+        (void)tef_set_cw_narrow(cw_narrow);
     }
 }
 
@@ -1489,6 +1500,7 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
         s_iq_saved_freq_hz = s_st.freq_hz;
         s_iq_saved_demod = s_st.demod;
         s_iq_saved_bw_hz = s_st.bw_hz;
+        s_iq_saved_cw_narrow = s_st.cw_narrow;
     } else {
         /* Allow hot-switching IQ sub-mode or bandwidth when already in IQ mode. */
         s_st.iq_active = false;

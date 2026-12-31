@@ -106,6 +106,7 @@ typedef struct {
     size_t len;
     bool dropping_until_nl;
     bool last_was_cr;
+    bool keep_dropping_on_flood;
     size_t discarded_bytes;
 } xdr_line_framer_t;
 

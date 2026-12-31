@@ -82,7 +82,7 @@ static uint16_t s_mtu;
 // required so that commands arriving faster than the 10ms reactor cadence are
 // buffered, not dropped — matching USB's persistent CDC line buffer behavior.
 #define XDR_BLE_RX_QUEUE_DEPTH  16
-static xdr_line_framer_t s_rx_framer;
+static xdr_line_framer_t s_rx_framer = { .keep_dropping_on_flood = true };
 static uint32_t s_rx_overflow_pending;
 static QueueHandle_t s_rx_queue;
 
@@ -466,6 +466,7 @@ esp_err_t xdr_ble_start(void)
     s_conn_handle = -1;
     s_mtu = BLE_ATT_MTU_DFLT;
     xdr_line_framer_reset(&s_rx_framer);
+    s_rx_framer.keep_dropping_on_flood = true;
     s_rx_overflow_pending = 0U;
     if (!s_rx_queue) {
         s_rx_queue = xQueueCreate(XDR_BLE_RX_QUEUE_DEPTH, XDR_BLE_RX_LINE_MAX);

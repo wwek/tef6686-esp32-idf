@@ -8,7 +8,7 @@
  *   3. Real tef_iq_enter() / tef_iq_enter_auto() hot-switch & failure rollback
  *      (clearing iq_active/iq_mode/iq_offset_hz/iq_bw_khz/iq_draft cleanly)
  *   4. V102/V205 automatic IQ routing + V205 stereo->lowif12 safe fallback
- *   5. Real xdr_proto.c @CAP, @INFO, @DIAG, @IQ, and @MODE,iq protocol assertions
+ *   5. Real xdr_proto.c @CAP, @INFO, @DIAG, @SIG, and @OPT protocol assertions
  *      (including fmt=real_if / fmt=complex_iq ESP32 main-branch compatibility)
  *   6. TEF_RF_SPLIT_HZ == 2300000L regression guard
  *
@@ -485,11 +485,11 @@ static void test_protocol_auto_iq_and_rollback(void)
     cdc_feed_and_run("@OPT\n");
     assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
     cdc_feed_and_run("@OPT,ssb_agc\n");
-    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    assert(strcmp(g_tx_buf, "@OPT,ssb_agc,slow\n") == 0);
     cdc_feed_and_run("@OPT,ssb_agc,bad\n");
     assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
     cdc_feed_and_run("@OPT,sam_side\n");
-    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    assert(strcmp(g_tx_buf, "@OPT,sam_side,both\n") == 0);
     cdc_feed_and_run("@OPT,sam_side,bad\n");
     assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
     cdc_feed_and_run("@OPT,fmsi\n");
@@ -573,9 +573,61 @@ static void test_protocol_auto_iq_and_rollback(void)
     cdc_feed_and_run("W4\n");
     assert(strcmp(g_tx_buf, "W4\n") == 0);
     assert(tef_get_state()->bw_hz == 4000UL);
+    /* F<idx> rejected outside WFM; Q validates -100..1000 */
+    cdc_feed_and_run("F4\n");
+    assert(g_tx_buf[0] == '\0');
+    assert(tef_get_state()->bw_hz == 4000UL);
+    cdc_feed_and_run("Q100000\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("Q-101\n");
+    assert(g_tx_buf[0] == '\0');
     cdc_feed_and_run("Q-1\n");
     assert(strcmp(g_tx_buf, "Q-1\n") == 0);
     assert(!tef_is_muted());
+
+    /* Invalid Layer A T and F/W during active @SIG must not exit/corrupt @SIG */
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(tef_get_state()->iq_active);
+    cdc_feed_and_run("T40000\n");
+    assert(g_tx_buf[0] == '\0');
+    assert(tef_get_state()->iq_active);
+    cdc_feed_and_run("F4\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("W4000\n");
+    assert(g_tx_buf[0] == '\0');
+    assert(tef_get_state()->iq_bw_khz == 12U);
+    cdc_feed_and_run("@OPT,ssb_agc\n");
+    assert(strcmp(g_tx_buf, "@OPT,ssb_agc,slow\n") == 0);
+    cdc_feed_and_run("@OPT,sam_side\n");
+    assert(strcmp(g_tx_buf, "@OPT,sam_side,both\n") == 0);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+
+    /* Freshly started tuner (bw_hz == 0) must restore bw_hz == 0 after @SIG exit */
+#if TEF_CHIP_V102
+    boot_sim_chip(1U, 2U);
+#else
+    boot_sim_chip(2U, 5U);
+#endif
+    assert(tef_get_state()->bw_hz == 0UL);
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(tef_get_state()->iq_active);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(tef_get_state()->bw_hz == 0UL);
+
+    /* CW narrow + explicit bw_hz round-trip across @SIG restore */
+    cdc_feed_and_run("@MODE,cw\n");
+    cdc_feed_and_run("@BW,500\n");
+    assert(tef_get_state()->cw_narrow);
+    assert(tef_set_bandwidth_hz(0UL));
+    assert(tef_get_state()->bw_hz == 3000UL);
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(tef_get_state()->iq_active);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(tef_get_state()->demod == TEF_DEMOD_CW);
+    assert(tef_get_state()->cw_narrow);
+    assert(tef_get_state()->bw_hz == 3000UL);
+    cdc_feed_and_run("@MODE,am\n");
 
     /* xdr_proto_hello() must not flush pipelined @CAP from RX buffer */
     cdc_reset();

@@ -2,8 +2,8 @@
 """Host-side XDR/FMDX protocol compatibility regression checks.
 
 This script freezes the Phase 0/1 USB CDC control-plane contract and verifies
-that new protocol extensions (for example Phase 2C `@CAP` / `@DEC` and Phase 3
-`@IQ`) cannot silently break the legacy XDR-GTK frames or legacy client parsers.
+that new protocol extensions (for example `@CAP`, `@OPT`, and `@SIG`) cannot
+silently break the legacy XDR-GTK frames or legacy client parsers.
 
 It is read-only and self-contained: it inspects main/xdr_core.c, main/xdr_usb.c,
 main/web_server.c, components/tuner_frontend/ima_adpcm.c, main/html/index.html,
@@ -317,6 +317,27 @@ int main(void) {
     MUST(xdr_line_framer_push(&fr, '\n', out_line, sizeof(out_line)) == XDR_LINE_READY);
     MUST(strcmp(out_line, "x") == 0);
 
+    // 7b) Non-disconnect transports (USB/BLE) keep dropping >4351 B lines until real EOL (NEW-P1-4)
+    xdr_line_framer_t fr_usb;
+    xdr_line_framer_reset(&fr_usb);
+    fr_usb.keep_dropping_on_flood = true;
+    xdr_line_framer_reset(&fr_usb); // Must preserve keep_dropping_on_flood.
+    MUST(fr_usb.keep_dropping_on_flood);
+    for (int i = 0; i < 5000; i++) {
+        MUST(xdr_line_framer_push(&fr_usb, 'A', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    }
+    const char *tail = "T97500";
+    for (size_t i = 0; tail[i] != '\0'; i++) {
+        MUST(xdr_line_framer_push(&fr_usb, tail[i], out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    }
+    MUST(xdr_line_framer_push(&fr_usb, '\n', out_line, sizeof(out_line)) == XDR_LINE_OVERFLOW_DROPPED);
+    MUST(xdr_line_framer_push(&fr_usb, 'x', out_line, sizeof(out_line)) == XDR_LINE_NONE);
+    MUST(xdr_line_framer_push(&fr_usb, '\n', out_line, sizeof(out_line)) == XDR_LINE_READY);
+    MUST(strcmp(out_line, "x") == 0);
+
+    // 1e) feat= includes cw_narrow when SSB/CW supported (P2-2)
+    MUST(strstr(lines[1], "cw_narrow") != NULL);
+
     return 0;
 }
 '''
@@ -397,18 +418,31 @@ def static_checks(checker):
                   "xdr_core: @SIG,if/iq auto-switches non-AM demod on LW/MW/SW")
     checker.check("broadcast_sig_off_ext(" in core,
                   "xdr_core: Layer A T/M exiting @SIG broadcasts @SIG,off")
-    checker.check("bandwidth_khz == 28U" in core and "if (is_wfm)" in core,
-                  "xdr_core: Layer A W supports FM 28..48k narrow without AM routing")
+    checker.check("bandwidth_khz == 28U" in core and "if (is_wfm)" in core
+                  and "am_bw = (bandwidth_khz == 0U) ? 4U : bandwidth_khz" in core,
+                  "xdr_core: Layer A W supports FM 28..48k narrow and AM W0 defaults to 4k")
+    checker.check("const bool is_opt_query = (strcasecmp(cmd, \"@OPT\") == 0 && count == 2);" in core,
+                  "xdr_core: @SIG allows all bare read-only @OPT,<key> queries")
+    checker.check("out->http_port = wifi_on ? 80U : 0U;" in core,
+                  "xdr_core: @CAP reports http_port=0 when Wi-Fi is off")
     checker.check('xdr_parse_strict_i32(arg, false, 0, 2, &mode)' in core
                   and 'xdr_parse_strict_i32(arg, false, 0, 2, &val)' in core,
                   "xdr_core: Layer A B and D strictly bounded to 0..2")
     usb_cdc_src = (REPO_ROOT / "main" / "usb_cdc.c").read_text(encoding="utf-8")
     ble_src = (REPO_ROOT / "main" / "xdr_ble.c").read_text(encoding="utf-8")
     sys_src = (REPO_ROOT / "main" / "xdr_sys.c").read_text(encoding="utf-8")
-    checker.check("xdr_line_framer_push(" in usb_cdc_src and "line_too_long" in usb_cdc_src,
-                  "usb_cdc: reuses xdr_line_framer_t with line_too_long error")
-    checker.check("xdr_line_framer_push(" in ble_src and "line_too_long" in ble_src,
-                  "xdr_ble: reuses xdr_line_framer_t with line_too_long error")
+    tuner_ctl_src = (REPO_ROOT / "components" / "tuner_frontend" / "tuner_controller.c").read_text(encoding="utf-8")
+    checker.check("xdr_line_framer_push(" in usb_cdc_src and "line_too_long" in usb_cdc_src
+                  and "keep_dropping_on_flood = true" in usb_cdc_src
+                  and "s_rx_framer_mux" in usb_cdc_src,
+                  "usb_cdc: thread-safe xdr_line_framer_t keeps dropping on flood")
+    checker.check("xdr_line_framer_push(" in ble_src and "line_too_long" in ble_src
+                  and "keep_dropping_on_flood = true" in ble_src,
+                  "xdr_ble: xdr_line_framer_t keeps dropping on flood")
+    checker.check("seek_profile_for(" in tuner_ctl_src
+                  and "TUNER_RULE_FM_RATED_MIN_KHZ" in tuner_ctl_src
+                  and "TUNER_RULE_SW_RATED_MAX_KHZ" in tuner_ctl_src,
+                  "tuner_controller: FM/AM seek uses rated broadcast bounds")
     checker.check('strcasecmp(op, "password")' not in sys_src
                   and 'strcasecmp(op, "enable") == 0 || strcasecmp(op, "set")' not in sys_src
                   and 'strcasecmp(op, "set") == 0 || strcasecmp(op, "enable")' not in sys_src,
@@ -732,7 +766,7 @@ def static_checks(checker):
         "xdr_core: unified @OPT handler replaces retired @CFG/@DECODER/@DEC/@STEP/@MUTE_TUNE/@SSB_AGC/@SAM_SIDE/@POLAR/@FMSI",
     )
     checker.check(
-        'is_opt_fmsi_query' in core
+        'is_opt_query' in core
         and '"@OPT,step,' in core
         and '"@OPT,mute_tune,' in core
         and '"@OPT,ssb_agc,' in core

@@ -169,6 +169,7 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     if (cap->has_band_sweep)   (void)append_pipe_item(feat, sizeof(feat), &fpos, "sweep");
     if (cap->has_polar)        (void)append_pipe_item(feat, sizeof(feat), &fpos, "polar");
     if (cap->has_decoder)      (void)append_pipe_item(feat, sizeof(feat), &fpos, "dec");
+    if (cap->has_ssb)          (void)append_pipe_item(feat, sizeof(feat), &fpos, "cw_narrow");
     if (fpos == 0U) {
         (void)append_pipe_item(feat, sizeof(feat), &fpos, "none");
     }
@@ -316,7 +317,9 @@ void xdr_line_framer_reset(xdr_line_framer_t *f)
     if (f == NULL) {
         return;
     }
+    bool keep_drop = f->keep_dropping_on_flood;
     memset(f, 0, sizeof(*f));
+    f->keep_dropping_on_flood = keep_drop;
 }
 
 xdr_line_result_t xdr_line_framer_push(xdr_line_framer_t *f, char byte,
@@ -343,6 +346,12 @@ xdr_line_result_t xdr_line_framer_push(xdr_line_framer_t *f, char byte,
         f->last_was_cr = false;
         f->discarded_bytes++;
         if (f->discarded_bytes >= XDR_LINE_MAX_DISCARD_BYTES) {
+            if (f->keep_dropping_on_flood) {
+                // Non-disconnect transports (USB/BLE) must keep draining until
+                // the real EOL so overlong tails can never execute as commands.
+                f->discarded_bytes = 0U;
+                return XDR_LINE_NONE;
+            }
             f->dropping_until_nl = false;
             f->len = 0U;
             f->discarded_bytes = 0U;

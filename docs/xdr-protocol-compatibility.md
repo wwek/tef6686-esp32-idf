@@ -177,7 +177,7 @@
 | --- | --- | --- |
 | **`@OPT,<key>[,<val>]`** | `TUNER_WRITE`（无 `<val>` 查询仅需 `READ`） | **统一可选参数入口**，回显 `@OPT,<key>,<applied_val>`：<br>• `step,<hz>` — 细步进偏好（FM `1000`、AIR `8330`/`8333`、SSB/CW `10`/`100`）<br>• `mute_tune,<0\|1>` — 无静音调谐开关<br>• `ssb_agc,<slow\|fast>` — SSB AGC 速度<br>• `sam_side,<both\|usb\|lsb>` — SAM 边带模式<br>• `polar,<0\|1\|mono>` — OIRT 极化立体声（仅 WFM，V102 限 ≤74 MHz）<br>• `fmsi[,<0\|1>]` — FMSI 双通道扩展开关<br>• `decoder,<off\|cw\|rtty\|psk>[,<rtty_mode>,<reverse>,<pitch_hz>]` — 可选 MCU 端无头解码开关（仅 `feat=dec` 固件开启）<br>• 异步推送帧：`@OPT,decoder_text,<mode>,<text>`（仅向显式开启 `decoder` 的会话推送） |
 | `@DIAG` | `LOCAL_ADMIN` | 唯一底层诊断快照（合并原 ESP32 `@DBG` 与 STM32 `@DIAG`）：I2C/I2S/UAC/TEF 寄存器与错误计数 |
-| `@SYS,<domain>,<op>[,...]` | `LOCAL_ADMIN` | 本地 USB 管理（`audio`/`xtal`/`settings`/`auth`/`wifi`/`ble`/`tcp`/`net_audio`/`rtsp`）；统一 `get`/`set`/`reset` 动词，无同义词 |
+| `@SYS,<domain>,<op>[,...]` | `LOCAL_ADMIN` | 本地 USB 管理（`audio`/`xtal`/`settings`/`auth`/`wifi`/`ble`/`tcp`/`net_audio`/`rtsp`）；无同义词（已清理 `ble enable`、`tcp set`、`tcp password`；各域现行操作：`get`/`set`/`reset` 及域专有 `diag`/`power`/`mode`/`clear`/`sta`/`enable`/`pass`/`port`/`host`/`tone`） |
 
 ---
 
