@@ -372,6 +372,8 @@ bool iq_scope_push(iq_scope_t *s, const iq_spectrum_block_t *block)
     }
 
     const float floor_db = floor_at(spec, hz_per_bin, 0, 17200) + 3.66f;
+    // floor_at returns half-dB index (255.5 = 0 dBFS), so subtract 127.75 to get dBFS.
+    s->floor_dbfs = clampf_val(floor_db - 127.75f, -127.0f, 0.0f);
     if (reset) {
         s->origin = block->center_hz;
         s->peak_db = 7.6f;
@@ -400,6 +402,8 @@ bool iq_scope_push(iq_scope_t *s, const iq_spectrum_block_t *block)
     recent->delta = (int16_t)(s->dial - s->center);
 
     float high = reset ? 11.0f : 7.6f;
+    bool has_level = false;
+    float max_level_db = 0.0f;
     for (int k = 0; k < (int)IQ_SCOPE_POINTS; k++) {
         int x = (dx < 0) ? ((int)IQ_SCOPE_POINTS - 1 - k) : k;
         int prior = x + dx;
@@ -418,6 +422,10 @@ bool iq_scope_push(iq_scope_t *s, const iq_spectrum_block_t *block)
         float next_power = retained + (power - retained) * rate;
         s->average[x] = next_power;
         float level = log2f(next_power) * 3.0103f;
+        if (!has_level || level > max_level_db) {
+            max_level_db = level;
+            has_level = true;
+        }
         if (level + 1.3f > high) {
             high = level + 1.3f;
         }
@@ -427,6 +435,7 @@ bool iq_scope_push(iq_scope_t *s, const iq_spectrum_block_t *block)
         s->levels[x] = (int16_t)((level + mix * detail) * 16.0f);
     }
 
+    s->peak_snr_db = max_level_db;
     s->peak_db = (high > s->peak_db) ? high : (0.72f * s->peak_db + 0.28f * high);
     const float hot = clampf_val(s->peak_db * 0.41f, 7.75f, 10.0f);
 

@@ -37,17 +37,23 @@
 
 static const char *TAG = "ui_app";
 
-#define UI_TASK_STACK_BYTES       7168
-#define UI_TASK_PRIO              3
-#define UI_INPUT_POLL_MS          20
-#define UI_RENDER_INTERVAL_MS     100
+#define UI_TASK_STACK_BYTES        7168
+#define UI_TASK_PRIO               3
+#define UI_INPUT_POLL_MS           20
+#define UI_RENDER_INTERVAL_MS      100
 #define UI_MPX_CAPTURE_INTERVAL_MS 180
-#define UI_BAT_SAMPLE_MS          2000
-#define UI_SLEEP_MUTE_SYNC_MS     500
+#define UI_LIVE_IQ_INTERVAL_MS     140
+#define UI_LIVE_IQ_WF_ROWS_MIN     32U
+#define UI_BAT_SAMPLE_MS           2000
+#define UI_SLEEP_MUTE_SYNC_MS      500
 
 static TaskHandle_t s_ui_task;
 static volatile bool s_ui_running;
 static uint16_t *s_band_buf[2];
+static uint8_t *s_live_iq_wf_buf;
+static bool s_live_iq_wf_alloc_tried;
+static tuner_live_iq_snapshot_t *s_live_iq_snap;
+static ui_live_iq_frame_t *s_live_iq_frame;
 static const ui_display_ops_t *s_disp;
 static const ui_input_ops_t *s_input;
 static bool s_last_amp_muted;
@@ -472,6 +478,71 @@ static bool be_save_custom_themes(void *ctx, const ui_custom_themes_t *themes)
     return ui_storage_save_custom_themes(themes) == ESP_OK;
 }
 
+static void live_iq_free_ui_buffers(ui_vm_t *vm)
+{
+    if (vm != NULL) {
+        vm->live_iq.wf_packed = NULL;
+        vm->live_iq.wf_capacity = 0U;
+        vm->live_iq.wf_head = 0U;
+        vm->live_iq.wf_count = 0U;
+    }
+    if (s_live_iq_wf_buf != NULL) {
+        heap_caps_free(s_live_iq_wf_buf);
+        s_live_iq_wf_buf = NULL;
+    }
+    s_live_iq_wf_alloc_tried = false;
+    if (s_live_iq_snap != NULL) {
+        heap_caps_free(s_live_iq_snap);
+        s_live_iq_snap = NULL;
+    }
+    if (s_live_iq_frame != NULL) {
+        heap_caps_free(s_live_iq_frame);
+        s_live_iq_frame = NULL;
+    }
+}
+
+static void *ui_alloc_prefer_psram(size_t size)
+{
+    void *ptr = heap_caps_calloc(1, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ptr == NULL) {
+        ptr = heap_caps_calloc(1, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    return ptr;
+}
+
+static void live_iq_ensure_ui_buffers(ui_vm_t *vm)
+{
+    if (s_live_iq_snap == NULL) {
+        s_live_iq_snap = ui_alloc_prefer_psram(sizeof(tuner_live_iq_snapshot_t));
+    }
+    if (s_live_iq_frame == NULL) {
+        s_live_iq_frame = ui_alloc_prefer_psram(sizeof(ui_live_iq_frame_t));
+    }
+    if (s_live_iq_wf_buf == NULL && !s_live_iq_wf_alloc_tried) {
+        s_live_iq_wf_alloc_tried = true;
+        uint16_t rows = (uint16_t)UI_LIVE_IQ_WF_ROWS;
+        size_t bytes = (size_t)rows * (size_t)UI_LIVE_IQ_WF_PACKED_BYTES;
+        s_live_iq_wf_buf = ui_alloc_prefer_psram(bytes);
+        if (s_live_iq_wf_buf == NULL) {
+            rows = (uint16_t)UI_LIVE_IQ_WF_ROWS_MIN;
+            bytes = (size_t)rows * (size_t)UI_LIVE_IQ_WF_PACKED_BYTES;
+            s_live_iq_wf_buf = ui_alloc_prefer_psram(bytes);
+        }
+        if (s_live_iq_wf_buf == NULL) {
+            ESP_LOGW(TAG, "live IQ waterfall buffer alloc failed; running spectrum-only");
+            ui_live_iq_attach_wf_buf(vm, NULL, 0U);
+        } else {
+            ui_live_iq_attach_wf_buf(vm, s_live_iq_wf_buf, rows);
+        }
+    }
+}
+
+static void be_live_iq_stop(void *ctx)
+{
+    (void)ctx;
+    tuner_spectrum_stop_live_iq();
+}
+
 static const ui_radio_backend_t s_backend = {
     .ctx = NULL,
     .tune_freq = be_tune_freq,
@@ -528,6 +599,7 @@ static const ui_radio_backend_t s_backend = {
     .factory_reset = be_factory_reset,
     .set_tone = be_set_tone,
     .save_custom_themes = be_save_custom_themes,
+    .live_iq_stop = be_live_iq_stop,
 };
 
 // ---- Snapshot sync & ping-pong rendering -----------------------------------
@@ -899,6 +971,82 @@ static void poll_mpx_spectrum(ui_vm_t *vm)
     }
 }
 
+static void poll_live_iq_spectrum(ui_vm_t *vm, uint32_t now_ms)
+{
+    live_iq_ensure_ui_buffers(vm);
+    if (s_live_iq_snap == NULL || s_live_iq_frame == NULL) {
+        vm->live_iq.valid = false;
+        vm->live_iq.status = UI_LIVE_IQ_NO_MEM;
+        return;
+    }
+
+    bool do_reset = vm->live_iq.reset_pending;
+    vm->live_iq.reset_pending = false;
+
+    esp_err_t err = tuner_spectrum_capture_live_iq(do_reset,
+                                                   (int)vm->live_iq.zoom,
+                                                   (int)vm->live_iq.theme,
+                                                   s_live_iq_snap);
+    vm->live_iq.error_code = s_live_iq_snap->error_code;
+    if (s_live_iq_snap->patch_version > 0U) {
+        vm->live_iq.patch_version = s_live_iq_snap->patch_version;
+        vm->live_iq.experimental = s_live_iq_snap->experimental || (s_live_iq_snap->patch_version == 205U);
+    }
+
+    if (err == ESP_ERR_NOT_FOUND) {
+        if (!vm->live_iq.valid) {
+            vm->live_iq.status = UI_LIVE_IQ_PENDING;
+        }
+        return;
+    }
+    if (err == ESP_ERR_INVALID_STATE) {
+        vm->live_iq.valid = false;
+        vm->live_iq.status = UI_LIVE_IQ_REQUIRES_NON_WFM;
+        ui_live_iq_clear_wf(vm);
+        return;
+    }
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        vm->live_iq.valid = false;
+        vm->live_iq.status = UI_LIVE_IQ_UNSUPPORTED;
+        return;
+    }
+    if (err == ESP_ERR_NO_MEM) {
+        vm->live_iq.valid = false;
+        vm->live_iq.status = UI_LIVE_IQ_NO_MEM;
+        return;
+    }
+    if (err != ESP_OK || !s_live_iq_snap->valid) {
+        vm->live_iq.valid = false;
+        vm->live_iq.status = UI_LIVE_IQ_ERROR;
+        return;
+    }
+
+    memset(s_live_iq_frame, 0, sizeof(*s_live_iq_frame));
+    s_live_iq_frame->inverted = s_live_iq_snap->inverted;
+    s_live_iq_frame->experimental = s_live_iq_snap->experimental;
+    s_live_iq_frame->has_view_start = true;
+    s_live_iq_frame->patch_version = s_live_iq_snap->patch_version;
+    s_live_iq_frame->sample_rate_hz = s_live_iq_snap->sample_rate_hz;
+    s_live_iq_frame->center_hz = s_live_iq_snap->center_hz;
+    s_live_iq_frame->dial_hz = s_live_iq_snap->dial_hz;
+    s_live_iq_frame->span_hz = s_live_iq_snap->span_hz;
+    s_live_iq_frame->origin_hz = s_live_iq_snap->origin_hz;
+    s_live_iq_frame->view_start_hz = s_live_iq_snap->view_start_hz;
+    s_live_iq_frame->cursor_px = s_live_iq_snap->cursor_px;
+    s_live_iq_frame->sideband = s_live_iq_snap->sideband;
+    s_live_iq_frame->filter_hz = s_live_iq_snap->filter_hz;
+    s_live_iq_frame->zoom = s_live_iq_snap->zoom;
+    float pk = s_live_iq_snap->peak_snr_db;
+    float fl = s_live_iq_snap->floor_dbfs;
+    if (isnan(pk) || pk < -120.0f || pk > 120.0f) pk = 0.0f;
+    if (isnan(fl) || fl < -140.0f || fl > 20.0f) fl = -120.0f;
+    s_live_iq_frame->peak_snr_db10 = (int16_t)(pk * 10.0f + (pk >= 0.0f ? 0.5f : -0.5f));
+    s_live_iq_frame->floor_dbfs10 = (int16_t)(fl * 10.0f + (fl >= 0.0f ? 0.5f : -0.5f));
+    memcpy(s_live_iq_frame->wf_row, s_live_iq_snap->wf_row, UI_LIVE_IQ_POINTS);
+    memcpy(s_live_iq_frame->trace, s_live_iq_snap->trace, UI_LIVE_IQ_WIDTH);
+    ui_live_iq_push_frame(vm, s_live_iq_frame, now_ms);
+}
+
 static void render_frame(const ui_vm_t *vm, uint32_t now_ms)
 {
     if (s_disp == NULL || s_disp->flush_rect == NULL || vm->sleeping) {
@@ -953,7 +1101,9 @@ static void ui_task_fn(void *arg)
 
     uint32_t last_render_ms = 0;
     uint32_t last_mpx_ms = 0;
+    uint32_t last_live_iq_ms = 0;
     bool mpx_was_active = false;
+    bool live_iq_was_active = false;
     uint32_t last_bat_ms = boot_ms;
     uint32_t last_mute_sync_ms = boot_ms;
 
@@ -986,8 +1136,13 @@ static void ui_task_fn(void *arg)
 
         if (vm->sleeping) {
             mpx_was_active = false;
+            if (live_iq_was_active) {
+                tuner_spectrum_stop_live_iq();
+                live_iq_free_ui_buffers(vm);
+                live_iq_was_active = false;
+            }
             // Keep physical amp mute pin synced to remote XDR-TCP/Web mute while asleep.
-            if ((now_ms - last_mute_sync_ms) >= UI_SLEEP_MUTE_SYNC_MS) {
+            if (ui_time_reached(now_ms, last_mute_sync_ms + UI_SLEEP_MUTE_SYNC_MS)) {
                 app_tuner_settings_t tcfg;
                 app_settings_get_tuner(&tcfg);
                 if (tcfg.muted != s_last_amp_muted) {
@@ -998,17 +1153,29 @@ static void ui_task_fn(void *arg)
                 }
                 last_mute_sync_ms = now_ms;
             }
-        } else if (vm->force_redraw || (now_ms - last_render_ms) >= UI_RENDER_INTERVAL_MS) {
+        } else if (vm->force_redraw || ui_time_reached(now_ms, last_render_ms + UI_RENDER_INTERVAL_MS)) {
             snapshot_shared_state(vm);
             if (vm->view == UI_VIEW_MPX) {
                 if (!mpx_was_active || vm->mpx_reset_pending ||
-                    (now_ms - last_mpx_ms) >= UI_MPX_CAPTURE_INTERVAL_MS) {
+                    ui_time_reached(now_ms, last_mpx_ms + UI_MPX_CAPTURE_INTERVAL_MS)) {
                     poll_mpx_spectrum(vm);
                     last_mpx_ms = now_ms;
                     mpx_was_active = true;
                 }
             } else {
                 mpx_was_active = false;
+            }
+            if (vm->view == UI_VIEW_LIVE_IQ) {
+                if (!live_iq_was_active || vm->live_iq.reset_pending ||
+                    ui_time_reached(now_ms, last_live_iq_ms + UI_LIVE_IQ_INTERVAL_MS)) {
+                    poll_live_iq_spectrum(vm, now_ms);
+                    last_live_iq_ms = now_ms;
+                    live_iq_was_active = true;
+                }
+            } else if (live_iq_was_active) {
+                tuner_spectrum_stop_live_iq();
+                live_iq_free_ui_buffers(vm);
+                live_iq_was_active = false;
             }
             ui_presenter_update_peak(vm, now_ms);
             render_frame(vm, now_ms);
@@ -1020,7 +1187,11 @@ static void ui_task_fn(void *arg)
         vTaskDelay(pdMS_TO_TICKS(UI_INPUT_POLL_MS));
     }
 
-    // Ensure wavegen tone and temporary game mute are always restored on exit.
+    // Ensure Live IQ hook/buffers, wavegen tone, and game mute are restored on exit.
+    if (live_iq_was_active) {
+        tuner_spectrum_stop_live_iq();
+        live_iq_free_ui_buffers(vm);
+    }
     ui_audiocues_stop_all(&vm->cues, s_backend.set_tone, s_backend.ctx);
     if (vm->view == UI_VIEW_GAME_PLAY) {
         ui_games_stop(&vm->games);

@@ -75,6 +75,9 @@ typedef struct {
     int32_t filter_hz;
     uint8_t zoom;      // 0=40k, 1=20k, 2=10k, 3=5k
     int32_t error_code;
+    uint16_t patch_version; // Active chip patch version (e.g. 102 or 205)
+    float floor_dbfs;       // Estimated noise floor (dBFS)
+    float peak_snr_db;      // Strongest bin SNR above noise floor (dB)
     // Full 40 kHz trace height (0..255, 80 Hz/point) and waterfall color codes (0..15).
     uint8_t profile[TUNER_LIVE_IQ_POINTS];
     uint8_t wf_row[TUNER_LIVE_IQ_POINTS];

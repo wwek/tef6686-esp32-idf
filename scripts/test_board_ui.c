@@ -2059,6 +2059,262 @@ static int test_batch4_themes_battery_tz_modal_views(void)
     return 0;
 }
 
+static int s_mock_live_iq_stops;
+static void mock_live_iq_stop(void *ctx)
+{
+    (void)ctx;
+    s_mock_live_iq_stops++;
+}
+
+static int test_live_iq_waterfall_view_and_states(void)
+{
+    ui_vm_t *vm = (ui_vm_t *)calloc(1, sizeof(ui_vm_t));
+    CHECK(vm != NULL);
+    ui_display_cfg_t cfg;
+    ui_preset_bank_t presets;
+    ui_storage_default_cfg(&cfg);
+    ui_storage_default_presets(&presets);
+    ui_presenter_init(vm, &cfg, &presets, 1000U);
+
+    mock_be_t mb;
+    memset(&mb, 0, sizeof(mb));
+    ui_radio_backend_t be = {
+        .ctx = &mb,
+        .tune_freq = mock_tune,
+        .tune_freq_hz = mock_tune_hz,
+        .set_demod = mock_set_demod,
+        .live_iq_stop = mock_live_iq_stop,
+    };
+    s_mock_live_iq_stops = 0;
+
+    // 1. Existing menu indices stay intact; UI_MENU_OPEN_LIVE_IQ reachable from Tuner & AM/SW.
+    uint8_t tuner_n = ui_menu_group_item_count(UI_MENU_GRP_TUNER);
+    uint8_t am_n = ui_menu_group_item_count(UI_MENU_GRP_AM_SW);
+    CHECK(tuner_n >= 2U && ui_menu_group_item_at(UI_MENU_GRP_TUNER, (uint8_t)(tuner_n - 2U)) == UI_MENU_OPEN_LIVE_IQ);
+    CHECK(am_n >= 2U && ui_menu_group_item_at(UI_MENU_GRP_AM_SW, (uint8_t)(am_n - 2U)) == UI_MENU_OPEN_LIVE_IQ);
+
+    // 2. Opening from FM WFM honestly reports REQUIRES_NON_WFM.
+    vm->radio.band = UI_BAND_FM;
+    vm->radio.demod = UI_DEMOD_WFM;
+    vm->radio.freq_hz = 98100000U;
+    vm->view = UI_VIEW_MENU;
+    vm->menu_group = UI_MENU_GRP_TUNER;
+    vm->menu_cursor = (uint8_t)(tuner_n - 2U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, 1100U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+    CHECK(ui_presenter_input_context(vm) == UI_INPUT_CTX_LIVE_IQ);
+    CHECK(vm->live_iq.status == UI_LIVE_IQ_REQUIRES_NON_WFM);
+    CHECK(vm->live_iq.reset_pending);
+
+    // Exit stops hook cleanly.
+    ui_presenter_handle_action(vm, &be, UI_ACT_BACK, 0, 1200U);
+    CHECK(vm->view == UI_VIEW_MAIN);
+    CHECK(s_mock_live_iq_stops == 1);
+
+    // 3. Re-enter in SW USB mode using global toggle, test zoom/theme/tune/rescan.
+    vm->radio.band = UI_BAND_SW;
+    vm->radio.demod = UI_DEMOD_USB;
+    vm->radio.freq_khz = 7050U;
+    vm->radio.freq_hz = 7050000U;
+    ui_presenter_handle_action(vm, &be, UI_ACT_LIVE_IQ_TOGGLE, 0, 1300U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+    CHECK(vm->live_iq.status == UI_LIVE_IQ_PENDING);
+    CHECK(vm->live_iq.zoom == 0U);
+
+    // Attach compact waterfall buffer (4-bit packed: 64 * 159 = 10,176 bytes).
+    uint8_t *wf_buf = (uint8_t *)calloc(UI_LIVE_IQ_WF_ROWS, UI_LIVE_IQ_WF_PACKED_BYTES);
+    CHECK(wf_buf != NULL);
+    ui_live_iq_attach_wf_buf(vm, wf_buf, UI_LIVE_IQ_WF_ROWS);
+    CHECK(!vm->live_iq.wf_alloc_failed);
+
+    // Push more frames than capacity to verify ring wraparound with zero corruption.
+    ui_live_iq_frame_t frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.patch_version = 205U;
+    frame.experimental = true;
+    frame.has_view_start = true;
+    frame.sample_rate_hz = 40625U;
+    frame.center_hz = 7050000;
+    frame.dial_hz = 7050000;
+    frame.span_hz = 40000;
+    frame.origin_hz = 7050000;
+    frame.view_start_hz = 7030000;
+    frame.cursor_px = (int16_t)(UI_LIVE_IQ_WIDTH / 2U); // 159 -> screen x=160
+    frame.sideband = 1;
+    frame.filter_hz = 2400;
+    frame.zoom = 0U;
+    frame.inverted = true;
+    frame.peak_snr_db10 = 214;
+    frame.floor_dbfs10 = -952;
+
+    for (uint32_t f = 0; f < UI_LIVE_IQ_WF_ROWS + 10U; f++) {
+        uint8_t marker = (uint8_t)((f % 15U) + 1U);
+        for (uint16_t i = 0; i < UI_LIVE_IQ_POINTS; i++) {
+            if (i == 0U) {
+                frame.wf_row[i] = 13U; // -20 kHz left edge sentinel
+            } else if (i == 250U) {
+                frame.wf_row[i] = marker;
+            } else if (i == 500U) {
+                frame.wf_row[i] = 9U;  // +20 kHz right edge sentinel
+            } else {
+                frame.wf_row[i] = (uint8_t)(i % 4U);
+            }
+        }
+        for (uint16_t x = 0; x < UI_LIVE_IQ_WIDTH; x++) {
+            frame.trace[x] = (uint8_t)((x == 159U) ? 240U : ((x + f) % 80U));
+        }
+        ui_live_iq_push_frame(vm, &frame, 0xFFFFFFF0U + f * 100U);
+    }
+    CHECK(vm->live_iq.valid);
+    CHECK(vm->live_iq.experimental);
+    CHECK(vm->live_iq.wf_count == UI_LIVE_IQ_WF_ROWS);
+    // Exact full 318px edge-to-edge mapping: x=0 -> bin 0 (13), x=317 -> bin 500 (9).
+    CHECK(ui_live_iq_wf_code_at(vm, 0U, 0U) == 13U);
+    CHECK(ui_live_iq_wf_code_at(vm, 0U, UI_LIVE_IQ_WIDTH - 1U) == 9U);
+    // Newest row (age=0) holds marker from last frame (73 % 15 + 1 = 14).
+    uint8_t newest_center = ui_live_iq_wf_code_at(vm, 0U, (uint16_t)(UI_LIVE_IQ_WIDTH / 2U));
+    CHECK(newest_center == (uint8_t)(((UI_LIVE_IQ_WF_ROWS + 9U) % 15U) + 1U));
+    // Oldest retained row (age=63) holds marker from frame 10 (10 % 15 + 1 = 11).
+    uint8_t oldest_center = ui_live_iq_wf_code_at(vm, (uint16_t)(UI_LIVE_IQ_WF_ROWS - 1U),
+                                                  (uint16_t)(UI_LIVE_IQ_WIDTH / 2U));
+    CHECK(oldest_center == (uint8_t)((10U % 15U) + 1U));
+    // Out-of-bounds read returns 0 safely.
+    CHECK(ui_live_iq_wf_code_at(vm, UI_LIVE_IQ_WF_ROWS, 10U) == 0U);
+    CHECK(ui_live_iq_wf_code_at(vm, 0U, UI_LIVE_IQ_WIDTH) == 0U);
+
+    // 4. Full 320x240 band rendering across live V205 EXP, stale wrap-safe, tick alignment.
+    uint16_t band_buf[UI_GFX_SCREEN_W * UI_GFX_BAND_H];
+    ui_gfx_t g;
+    const uint32_t last_ms = vm->live_iq.last_frame_ms; // post-wrap past 0xFFFFFFFF
+    uint32_t test_times[2] = { last_ms + 100U, last_ms + UI_LIVE_IQ_STALE_MS + 50U };
+    for (int ti = 0; ti < 2; ti++) {
+        size_t lit = 0U;
+        uint16_t bg_c = UI_COL_BG;
+        for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+            ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+            ui_layout_render_band(vm, &g, test_times[ti]);
+            for (size_t i = 0; i < (size_t)(UI_GFX_SCREEN_W * UI_GFX_BAND_H); i++) {
+                if (band_buf[i] != bg_c) lit++;
+            }
+        }
+        CHECK(lit > 5000U);
+    }
+
+    // Verify 0 kHz axis tick (y=104) aligns to exact dial cursor pixel (1 + cursor_px).
+    int16_t test_cursors[2] = { 159, 120 };
+    for (int ci = 0; ci < 2; ci++) {
+        vm->live_iq.cursor_px = test_cursors[ci];
+        int16_t expect_x = (int16_t)(1 + test_cursors[ci]);
+        ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, 100, UI_GFX_BAND_H);
+        ui_layout_render_band(vm, &g, last_ms + 50U);
+        const uint16_t *tick_row = band_buf + (size_t)(104 - 100) * (size_t)UI_GFX_SCREEN_W;
+        CHECK(tick_row[expect_x] == UI_COL_RED);
+        CHECK(tick_row[expect_x - 1] != UI_COL_RED);
+        CHECK(tick_row[expect_x + 1] != UI_COL_RED);
+    }
+    vm->live_iq.cursor_px = 159;
+
+    // Verify negative / sub-floor peak SNR is preserved (never clamped to 0.0 dB).
+    frame.peak_snr_db10 = -32;
+    frame.floor_dbfs10 = -1085;
+    ui_live_iq_push_frame(vm, &frame, last_ms + 120U);
+    CHECK(vm->live_iq.peak_snr_db10 == -32);
+    CHECK(vm->live_iq.floor_dbfs10 == -1085);
+    ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, 180, UI_GFX_BAND_H);
+    ui_layout_render_band(vm, &g, last_ms + 120U);
+
+    // Zoom cycle 40k -> 20k -> 10k -> 5k -> 40k clears waterfall and updates span.
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, last_ms + 200U);
+    CHECK(vm->live_iq.zoom == 1U && vm->live_iq.span_hz == 20000 && vm->live_iq.wf_count == 0U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, last_ms + 210U);
+    CHECK(vm->live_iq.zoom == 2U && vm->live_iq.span_hz == 10000);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, last_ms + 220U);
+    CHECK(vm->live_iq.zoom == 3U && vm->live_iq.span_hz == 5000);
+    ui_presenter_handle_action(vm, &be, UI_ACT_CONFIRM, 0, last_ms + 230U);
+    CHECK(vm->live_iq.zoom == 0U && vm->live_iq.span_hz == 40000);
+
+    // Theme cycle Cobalt -> Amber -> Classic -> Cobalt.
+    CHECK(vm->live_iq.theme == 1U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_SPEC_SCALE_TOGGLE, 0, last_ms + 240U);
+    CHECK(vm->live_iq.theme == 2U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_SPEC_SCALE_TOGGLE, 0, last_ms + 250U);
+    CHECK(vm->live_iq.theme == 0U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_SPEC_SCALE_TOGGLE, 0, last_ms + 260U);
+    CHECK(vm->live_iq.theme == 1U);
+
+    // Verify shifted view_start_hz (non-centered anchor) matches Layer 1 axis formula.
+    frame.has_view_start = true;
+    frame.view_start_hz = 7030000 + 800; // anchor shifted +800 Hz (+10 bins)
+    frame.zoom = 0U;
+    for (uint16_t i = 0; i < UI_LIVE_IQ_POINTS; i++) {
+        frame.wf_row[i] = (i == 260U) ? 12U : 1U;
+    }
+    ui_live_iq_push_frame(vm, &frame, last_ms + 265U);
+    CHECK(ui_live_iq_wf_code_at(vm, 0U, (uint16_t)(UI_LIVE_IQ_WIDTH / 2U)) == 12U);
+    // Out-of-range right edge (+20.8 kHz > +20 kHz) must be 0.
+    CHECK(ui_live_iq_wf_code_at(vm, 0U, UI_LIVE_IQ_WIDTH - 1U) == 0U);
+
+    // Rotary tuning adjusts frequency, clears stale waterfall rows, and flags reset.
+    vm->live_iq.reset_pending = false;
+    CHECK(vm->live_iq.wf_count > 0U);
+    uint32_t before_hz = vm->radio.freq_hz;
+    ui_presenter_handle_action(vm, &be, UI_ACT_NAV_DELTA, 2, last_ms + 270U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+    CHECK(vm->radio.freq_hz > before_hz);
+    CHECK(vm->live_iq.wf_count == 0U);
+    CHECK(vm->live_iq.reset_pending);
+    CHECK(vm->live_iq.dial_hz == (int32_t)vm->radio.freq_hz);
+
+    // Rescan resets waterfall and flags re-arm.
+    ui_live_iq_push_frame(vm, &frame, last_ms + 280U);
+    CHECK(vm->live_iq.wf_count == 1U);
+    ui_presenter_handle_action(vm, &be, UI_ACT_RESCAN, 0, last_ms + 290U);
+    CHECK(vm->live_iq.reset_pending);
+    CHECK(vm->live_iq.wf_count == 0U);
+    CHECK(!vm->live_iq.valid);
+
+    // Fallback states (wf_alloc_failed, ERROR, UNSUPPORTED, NO_MEM) render cleanly.
+    ui_live_iq_attach_wf_buf(vm, NULL, 0U);
+    CHECK(vm->live_iq.wf_alloc_failed);
+    ui_live_iq_push_frame(vm, &frame, last_ms + 300U); // must not crash with NULL buffer
+    CHECK(vm->live_iq.valid && vm->live_iq.wf_count == 0U);
+
+    ui_live_iq_status_t err_states[3] = {
+        UI_LIVE_IQ_ERROR,
+        UI_LIVE_IQ_UNSUPPORTED,
+        UI_LIVE_IQ_NO_MEM,
+    };
+    for (int si = 0; si < 3; si++) {
+        vm->live_iq.valid = false;
+        vm->live_iq.status = err_states[si];
+        vm->live_iq.error_code = 16;
+        for (int16_t y = 0; y < UI_GFX_SCREEN_H; y = (int16_t)(y + UI_GFX_BAND_H)) {
+            ui_gfx_begin_band(&g, band_buf, UI_GFX_SCREEN_W, y, UI_GFX_BAND_H);
+            ui_layout_render_band(vm, &g, last_ms + 310U);
+        }
+    }
+
+    // Switching to MPX via global shortcut stops Live IQ hook.
+    ui_presenter_handle_action(vm, &be, UI_ACT_MPX_TOGGLE, 0, last_ms + 320U);
+    CHECK(vm->view == UI_VIEW_MPX);
+    CHECK(s_mock_live_iq_stops == 2);
+
+    // Re-enter via global toggle and trigger auto-sleep to verify clean hook stop.
+    ui_presenter_handle_action(vm, &be, UI_ACT_LIVE_IQ_TOGGLE, 0, last_ms + 330U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+    vm->cfg.sleep_timeout_idx = 1U; // 30 s
+    vm->last_activity_ms = last_ms + 330U;
+    ui_presenter_tick(vm, &be, last_ms + 330U + 31000U);
+    CHECK(vm->sleeping);
+    CHECK(s_mock_live_iq_stops == 3);
+    CHECK(vm->live_iq.reset_pending);
+
+    free(wf_buf);
+    free(vm);
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -2079,6 +2335,7 @@ int main(void)
     if (test_batch2_am_nr_rds_mode_dxscan_and_sw_grid() != 0) return 1;
     if (test_batch3_rds_suite_pi_squelch_polar_fmsi_about() != 0) return 1;
     if (test_batch4_themes_battery_tz_modal_views() != 0) return 1;
+    if (test_live_iq_waterfall_view_and_states() != 0) return 1;
 
     printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;
