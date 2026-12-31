@@ -589,6 +589,9 @@ static void live_iq_fill_snapshot_locked(tuner_live_iq_snapshot_t *out)
     out->filter_hz = s_live_last_filter_hz;
     out->zoom = (uint8_t)(s_live_scope->zoom & 3);
     out->error_code = s_live_last_error_code;
+    out->patch_version = (uint16_t)tef6686_get_patch_version();
+    out->floor_dbfs = s_live_scope->floor_dbfs;
+    out->peak_snr_db = s_live_scope->peak_snr_db;
     memcpy(out->profile, s_live_scope->profile, TUNER_LIVE_IQ_POINTS);
     memcpy(out->trace, s_live_scope->trace, TUNER_LIVE_IQ_WIDTH);
     for (uint32_t i = 0; i < TUNER_LIVE_IQ_POINTS; i++) {
@@ -739,6 +742,8 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
     const tef_patch_variant_t after_var = tef6686_get_patch_variant();
     const int32_t live_err = tef6686_live_iq_last_error();
     out->error_code = live_err;
+    out->patch_version = (uint16_t)tef6686_get_patch_version();
+    out->experimental = tef6686_live_iq_is_experimental();
     s_live_last_error_code = live_err;
 
     // Reapply full AM/SSB/CW parameters whenever the TEF patch was reloaded

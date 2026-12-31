@@ -83,6 +83,7 @@ static const ui_menu_item_t s_menu_tuner_items[] = {
     UI_MENU_SEEK_UP,
     UI_MENU_SEEK_DOWN,
     UI_MENU_KEY_LOCK,
+    UI_MENU_OPEN_LIVE_IQ,
     UI_MENU_BACK_ROOT,
 };
 
@@ -115,6 +116,7 @@ static const ui_menu_item_t s_menu_am_sw_items[] = {
     UI_MENU_SAM_SIDE,
     UI_MENU_SSB_AGC,
     UI_MENU_AGC,
+    UI_MENU_OPEN_LIVE_IQ,
     UI_MENU_BACK_ROOT,
 };
 
@@ -1745,11 +1747,210 @@ void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
     vm->air_step_idx = 0U; // 8.33 kHz default for VHF Airband
     vm->radio.squelch_db = UI_SQUELCH_OFF;
     vm->radio.decoder_pitch_hz = 700U;
+    vm->live_iq.theme = 1U; // Cobalt dark palette matching Web UI default
+    vm->live_iq.cursor_px = (int16_t)(UI_LIVE_IQ_WIDTH / 2U);
+    vm->live_iq.span_hz = 40000;
     ui_audiocues_init(&vm->cues, vm->cfg.audio_cues_mode);
     ui_storage_default_custom_themes(&vm->theme_ed.bank);
     ui_games_init(&vm->games);
     vm->last_activity_ms = now_ms;
     vm->force_redraw = true;
+}
+
+// ---- Pure C Live IQ 40 kHz waterfall ring helpers -------------------------
+
+static inline void live_iq_pack_pixel(uint8_t *row, uint16_t x, uint8_t code)
+{
+    uint8_t c = (uint8_t)(code & 0x0FU);
+    uint8_t *slot = &row[x >> 1];
+    if (x & 1U) {
+        *slot = (uint8_t)((*slot & 0xF0U) | c);
+    } else {
+        *slot = (uint8_t)((*slot & 0x0FU) | (uint8_t)(c << 4));
+    }
+}
+
+uint32_t ui_live_iq_span_hz(uint8_t zoom)
+{
+    return 40000U >> (zoom & 3U);
+}
+
+const char *ui_live_iq_theme_name(uint8_t theme)
+{
+    static const char *const k_names[3] = { "CLS", "CBL", "AMB" };
+    return k_names[theme < 3U ? theme : 1U];
+}
+
+const char *ui_live_iq_status_text(ui_live_iq_status_t status)
+{
+    switch (status) {
+    case UI_LIVE_IQ_LIVE:             return "LIVE";
+    case UI_LIVE_IQ_PENDING:          return "SYNC";
+    case UI_LIVE_IQ_REQUIRES_NON_WFM: return "NO WFM";
+    case UI_LIVE_IQ_UNSUPPORTED:      return "N/A";
+    case UI_LIVE_IQ_ERROR:            return "ERR";
+    case UI_LIVE_IQ_NO_MEM:           return "LOW RAM";
+    case UI_LIVE_IQ_IDLE:
+    default:                          return "IDLE";
+    }
+}
+
+void ui_live_iq_attach_wf_buf(ui_vm_t *vm, uint8_t *buf, uint16_t rows)
+{
+    if (vm == NULL) {
+        return;
+    }
+    vm->live_iq.wf_packed = buf;
+    vm->live_iq.wf_capacity = (buf != NULL) ? rows : 0U;
+    vm->live_iq.wf_head = 0U;
+    vm->live_iq.wf_count = 0U;
+    vm->live_iq.wf_alloc_failed = (buf == NULL);
+    if (buf != NULL && rows > 0U) {
+        memset(buf, 0, (size_t)rows * (size_t)UI_LIVE_IQ_WF_PACKED_BYTES);
+    }
+}
+
+void ui_live_iq_clear_wf(ui_vm_t *vm)
+{
+    if (vm == NULL) {
+        return;
+    }
+    vm->live_iq.wf_head = 0U;
+    vm->live_iq.wf_count = 0U;
+    if (vm->live_iq.wf_packed != NULL && vm->live_iq.wf_capacity > 0U) {
+        memset(vm->live_iq.wf_packed, 0,
+               (size_t)vm->live_iq.wf_capacity * (size_t)UI_LIVE_IQ_WF_PACKED_BYTES);
+    }
+}
+
+void ui_live_iq_push_frame(ui_vm_t *vm, const ui_live_iq_frame_t *frame, uint32_t now_ms)
+{
+    if (vm == NULL || frame == NULL) {
+        return;
+    }
+    ui_live_iq_vm_t *lq = &vm->live_iq;
+    lq->status = UI_LIVE_IQ_LIVE;
+    lq->valid = true;
+    lq->inverted = frame->inverted;
+    lq->patch_version = frame->patch_version;
+    lq->experimental = frame->experimental || (frame->patch_version == 205U);
+    lq->sample_rate_hz = frame->sample_rate_hz;
+    lq->center_hz = frame->center_hz;
+    lq->dial_hz = frame->dial_hz;
+    lq->span_hz = (frame->span_hz > 0) ? frame->span_hz : (int32_t)ui_live_iq_span_hz(frame->zoom);
+    lq->origin_hz = frame->origin_hz;
+    lq->view_start_hz = frame->has_view_start
+                        ? frame->view_start_hz
+                        : (frame->dial_hz - lq->span_hz / 2);
+    lq->cursor_px = (frame->cursor_px >= 0 && frame->cursor_px < (int16_t)UI_LIVE_IQ_WIDTH)
+                    ? frame->cursor_px : (int16_t)(UI_LIVE_IQ_WIDTH / 2U);
+    lq->sideband = frame->sideband;
+    lq->filter_hz = frame->filter_hz;
+    lq->zoom = (uint8_t)(frame->zoom & 3U);
+    lq->peak_snr_db10 = frame->peak_snr_db10;
+    lq->floor_dbfs10 = frame->floor_dbfs10;
+    lq->error_code = 0;
+    lq->frame_count++;
+    lq->last_frame_ms = now_ms;
+    memcpy(lq->trace, frame->trace, UI_LIVE_IQ_WIDTH);
+
+    if (lq->wf_packed == NULL || lq->wf_capacity == 0U) {
+        return;
+    }
+
+    lq->wf_head = (uint16_t)((lq->wf_head + lq->wf_capacity - 1U) % lq->wf_capacity);
+    if (lq->wf_count < lq->wf_capacity) {
+        lq->wf_count++;
+    }
+    uint8_t *dst = lq->wf_packed + (size_t)lq->wf_head * (size_t)UI_LIVE_IQ_WF_PACKED_BYTES;
+    memset(dst, 0, UI_LIVE_IQ_WF_PACKED_BYTES);
+
+    // Match Layer 1 iq_spectrum.c scope_refresh() Q8 fixed-point axis formula exactly
+    // so x=0 maps to -span/2 (bin 0 at 40 kHz) and x=317 maps to +span/2 (bin 500)
+    // with zero off-by-one cropping at either edge.
+    const int32_t limit_q = (int32_t)(UI_LIVE_IQ_POINTS - 1U) * 256;
+    const int32_t half_q = limit_q / 2;
+    const int32_t w_den = (int32_t)(UI_LIVE_IQ_WIDTH - 1U);
+    const int32_t denom = w_den << (lq->zoom & 3U);
+    const int32_t span = (lq->span_hz > 0) ? lq->span_hz : 40000;
+    const int32_t anchor = lq->view_start_hz + span / 2;
+    const int32_t far_hz = 40000 + 160;
+    int32_t dc = anchor - lq->center_hz;
+    if (dc > far_hz) dc = far_hz;
+    if (dc < -far_hz) dc = -far_hz;
+    const int32_t ref_q = half_q + (dc * 256) / 80;
+
+    const int32_t half_step_q = half_q / denom;
+    for (uint16_t x = 0U; x < UI_LIVE_IQ_WIDTH; x++) {
+        int32_t at = (2 * (int32_t)x - w_den) * half_q;
+        int32_t q = ref_q + at / denom;
+        uint8_t code = 0U;
+        if (q >= 0 && q <= limit_q) {
+            if (lq->zoom == 0U && half_step_q > 0) {
+                // Max-hold across the pixel footprint prevents single-bin CW/carriers
+                // from disappearing when 501 bins map onto 318 px (1.57 bins/px).
+                int32_t q_lo = q - half_step_q;
+                int32_t q_hi = q + half_step_q;
+                if (q_lo < 0) q_lo = 0;
+                if (q_hi > limit_q) q_hi = limit_q;
+                int32_t i_lo = (q_lo + 128) >> 8;
+                int32_t i_hi = (q_hi + 128) >> 8;
+                if (i_hi >= (int32_t)UI_LIVE_IQ_POINTS) {
+                    i_hi = (int32_t)(UI_LIVE_IQ_POINTS - 1U);
+                }
+                for (int32_t i = i_lo; i <= i_hi; i++) {
+                    uint8_t v = (uint8_t)(frame->wf_row[i] & 0x0FU);
+                    if (v > code) {
+                        code = v;
+                    }
+                }
+            } else {
+                int32_t idx = (q + 128) >> 8;
+                if (idx >= (int32_t)UI_LIVE_IQ_POINTS) {
+                    idx = (int32_t)(UI_LIVE_IQ_POINTS - 1U);
+                }
+                code = (uint8_t)(frame->wf_row[idx] & 0x0FU);
+            }
+        }
+        live_iq_pack_pixel(dst, x, code);
+    }
+}
+
+uint8_t ui_live_iq_wf_code_at(const ui_vm_t *vm, uint16_t age, uint16_t x)
+{
+    if (vm == NULL || vm->live_iq.wf_packed == NULL ||
+        age >= vm->live_iq.wf_count || age >= vm->live_iq.wf_capacity ||
+        x >= UI_LIVE_IQ_WIDTH) {
+        return 0U;
+    }
+    uint16_t row_idx = (uint16_t)((vm->live_iq.wf_head + age) % vm->live_iq.wf_capacity);
+    const uint8_t *row = vm->live_iq.wf_packed + (size_t)row_idx * (size_t)UI_LIVE_IQ_WF_PACKED_BYTES;
+    uint8_t b = row[x >> 1];
+    return (x & 1U) ? (uint8_t)(b & 0x0FU) : (uint8_t)(b >> 4);
+}
+
+static void live_iq_enter(ui_vm_t *vm)
+{
+    clear_direct_entry(vm);
+    vm->vol_adjust_mode = false;
+    vm->squelch_adjust_mode = false;
+    vm->live_iq.valid = false;
+    vm->live_iq.error_code = 0;
+    vm->live_iq.reset_pending = true;
+    vm->live_iq.status = (ui_band_is_fm_like(vm->radio.band) || vm->radio.demod == UI_DEMOD_WFM)
+                         ? UI_LIVE_IQ_REQUIRES_NON_WFM : UI_LIVE_IQ_PENDING;
+    ui_live_iq_clear_wf(vm);
+    vm->view = UI_VIEW_LIVE_IQ;
+    vm->force_redraw = true;
+}
+
+static void live_iq_exit(ui_vm_t *vm, const ui_radio_backend_t *be)
+{
+    if (be != NULL && be->live_iq_stop != NULL) {
+        be->live_iq_stop(be->ctx);
+    }
+    vm->live_iq.reset_pending = false;
+    vm->live_iq.status = UI_LIVE_IQ_IDLE;
 }
 
 ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm)
@@ -1764,6 +1965,7 @@ ui_input_context_t ui_presenter_input_context(const ui_vm_t *vm)
     case UI_VIEW_PRESETS:   return UI_INPUT_CTX_PRESETS;
     case UI_VIEW_SPECTRUM:  return UI_INPUT_CTX_SPECTRUM;
     case UI_VIEW_MPX:       return UI_INPUT_CTX_MPX;
+    case UI_VIEW_LIVE_IQ:   return UI_INPUT_CTX_LIVE_IQ;
     case UI_VIEW_MENU:      return UI_INPUT_CTX_MENU;
     case UI_VIEW_SW_GRID:   return UI_INPUT_CTX_SW_GRID;
     case UI_VIEW_RDS_STATS: return UI_INPUT_CTX_RDS_STATS;
@@ -2006,6 +2208,9 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
         vm->view = UI_VIEW_MPX;
         vm->mpx_reset_pending = true;
         vm->force_redraw = true;
+        return;
+    case UI_MENU_OPEN_LIVE_IQ:
+        live_iq_enter(vm);
         return;
     case UI_MENU_OPEN_RDS_STATS:
         vm->view = UI_VIEW_RDS_STATS;
@@ -2603,6 +2808,9 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
 
     // Global FM MPX spectrum shortcut (BW + BAND combo)
     if (act == UI_ACT_MPX_TOGGLE) {
+        if (vm->view == UI_VIEW_LIVE_IQ) {
+            live_iq_exit(vm, be);
+        }
         if (vm->view == UI_VIEW_GAME_PLAY) {
             ui_games_stop(&vm->games);
             if (be != NULL && be->set_mute != NULL) {
@@ -2623,6 +2831,32 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             vm->mpx_reset_pending = true;
         }
         vm->force_redraw = true;
+        return;
+    }
+
+    // Global 40 kHz Live IQ spectrum/waterfall shortcut
+    if (act == UI_ACT_LIVE_IQ_TOGGLE) {
+        if (vm->view == UI_VIEW_GAME_PLAY) {
+            ui_games_stop(&vm->games);
+            if (be != NULL && be->set_mute != NULL) {
+                (void)be->set_mute(be->ctx, vm->game_saved_muted);
+            }
+            vm->radio.muted = vm->game_saved_muted;
+        }
+        if (vm->bw_preview.active) {
+            bw_preview_revert(vm, be, now_ms);
+        }
+        if (vm->view == UI_VIEW_LIVE_IQ) {
+            live_iq_exit(vm, be);
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+        } else {
+            dxscan_stop(vm, false);
+            if (vm->view == UI_VIEW_SPECTRUM && be != NULL && be->sweep_stop != NULL) {
+                be->sweep_stop(be->ctx, false);
+            }
+            live_iq_enter(vm);
+        }
         return;
     }
 
@@ -3132,6 +3366,76 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         return;
     }
 
+    if (vm->view == UI_VIEW_LIVE_IQ) {
+        switch (act) {
+        case UI_ACT_NAV_DELTA:
+        case UI_ACT_TUNE_DELTA: {
+            uint32_t prev_hz = ui_radio_effective_freq_hz(&vm->radio);
+            tune_by_steps(vm, be, value);
+            uint32_t new_hz = ui_radio_effective_freq_hz(&vm->radio);
+            if (new_hz != prev_hz) {
+                // Clear stale waterfall rows on retune so history never sits
+                // at the wrong RF alignment.
+                ui_live_iq_clear_wf(vm);
+                vm->live_iq.dial_hz = (int32_t)new_hz;
+                vm->live_iq.reset_pending = true;
+            }
+            vm->force_redraw = true;
+            break;
+        }
+        case UI_ACT_CONFIRM: {
+            vm->live_iq.zoom = (uint8_t)((vm->live_iq.zoom + 1U) & 3U);
+            vm->live_iq.span_hz = (int32_t)ui_live_iq_span_hz(vm->live_iq.zoom);
+            ui_live_iq_clear_wf(vm);
+            char msg[28];
+            snprintf(msg, sizeof(msg), "Span: %u kHz",
+                     (unsigned)(vm->live_iq.span_hz / 1000));
+            show_toast(vm, msg, now_ms);
+            break;
+        }
+        case UI_ACT_SPEC_SCALE_TOGGLE: {
+            vm->live_iq.theme = (uint8_t)((vm->live_iq.theme + 1U) % 3U);
+            char msg[28];
+            snprintf(msg, sizeof(msg), "WF Theme: %s",
+                     ui_live_iq_theme_name(vm->live_iq.theme));
+            show_toast(vm, msg, now_ms);
+            break;
+        }
+        case UI_ACT_DEMOD_NEXT:
+            cycle_demod_mode(vm, be, now_ms);
+            if (ui_band_is_fm_like(vm->radio.band) || vm->radio.demod == UI_DEMOD_WFM) {
+                vm->live_iq.valid = false;
+                vm->live_iq.status = UI_LIVE_IQ_REQUIRES_NON_WFM;
+                ui_live_iq_clear_wf(vm);
+            } else {
+                vm->live_iq.reset_pending = true;
+                vm->live_iq.status = UI_LIVE_IQ_PENDING;
+                ui_live_iq_clear_wf(vm);
+            }
+            vm->force_redraw = true;
+            break;
+        case UI_ACT_RESCAN:
+            vm->live_iq.valid = false;
+            vm->live_iq.error_code = 0;
+            vm->live_iq.reset_pending = true;
+            vm->live_iq.status = (ui_band_is_fm_like(vm->radio.band) || vm->radio.demod == UI_DEMOD_WFM)
+                                 ? UI_LIVE_IQ_REQUIRES_NON_WFM : UI_LIVE_IQ_PENDING;
+            ui_live_iq_clear_wf(vm);
+            show_toast(vm, "Live IQ Reset", now_ms);
+            break;
+        case UI_ACT_BACK:
+        case UI_ACT_VIEW_NEXT:
+        case UI_ACT_MENU_TOGGLE:
+            live_iq_exit(vm, be);
+            vm->view = UI_VIEW_MAIN;
+            vm->force_redraw = true;
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
     if (vm->view == UI_VIEW_RDS_STATS) {
         switch (act) {
         case UI_ACT_NAV_DELTA: {
@@ -3625,6 +3929,10 @@ void ui_presenter_tick(ui_vm_t *vm, const ui_radio_backend_t *be, uint32_t now_m
         if (elapsed_ms >= timeout_sec * 1000U) {
             if (vm->bw_preview.active) {
                 bw_preview_revert(vm, be, now_ms);
+            }
+            if (vm->view == UI_VIEW_LIVE_IQ) {
+                live_iq_exit(vm, be);
+                vm->live_iq.reset_pending = true;
             }
             ui_audiocues_stop_all(&vm->cues,
                                   be ? be->set_tone : NULL, be ? be->ctx : NULL);

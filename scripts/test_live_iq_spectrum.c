@@ -143,6 +143,21 @@ static void test_scope_history_pan_zoom_themes(void)
     assert(memcmp(row0, row1, sizeof(row0)) != 0);
     assert(memcmp(row1, row2, sizeof(row1)) != 0);
 
+    /* Zero-input block below noise floor must report negative peak SNR (not clamped to 0.0 dB). */
+    iq_spectrum_block_t silent;
+    memset(&silent, 0, sizeof(silent));
+    silent.center_hz = 7100000;
+    silent.dial_hz = 7100000;
+    silent.twice_rate = 81250U;
+    silent.half_block = true;
+    iq_scope_set_zoom(scope, 0U);
+    assert(iq_scope_push(scope, &silent));
+    assert(scope->peak_snr_db < 0.0f);
+
+    /* Ensure view_start_hz stays centered and consistent across zooms. */
+    iq_scope_set_zoom(scope, 0U);
+    assert(iq_scope_view_start_hz(scope) == 7100000 - 20000);
+
     iq_scope_deinit(scope, tracked_free);
     assert(s_frees == (int)IQ_SCOPE_PAGES);
     free(scope);

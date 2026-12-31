@@ -59,6 +59,7 @@ typedef enum {
     UI_ACT_DIRECT_FREQ_ENTER,
     UI_ACT_DIRECT_FREQ_BACKSPACE,
     UI_ACT_DIRECT_FREQ_CLEAR,
+    UI_ACT_LIVE_IQ_TOGGLE,      // open / close 40 kHz live I/Q spectrum + waterfall view
 } ui_action_t;
 
 typedef struct {
@@ -93,6 +94,7 @@ typedef enum {
     UI_INPUT_CTX_ABOUT,
     UI_INPUT_CTX_LOGBOOK,
     UI_INPUT_CTX_NETWORK,
+    UI_INPUT_CTX_LIVE_IQ,
 } ui_input_context_t;
 
 typedef struct {

@@ -69,6 +69,8 @@ typedef struct {
     // Temporal smoothing state
     float rolloff;
     float peak_db;
+    float floor_dbfs;   // Estimated noise floor in dBFS
+    float peak_snr_db;  // Highest bin SNR above noise floor (dB)
     float average[IQ_SCOPE_POINTS];
     uint8_t profile[IQ_SCOPE_POINTS]; // 0..255 trace height across full 40 kHz
     int16_t levels[IQ_SCOPE_POINTS];  // Q4 dB above noise floor

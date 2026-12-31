@@ -1497,6 +1497,301 @@ static void render_mpx_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     }
 }
 
+// 16-color waterfall palettes matching components/tuner_frontend/iq_spectrum.c
+// (stored as unswapped RGB565 and byte-swapped via ui_gfx_swap565 for SPI DMA).
+static uint16_t live_iq_wf_color(uint8_t theme, uint8_t code)
+{
+    static const uint16_t k_pal[3][16] = {
+        { // 0: Classic / Paper-like blue-yellow-red
+            0x0000, 0x0000, 0x000F, 0x001B, 0x015F, 0x035F, 0x045F, 0x053F,
+            0x057F, 0x05DF, 0x07FA, 0x4FE4, 0xFFE0, 0xFD00, 0xFA60, 0xF800
+        },
+        { // 1: Cobalt dark (default matching Web UI)
+            0x0002, 0x000D, 0x013F, 0x039F, 0x05DF, 0x07FC, 0x07F0, 0x27E5,
+            0x47E2, 0x87E0, 0xCFE0, 0xFFE0, 0xFD80, 0xFBE0, 0xFA20, 0xF800
+        },
+        { // 2: Amber / Thermal
+            0x0802, 0x280D, 0x4815, 0x681A, 0x881D, 0xB01B, 0xD058, 0xE8B4,
+            0xF96F, 0xFAEB, 0xFC47, 0xFE23, 0xFFE4, 0xFCE0, 0xFA60, 0xF800
+        },
+    };
+    uint8_t t = (theme < 3U) ? theme : 1U;
+    uint8_t c = (code < 16U) ? code : 15U;
+    return ui_gfx_swap565(k_pal[t][c]);
+}
+
+static void render_live_iq_metric(ui_gfx_t *g, int16_t x, int16_t y, int16_t w, int16_t h,
+                                  const char *title, const char *val, const char *sub,
+                                  uint16_t accent_col)
+{
+    ui_gfx_fill_rect(g, x, y, w, h, UI_COL_CARD);
+    ui_gfx_draw_rect(g, x, y, w, h, UI_COL_BORDER);
+    ui_gfx_hline(g, (int16_t)(x + 1), (int16_t)(y + 1), (int16_t)(w - 2), accent_col);
+    ui_gfx_draw_text_clipped(g, (int16_t)(x + 4), (int16_t)(y + 4), (int16_t)(w - 8),
+                             title, UI_COL_MUTED, 1);
+    ui_gfx_draw_text_clipped(g, (int16_t)(x + 4), (int16_t)(y + 14), (int16_t)(w - 8),
+                             val, accent_col, 1);
+    ui_gfx_draw_text_clipped(g, (int16_t)(x + 4), (int16_t)(y + 25), (int16_t)(w - 8),
+                             sub, UI_COL_MUTED, 1);
+}
+
+static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
+{
+    const ui_live_iq_vm_t *lq = &vm->live_iq;
+    ui_gfx_clear(g, UI_COL_BG);
+
+    // Header bar (y: 0..23)
+    ui_gfx_fill_rect(g, 0, 0, UI_GFX_SCREEN_W, 24, UI_COL_CARD);
+    ui_gfx_hline(g, 0, 24, UI_GFX_SCREEN_W, UI_COL_BORDER);
+
+    char fbuf[16];
+    char hdr[32];
+    uint32_t fhz = ui_radio_effective_freq_hz(&vm->radio);
+    ui_format_freq_hz_str_step(vm->radio.band, vm->radio.demod, fhz,
+                               ui_presenter_active_step_hz(vm), fbuf, sizeof(fbuf));
+    snprintf(hdr, sizeof(hdr), "%s %s", ui_band_short_name(vm->radio.band), fbuf);
+    ui_gfx_draw_text_clipped(g, 5, 8, 108, hdr, UI_COL_FREQ, 1);
+
+    ui_gfx_draw_badge(g, 116, 4, 34, 16, ui_demod_short_name(vm->radio.demod),
+                      UI_COL_CARD_ALT, UI_COL_ACCENT, UI_COL_BORDER);
+
+    int32_t span_hz = (lq->span_hz > 0) ? lq->span_hz : (int32_t)ui_live_iq_span_hz(lq->zoom);
+    char sbuf[12];
+    snprintf(sbuf, sizeof(sbuf), "%uk", (unsigned)(span_hz / 1000));
+    ui_gfx_draw_badge(g, 154, 4, 32, 16, sbuf,
+                      UI_COL_CARD_ALT, UI_COL_TEXT, UI_COL_BORDER);
+
+    bool is_stale = (lq->status == UI_LIVE_IQ_LIVE && lq->valid &&
+                     ui_time_reached(now_ms, lq->last_frame_ms + UI_LIVE_IQ_STALE_MS));
+    const char *st_lbl = ui_live_iq_status_text(lq->status);
+    uint16_t st_bg = UI_COL_CARD_ALT;
+    uint16_t st_fg = UI_COL_MUTED;
+    uint16_t st_bd = UI_COL_BORDER;
+    if (lq->status == UI_LIVE_IQ_LIVE && lq->valid) {
+        if (is_stale) {
+            st_lbl = "STALE";
+            st_fg = UI_COL_AMBER;
+            st_bd = UI_COL_AMBER;
+        } else if (lq->experimental) {
+            st_lbl = "V205 EXP";
+            st_fg = UI_COL_AMBER;
+            st_bd = UI_COL_AMBER;
+        } else {
+            st_lbl = "LIVE";
+            st_bg = UI_COL_GREEN;
+            st_fg = UI_COL_BG;
+            st_bd = UI_COL_GREEN;
+        }
+    } else if (lq->status == UI_LIVE_IQ_PENDING) {
+        st_fg = UI_COL_ACCENT;
+        st_bd = UI_COL_ACCENT;
+    } else if (lq->status == UI_LIVE_IQ_REQUIRES_NON_WFM) {
+        st_fg = UI_COL_AMBER;
+        st_bd = UI_COL_AMBER;
+    } else if (lq->status == UI_LIVE_IQ_UNSUPPORTED ||
+               lq->status == UI_LIVE_IQ_ERROR ||
+               lq->status == UI_LIVE_IQ_NO_MEM) {
+        st_bg = UI_COL_RED;
+        st_fg = UI_COL_TEXT;
+        st_bd = UI_COL_RED;
+    }
+    ui_gfx_draw_badge(g, 240, 4, 75, 16, st_lbl, st_bg, st_fg, st_bd);
+
+    // Spectrum plot box (x: 0..319, y: 26..103; inner x: 1..318, y: 27..102, h=76)
+    const int16_t sp_x0 = 1;
+    const int16_t sp_y0 = 27;
+    const int16_t sp_w = (int16_t)UI_LIVE_IQ_WIDTH;
+    const int16_t sp_h = 76;
+    ui_gfx_fill_rect(g, 0, 26, UI_GFX_SCREEN_W, 78, UI_COL_CARD);
+    ui_gfx_draw_rect(g, 0, 26, UI_GFX_SCREEN_W, 78, UI_COL_BORDER);
+
+    // Horizontal grid lines
+    ui_gfx_hline_dashed(g, sp_x0, (int16_t)(sp_y0 + sp_h / 4), sp_w, 3, 4, UI_COL_BORDER);
+    ui_gfx_hline_dashed(g, sp_x0, (int16_t)(sp_y0 + sp_h / 2), sp_w, 3, 4, UI_COL_BORDER);
+    ui_gfx_hline_dashed(g, sp_x0, (int16_t)(sp_y0 + (sp_h * 3) / 4), sp_w, 3, 4, UI_COL_BORDER);
+
+    int16_t cur_px = (lq->cursor_px >= 0 && lq->cursor_px < (int16_t)UI_LIVE_IQ_WIDTH)
+                     ? lq->cursor_px : (int16_t)(UI_LIVE_IQ_WIDTH / 2U);
+    int16_t dial_x = (int16_t)(sp_x0 + cur_px);
+
+    if (lq->valid) {
+        // Active IF passband shading
+        int32_t fw_px = (lq->filter_hz > 0 && span_hz > 0)
+                        ? (lq->filter_hz * (int32_t)(UI_LIVE_IQ_WIDTH - 1U) + span_hz / 2) / span_hz
+                        : 0;
+        if (fw_px > 0) {
+            int32_t fx0 = (int32_t)cur_px - ((lq->sideband < 0) ? fw_px : ((lq->sideband > 0) ? 0 : fw_px / 2));
+            int32_t fx1 = fx0 + fw_px;
+            if (fx0 < 0) fx0 = 0;
+            if (fx1 > (int32_t)UI_LIVE_IQ_WIDTH) fx1 = (int32_t)UI_LIVE_IQ_WIDTH;
+            if (fx1 > fx0) {
+                ui_gfx_fill_rect(g, (int16_t)(sp_x0 + fx0), sp_y0, (int16_t)(fx1 - fx0), sp_h, UI_COL_CARD_ALT);
+            }
+        }
+
+        // Continuous filled spectrum curve
+        int16_t prev_y = -1;
+        uint16_t fill_col = UI_COL_INDIGO;
+        uint16_t line_col = UI_COL_ACCENT;
+        if (lq->theme == 2U) {
+            line_col = UI_COL_AMBER;
+        } else if (lq->theme == 0U) {
+            line_col = UI_COL_FREQ;
+        }
+        for (int16_t i = 0; i < sp_w; i++) {
+            uint8_t v = lq->trace[i];
+            int16_t bh = (int16_t)(((int32_t)v * (int32_t)(sp_h - 4)) / 255);
+            if (bh < 1) bh = 1;
+            int16_t py = (int16_t)(sp_y0 + sp_h - bh);
+            int16_t px = (int16_t)(sp_x0 + i);
+            if (bh > 1) {
+                ui_gfx_vline(g, px, (int16_t)(py + 1), (int16_t)(bh - 1), fill_col);
+            }
+            if (prev_y >= 0) {
+                int16_t y0 = (prev_y < py) ? prev_y : py;
+                int16_t y1 = (prev_y > py) ? prev_y : py;
+                ui_gfx_vline(g, px, y0, (int16_t)(y1 - y0 + 1), line_col);
+            } else {
+                ui_gfx_pixel(g, px, py, line_col);
+            }
+            prev_y = py;
+        }
+
+        // Dial marker line
+        draw_mpx_vline_dashed(g, dial_x, sp_y0, sp_h, UI_COL_RED);
+        if (is_stale) {
+            ui_gfx_draw_badge(g, 274, 30, 40, 13, "HOLD",
+                              UI_COL_CARD_ALT, UI_COL_AMBER, UI_COL_AMBER);
+        }
+    } else {
+        // Honest status message in empty plot area (no silent freeze)
+        char msg[48];
+        uint16_t msg_col = UI_COL_AMBER;
+        if (lq->status == UI_LIVE_IQ_REQUIRES_NON_WFM) {
+            snprintf(msg, sizeof(msg), "Requires AM/SSB/CW/SAM/NFM/AIR");
+        } else if (lq->status == UI_LIVE_IQ_UNSUPPORTED) {
+            snprintf(msg, sizeof(msg), "Unsupported chip/patch version");
+            msg_col = UI_COL_RED;
+        } else if (lq->status == UI_LIVE_IQ_NO_MEM) {
+            snprintf(msg, sizeof(msg), "Insufficient RAM for Live IQ");
+            msg_col = UI_COL_RED;
+        } else if (lq->status == UI_LIVE_IQ_ERROR) {
+            snprintf(msg, sizeof(msg), "Live IQ error (code %ld)", (long)lq->error_code);
+            msg_col = UI_COL_RED;
+        } else {
+            snprintf(msg, sizeof(msg), "Waiting for 40kHz I/Q block...");
+            msg_col = UI_COL_ACCENT;
+        }
+        ui_gfx_draw_text_clipped(g, 20, 60, 280, msg, msg_col, 1);
+    }
+
+    // Frequency offset ticks bar (y: 104..117)
+    static const char *const k_span_ticks[4][5] = {
+        { "-20k", "-10k", "0", "+10k", "+20k" },
+        { "-10k", "-5k",  "0", "+5k",  "+10k" },
+        { "-5k",  "-2.5k","0", "+2.5k","+5k"  },
+        { "-2.5k","-1.2k","0", "+1.2k","+2.5k"},
+    };
+    const uint8_t zidx = (uint8_t)(lq->zoom & 3U);
+    const int16_t sp_x_end = (int16_t)(sp_x0 + sp_w - 1);
+    const int16_t tick_x[5] = {
+        sp_x0,
+        (int16_t)((sp_x0 + dial_x) / 2),
+        dial_x, // Keep 0 kHz axis tick aligned to the exact dial cursor pixel.
+        (int16_t)((dial_x + sp_x_end) / 2),
+        sp_x_end,
+    };
+    for (int i = 0; i < 5; i++) {
+        int16_t tx = tick_x[i];
+        ui_gfx_vline(g, tx, 104, 2, (i == 2) ? UI_COL_RED : UI_COL_MUTED);
+        const char *tl = k_span_ticks[zidx][i];
+        int16_t tw = (int16_t)(strlen(tl) * 6U - 1U);
+        int16_t lx = (i == 0) ? sp_x0
+                   : (i == 4) ? (int16_t)(sp_x0 + sp_w - tw)
+                   : (int16_t)(tx - tw / 2);
+        ui_gfx_draw_text(g, lx, 108, tl, (i == 2) ? UI_COL_ACCENT : UI_COL_MUTED, 1);
+    }
+
+    // Waterfall area (x: 0..319, y: 118..183; inner x: 1..318, y: 119..182, 64 rows)
+    const int16_t wf_y0 = 119;
+    const int16_t wf_h = (int16_t)UI_LIVE_IQ_WF_ROWS;
+    uint16_t wf_bg = live_iq_wf_color(lq->theme, 0U);
+    ui_gfx_draw_rect(g, 0, 118, UI_GFX_SCREEN_W, 66, UI_COL_BORDER);
+    ui_gfx_fill_rect(g, sp_x0, wf_y0, sp_w, wf_h, wf_bg);
+
+    if (lq->wf_alloc_failed || lq->wf_packed == NULL) {
+        ui_gfx_draw_text_clipped(g, 64, 148, 200, "Waterfall paused: low RAM",
+                                 UI_COL_AMBER, 1);
+    } else if (lq->wf_count > 0U && g->buf != NULL &&
+               g->width >= (int16_t)(sp_x0 + (int16_t)UI_LIVE_IQ_WIDTH)) {
+        int16_t y_lo = wf_y0;
+        int16_t y_hi = (int16_t)(wf_y0 + wf_h);
+        if (y_lo < g->band_y) y_lo = g->band_y;
+        if (y_hi > (int16_t)(g->band_y + g->band_h)) y_hi = (int16_t)(g->band_y + g->band_h);
+        for (int16_t y = y_lo; y < y_hi; y++) {
+            uint16_t age = (uint16_t)(y - wf_y0);
+            if (age >= lq->wf_count) {
+                break;
+            }
+            uint16_t *dst = g->buf + (size_t)(y - g->band_y) * (size_t)g->width + (size_t)sp_x0;
+            for (uint16_t x = 0U; x < UI_LIVE_IQ_WIDTH; x++) {
+                dst[x] = live_iq_wf_color(lq->theme, ui_live_iq_wf_code_at(vm, age, x));
+            }
+            if ((y & 3) == 0 && dial_x >= sp_x0 && dial_x < (int16_t)(sp_x0 + sp_w)) {
+                g->buf[(size_t)(y - g->band_y) * (size_t)g->width + (size_t)dial_x] = UI_COL_RED;
+            }
+        }
+    } else if (lq->status == UI_LIVE_IQ_LIVE) {
+        ui_gfx_draw_text_clipped(g, 92, 148, 160, "Collecting waterfall...", UI_COL_MUTED, 1);
+    }
+
+    // Bottom 4 telemetry metric cards (y: 185..221, h=37)
+    char v_peak[16], v_floor[16], v_span[16], v_patch[16];
+    char s_span[16], s_patch[16];
+    if (lq->valid) {
+        int pk = lq->peak_snr_db10;
+        int fl = lq->floor_dbfs10;
+        snprintf(v_peak, sizeof(v_peak), "%s%d.%d dB",
+                 (pk < 0) ? "-" : "+", abs(pk) / 10, abs(pk) % 10);
+        snprintf(v_floor, sizeof(v_floor), "%s%d.%d dB",
+                 (fl < 0) ? "-" : "+", abs(fl) / 10, abs(fl) % 10);
+    } else {
+        snprintf(v_peak, sizeof(v_peak), "--.- dB");
+        snprintf(v_floor, sizeof(v_floor), "--.- dB");
+    }
+    snprintf(v_span, sizeof(v_span), "%uk x%u",
+             (unsigned)(span_hz / 1000), (unsigned)(1U << (lq->zoom & 3U)));
+    snprintf(s_span, sizeof(s_span), "%s", lq->inverted ? "INV ON" : "NORMAL");
+
+    if (lq->status == UI_LIVE_IQ_ERROR) {
+        snprintf(v_patch, sizeof(v_patch), "ERR %ld", (long)lq->error_code);
+    } else if (lq->patch_version == 205U) {
+        snprintf(v_patch, sizeof(v_patch), "V205 EXP");
+    } else if (lq->patch_version > 0U) {
+        snprintf(v_patch, sizeof(v_patch), "V%u OK", (unsigned)lq->patch_version);
+    } else {
+        snprintf(v_patch, sizeof(v_patch), "PATCH --");
+    }
+    snprintf(s_patch, sizeof(s_patch), "WF:%s", ui_live_iq_theme_name(lq->theme));
+
+    render_live_iq_metric(g, 4,   185, 75, 37, "PEAK SNR", v_peak,  "Above flr", UI_COL_GREEN);
+    render_live_iq_metric(g, 83,  185, 75, 37, "FLOOR",    v_floor, "dBFS est",  UI_COL_ACCENT);
+    render_live_iq_metric(g, 162, 185, 75, 37, "SPAN/Z",   v_span,  s_span,      UI_COL_FREQ);
+    render_live_iq_metric(g, 241, 185, 75, 37, "PATCH",    v_patch, s_patch,
+                          (lq->status == UI_LIVE_IQ_ERROR) ? UI_COL_RED
+                          : (lq->experimental ? UI_COL_AMBER : UI_COL_TEXT));
+
+    if (vm->toast[0] != '\0' && ui_time_before(now_ms, vm->toast_until_ms)) {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_ACCENT);
+        ui_gfx_draw_text_clipped(g, 8, 228, 304, vm->toast, UI_COL_BG, 1);
+    } else {
+        ui_gfx_fill_rect(g, 0, 224, UI_GFX_SCREEN_W, 16, UI_COL_CARD_ALT);
+        ui_gfx_draw_text_clipped(g, 6, 228, 308,
+                                 "ROT:Tune ENC:Zoom BW:Col BND:Rst MOD:Back",
+                                 UI_COL_MUTED, 1);
+    }
+}
+
 static void render_rds_raw_popup(ui_gfx_t *g, const ui_vm_t *vm)
 {
     uint8_t grp = vm->rds_stats_cursor;
@@ -2023,6 +2318,9 @@ static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, 
         break;
     case UI_MENU_OPEN_MPX:
         snprintf(buf, len, "FM MPX Spectrum    : Open 0-73kHz   >");
+        break;
+    case UI_MENU_OPEN_LIVE_IQ:
+        snprintf(buf, len, "Live IQ 40kHz      : Spec+Waterfall >");
         break;
     case UI_MENU_OPEN_RDS_STATS:
         snprintf(buf, len, "RDS Stats & Raw    : Groups / Hex   >");
@@ -2619,6 +2917,9 @@ void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
         break;
     case UI_VIEW_MPX:
         render_mpx_view(g, vm, now_ms);
+        break;
+    case UI_VIEW_LIVE_IQ:
+        render_live_iq_view(g, vm, now_ms);
         break;
     case UI_VIEW_RDS_STATS:
         render_rds_stats_view(g, vm, now_ms);

@@ -17,6 +17,11 @@
 #define UI_SWEEP_MAX_POINTS        512U
 #define UI_SWEEP_LEVEL_NONE        (-32768)
 #define UI_MPX_DISPLAY_BINS        292U
+#define UI_LIVE_IQ_POINTS          501U
+#define UI_LIVE_IQ_WIDTH           318U
+#define UI_LIVE_IQ_WF_ROWS         64U
+#define UI_LIVE_IQ_WF_PACKED_BYTES ((UI_LIVE_IQ_WIDTH + 1U) / 2U)
+#define UI_LIVE_IQ_STALE_MS        1500U
 #define UI_DIRECT_MAX_DIGITS       6U
 #define UI_DIRECT_TIMEOUT_MS       4000U
 #define UI_VOL_MODE_TIMEOUT_MS     3500U
@@ -104,6 +109,7 @@ typedef enum {
     UI_VIEW_THEME_EDITOR,
     UI_VIEW_GAMES_MENU,
     UI_VIEW_GAME_PLAY,
+    UI_VIEW_LIVE_IQ,
 } ui_view_t;
 
 typedef enum {
@@ -174,6 +180,7 @@ typedef enum {
     UI_MENU_EIBI_DOWNLOAD,
     UI_MENU_LOGBOOK_UDP,
     UI_MENU_OPEN_GAMES,
+    UI_MENU_OPEN_LIVE_IQ,
     UI_MENU_FACTORY_RESET,
     UI_MENU_BACK_ROOT,
     UI_MENU_EXIT,
@@ -435,6 +442,71 @@ typedef struct {
     uint8_t bins[UI_MPX_DISPLAY_BINS]; // 1..201 covering 0..73 kHz @ 250 Hz/bin
 } ui_mpx_vm_t;
 
+typedef enum {
+    UI_LIVE_IQ_IDLE = 0,
+    UI_LIVE_IQ_LIVE,
+    UI_LIVE_IQ_PENDING,
+    UI_LIVE_IQ_REQUIRES_NON_WFM,
+    UI_LIVE_IQ_UNSUPPORTED,
+    UI_LIVE_IQ_ERROR,
+    UI_LIVE_IQ_NO_MEM,
+} ui_live_iq_status_t;
+
+// Host-testable Live IQ frame passed from Layer 1 snapshot into Layer 3 presenter.
+typedef struct {
+    bool inverted;
+    bool experimental;     // true when backend marks capture path experimental (e.g. V205)
+    bool has_view_start;   // true when view_start_hz comes from Layer 1 iq_scope_view_start_hz()
+    uint16_t patch_version;
+    uint32_t sample_rate_hz;
+    int32_t center_hz;
+    int32_t dial_hz;
+    int32_t span_hz;
+    int32_t origin_hz;
+    int32_t view_start_hz; // explicit left edge of visible viewport (anchor - span / 2)
+    int16_t cursor_px;
+    int8_t sideband;       // -1=LSB, 0=DSB/AM, +1=USB
+    int32_t filter_hz;
+    uint8_t zoom;          // 0=40k, 1=20k, 2=10k, 3=5k
+    int16_t peak_snr_db10; // strongest bin above noise floor (0.1 dB)
+    int16_t floor_dbfs10;  // estimated noise floor (0.1 dBFS)
+    uint8_t wf_row[UI_LIVE_IQ_POINTS]; // 4-bit color index (0..15)
+    uint8_t trace[UI_LIVE_IQ_WIDTH];   // zoomed 318 px trace (0..255)
+} ui_live_iq_frame_t;
+
+typedef struct {
+    ui_live_iq_status_t status;
+    bool valid;
+    bool inverted;
+    bool reset_pending;
+    bool experimental;     // true on V205 where hook uses dynamic decimator probe
+    bool wf_alloc_failed;  // true when RAM cannot hold waterfall history buffer
+    uint16_t patch_version;
+    uint32_t sample_rate_hz;
+    int32_t center_hz;
+    int32_t dial_hz;
+    int32_t span_hz;
+    int32_t origin_hz;
+    int16_t cursor_px;
+    int8_t sideband;
+    int32_t filter_hz;
+    int16_t peak_snr_db10;
+    int16_t floor_dbfs10;
+    uint8_t zoom;          // 0=40k, 1=20k, 2=10k, 3=5k
+    uint8_t theme;         // 0=classic, 1=cobalt, 2=amber
+    int32_t error_code;
+    uint32_t frame_count;
+    uint32_t last_frame_ms;
+    int32_t view_start_hz;
+    uint8_t trace[UI_LIVE_IQ_WIDTH];
+    // Compact 4-bit packed waterfall ring buffer injected by ui_app.c (PSRAM-first)
+    // or host unit tests. NULL degrades gracefully to spectrum-only rendering.
+    uint8_t *wf_packed;
+    uint16_t wf_capacity;
+    uint16_t wf_head;
+    uint16_t wf_count;
+} ui_live_iq_vm_t;
+
 typedef struct {
     bool active;
     uint8_t kind;             // ui_bw_preview_kind_t
@@ -508,6 +580,7 @@ typedef struct {
     uint16_t sw_band_last_khz[UI_SW_BAND_COUNT];
     ui_mpx_vm_t mpx;
     bool mpx_reset_pending;
+    ui_live_iq_vm_t live_iq;
     ui_bw_preview_t bw_preview;
     ui_direct_entry_t direct;
     bool vol_adjust_mode;
@@ -620,6 +693,8 @@ typedef struct {
     // Batch 5 audio cues (wavegen) & 3-slot custom theme persistence (optional)
     void (*set_tone)(void *ctx, bool on, int16_t amplitude, uint16_t freq_hz);
     bool (*save_custom_themes)(void *ctx, const ui_custom_themes_t *themes);
+    // Optional Live IQ 40 kHz waterfall lifecycle hook
+    void (*live_iq_stop)(void *ctx);
 } ui_radio_backend_t;
 
 // Helper utilities (pure C, shared with layouts and host unit tests)
@@ -700,6 +775,15 @@ void ui_decoder_format_two_lines(const char *raw_text,
 int8_t ui_presenter_find_preset(const ui_preset_bank_t *presets, uint8_t band, uint32_t freq_khz);
 // Update S-Meter 1.5s peak-hold tracker from vm->radio (wrap-safe).
 void ui_presenter_update_peak(ui_vm_t *vm, uint32_t now_ms);
+
+// Pure host-testable Live IQ 40 kHz waterfall ring helpers (zero ESP-IDF deps).
+void ui_live_iq_attach_wf_buf(ui_vm_t *vm, uint8_t *buf, uint16_t rows);
+void ui_live_iq_clear_wf(ui_vm_t *vm);
+void ui_live_iq_push_frame(ui_vm_t *vm, const ui_live_iq_frame_t *frame, uint32_t now_ms);
+uint8_t ui_live_iq_wf_code_at(const ui_vm_t *vm, uint16_t age, uint16_t x);
+uint32_t ui_live_iq_span_hz(uint8_t zoom);
+const char *ui_live_iq_theme_name(uint8_t theme);
+const char *ui_live_iq_status_text(ui_live_iq_status_t status);
 
 // Presenter lifecycle & event processing
 void ui_presenter_init(ui_vm_t *vm, const ui_display_cfg_t *cfg,
