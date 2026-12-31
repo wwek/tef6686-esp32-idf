@@ -2643,6 +2643,9 @@ static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, 
     case UI_MENU_OPEN_DEVICE:
         snprintf(buf, len, "5. Device          (About/WiFi/RTC) >");
         break;
+    case UI_MENU_OPEN_PRESETS:
+        snprintf(buf, len, "Presets            : Memory Banks   >");
+        break;
     case UI_MENU_OPEN_SPECTRUM:
         snprintf(buf, len, "Band Spectrum      : Open / DX Scan >");
         break;

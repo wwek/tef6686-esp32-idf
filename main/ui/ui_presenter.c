@@ -82,6 +82,7 @@ static const ui_menu_item_t s_menu_tuner_items[] = {
     UI_MENU_VOLUME,
     UI_MENU_SEEK_UP,
     UI_MENU_SEEK_DOWN,
+    UI_MENU_OPEN_PRESETS,
     UI_MENU_KEY_LOCK,
     UI_MENU_OPEN_LIVE_IQ,
     UI_MENU_BACK_ROOT,
@@ -2289,8 +2290,13 @@ static void handle_menu_confirm(ui_vm_t *vm, const ui_radio_backend_t *be, uint3
     case UI_MENU_OPEN_DISPLAY: open_menu_group(vm, UI_MENU_GRP_DISPLAY); return;
     case UI_MENU_OPEN_DEVICE:  open_menu_group(vm, UI_MENU_GRP_DEVICE);  return;
     case UI_MENU_BACK_ROOT:    open_menu_group(vm, UI_MENU_GRP_ROOT);    return;
+    case UI_MENU_OPEN_PRESETS:
+        vm->view = UI_VIEW_PRESETS;
+        vm->force_redraw = true;
+        return;
     case UI_MENU_OPEN_SPECTRUM:
         dxscan_stop(vm, true);
+        vm->info_return_view = UI_VIEW_MAIN;
         vm->view = UI_VIEW_SPECTRUM;
         vm->spec_cursor_idx = 0U;
         if (be != NULL && be->sweep_start != NULL) {
@@ -3280,6 +3286,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
         }
         case UI_ACT_VIEW_NEXT:
             dxscan_stop(vm, true);
+            vm->info_return_view = UI_VIEW_MAIN;
             vm->view = UI_VIEW_SPECTRUM;
             vm->spec_cursor_idx = 0;
             if (be != NULL && be->sweep_start != NULL) {
@@ -3375,6 +3382,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
             }
             break;
         case UI_ACT_INFO_CYCLE:
+        case UI_ACT_BACK:
             dxscan_stop(vm, false);
             if (be != NULL && be->sweep_stop != NULL) {
                 be->sweep_stop(be->ctx, false);
@@ -3386,7 +3394,6 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                 vm->force_redraw = true;
             }
             break;
-        case UI_ACT_BACK:
         case UI_ACT_VIEW_NEXT:
         case UI_ACT_MENU_TOGGLE:
             dxscan_stop(vm, false);
@@ -3427,6 +3434,7 @@ void ui_presenter_handle_action(ui_vm_t *vm, const ui_radio_backend_t *be,
                 vm->sw_band_last_khz[vm->sw_grid_cursor] = (uint16_t)target_khz;
                 if (act == UI_ACT_RESCAN) {
                     dxscan_stop(vm, true);
+                    vm->info_return_view = UI_VIEW_MAIN;
                     vm->view = UI_VIEW_SPECTRUM;
                     vm->spec_cursor_idx = 0U;
                     if (be != NULL && be->sweep_start_range != NULL) {

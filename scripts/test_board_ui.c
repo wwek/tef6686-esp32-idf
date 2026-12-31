@@ -2402,6 +2402,111 @@ static int test_live_iq_waterfall_view_and_states(void)
     return 0;
 }
 
+static void dispatch_hw_key(ui_vm_t *vm, const ui_radio_backend_t *be,
+                            ui_key_id_t key, ui_btn_event_t ev, uint32_t now_ms)
+{
+    ui_input_raw_poll_t raw;
+    ui_action_batch_t batch;
+    memset(&raw, 0, sizeof(raw));
+    memset(&batch, 0, sizeof(batch));
+    raw.key_events[key] = ev;
+    ui_input_map_common_actions(ui_presenter_input_context(vm), &raw, &batch);
+    for (uint8_t i = 0; i < batch.count; i++) {
+        ui_presenter_handle_action(vm, be, batch.items[i].action, batch.items[i].value, now_ms);
+    }
+}
+
+static int test_hw_input_info_cycle_and_back(void)
+{
+    ui_vm_t *vm = (ui_vm_t *)calloc(1, sizeof(*vm));
+    CHECK(vm != NULL);
+    ui_display_cfg_t cfg;
+    ui_storage_default_cfg(&cfg);
+    ui_preset_bank_t presets;
+    ui_storage_default_presets(&presets);
+    ui_presenter_init(vm, &cfg, &presets, 1000U);
+
+    mock_be_t mock;
+    memset(&mock, 0, sizeof(mock));
+    ui_radio_backend_t be;
+    memset(&be, 0, sizeof(be));
+    be.ctx = &mock;
+    vm->radio.band = UI_BAND_FM;
+    vm->radio.demod = UI_DEMOD_WFM;
+
+    // 1. Hardware MODE short cycle from MAIN: Main -> Info Detail -> Spectrum -> Main.
+    CHECK(vm->view == UI_VIEW_MAIN);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1010U);
+    CHECK(vm->view == UI_VIEW_INFO_DETAIL);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1020U);
+    CHECK(vm->view == UI_VIEW_SPECTRUM);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1030U);
+    CHECK(vm->view == UI_VIEW_MAIN);
+
+    // 2. Hardware MODE short cycle from Scope: Live IQ -> Info Detail -> Spectrum -> Live IQ.
+    vm->radio.band = UI_BAND_SW;
+    vm->radio.demod = UI_DEMOD_USB;
+    ui_presenter_handle_action(vm, &be, UI_ACT_LIVE_IQ_TOGGLE, 0, 1040U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+    dispatch_hw_key(vm, &be, UI_KEY_BAND, UI_BTN_EVENT_LONG, 1045U);
+    CHECK(vm->live_iq.knob_mode == UI_SCOPE_KNOB_ZOOM);
+    dispatch_hw_key(vm, &be, UI_KEY_BAND, UI_BTN_EVENT_LONG, 1046U);
+    CHECK(vm->live_iq.knob_mode == UI_SCOPE_KNOB_BW);
+    dispatch_hw_key(vm, &be, UI_KEY_BAND, UI_BTN_EVENT_LONG, 1047U);
+    CHECK(vm->live_iq.knob_mode == UI_SCOPE_KNOB_TUNE);
+
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1050U);
+    CHECK(vm->view == UI_VIEW_INFO_DETAIL);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1060U);
+    CHECK(vm->view == UI_VIEW_SPECTRUM);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1070U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+
+    // 3. Hardware BACK (MODE long) returns secondary pages cleanly to Scope.
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1080U);
+    CHECK(vm->view == UI_VIEW_INFO_DETAIL);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_LONG, 1090U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1100U);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1110U);
+    CHECK(vm->view == UI_VIEW_SPECTRUM);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_LONG, 1120U);
+    CHECK(vm->view == UI_VIEW_LIVE_IQ);
+
+    // 4. Opening Spectrum via Menu after a Scope cycle must reset return target to MAIN.
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_LONG, 1130U); // exit Live IQ -> MAIN
+    CHECK(vm->view == UI_VIEW_MAIN);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_LONG, 1140U); // MAIN -> MENU
+    CHECK(vm->view == UI_VIEW_MENU && vm->menu_group == UI_MENU_GRP_ROOT);
+    dispatch_hw_key(vm, &be, UI_KEY_ROTARY, UI_BTN_EVENT_SHORT, 1150U); // open TUNER group
+    CHECK(vm->menu_group == UI_MENU_GRP_TUNER);
+    vm->menu_cursor = 1U; // UI_MENU_OPEN_SPECTRUM
+    CHECK(ui_menu_group_item_at(UI_MENU_GRP_TUNER, vm->menu_cursor) == UI_MENU_OPEN_SPECTRUM);
+    dispatch_hw_key(vm, &be, UI_KEY_ROTARY, UI_BTN_EVENT_SHORT, 1160U);
+    CHECK(vm->view == UI_VIEW_SPECTRUM);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1170U);
+    CHECK(vm->view == UI_VIEW_MAIN);
+
+    // 5. Presets remain reachable from hardware keys via MENU -> TUNER -> Presets.
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_LONG, 1180U);
+    CHECK(vm->view == UI_VIEW_MENU);
+    dispatch_hw_key(vm, &be, UI_KEY_ROTARY, UI_BTN_EVENT_SHORT, 1190U);
+    CHECK(vm->menu_group == UI_MENU_GRP_TUNER);
+    vm->menu_cursor = 9U; // UI_MENU_OPEN_PRESETS
+    CHECK(ui_menu_group_item_at(UI_MENU_GRP_TUNER, vm->menu_cursor) == UI_MENU_OPEN_PRESETS);
+    dispatch_hw_key(vm, &be, UI_KEY_ROTARY, UI_BTN_EVENT_SHORT, 1200U);
+    CHECK(vm->view == UI_VIEW_PRESETS);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1210U); // Presets -> Spectrum
+    CHECK(vm->view == UI_VIEW_SPECTRUM);
+    dispatch_hw_key(vm, &be, UI_KEY_MODE, UI_BTN_EVENT_SHORT, 1220U); // Spectrum -> Main
+    CHECK(vm->view == UI_VIEW_MAIN);
+
+    free(vm);
+    s_tests_passed++;
+    return 0;
+}
+
 int main(void)
 {
     if (test_board_bsp_defaults() != 0) return 1;
@@ -2423,6 +2528,7 @@ int main(void)
     if (test_batch3_rds_suite_pi_squelch_polar_fmsi_about() != 0) return 1;
     if (test_batch4_themes_battery_tz_modal_views() != 0) return 1;
     if (test_live_iq_waterfall_view_and_states() != 0) return 1;
+    if (test_hw_input_info_cycle_and_back() != 0) return 1;
 
     printf("Board & 4-layer UI unit tests: %d passed, 0 failed\n", s_tests_passed);
     return 0;
