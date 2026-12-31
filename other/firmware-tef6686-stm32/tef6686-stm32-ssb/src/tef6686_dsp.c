@@ -538,22 +538,37 @@ static bool tef_patch_mode(tef_patch_variant_t variant)
 
 static bool tef_load_image(tef_patch_variant_t variant, tef_iq_mode_t iq_mode, bool fast)
 {
+    const bool restart_i2s = s_st.initialized;
     if (s_st.initialized) {
         (void)cmd1(MOD_AUDIO, AUD_SET_MUTE, 1U);
+#if AUDIO_I2S_ENABLED
+        /* Stop SPI1 I2S/DMA before resetting TEF6686 so BCLK/WS glitches during
+         * patch download cannot trigger SPI1 OVR interrupts. */
+        stm32_i2s_stop();
+#endif
     }
 
     bool used_fast = fast;
     if (!tef_patch_stream_send(variant, iq_mode, used_fast, tef_write_raw, tef_delay_ms)) {
         if (!used_fast) {
+#if AUDIO_I2S_ENABLED
+            if (restart_i2s) stm32_i2s_request_restart();
+#endif
             return false;
         }
         used_fast = false;
         if (!tef_patch_stream_send(variant, iq_mode, false, tef_write_raw, tef_delay_ms)) {
+#if AUDIO_I2S_ENABLED
+            if (restart_i2s) stm32_i2s_request_restart();
+#endif
             return false;
         }
     }
 
     if (!tef_init_clock_and_unlock(variant, used_fast)) {
+#if AUDIO_I2S_ENABLED
+        if (restart_i2s) stm32_i2s_request_restart();
+#endif
         return false;
     }
 
@@ -566,13 +581,17 @@ static bool tef_load_image(tef_patch_variant_t variant, tef_iq_mode_t iq_mode, b
     s_st.patch_shared = (variant != TEF_PATCH_NORMAL && variant != TEF_PATCH_IQ);
 
     if (!tef_apply_base_config()) {
+#if AUDIO_I2S_ENABLED
+        if (restart_i2s) stm32_i2s_request_restart();
+#endif
         return false;
     }
 
-    /* Patch reload resets TEF6686 and briefly drops I2S BCLK/WS; re-sync slave. */
+    /* TEF6686 I2S master clock is active again; re-sync slave immediately
+     * (auto-arms deferred retry in stm32_i2s_loop() if WS is not ready yet). */
 #if AUDIO_I2S_ENABLED
-    if (s_st.initialized) {
-        stm32_i2s_request_restart();
+    if (restart_i2s) {
+        (void)stm32_i2s_start();
     }
 #endif
 
