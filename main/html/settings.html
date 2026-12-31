@@ -229,6 +229,7 @@
 <label class="field"><span data-i18n="settings_tcp_port">TCP port</span><input id="tcpPort" type="number" min="1" max="65535" placeholder="7373" disabled></label>
 <button class="secondary compact" id="applyTcpPortBtn" data-i18n="settings_apply" disabled>Apply</button>
 </div>
+<div class="stat" id="tcpDiag" style="font-size:.78rem;color:var(--muted)">--</div>
 </div>
 </div>
 </div>
@@ -278,6 +279,7 @@ let currentAudioEnhancerPreset='external_adc';
 let audioEnhancerBusy=false;
 let currentSystemState=null;
 let currentTcpPasswordSet=false;
+let currentTcp={listening:false,connected:false,reason:'disabled',port:7373};
 let netAudioRunning=false;
 let netAudioDiag=null;
 let currentRtsp={listening:false,playing:false};
@@ -398,6 +400,13 @@ const tcpPort=document.getElementById('tcpPort');
 tcpPort.value=String(d.tcp_port??7373);
 tcpPort.disabled=false;
 document.getElementById('applyTcpPortBtn').disabled=false;
+currentTcp={
+listening:!!d.tcp_listening,
+connected:!!d.tcp_client_connected,
+reason:d.tcp_status_reason||(d.tcp_enabled?(d.tcp_password_set?'reboot_required':'password_not_set'):'disabled'),
+port:d.tcp_port??7373
+};
+renderTcpDiag();
 const naToggle=document.getElementById('netAudioToggle');
 naToggle.checked=!!d.net_audio_enabled;
 naToggle.disabled=false;
@@ -439,6 +448,17 @@ function renderRtspDiag(){
 const el=document.getElementById('rtspDiag');
 if(!el)return;
 el.textContent=currentRtsp.listening?tr(currentRtsp.playing?'settings_rtsp_playing':'settings_rtsp_listening'):'--';
+}
+function renderTcpDiag(){
+const el=document.getElementById('tcpDiag');
+if(!el)return;
+if(currentTcp.listening){
+el.textContent=tr(currentTcp.connected?'settings_tcp_status_connected':'settings_tcp_status_listening',{port:currentTcp.port});
+return;
+}
+const key='settings_tcp_status_'+(currentTcp.reason||'disabled');
+const textVal=tr(key,{port:currentTcp.port});
+el.textContent=textVal===key?tr('settings_tcp_status_disabled'):textVal;
 }
 async function loadNetAudioDiagnostics(){
 if(!authToken())return;
@@ -726,6 +746,8 @@ msg('deviceMsg',tr('settings_tcp_saving'),'warn');
 try{
 const d=await apiPost('/api/tcp',{enabled},true);
 toggle.checked=!!d.tcp_enabled;
+currentTcp={listening:!!d.tcp_listening,connected:!!d.tcp_client_connected,reason:d.tcp_status_reason||'reboot_required',port:d.tcp_port??currentTcp.port};
+renderTcpDiag();
 msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
 showRebootLinks();
 }catch(e){
@@ -746,7 +768,9 @@ try{
 const d=await apiPost('/api/tcp',{password:pw},true);
 input.value='';
 currentTcpPasswordSet=!!d.tcp_password_set;
+currentTcp={listening:!!d.tcp_listening,connected:!!d.tcp_client_connected,reason:d.tcp_status_reason||'reboot_required',port:d.tcp_port??currentTcp.port};
 updateTcpPasswordPlaceholder();
+renderTcpDiag();
 msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
 showRebootLinks();
 }catch(e){
@@ -765,6 +789,8 @@ msg('deviceMsg',tr('settings_tcp_saving'),'warn');
 try{
 const d=await apiPost('/api/tcp',{port:port},true);
 input.value=String(d.tcp_port??port);
+currentTcp={listening:!!d.tcp_listening,connected:!!d.tcp_client_connected,reason:d.tcp_status_reason||'reboot_required',port:d.tcp_port??port};
+renderTcpDiag();
 msg('deviceMsg',tr('settings_tcp_saved_reboot'),'ok');
 showRebootLinks();
 }catch(e){
@@ -912,6 +938,7 @@ renderTefConfig();
 renderAudioEnhancer();
 renderNetAudioDiag();
 renderRtspDiag();
+renderTcpDiag();
 updateTcpPasswordPlaceholder();
 updateNetAudioTestToneBtn();
 renderBusyButtons();

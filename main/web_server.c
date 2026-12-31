@@ -3158,18 +3158,17 @@ static esp_err_t h_get_spectrum_mpx(httpd_req_t *req)
         spec = (tuner_mpx_spectrum_t *)calloc(1, sizeof(tuner_mpx_spectrum_t));
     }
     if (!spec) {
-        return send_json_error(req, "500 Internal Server Error", "out of memory");
+        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
     }
 
     esp_err_t cap_err = tuner_spectrum_capture_mpx(reset, spec);
     if (cap_err != ESP_OK) {
         free(spec);
         if (cap_err == ESP_ERR_INVALID_STATE) {
-            return send_json_error(req, "409 Conflict",
-                                   "MPX spectrum requires normal FM/OIRT WFM mode");
+            return send_json_error(req, "409 Conflict", "mpx_requires_fm_wfm");
         }
         if (cap_err == ESP_ERR_TIMEOUT) {
-            return send_json_error(req, "503 Service Unavailable", "MPX capture timed out");
+            return send_json_error(req, "503 Service Unavailable", "mpx_capture_timeout");
         }
         return send_json_error(req, "500 Internal Server Error", esp_err_to_name(cap_err));
     }
@@ -3181,7 +3180,7 @@ static esp_err_t h_get_spectrum_mpx(httpd_req_t *req)
     }
     if (!buf) {
         free(spec);
-        return send_json_error(req, "500 Internal Server Error", "out of memory");
+        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
     }
 
     char mpx_pwr_buf[24];
@@ -3216,7 +3215,7 @@ static esp_err_t h_get_spectrum_mpx(httpd_req_t *req)
     } else {
         free(buf);
         free(spec);
-        return send_json_error(req, "500 Internal Server Error", "mpx buffer overflow");
+        return send_json_error(req, "500 Internal Server Error", "mpx_buffer_overflow");
     }
 
     free(spec);
@@ -3239,7 +3238,7 @@ static esp_err_t h_get_spectrum_sweep(httpd_req_t *req)
         snap = (tuner_sweep_snapshot_t *)malloc(sizeof(tuner_sweep_snapshot_t));
     }
     if (!snap) {
-        return send_json_error(req, "500 Internal Server Error", "out of memory");
+        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
     }
     tuner_spectrum_get_sweep(snap);
 
@@ -3250,7 +3249,7 @@ static esp_err_t h_get_spectrum_sweep(httpd_req_t *req)
     }
     if (!buf) {
         free(snap);
-        return send_json_error(req, "500 Internal Server Error", "out of memory");
+        return send_json_error(req, "500 Internal Server Error", "out_of_memory");
     }
 
     int pos = snprintf(
@@ -3287,7 +3286,7 @@ static esp_err_t h_get_spectrum_sweep(httpd_req_t *req)
     } else {
         free(buf);
         free(snap);
-        return send_json_error(req, "500 Internal Server Error", "sweep buffer overflow");
+        return send_json_error(req, "500 Internal Server Error", "sweep_buffer_overflow");
     }
 
     free(snap);
@@ -3333,12 +3332,12 @@ static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
 
     if (strcasecmp(action, "start") != 0) {
         cJSON_Delete(body);
-        return send_json_error(req, "400 Bad Request", "invalid action");
+        return send_json_error(req, "400 Bad Request", "invalid_action");
     }
 
     if (app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE) != ESP_OK) {
         cJSON_Delete(body);
-        return send_json_error(req, "409 Conflict", "tuner busy with another scan");
+        return send_json_error(req, "409 Conflict", "tuner_busy");
     }
 
     tuner_state_t cur_state = tuner_controller_get_state();
@@ -3347,7 +3346,7 @@ static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
     if (cJSON_IsString(band_item) && band_item->valuestring) {
         if (!parse_spectrum_band(band_item->valuestring, &band)) {
             cJSON_Delete(body);
-            return send_json_error(req, "400 Bad Request", "unsupported sweep band");
+            return send_json_error(req, "400 Bad Request", "unsupported_sweep_band");
         }
     }
 
@@ -3371,11 +3370,10 @@ static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
     err = tuner_spectrum_sweep_start(band, start_khz, end_khz, step_khz);
     if (err != ESP_OK) {
         if (err == ESP_ERR_INVALID_STATE) {
-            return send_json_error(req, "409 Conflict",
-                                   "cannot sweep during seek or raw IQ/DISC mode");
+            return send_json_error(req, "409 Conflict", "sweep_blocked_by_state");
         }
         if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_NOT_SUPPORTED) {
-            return send_json_error(req, "400 Bad Request", "invalid sweep range or band");
+            return send_json_error(req, "400 Bad Request", "invalid_sweep_range");
         }
         return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
     }
