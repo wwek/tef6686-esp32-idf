@@ -9,7 +9,14 @@
 #include "tef6686_patch_data.h"
 #include "stm32_i2c.h"
 #include "stm32_i2s.h"
+#ifndef TEF_HOST_TEST
 #include <Arduino.h>
+#else
+extern void delay(unsigned long ms);
+extern void delayMicroseconds(unsigned int us);
+extern uint32_t millis(void);
+extern uint32_t micros(void);
+#endif
 #include <string.h>
 
 /* TEF6686 module & command IDs */
@@ -94,60 +101,98 @@ enum {
     APPL_GET_ID      = 130,
 };
 
-/* Chip-specific DSP data-memory cell map (matches tef6686_iq_patch.c & tef6686.c) */
+/* Chip-specific DSP data-memory cell map (matches tef6686_iq_patch.c & tef6686.c).
+ * In single-chip builds only the compiled table exists and LTO constant-folds
+ * every access; in TEF_PATCH_AUTO builds chip_cells() selects by s_st.chip_version. */
+typedef struct {
+    uint16_t shift;
+    uint16_t shift_in;
+    uint16_t fine_air;
+    uint16_t ssb_zero_base;
+    uint16_t ssb_init;
+    uint16_t tone;
+    uint16_t ssb_agc;       /* 0 on V102 (no dedicated SSB AGC cell) */
+    uint16_t cw_narrow;
+    uint16_t sam_switch;
+    uint16_t fm_khz;
+    uint16_t am_tap_base;
+    uint16_t am_width_base;
+    uint16_t aud_l_ptr;
+    uint16_t aud_r_ptr;
+    uint16_t aud_l_def;
+    uint16_t aud_r_def;
+    uint16_t iq_out_l;
+    uint16_t iq_out_r;
+    uint16_t lut_val_off;
+    uint16_t lut_val_det;
+    uint16_t lut_val_gain;
+    uint16_t lut_val_half;
+    uint8_t  lut_entry_det;
+    uint8_t  lut_entry_nfm;
+    uint8_t  lut_entry_gain;
+    uint8_t  lut_entry_half;
+} tef_chip_cells_t;
+
 #if TEF_CHIP_V205
-#define CELL_SHIFT          0x17B9U
-#define CELL_SHIFT_IN       0x17B8U
-#define CELL_FINE_AIR       0x17BAU
-#define CELL_SSB_ZERO_BASE  0x17BCU
-#define CELL_SSB_INIT       0x17BFU
-#define CELL_TONE           0x17C3U
-#define CELL_SSB_AGC        0x17C5U
-#define CELL_CW_NARROW      0x17C6U
-#define CELL_SAM_SWITCH     0x17C7U
-#define CELL_FM_KHZ         0x1D03U
-#define CELL_AM_TAP_BASE    0x1127U
-#define CELL_AM_WIDTH_BASE  0x116BU
-#define CELL_AUD_L_PTR      0x18FCU
-#define CELL_AUD_R_PTR      0x18FDU
-#define CELL_AUD_L_DEF      0x18ADU
-#define CELL_AUD_R_DEF      0x18AEU
-#define CELL_IQ_OUT_L       0x1A5EU
-#define CELL_IQ_OUT_R       0x1A5FU
-#define LUT_ENTRY_DET       47U
-#define LUT_ENTRY_NFM       48U
-#define LUT_ENTRY_GAIN      46U
-#define LUT_ENTRY_HALF      27U
-#define LUT_VAL_OFF         0xDFFFU
-#define LUT_VAL_DET         0x824DU
-#define LUT_VAL_GAIN        0x824BU
-#define LUT_VAL_HALF        0xB083U
-#else /* TEF_CHIP_V102 */
-#define CELL_SHIFT          0x07F9U
-#define CELL_SHIFT_IN       0x07F8U
-#define CELL_FINE_AIR       0x07FAU
-#define CELL_SSB_ZERO_BASE  0x07F0U
-#define CELL_SSB_INIT       0x07F3U
-#define CELL_TONE           0x07FEU
-#define CELL_CW_NARROW      0x0802U
-#define CELL_SAM_SWITCH     0x0803U
-#define CELL_FM_KHZ         0x1D8EU
-#define CELL_AM_TAP_BASE    0x10DFU
-#define CELL_AM_WIDTH_BASE  0x1123U
-#define CELL_AUD_L_PTR      0x0751U
-#define CELL_AUD_R_PTR      0x0752U
-#define CELL_AUD_L_DEF      0x08F9U
-#define CELL_AUD_R_DEF      0x08FAU
-#define CELL_IQ_OUT_L       0x0D1EU
-#define CELL_IQ_OUT_R       0x0D1FU
-#define LUT_ENTRY_DET       29U
-#define LUT_ENTRY_NFM       36U
-#define LUT_ENTRY_GAIN      33U
-#define LUT_ENTRY_HALF      61U
-#define LUT_VAL_OFF         0x3FFFU
-#define LUT_VAL_DET         0x421DU
-#define LUT_VAL_GAIN        0x421BU
-#define LUT_VAL_HALF        0x668EU
+static const tef_chip_cells_t s_cells_205 = {
+    .shift          = 0x17B9U,
+    .shift_in       = 0x17B8U,
+    .fine_air       = 0x17BAU,
+    .ssb_zero_base  = 0x17BCU,
+    .ssb_init       = 0x17BFU,
+    .tone           = 0x17C3U,
+    .ssb_agc        = 0x17C5U,
+    .cw_narrow      = 0x17C6U,
+    .sam_switch     = 0x17C7U,
+    .fm_khz         = 0x1D03U,
+    .am_tap_base    = 0x1127U,
+    .am_width_base  = 0x116BU,
+    .aud_l_ptr      = 0x18FCU,
+    .aud_r_ptr      = 0x18FDU,
+    .aud_l_def      = 0x18ADU,
+    .aud_r_def      = 0x18AEU,
+    .iq_out_l       = 0x1A5EU,
+    .iq_out_r       = 0x1A5FU,
+    .lut_val_off    = 0xDFFFU,
+    .lut_val_det    = 0x824DU,
+    .lut_val_gain   = 0x824BU,
+    .lut_val_half   = 0xB083U,
+    .lut_entry_det  = 47U,
+    .lut_entry_nfm  = 48U,
+    .lut_entry_gain = 46U,
+    .lut_entry_half = 27U,
+};
+#endif
+
+#if TEF_CHIP_V102
+static const tef_chip_cells_t s_cells_102 = {
+    .shift          = 0x07F9U,
+    .shift_in       = 0x07F8U,
+    .fine_air       = 0x07FAU,
+    .ssb_zero_base  = 0x07F0U,
+    .ssb_init       = 0x07F3U,
+    .tone           = 0x07FEU,
+    .ssb_agc        = 0U,
+    .cw_narrow      = 0x0802U,
+    .sam_switch     = 0x0803U,
+    .fm_khz         = 0x1D8EU,
+    .am_tap_base    = 0x10DFU,
+    .am_width_base  = 0x1123U,
+    .aud_l_ptr      = 0x0751U,
+    .aud_r_ptr      = 0x0752U,
+    .aud_l_def      = 0x08F9U,
+    .aud_r_def      = 0x08FAU,
+    .iq_out_l       = 0x0D1EU,
+    .iq_out_r       = 0x0D1FU,
+    .lut_val_off    = 0x3FFFU,
+    .lut_val_det    = 0x421DU,
+    .lut_val_gain   = 0x421BU,
+    .lut_val_half   = 0x668EU,
+    .lut_entry_det  = 29U,
+    .lut_entry_nfm  = 36U,
+    .lut_entry_gain = 33U,
+    .lut_entry_half = 61U,
+};
 #endif
 
 #define LUT_BASE_ADDR       0x0EA0U
@@ -190,6 +235,28 @@ static uint8_t s_volume_pct = 100;
 static bool s_muted = false;
 static uint32_t s_last_sam_ms = 0;
 static uint32_t s_last_iq_ptr_ms = 0;
+
+static const tef_chip_cells_t *chip_cells(void)
+{
+#if TEF_PATCH_AUTO
+    return (s_st.chip_version == 205U) ? &s_cells_205 : &s_cells_102;
+#elif TEF_CHIP_V205
+    return &s_cells_205;
+#else
+    return &s_cells_102;
+#endif
+}
+
+static bool chip_is_v205(void)
+{
+#if TEF_PATCH_AUTO
+    return s_st.chip_version == 205U;
+#elif TEF_CHIP_V205
+    return true;
+#else
+    return false;
+#endif
+}
 
 static bool tef_write_raw(const uint8_t *data, uint16_t len)
 {
@@ -316,18 +383,29 @@ static bool wait_op_state(uint16_t target, uint32_t timeout_ms)
 
 static bool tef_unlock_fmsi(void)
 {
-#if TEF_CHIP_V205
-    static const uint8_t c0[7] = {0x40, 0x02, 0x01, 0x36, 0xC9, 0xAF, 0x64};
-    static const uint8_t c1[7] = {0x40, 0x02, 0x01, 0xA1, 0xEC, 0x50, 0xF6};
-#else
-    static const uint8_t c0[7] = {0x40, 0x02, 0x01, 0x8B, 0x9D, 0xF1, 0xCE};
-    static const uint8_t c1[7] = {0x40, 0x02, 0x01, 0xF0, 0x39, 0xCC, 0x1C};
-#endif
     static const uint8_t set6689[7] = {0xFA, 0x01, 0x01, 0x00, 0x00, 0x00, 0x03};
-
-    if (!tef_write_raw(c0, sizeof(c0))) return false;
+    const uint8_t *c0 = NULL;
+    const uint8_t *c1 = NULL;
+#if TEF_CHIP_V205
+    static const uint8_t c0_205[7] = {0x40, 0x02, 0x01, 0x36, 0xC9, 0xAF, 0x64};
+    static const uint8_t c1_205[7] = {0x40, 0x02, 0x01, 0xA1, 0xEC, 0x50, 0xF6};
+    if (chip_is_v205()) {
+        c0 = c0_205;
+        c1 = c1_205;
+    }
+#endif
+#if TEF_CHIP_V102
+    static const uint8_t c0_102[7] = {0x40, 0x02, 0x01, 0x8B, 0x9D, 0xF1, 0xCE};
+    static const uint8_t c1_102[7] = {0x40, 0x02, 0x01, 0xF0, 0x39, 0xCC, 0x1C};
+    if (!c0) {
+        c0 = c0_102;
+        c1 = c1_102;
+    }
+#endif
+    if (!c0 || !c1) return false;
+    if (!tef_write_raw(c0, 7U)) return false;
     delay(2);
-    if (!tef_write_raw(c1, sizeof(c1))) return false;
+    if (!tef_write_raw(c1, 7U)) return false;
     delay(2);
     if (!tef_write_raw(set6689, sizeof(set6689))) return false;
     delay(2);
@@ -349,42 +427,50 @@ static bool tef_init_clock_and_unlock(tef_patch_variant_t variant, bool fast)
         delay(50);
     }
 
+    if (chip_is_v205()) {
 #if TEF_CHIP_V205
-    (void)variant;
-    (void)tef_unlock_fmsi();
-    static const uint8_t unlock205[7] = {0x40, 0x02, 0x01, 0x57, 0xB2, 0x2B, 0xD9};
-    static const uint8_t block205[7]  = {0x40, 0x02, 0x01, 0x36, 0xC9, 0xAF, 0x64};
-    if (!tef_write_raw(unlock205, sizeof(unlock205))) return false;
-    if (!tef_write_raw(block205, sizeof(block205))) return false;
-    delay(5);
-    for (size_t i = 0; i < startValues205Count; i++) {
-        if (!tef_write_mem((uint16_t)(0x178DU + i), startValues205[i], fast)) {
-            return false;
+        (void)variant;
+        (void)tef_unlock_fmsi();
+        static const uint8_t unlock205[7] = {0x40, 0x02, 0x01, 0x57, 0xB2, 0x2B, 0xD9};
+        static const uint8_t block205[7]  = {0x40, 0x02, 0x01, 0x36, 0xC9, 0xAF, 0x64};
+        if (!tef_write_raw(unlock205, sizeof(unlock205))) return false;
+        if (!tef_write_raw(block205, sizeof(block205))) return false;
+        delay(5);
+        for (size_t i = 0; i < startValues205Count; i++) {
+            if (!tef_write_mem((uint16_t)(0x178DU + i), startValues205[i], fast)) {
+                return false;
+            }
         }
-    }
-#else /* TEF_CHIP_V102 */
-    static const uint8_t unlock102[7] = {0x40, 0x02, 0x01, 0x78, 0xE7, 0x88, 0x73};
-    static const uint8_t getset102[7] = {0x40, 0x02, 0x01, 0x8B, 0x9D, 0xF1, 0xCE};
-    if (!tef_write_raw(unlock102, sizeof(unlock102))) return false;
-    delay(5);
-    for (size_t i = 0; i < startValues102Count; i++) {
-        if (!tef_write_mem(startValues102[i].address, startValues102[i].value, fast)) {
-            return false;
-        }
-    }
-    if (variant != TEF_PATCH_NORMAL) {
-        if (!tef_write_mem(0x0DB3U, 0U, true)) return false;
-        if (!tef_write_mem(0x0DD8U, 0U, true)) return false;
-    }
-    if (((unsigned)variant & (unsigned)TEF_PATCH_AIR) != 0U) {
-        if (!tef_write_mem(0x0D8EU, 0x0254U, true)) return false;
-        if (!tef_write_mem(0x0D8FU, 0x3880U, true)) return false;
-    }
-    (void)tef_unlock_fmsi();
-    if (!tef_write_raw(unlock102, sizeof(unlock102))) return false;
-    if (!tef_write_raw(getset102, sizeof(getset102))) return false;
-    delay(5);
+#else
+        return false;
 #endif
+    } else {
+#if TEF_CHIP_V102
+        static const uint8_t unlock102[7] = {0x40, 0x02, 0x01, 0x78, 0xE7, 0x88, 0x73};
+        static const uint8_t getset102[7] = {0x40, 0x02, 0x01, 0x8B, 0x9D, 0xF1, 0xCE};
+        if (!tef_write_raw(unlock102, sizeof(unlock102))) return false;
+        delay(5);
+        for (size_t i = 0; i < startValues102Count; i++) {
+            if (!tef_write_mem(startValues102[i].address, startValues102[i].value, fast)) {
+                return false;
+            }
+        }
+        if (variant != TEF_PATCH_NORMAL) {
+            if (!tef_write_mem(0x0DB3U, 0U, true)) return false;
+            if (!tef_write_mem(0x0DD8U, 0U, true)) return false;
+        }
+        if (((unsigned)variant & (unsigned)TEF_PATCH_AIR) != 0U) {
+            if (!tef_write_mem(0x0D8EU, 0x0254U, true)) return false;
+            if (!tef_write_mem(0x0D8FU, 0x3880U, true)) return false;
+        }
+        (void)tef_unlock_fmsi();
+        if (!tef_write_raw(unlock102, sizeof(unlock102))) return false;
+        if (!tef_write_raw(getset102, sizeof(getset102))) return false;
+        delay(5);
+#else
+        return false;
+#endif
+    }
 
     const uint32_t clk = TEF_REF_CLOCK_HZ;
     if (!cmd3(MOD_APPL, APPL_SET_REFCLK, (uint16_t)(clk >> 16U), (uint16_t)clk, 0U)) {
@@ -496,21 +582,22 @@ static bool tef_apply_base_config(void)
 
 static bool tef_patch_mode(tef_patch_variant_t variant)
 {
+    const tef_chip_cells_t *c = chip_cells();
     const bool ssb = ((unsigned)variant & (unsigned)TEF_PATCH_SSB) != 0U;
     const bool nfm = ((unsigned)variant & (unsigned)TEF_PATCH_NFM) != 0U;
     const bool air = ((unsigned)variant & (unsigned)TEF_PATCH_AIR) != 0U;
 
     const uint16_t entries[5][2] = {
-        {LUT_ENTRY_DET,  LUT_VAL_OFF},
-        {LUT_ENTRY_NFM,  nfm ? LUT_VAL_DET : LUT_VAL_OFF},
-        {LUT_ENTRY_GAIN, ssb ? LUT_VAL_GAIN : LUT_VAL_OFF},
-        {LUT_ENTRY_DET,  ssb ? LUT_VAL_DET : LUT_VAL_OFF},
-        {LUT_ENTRY_HALF, ssb ? LUT_VAL_HALF : LUT_VAL_OFF},
+        {c->lut_entry_det,  c->lut_val_off},
+        {c->lut_entry_nfm,  nfm ? c->lut_val_det : c->lut_val_off},
+        {c->lut_entry_gain, ssb ? c->lut_val_gain : c->lut_val_off},
+        {c->lut_entry_det,  ssb ? c->lut_val_det : c->lut_val_off},
+        {c->lut_entry_half, ssb ? c->lut_val_half : c->lut_val_off},
     };
 
     if (ssb) {
         for (uint16_t i = 0; i < 4U; i++) {
-            if (!tef_write_mem((uint16_t)(CELL_SSB_ZERO_BASE + i), 0U, true)) {
+            if (!tef_write_mem((uint16_t)(c->ssb_zero_base + i), 0U, true)) {
                 return false;
             }
         }
@@ -523,13 +610,11 @@ static bool tef_patch_mode(tef_patch_variant_t variant)
         }
     }
 
-#if TEF_CHIP_V205
-    if (ssb) {
-        if (!tef_write_mem(CELL_SSB_AGC, s_st.ssb_agc_fast ? 2000U : 24000U, true)) {
+    if (ssb && c->ssb_agc != 0U) {
+        if (!tef_write_mem(c->ssb_agc, s_st.ssb_agc_fast ? 2000U : 24000U, true)) {
             return false;
         }
     }
-#endif
 
     s_st.patch_variant = variant;
     s_tuned_am = 0;
@@ -549,7 +634,8 @@ static bool tef_load_image(tef_patch_variant_t variant, tef_iq_mode_t iq_mode, b
     }
 
     bool used_fast = fast;
-    if (!tef_patch_stream_send(variant, iq_mode, used_fast, tef_write_raw, tef_delay_ms)) {
+    if (!tef_patch_stream_send_chip(s_st.chip_version, variant, iq_mode,
+                                    used_fast, tef_write_raw, tef_delay_ms)) {
         if (!used_fast) {
 #if AUDIO_I2S_ENABLED
             if (restart_i2s) stm32_i2s_request_restart();
@@ -557,7 +643,8 @@ static bool tef_load_image(tef_patch_variant_t variant, tef_iq_mode_t iq_mode, b
             return false;
         }
         used_fast = false;
-        if (!tef_patch_stream_send(variant, iq_mode, false, tef_write_raw, tef_delay_ms)) {
+        if (!tef_patch_stream_send_chip(s_st.chip_version, variant, iq_mode,
+                                        false, tef_write_raw, tef_delay_ms)) {
 #if AUDIO_I2S_ENABLED
             if (restart_i2s) stm32_i2s_request_restart();
 #endif
@@ -633,6 +720,8 @@ bool tef_start(void)
 {
     s_st.initialized = false;
     s_st.chip_version = 0U;
+    s_st.detected_chip_version = 0U;
+    s_st.chip_fallback = false;
     s_st.device_id = 0U;
     s_st.raw_id[0] = 0U;
     s_st.raw_id[1] = 0U;
@@ -680,23 +769,36 @@ bool tef_start(void)
 
     s_st.init_stage = 4U;
     uint16_t id[3] = {0};
-    if (!tef_cmd_read(MOD_APPL, APPL_GET_ID, 3U, id)) {
-        return false;
+    uint16_t det_ver = 0U;
+    uint8_t type = 0U;
+    uint8_t var = 0U;
+    for (uint8_t attempt = 0; attempt < 3U; attempt++) {
+        if (tef_cmd_read(MOD_APPL, APPL_GET_ID, 3U, id)) {
+            s_st.raw_id[0] = id[0];
+            s_st.raw_id[1] = id[1];
+            s_st.raw_id[2] = id[2];
+            s_st.device_id = id[0];
+            type = (uint8_t)(id[0] >> 8U);
+            var = (uint8_t)(id[0] & 0xFFU);
+            uint8_t hw = (uint8_t)(id[1] >> 8U);
+            uint8_t sw = (uint8_t)(id[2] >> 8U);
+            det_ver = ((type == 9U || type == 7U) && sw < 100U)
+                          ? (uint16_t)(100U * hw + sw)
+                          : 0U;
+            if (det_ver != 0U) {
+                break;
+            }
+        }
+        delay(15);
     }
-    s_st.raw_id[0] = id[0];
-    s_st.raw_id[1] = id[1];
-    s_st.raw_id[2] = id[2];
-    s_st.device_id = id[0];
-    uint8_t type = (uint8_t)(id[0] >> 8U);
-    uint8_t var = (uint8_t)(id[0] & 0xFFU);
-    uint8_t hw = (uint8_t)(id[1] >> 8U);
-    uint8_t sw = (uint8_t)(id[2] >> 8U);
-    s_st.chip_version = (type == 9U || type == 7U) ? (uint16_t)(100U * hw + sw) : 0U;
+    s_st.detected_chip_version = det_ver;
     s_st.fmsi = (type == 9U && (var == 1U || var == 3U));
 
-    /* Fail fast if detected chip does not match the compiled single-chip patch. */
+    /* Resolve detected silicon revision to a compiled patch set (exact match
+     * or safe same-family fallback; rejects cross-family or unknown devices). */
     s_st.init_stage = 5U;
-    if (s_st.chip_version != TEF_CHIP_VERSION) {
+    s_st.chip_version = tef_patch_resolve_chip(det_ver, &s_st.chip_fallback);
+    if (s_st.chip_version == 0U) {
         return false;
     }
 
@@ -751,7 +853,7 @@ static bool tef_tune_air_am(uint32_t freq_hz)
     uint32_t rest = (sub == 0UL) ? ((part == 8UL) ? 83UL : (part == 17UL) ? 167UL : part * 10UL)
                                  : (part * 10UL + (sub / 100UL));
     uint32_t total = (f_khz - part) * 10UL + rest;
-    if (!tef_write_mem(CELL_FINE_AIR, (uint16_t)(total % 100UL), true)) {
+    if (!tef_write_mem(chip_cells()->fine_air, (uint16_t)(total % 100UL), true)) {
         return false;
     }
     return tef_tune_am_common((uint16_t)(total / 100UL));
@@ -760,6 +862,7 @@ static bool tef_tune_air_am(uint32_t freq_hz)
 
 static bool tef_tune_fine(uint32_t freq_hz, tef_demod_t demod, bool air)
 {
+    const tef_chip_cells_t *c = chip_cells();
     const bool is_nfm = (demod == TEF_DEMOD_NFM);
     tef_patch_variant_t variant = (tef_patch_variant_t)(
         (air ? (unsigned)TEF_PATCH_AIR : (unsigned)TEF_PATCH_NORMAL) |
@@ -778,12 +881,12 @@ static bool tef_tune_fine(uint32_t freq_hz, tef_demod_t demod, bool air)
     }
 
     bool sam = (eff == TEF_DEMOD_SAM);
-    if (!tef_write_mem(CELL_SAM_SWITCH, sam ? 1U : 0U, true)) {
+    if (!tef_write_mem(c->sam_switch, sam ? 1U : 0U, true)) {
         return false;
     }
     if (sam) {
-        if (!tef_write_mem((uint16_t)(CELL_TONE - 1U), 0U, true)) return false;
-        if (!tef_write_mem((uint16_t)(CELL_TONE - 2U), 0U, true)) return false;
+        if (!tef_write_mem((uint16_t)(c->tone - 1U), 0U, true)) return false;
+        if (!tef_write_mem((uint16_t)(c->tone - 2U), 0U, true)) return false;
         if (!tef_set_cw_narrow(false)) return false;
     }
 
@@ -805,7 +908,7 @@ static bool tef_tune_fine(uint32_t freq_hz, tef_demod_t demod, bool air)
 
     int32_t shift = tuned + half - station;
     if (s_tuned_am == 0U && eff != TEF_DEMOD_NFM) {
-        if (!tef_write_mem(CELL_SSB_INIT, 0U, true)) {
+        if (!tef_write_mem(c->ssb_init, 0U, true)) {
             return false;
         }
     }
@@ -844,7 +947,7 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
     }
 
     if (demod == TEF_DEMOD_WFM) {
-        uint32_t min_fm = (TEF_CHIP_VERSION == 205U) ? 64000000UL : 65000000UL;
+        uint32_t min_fm = chip_is_v205() ? 64000000UL : 65000000UL;
         if (freq_hz < min_fm || freq_hz > 108000000UL) {
             return false;
         }
@@ -854,7 +957,7 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
         uint32_t f_khz = freq_hz / 1000UL;
         uint8_t rem_khz = (uint8_t)(f_khz % 10UL);
         if (!s_fm_khz_valid || s_fm_khz != rem_khz) {
-            if (!tef_write_mem(CELL_FM_KHZ, rem_khz, true)) {
+            if (!tef_write_mem(chip_cells()->fm_khz, rem_khz, true)) {
                 return false;
             }
             s_fm_khz = rem_khz;
@@ -929,13 +1032,13 @@ bool tef_tune_scan_khz(uint32_t freq_khz, tef_demod_t demod)
     /* Fast Jump tune (mode=4) when stepping within WFM NORMAL patch. */
     if (demod == TEF_DEMOD_WFM && s_st.demod == TEF_DEMOD_WFM &&
         s_st.patch_variant == TEF_PATCH_NORMAL && !s_st.patch_shared) {
-        uint32_t min_khz = (TEF_CHIP_VERSION == 205U) ? 64000UL : 65000UL;
+        uint32_t min_khz = chip_is_v205() ? 64000UL : 65000UL;
         if (freq_khz < min_khz || freq_khz > 108000UL) {
             return false;
         }
         uint8_t rem_khz = (uint8_t)(freq_khz % 10UL);
         if (!s_fm_khz_valid || s_fm_khz != rem_khz) {
-            if (!tef_write_mem(CELL_FM_KHZ, rem_khz, true)) {
+            if (!tef_write_mem(chip_cells()->fm_khz, rem_khz, true)) {
                 return false;
             }
             s_fm_khz = rem_khz;
@@ -1002,15 +1105,16 @@ bool tef_set_am_filter(uint8_t choice)
     uint8_t slot = (s_am_slot_width[0] == width) ? 0U
                  : (s_am_slot_width[1] == width) ? 1U : 2U;
     if (slot == 2U) {
+        const tef_chip_cells_t *c = chip_cells();
         slot = s_am_slot_last ? 0U : 1U;
-        uint16_t base = (uint16_t)(CELL_AM_TAP_BASE + 16U * slot);
+        uint16_t base = (uint16_t)(c->am_tap_base + 16U * slot);
         for (uint8_t i = 0; i < 16U; i++) {
             int16_t tap = s_am_taps[choice - 1U][(i < 8U) ? i : (15U - i)];
             if (!tef_write_mem((uint16_t)(base + i), (uint16_t)tap, true)) {
                 return false;
             }
         }
-        if (!tef_write_mem((uint16_t)(CELL_AM_WIDTH_BASE + slot), width, true)) {
+        if (!tef_write_mem((uint16_t)(c->am_width_base + slot), width, true)) {
             return false;
         }
         s_am_slot_width[slot] = width;
@@ -1154,11 +1258,11 @@ bool tef_set_ims_eq(bool eq_on, bool ims_on)
 bool tef_set_ssb_agc_fast(bool fast)
 {
     s_st.ssb_agc_fast = fast;
-#if TEF_CHIP_V205
-    if (s_st.initialized && (((unsigned)s_st.patch_variant & (unsigned)TEF_PATCH_SSB) != 0U)) {
-        return tef_write_mem(CELL_SSB_AGC, fast ? 2000U : 24000U, true);
+    const tef_chip_cells_t *c = chip_cells();
+    if (c->ssb_agc != 0U && s_st.initialized &&
+        (((unsigned)s_st.patch_variant & (unsigned)TEF_PATCH_SSB) != 0U)) {
+        return tef_write_mem(c->ssb_agc, fast ? 2000U : 24000U, true);
     }
-#endif
     return true;
 }
 
@@ -1178,7 +1282,7 @@ bool tef_set_cw_narrow(bool on)
 {
     s_st.cw_narrow = on;
     if (s_st.initialized && (((unsigned)s_st.patch_variant & (unsigned)TEF_PATCH_SSB) != 0U)) {
-        return tef_write_mem(CELL_CW_NARROW, on ? 1U : 0U, true);
+        return tef_write_mem(chip_cells()->cw_narrow, on ? 1U : 0U, true);
     }
     return true;
 }
@@ -1217,16 +1321,17 @@ bool tef_sam_follow_carrier(void)
         return true;
     }
 
+    const tef_chip_cells_t *c = chip_cells();
     uint16_t re1, im1, re2, im2, shift;
     uint32_t t1 = micros();
-    if (!tef_read_mem(CELL_TONE, &re1) ||
-        !tef_read_mem((uint16_t)(CELL_TONE + 1U), &im1)) {
+    if (!tef_read_mem(c->tone, &re1) ||
+        !tef_read_mem((uint16_t)(c->tone + 1U), &im1)) {
         return false;
     }
     uint32_t t2 = micros();
-    if (!tef_read_mem(CELL_TONE, &re2) ||
-        !tef_read_mem((uint16_t)(CELL_TONE + 1U), &im2) ||
-        !tef_read_mem(CELL_SHIFT, &shift)) {
+    if (!tef_read_mem(c->tone, &re2) ||
+        !tef_read_mem((uint16_t)(c->tone + 1U), &im2) ||
+        !tef_read_mem(c->shift, &shift)) {
         return false;
     }
     uint32_t dt_us = (uint32_t)(t2 - t1);
@@ -1261,7 +1366,7 @@ bool tef_sam_follow_carrier(void)
     if (trim < -400L) trim = -400L;
     else if (trim > 400L) trim = 400L;
     if (trim != 0L) {
-        return tef_write_mem(CELL_SHIFT, (uint16_t)(shift + (uint16_t)(int16_t)trim), true);
+        return tef_write_mem(c->shift, (uint16_t)(shift + (uint16_t)(int16_t)trim), true);
     }
     return true;
 }
@@ -1312,10 +1417,20 @@ static bool tef_disable_postprocessing_raw(bool stereo_iq)
     return ok;
 }
 
+static void tef_iq_clear_state(void)
+{
+    s_st.iq_active = false;
+    s_st.iq_mode = TEF_IQ_OFF;
+    s_st.iq_offset_hz = 0;
+    s_st.iq_bw_khz = 0;
+    s_st.iq_draft = false;
+}
+
 static bool tef_set_audio_ptrs(uint16_t left, uint16_t right)
 {
-    return tef_write_mem(CELL_AUD_L_PTR, left, true) &&
-           tef_write_mem(CELL_AUD_R_PTR, right, true);
+    const tef_chip_cells_t *c = chip_cells();
+    return tef_write_mem(c->aud_l_ptr, left, true) &&
+           tef_write_mem(c->aud_r_ptr, right, true);
 }
 
 bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
@@ -1326,11 +1441,9 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
         return false;
     }
-#if TEF_CHIP_V102
-    if (mode != TEF_IQ_LOWIF12) {
+    if (mode != TEF_IQ_LOWIF12 && !tef_patch_stream_has_stereo_iq(s_st.chip_version)) {
         return false;
     }
-#endif
     if (mode == TEF_IQ_LOWIF12) {
         offset_hz = 12000L;
     } else if (mode == TEF_IQ_ZERO_IF) {
@@ -1345,10 +1458,12 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
         return false;
     }
 
+    const tef_chip_cells_t *c = chip_cells();
+
     /* Allow hot-switching IQ sub-mode or bandwidth when already in IQ mode. */
     if (s_st.iq_active) {
         s_st.iq_active = false;
-        (void)tef_set_audio_ptrs(CELL_AUD_L_DEF, CELL_AUD_R_DEF);
+        (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
     }
 
     const bool mirrored = ((uint64_t)f_khz * 1000ULL >= (uint64_t)TEF_RF_SPLIT_HZ);
@@ -1356,6 +1471,7 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     int32_t shift = (int32_t)(((int64_t)eff * 65536LL) / (int64_t)TEF_DSP_SAMPLE_RATE);
 
     if (!tef_load_image(TEF_PATCH_IQ, mode, true)) {
+        tef_iq_clear_state();
         (void)tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false);
         return false;
     }
@@ -1364,11 +1480,11 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
 
     /* Enable patched AM detector in X[0EA0] LUT while keeping AGC/NFM/half off. */
     const uint16_t lut_seq[5][2] = {
-        {LUT_ENTRY_DET,  LUT_VAL_OFF},
-        {LUT_ENTRY_NFM,  LUT_VAL_OFF},
-        {LUT_ENTRY_GAIN, LUT_VAL_OFF},
-        {LUT_ENTRY_DET,  LUT_VAL_DET},
-        {LUT_ENTRY_HALF, LUT_VAL_OFF},
+        {c->lut_entry_det,  c->lut_val_off},
+        {c->lut_entry_nfm,  c->lut_val_off},
+        {c->lut_entry_gain, c->lut_val_off},
+        {c->lut_entry_det,  c->lut_val_det},
+        {c->lut_entry_half, c->lut_val_off},
     };
     for (uint8_t i = 0; ok && i < 5U; i++) {
         ok = tef_write_mem((uint16_t)(LUT_BASE_ADDR + lut_seq[i][0]), lut_seq[i][1], true);
@@ -1378,17 +1494,19 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     uint8_t filter_choice = (bw_khz == 17U) ? 14U : 13U; /* 17 kHz or 12 kHz */
     ok = ok && tef_set_am_filter(filter_choice);
 #endif
-    ok = ok && tef_write_mem(CELL_SHIFT, (uint16_t)(int16_t)shift, true);
-    ok = ok && tef_write_mem(CELL_SHIFT_IN, 0U, true);
-    ok = ok && tef_write_mem(CELL_SAM_SWITCH, 0U, true);
+    ok = ok && tef_write_mem(c->shift, (uint16_t)(int16_t)shift, true);
+    ok = ok && tef_write_mem(c->shift_in, 0U, true);
+    ok = ok && tef_write_mem(c->sam_switch, 0U, true);
     ok = ok && tef_tune_am_common((uint16_t)f_khz);
     if (mode == TEF_IQ_LOWIF12) {
-        ok = ok && tef_set_audio_ptrs(CELL_AUD_L_DEF, CELL_AUD_R_DEF);
+        ok = ok && tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
     } else {
-        ok = ok && tef_set_audio_ptrs(CELL_IQ_OUT_L, CELL_IQ_OUT_R);
+        ok = ok && tef_set_audio_ptrs(c->iq_out_l, c->iq_out_r);
     }
 
     if (!ok) {
+        tef_iq_clear_state();
+        (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
         (void)tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false);
         return false;
     }
@@ -1401,18 +1519,33 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     return true;
 }
 
+bool tef_iq_enter_auto(uint8_t req_bw_khz)
+{
+    tef_iq_plan_t plan;
+    if (!tef_iq_plan_auto(s_st.chip_version, req_bw_khz, true, &plan)) {
+        return false;
+    }
+    if (tef_iq_enter(plan.mode, plan.offset_hz, plan.bw_khz)) {
+        return true;
+    }
+    /* Safe fallback: if experimental V205 stereo overlay fails, drop to lowif12. */
+    if (plan.mode != TEF_IQ_LOWIF12 &&
+        tef_iq_plan_auto(s_st.chip_version, req_bw_khz, false, &plan)) {
+        return tef_iq_enter(plan.mode, plan.offset_hz, plan.bw_khz);
+    }
+    return false;
+}
+
 bool tef_iq_exit(void)
 {
     if (!s_st.iq_active) {
+        tef_iq_clear_state();
         return true;
     }
-    s_st.iq_active = false;
-    (void)tef_set_audio_ptrs(CELL_AUD_L_DEF, CELL_AUD_R_DEF);
+    const tef_chip_cells_t *c = chip_cells();
+    tef_iq_clear_state();
+    (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
     bool ok = tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, true);
-    s_st.iq_mode = TEF_IQ_OFF;
-    s_st.iq_offset_hz = 0;
-    s_st.iq_bw_khz = 0;
-    s_st.iq_draft = false;
     if (ok) {
         (void)tef_tune_hz(s_st.freq_hz, TEF_DEMOD_AM);
     }
@@ -1422,6 +1555,11 @@ bool tef_iq_exit(void)
 bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
 {
     (void)mode; (void)offset_hz; (void)bw_khz;
+    return false;
+}
+bool tef_iq_enter_auto(uint8_t req_bw_khz)
+{
+    (void)req_bw_khz;
     return false;
 }
 bool tef_iq_exit(void) { return true; }
@@ -1443,8 +1581,9 @@ void tef_poll(void)
 #if TEF_ENABLE_IQ
     if (s_st.iq_active && s_st.iq_mode != TEF_IQ_LOWIF12 &&
         (uint32_t)(now - s_last_iq_ptr_ms) >= 250UL) {
+        const tef_chip_cells_t *c = chip_cells();
         s_last_iq_ptr_ms = now;
-        (void)tef_set_audio_ptrs(CELL_IQ_OUT_L, CELL_IQ_OUT_R);
+        (void)tef_set_audio_ptrs(c->iq_out_l, c->iq_out_r);
     }
 #endif
 }

@@ -8,8 +8,9 @@
  *  - USB CDC (XDR-GTK + @ extended protocol, flow-controlled 256 B TX ring)
  *  - USB UAC2 48 kHz 16-bit stereo audio over SPI1 I2S Slave (PA4/PA5/PA7)
  *  - Bare-metal I2C1 Master on PB6/PB7 (AF1)
- *  - Single-chip compile-time patch selection (TEF_CHIP_V205 or TEF_CHIP_V102)
- *    with <= 49 B stack buffer streaming patch sender (zero 6 KB RAM buffer)
+ *  - Dual-chip auto-detect (TEF_PATCH_AUTO=1 default: V102 + V205 in one 64 KB
+ *    image) or single-chip builds (TEF_CHIP_V205 / TEF_CHIP_V102), with <= 49 B
+ *    stack buffer streaming patch sender (zero 6 KB RAM buffer)
  */
 
 #include "Config.h"

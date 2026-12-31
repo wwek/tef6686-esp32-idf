@@ -128,7 +128,9 @@ def build_inc_content() -> str:
         "",
         grab(patch_src, "startValues205"),
         "",
-        "#else /* TEF_CHIP_V102 */",
+        "#endif /* TEF_CHIP_V205 */",
+        "",
+        "#if TEF_CHIP_V102",
         "",
         grab(patch_src, "basePatch102"),
         "",
@@ -160,7 +162,7 @@ def build_inc_content() -> str:
         "",
         grab(patch_src, "startValues102"),
         "",
-        "#endif /* TEF_CHIP_V205 */",
+        "#endif /* TEF_CHIP_V102 */",
         "",
     ]
     return "\n".join(lines)

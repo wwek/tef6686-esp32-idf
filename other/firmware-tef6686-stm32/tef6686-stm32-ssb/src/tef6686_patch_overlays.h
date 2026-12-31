@@ -230,7 +230,9 @@ const uint16_t startValues205[] = {
 };
 const size_t startValues205Count = sizeof(startValues205) / sizeof(startValues205[0]);
 
-#else /* TEF_CHIP_V102 */
+#endif /* TEF_CHIP_V205 */
+
+#if TEF_CHIP_V102
 
 const tef_patch_word_t basePatch102[] = {
     { 0, {0xF0, 0x00, 0x38, 0x56, 0xD0, 0x80} }, { 15, {0xF0, 0x00, 0x3A, 0x72, 0xD0, 0x80} },
@@ -474,4 +476,4 @@ const tef_memory_value_t startValues102[] = {
 };
 const size_t startValues102Count = sizeof(startValues102) / sizeof(startValues102[0]);
 
-#endif /* TEF_CHIP_V205 */
+#endif /* TEF_CHIP_V102 */

@@ -8,29 +8,47 @@
 #define TEF_STM32_CONFIG_H
 
 /* -----------------------------------------------------------------------
- * Target chip patch selection (pick exactly one per build):
- *   TEF_CHIP_V205 = 1 : TEF6686/6687/6688/6689 F8605 (V205)
- *                       Supports SSB/CW/SAM/NFM + AIR + LOWIF12 + Stereo IQ
- *   TEF_CHIP_V102 = 1 : TEF6686/6687/6688/6689 F8602 (V102)
- *                       Supports SSB/CW/SAM/NFM + AIR + LOWIF12
+ * Target chip patch selection:
+ *   TEF_PATCH_AUTO = 1 (default): compile both V205 and V102 raw payloads +
+ *                                 overlays into one 64 KB image and auto-detect
+ *                                 hardware via Get_Identification at boot.
+ *   TEF_CHIP_V205  = 1 (only)   : single-chip V205 (F8605) build
+ *                                 SSB/CW/SAM/NFM + AIR + LOWIF12 + Stereo IQ
+ *   TEF_CHIP_V102  = 1 (only)   : single-chip V102 (F8602) build
+ *                                 SSB/CW/SAM/NFM + AIR + LOWIF12
  * ----------------------------------------------------------------------- */
-#if !defined(TEF_CHIP_V205) && !defined(TEF_CHIP_V102)
-#define TEF_CHIP_V205 1
+#if !defined(TEF_PATCH_AUTO) && !defined(TEF_CHIP_V205) && !defined(TEF_CHIP_V102)
+#define TEF_PATCH_AUTO 1
 #endif
 
+#if defined(TEF_PATCH_AUTO) && (TEF_PATCH_AUTO)
+#undef TEF_CHIP_V205
+#undef TEF_CHIP_V102
+#define TEF_CHIP_V205 1
+#define TEF_CHIP_V102 1
+#else
 #ifndef TEF_CHIP_V205
 #define TEF_CHIP_V205 0
 #endif
-
 #ifndef TEF_CHIP_V102
 #define TEF_CHIP_V102 0
 #endif
-
-#if (TEF_CHIP_V205 + TEF_CHIP_V102) != 1
-#error "Select exactly one of TEF_CHIP_V205 or TEF_CHIP_V102"
+#ifndef TEF_PATCH_AUTO
+#if (TEF_CHIP_V205 && TEF_CHIP_V102)
+#define TEF_PATCH_AUTO 1
+#else
+#define TEF_PATCH_AUTO 0
+#endif
+#endif
 #endif
 
-#if TEF_CHIP_V205
+#if (TEF_CHIP_V205 + TEF_CHIP_V102) < 1
+#error "Enable at least one of TEF_CHIP_V205 or TEF_CHIP_V102 (or set TEF_PATCH_AUTO=1)"
+#endif
+
+#if TEF_PATCH_AUTO
+#define TEF_CHIP_VERSION 0U /* Runtime auto-detected (102 or 205) */
+#elif TEF_CHIP_V205
 #define TEF_CHIP_VERSION 205U
 #else
 #define TEF_CHIP_VERSION 102U

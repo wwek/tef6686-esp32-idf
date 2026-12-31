@@ -164,6 +164,10 @@ static void i2s_cleanup(void)
     HAL_NVIC_DisableIRQ(SPI1_IRQn);
     __HAL_I2S_DISABLE_IT(&s_hi2s1, I2S_IT_ERR);
     HAL_DMA_DeInit(s_hi2s1.hdmarx);
+    /* Force-reset SPI1 peripheral to flush STM32F072's 32-bit RX FIFO and
+     * channel-side state machine so restart cannot inherit a stale halfword. */
+    __HAL_RCC_SPI1_FORCE_RESET();
+    __HAL_RCC_SPI1_RELEASE_RESET();
     HAL_GPIO_DeInit(GPIOA, I2S_PIN_WS | I2S_PIN_CK | I2S_PIN_SD);
     __HAL_RCC_SPI1_CLK_DISABLE();
     HAL_NVIC_DisableIRQ(DMA1_Channel2_3_IRQn);
@@ -181,6 +185,19 @@ static bool wait_for_ws(bool high, uint32_t timeout_us)
     return true;
 }
 
+/* Tight register-only WS edge wait for IRQ-masked critical sections (no SysTick
+ * dependency). 4000 iterations at 48 MHz covers ~500 us (>24 WS frames @ 48 kHz)
+ * while remaining strictly bounded if the external clock disappears mid-sync. */
+static bool wait_for_ws_fast(bool high)
+{
+    for (uint32_t i = 0; i < 4000UL; i++) {
+        if (((GPIOA->IDR & I2S_PIN_WS) != 0U) == high) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool stm32_i2s_start(void)
 {
     if (s_started) {
@@ -193,6 +210,8 @@ bool stm32_i2s_start(void)
 
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_SPI1_CLK_ENABLE();
+    __HAL_RCC_SPI1_FORCE_RESET();
+    __HAL_RCC_SPI1_RELEASE_RESET();
 
     GPIO_InitTypeDef gpio{};
     gpio.Pin = I2S_PIN_WS | I2S_PIN_CK | I2S_PIN_SD;
@@ -224,9 +243,8 @@ bool stm32_i2s_start(void)
 
     ring_clear();
 
-    /* STM32F072 Errata 2.13.4: wait for WS rising edge before enabling slave I2S.
-     * Use a 10 ms window (~480 WS periods at 48 kHz); if WS is not present yet,
-     * arm deferred retry in stm32_i2s_loop() rather than failing permanently. */
+    /* Step 1 (IRQs enabled): confirm TEF6686 is actively toggling WS at 48 kHz
+     * without blocking USB interrupts for up to 10 ms. */
     if (!wait_for_ws(false, 10000UL) || !wait_for_ws(true, 10000UL)) {
 #if TEF_ENABLE_DIAG
         s_ws_timeouts++;
@@ -237,16 +255,53 @@ bool stm32_i2s_start(void)
         return false;
     }
 
-    uint32_t pm = irq_save();
-    HAL_I2S_Init(&s_hi2s1);
-    HAL_I2S_Receive_DMA(&s_hi2s1, s_dma_buf, I2S_DMA_HALFWORDS);
-    HAL_NVIC_SetPriority(SPI1_IRQn, 1, 0);
-    HAL_NVIC_EnableIRQ(SPI1_IRQn);
-    __HAL_I2S_ENABLE_IT(&s_hi2s1, I2S_IT_ERR);
-    s_started = true;
-    s_recovery_pending = false;
-    s_next_recovery_ms = 0;
-    irq_restore(pm);
+    /* Step 2: complete HAL_I2S_Init BEFORE the tight WS edge sync so peripheral
+     * setup latency (>10.4 us half-frame) cannot slip past the WS HIGH window. */
+    bool synced = false;
+    for (uint8_t attempt = 0; attempt < 3U && !synced; attempt++) {
+        if (attempt > 0U) {
+            __HAL_RCC_SPI1_FORCE_RESET();
+            __HAL_RCC_SPI1_RELEASE_RESET();
+        }
+        HAL_I2S_Init(&s_hi2s1);
+        __HAL_I2S_CLEAR_OVRFLAG(&s_hi2s1);
+
+        /* Step 3 (RM0091 28.7.3 & Errata 2.13.4, IRQ-masked): wait for a fresh
+         * WS rising edge (LOW -> HIGH = start of Right half-frame, 10.4 us window),
+         * then enable DMA + I2SE immediately and verify WS is still HIGH with no
+         * overrun/frame error. Hardware then locks cleanly onto the next WS falling
+         * edge so s_dma_buf[0] is guaranteed to be Left channel (no 1-halfword slip). */
+        uint32_t pm = irq_save();
+        if (wait_for_ws_fast(false) && wait_for_ws_fast(true)) {
+            HAL_StatusTypeDef rc = HAL_I2S_Receive_DMA(&s_hi2s1, s_dma_buf, I2S_DMA_HALFWORDS);
+            bool ws_still_high = (GPIOA->IDR & I2S_PIN_WS) != 0U;
+            bool sr_clean = (SPI1->SR & (SPI_SR_OVR | SPI_SR_FRE)) == 0U;
+            if (rc == HAL_OK && ws_still_high && sr_clean) {
+                HAL_NVIC_SetPriority(SPI1_IRQn, 1, 0);
+                HAL_NVIC_EnableIRQ(SPI1_IRQn);
+                __HAL_I2S_ENABLE_IT(&s_hi2s1, I2S_IT_ERR);
+                s_started = true;
+                s_recovery_pending = false;
+                s_next_recovery_ms = 0;
+                synced = true;
+            } else {
+                HAL_I2S_DMAStop(&s_hi2s1);
+                __HAL_I2S_CLEAR_OVRFLAG(&s_hi2s1);
+                HAL_I2S_DeInit(&s_hi2s1);
+            }
+        }
+        irq_restore(pm);
+    }
+
+    if (!synced) {
+#if TEF_ENABLE_DIAG
+        s_ws_timeouts++;
+#endif
+        i2s_cleanup();
+        s_recovery_pending = true;
+        s_next_recovery_ms = millis() + 250UL;
+        return false;
+    }
 
     return true;
 }

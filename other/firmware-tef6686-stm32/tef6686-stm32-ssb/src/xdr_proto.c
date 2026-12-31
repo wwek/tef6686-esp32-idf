@@ -10,7 +10,11 @@
 #include "stm32_i2c.h"
 #include "stm32_i2s.h"
 #include "../Config.h"
+#ifndef TEF_HOST_TEST
 #include <Arduino.h>
+#else
+extern uint32_t millis(void);
+#endif
 #include <string.h>
 
 static char s_line[64];
@@ -48,9 +52,17 @@ typedef struct {
 
 static xdr_scan_t s_scan;
 
+static uint16_t active_chip_version(const tef_state_t *st)
+{
+    if (st && st->chip_version != 0U) {
+        return st->chip_version;
+    }
+    return TEF_CHIP_VERSION;
+}
+
 static bool scan_band_demod(uint32_t from_khz, uint32_t to_khz, tef_demod_t *out_demod)
 {
-    uint32_t min_fm = (TEF_CHIP_VERSION == 205U) ? 64000UL : 65000UL;
+    uint32_t min_fm = (active_chip_version(tef_get_state()) == 205U) ? 64000UL : 65000UL;
     if (from_khz >= min_fm && to_khz <= 108000UL) {
         *out_demod = TEF_DEMOD_WFM;
         return true;
@@ -251,9 +263,25 @@ static bool parse_demod_atom(const char *s, tef_demod_t *out)
 
 static void handle_ext_cap(void)
 {
-    usb_cdc_puts("@CAP,chip=V");
-    usb_cdc_put_u32(TEF_CHIP_VERSION);
-    usb_cdc_puts(",fw=3.0.0-stm32,bands=fm,oirt,lw,mw,sw");
+    const tef_state_t *st = tef_get_state();
+    const uint16_t chip = active_chip_version(st);
+
+    usb_cdc_puts("@CAP,chip=");
+    if (chip != 0U) {
+        usb_cdc_putc('V');
+        usb_cdc_put_u32(chip);
+    } else {
+        usb_cdc_puts("AUTO");
+    }
+    usb_cdc_puts(",fw=3.0.0-stm32,patch=");
+#if TEF_PATCH_AUTO
+    usb_cdc_puts("auto");
+#elif TEF_CHIP_V205
+    usb_cdc_puts("v205");
+#else
+    usb_cdc_puts("v102");
+#endif
+    usb_cdc_puts(",bands=fm,oirt,lw,mw,sw");
 #if TEF_ENABLE_AIR
     usb_cdc_puts(",air");
 #endif
@@ -266,13 +294,23 @@ static void handle_ext_cap(void)
     usb_cdc_puts(",am_filters=");
     usb_cdc_put_u32(TEF_ENABLE_AM_FILTERS ? TEF_AM_FILTER_COUNT : 4U);
 #if TEF_ENABLE_IQ
-#if TEF_CHIP_V205
-    usb_cdc_puts(",iq=lowif12|offset|iq0,iq_bw=12|17,iq_stereo_draft=1");
+    const bool has_stereo = tef_patch_stream_has_stereo_iq(chip) ||
+                            (chip == 0U && TEF_PATCH_AUTO && TEF_CHIP_V205);
+    if (has_stereo) {
+        usb_cdc_puts(",iq=lowif12|offset|iq0");
+    } else {
+        usb_cdc_puts(",iq=lowif12");
+    }
+    usb_cdc_puts(",iq_fmt=");
+    usb_cdc_puts(tef_iq_cap_fmt(chip, false, TEF_IQ_OFF));
+    usb_cdc_puts(",iq_max_bw=");
+    usb_cdc_put_u32(tef_iq_cap_max_bw_hz(chip));
+    usb_cdc_puts(",iq_bw=12|17,iq_draft=");
+    usb_cdc_putc(tef_iq_cap_draft(chip, false, false) ? '1' : '0');
+    usb_cdc_puts(",iq_stereo_draft=");
+    usb_cdc_putc(has_stereo ? '1' : '0');
 #else
-    usb_cdc_puts(",iq=lowif12,iq_bw=12|17,iq_stereo_draft=0");
-#endif
-#else
-    usb_cdc_puts(",iq=none");
+    usb_cdc_puts(",iq=none,iq_fmt=none,iq_max_bw=0,iq_bw=0,iq_draft=0,iq_stereo_draft=0");
 #endif
     usb_cdc_puts(",audio=uac2_48k\n");
 }
@@ -280,9 +318,11 @@ static void handle_ext_cap(void)
 static void handle_ext_info(void)
 {
     const tef_state_t *st = tef_get_state();
+    const uint16_t chip = active_chip_version(st);
+
     usb_cdc_puts("@INFO,chip=V");
     usb_cdc_put_u32(st->chip_version);
-    usb_cdc_puts(",mode=");
+    usb_cdc_puts(",fw=3.0.0-stm32,mode=");
     usb_cdc_puts(tef_demod_name(st->demod));
     usb_cdc_puts(",freq=");
     usb_cdc_put_u32(st->freq_hz);
@@ -294,6 +334,14 @@ static void handle_ext_info(void)
     usb_cdc_puts(st->ssb_agc_fast ? "fast" : "slow");
     usb_cdc_puts(",iq=");
     usb_cdc_puts(tef_iq_mode_name(st->iq_mode));
+    usb_cdc_puts(",iq_fmt=");
+    usb_cdc_puts(tef_iq_cap_fmt(chip, st->iq_active, st->iq_mode));
+    usb_cdc_puts(",iq_max_bw=");
+    usb_cdc_put_u32(tef_iq_cap_max_bw_hz(chip));
+    usb_cdc_puts(",iq_bw=");
+    usb_cdc_put_u32(st->iq_active ? ((uint32_t)st->iq_bw_khz * 1000UL) : 0UL);
+    usb_cdc_puts(",iq_draft=");
+    usb_cdc_putc(tef_iq_cap_draft(chip, st->iq_active, st->iq_draft) ? '1' : '0');
     usb_cdc_puts(",stage=");
     usb_cdc_put_u32(st->init_stage);
     usb_cdc_puts(",i2c_err=");
@@ -343,9 +391,17 @@ static void handle_ext_diag(void)
     usb_cdc_putc(':');
     usb_cdc_put_hex16(st->raw_id[2]);
     usb_cdc_puts(",det=V");
-    usb_cdc_put_u32(st->chip_version);
+    usb_cdc_put_u32(st->detected_chip_version ? st->detected_chip_version : st->chip_version);
+    if (st->chip_fallback && st->chip_version != 0U) {
+        usb_cdc_puts(",sel=V");
+        usb_cdc_put_u32(st->chip_version);
+    }
+#if TEF_PATCH_AUTO
+    usb_cdc_puts(",exp=AUTO");
+#else
     usb_cdc_puts(",exp=V");
     usb_cdc_put_u32(TEF_CHIP_VERSION);
+#endif
 #if AUDIO_I2S_ENABLED
     {
         stm32_i2s_diag_t ad;
@@ -374,8 +430,10 @@ static void handle_ext_diag(void)
 #if TEF_ENABLE_IQ
 /* Parse IQ sub-mode and optional offset/bandwidth tokens.
  * Accepts:
- *   @IQ,off | @IQ,lowif12[,12|17] | @IQ,iq0[,12|17] | @IQ,offset[,6000|8000|12000][,12|17]
- *   @MODE,iq | @MODE,iq,12|17 | @MODE,iq,lowif12[,12|17] | @MODE,iq,iq0[,12|17]
+ *   @IQ,off | @IQ,auto[,12|17] | @IQ,default[,12|17] | @IQ,lowif12[,12|17]
+ *   @IQ,iq0[,12|17] | @IQ,offset[,6000|8000|12000][,12|17]
+ *   @MODE,iq | @MODE,iq,auto[,12|17] | @MODE,iq,default[,12|17] | @MODE,iq,12|17
+ *   @MODE,iq,lowif12[,12|17] | @MODE,iq,iq0[,12|17]
  *   @MODE,iq,offset[,6000|8000|12000][,12|17] | @MODE,iq,off
  */
 static void handle_iq_args(char **args, uint8_t argc, bool mode_reply)
@@ -401,14 +459,24 @@ static void handle_iq_args(char **args, uint8_t argc, bool mode_reply)
         return;
     }
 
+    bool use_auto = false;
+    uint32_t auto_bw_khz = 0UL;
     tef_iq_mode_t mode = TEF_IQ_LOWIF12;
     int32_t offset = 12000L;
     uint32_t bw_khz = 12U;
 
     if (argc == 0U) {
-        /* @MODE,iq defaults to lowif12 / 12 kHz */
+        /* @MODE,iq auto-selects maximum chip IQ capability (V102 lowif12, V205 stereo). */
+        use_auto = true;
+    } else if (str_ieq(args[0], "auto") || str_ieq(args[0], "default")) {
+        use_auto = true;
+        if (argc >= 2U && (!parse_u32(args[1], &auto_bw_khz) || (auto_bw_khz != 12U && auto_bw_khz != 17U))) {
+            ext_err("range");
+            return;
+        }
     } else if (str_ieq(args[0], "12") || str_ieq(args[0], "17")) {
-        (void)parse_u32(args[0], &bw_khz);
+        use_auto = true;
+        (void)parse_u32(args[0], &auto_bw_khz);
     } else if (str_ieq(args[0], "lowif12") || str_ieq(args[0], "if12")) {
         mode = TEF_IQ_LOWIF12;
         offset = 12000L;
@@ -440,12 +508,10 @@ static void handle_iq_args(char **args, uint8_t argc, bool mode_reply)
         return;
     }
 
-#if TEF_CHIP_V102
-    if (mode != TEF_IQ_LOWIF12) {
+    if (!use_auto && mode != TEF_IQ_LOWIF12 && !tef_patch_stream_has_stereo_iq(st->chip_version)) {
         ext_err("unsupported");
         return;
     }
-#endif
 
     uint32_t f_khz = st->freq_hz / 1000UL;
     if (f_khz < 144UL || f_khz > 27000UL) {
@@ -453,13 +519,15 @@ static void handle_iq_args(char **args, uint8_t argc, bool mode_reply)
         return;
     }
 
-    if (mode == TEF_IQ_STEREO_OFFSET &&
+    if (!use_auto && mode == TEF_IQ_STEREO_OFFSET &&
         offset != 6000L && offset != 8000L && offset != 12000L) {
         ext_err("range");
         return;
     }
 
-    if (!tef_iq_enter(mode, offset, (uint8_t)bw_khz)) {
+    bool ok = use_auto ? tef_iq_enter_auto((uint8_t)auto_bw_khz)
+                       : tef_iq_enter(mode, offset, (uint8_t)bw_khz);
+    if (!ok) {
         ext_err("hw");
         return;
     }
@@ -474,7 +542,7 @@ static void handle_iq_args(char **args, uint8_t argc, bool mode_reply)
         usb_cdc_puts(tef_iq_mode_name(st->iq_mode));
     }
     usb_cdc_puts(",fmt=");
-    usb_cdc_puts((st->iq_mode == TEF_IQ_LOWIF12) ? "real_if" : "complex_iq");
+    usb_cdc_puts(tef_iq_cap_fmt(st->chip_version, true, st->iq_mode));
     usb_cdc_puts(",fs=48000,center=");
     usb_cdc_put_i32(st->iq_offset_hz);
     usb_cdc_puts(",bw=");
@@ -506,7 +574,7 @@ static void handle_ext_band(char **tok, uint8_t n)
         return;
     }
 
-    const uint32_t min_fm = (TEF_CHIP_VERSION == 205U) ? 64000000UL : 65000000UL;
+    const uint32_t min_fm = (active_chip_version(st) == 205U) ? 64000000UL : 65000000UL;
     const char *band_name = NULL;
     uint32_t f_min = 0;
     uint32_t f_max = 0;

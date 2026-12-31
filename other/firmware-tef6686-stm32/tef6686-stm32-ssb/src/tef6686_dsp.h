@@ -17,7 +17,7 @@ extern "C" {
 #define TEF_I2C_ADDR7         0x64U
 #define TEF_AM_FILTER_COUNT   14U
 #define TEF_DSP_SAMPLE_RATE   40612L
-#define TEF_RF_SPLIT_HZ       10000000L
+#define TEF_RF_SPLIT_HZ       2300000L
 #define TEF_DEFAULT_CW_PITCH  700L
 #define TEF_SAM_OFFSET_HZ     1500L
 
@@ -56,6 +56,8 @@ typedef struct {
 typedef struct {
     bool                 initialized;
     uint16_t             chip_version;
+    uint16_t             detected_chip_version;
+    bool                 chip_fallback;
     uint16_t             device_id;
     uint16_t             raw_id[3];
     uint16_t             last_op_state;
@@ -114,6 +116,7 @@ bool tef_sam_follow_carrier(void);
 
 /* IQ over soundcard (LOWIF12 on V102/V205; +STEREO_OFFSET/ZERO_IF on V205) */
 bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz);
+bool tef_iq_enter_auto(uint8_t req_bw_khz);
 bool tef_iq_exit(void);
 
 /* Quality & RDS */

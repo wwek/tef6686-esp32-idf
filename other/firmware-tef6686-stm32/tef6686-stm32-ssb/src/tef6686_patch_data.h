@@ -29,13 +29,22 @@ typedef struct {
 } tef_memory_value_t;
 
 #define TEF_PATCH_LUT_TOTAL_ITEMS 64U
+#define TEF_PATCH_TOTAL_ITEMS_205 1024U
+#define TEF_PATCH_TOTAL_ITEMS_102 1023U
+
+#if !TEF_PATCH_AUTO
+#if TEF_CHIP_V205
+#define TEF_PATCH_TOTAL_ITEMS     TEF_PATCH_TOTAL_ITEMS_205
+#else
+#define TEF_PATCH_TOTAL_ITEMS     TEF_PATCH_TOTAL_ITEMS_102
+#endif
+#endif
 
 #if TEF_CHIP_V205
-#define TEF_PATCH_TOTAL_ITEMS     1024U
-extern const uint8_t *const tef_factory_patch_bytes;
-extern const size_t tef_factory_patch_size;
-extern const uint8_t *const tef_factory_lut_bytes;
-extern const size_t tef_factory_lut_size;
+extern const uint8_t *const tef_factory_patch_bytes_205;
+extern const size_t tef_factory_patch_size_205;
+extern const uint8_t *const tef_factory_lut_bytes_205;
+extern const size_t tef_factory_lut_size_205;
 
 extern const tef_patch_word_t basePatch205[];
 extern const size_t basePatch205Count;
@@ -74,13 +83,13 @@ extern const size_t iqStereoOverlay205Count;
 
 extern const uint16_t startValues205[];
 extern const size_t startValues205Count;
+#endif /* TEF_CHIP_V205 */
 
-#else /* TEF_CHIP_V102 */
-#define TEF_PATCH_TOTAL_ITEMS     1023U
-extern const uint8_t *const tef_factory_patch_bytes;
-extern const size_t tef_factory_patch_size;
-extern const uint8_t *const tef_factory_lut_bytes;
-extern const size_t tef_factory_lut_size;
+#if TEF_CHIP_V102
+extern const uint8_t *const tef_factory_patch_bytes_102;
+extern const size_t tef_factory_patch_size_102;
+extern const uint8_t *const tef_factory_lut_bytes_102;
+extern const size_t tef_factory_lut_size_102;
 
 extern const tef_patch_word_t basePatch102[];
 extern const size_t basePatch102Count;
@@ -116,7 +125,7 @@ extern const size_t finePatch102Count;
 
 extern const tef_memory_value_t startValues102[];
 extern const size_t startValues102Count;
-#endif
+#endif /* TEF_CHIP_V102 */
 
 #ifdef __cplusplus
 }
