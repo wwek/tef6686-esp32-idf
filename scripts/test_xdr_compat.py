@@ -226,9 +226,11 @@ int main(void) {
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@SIG", true)) == XDR_PERM_TUNER_WRITE);
     MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@CAP", false)) == XDR_PERM_READ);
     MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@INFO", false)) == XDR_PERM_READ);
-    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@CFG", false)) == XDR_PERM_READ);
-    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@CFG", true)) == 0U);
-    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@CFG", true)) == XDR_PERM_TUNER_WRITE);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@OPT", false)) == XDR_PERM_READ);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@OPT", true)) == 0U);
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@OPT", true)) == XDR_PERM_TUNER_WRITE);
+    MUST(xdr_ext_required_perm("@CFG", false) == 0U);
+    MUST(xdr_ext_required_perm("@CFG", true) == 0U);
     MUST(xdr_ext_required_perm("@STEP", true) == 0U);
     MUST(xdr_ext_required_perm("@MUTE_TUNE", true) == 0U);
     MUST(xdr_ext_required_perm("@SSB_AGC", true) == 0U);
@@ -634,7 +636,8 @@ def static_checks(checker):
         "tef6686: PE5PVB v3.0.0 FMSI unlock codes and 4-band blend parameters present",
     )
     checker.check(
-        'strcasecmp(cmd, "@CFG") == 0' in core
+        'strcasecmp(cmd, "@OPT") == 0' in core
+        and 'strcasecmp(cmd, "@CFG")' not in core
         and 'strcasecmp(cmd, "@STEP")' not in core
         and 'strcasecmp(cmd, "@MUTE_TUNE")' not in core
         and 'strcasecmp(cmd, "@SSB_AGC")' not in core
@@ -642,20 +645,20 @@ def static_checks(checker):
         and 'strcasecmp(cmd, "@POLAR")' not in core
         and 'strcasecmp(cmd, "@FMSI")' not in core
         and 'ext_send_error_detail(e, "unsupported", key)' in core,
-        "xdr_core: unified @CFG handler replaces retired @STEP/@MUTE_TUNE/@SSB_AGC/@SAM_SIDE/@POLAR/@FMSI",
+        "xdr_core: unified @OPT handler replaces retired @CFG/@STEP/@MUTE_TUNE/@SSB_AGC/@SAM_SIDE/@POLAR/@FMSI",
     )
     checker.check(
-        'is_cfg_fmsi_query' in core
-        and '"@CFG,step,' in core
-        and '"@CFG,mute_tune,' in core
-        and '"@CFG,ssb_agc,' in core
-        and '"@CFG,sam_side,' in core
-        and '"@CFG,polar,' in core
-        and '"@CFG,fmsi,' in core
+        'is_opt_fmsi_query' in core
+        and '"@OPT,step,' in core
+        and '"@OPT,mute_tune,' in core
+        and '"@OPT,ssb_agc,' in core
+        and '"@OPT,sam_side,' in core
+        and '"@OPT,polar,' in core
+        and '"@OPT,fmsi,' in core
         and 'app_settings_set_fmsi' in core
         and '"fmsi"' in web
         and 'app_settings_set_fmsi' in web,
-        "cfg: @CFG keys (step/mute_tune/ssb_agc/sam_side/polar/fmsi) and raw-mode fmsi query guard present",
+        "opt: @OPT keys (step/mute_tune/ssb_agc/sam_side/polar/fmsi) and raw-mode fmsi query guard present",
     )
 
     return core_path, usb_path

@@ -51,7 +51,7 @@ uint8_t xdr_ext_required_perm(const char *cmd, bool has_arg)
     if (strcasecmp(cmd, "@CAP") == 0 || strcasecmp(cmd, "@INFO") == 0) {
         return XDR_PERM_READ;
     }
-    if (strcasecmp(cmd, "@CFG") == 0) {
+    if (strcasecmp(cmd, "@OPT") == 0) {
         return has_arg ? XDR_PERM_TUNER_WRITE : XDR_PERM_READ;
     }
     if (strcasecmp(cmd, "@SYS") == 0 || strcasecmp(cmd, "@DIAG") == 0) {
