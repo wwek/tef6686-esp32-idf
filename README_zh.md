@@ -32,28 +32,7 @@
 
 `tef6686-esp32-idf` 作为统一底层接收引擎，与 **[TEFDeck](https://github.com/wwek/tef-deck)**（桌面/移动端精密无线电控制台）以及 `xdr-gtk`、`fm-dx-webserver` 无缝协同：
 
-```
-                         +---------------------------------------------------+
-                         |            TEFDeck / xdr-gtk / Web 浏览器          |
-                         |  (USB CDC + UAC  |  XDR-TCP :7373  |  HTTP API)   |
-                         +-------------------------+-------------------------+
-                                                   |
-         +-----------------------------------------+-----------------------------------------+
-         |                        tef6686-esp32-idf  (ESP-IDF v5.3.1)                        |
-         |                                                                                   |
-         |  +-----------------+   +--------------------+   +------------------------------+  |
-         |  | 通信传输层       |   | L1 Radio Core      |   | L2-L4 本地 UI（按需编译）     |  |
-         |  | - USB CDC/UAC   |<->| tuner_controller   |<->| (CONFIG_TEF_UI_ENABLED=y)    |  |
-         |  | - XDR-TCP :7373 |   | app_settings (NVS) |   | - L2: display_ops/input_ops  |  |
-         |  | - BLE SPP       |   | rds_decoder        |   | - L3: ui_presenter（纯 C）    |  |
-         |  | - Wi-Fi Web UI  |   | tuner_spectrum     |   | - L4: ui_layout_320x240      |  |
-         |  +-----------------+   +---------+----------+   +------------------------------+  |
-         |                                  | I2C (400 kHz)                                  |
-         |                        +---------v----------+                                     |
-         |                        |    NXP TEF6686     |                                     |
-         |                        +--------------------+                                     |
-         +-----------------------------------------------------------------------------------+
-```
+![tef6686-esp32-idf Control & Audio Architecture](docs/images/architecture.svg)
 
 > **四层解耦架构设计**：详见 [docs/ARCHITECTURE.zh.md](docs/ARCHITECTURE.zh.md)（[English Architecture](docs/ARCHITECTURE.md)），包含 Radio Core / Board BSP & HAL / 通用 UI 逻辑 / 分辨率布局模板的单向依赖边界，以及 **「如何新增一块新板级/新屏幕」** 分步指南。
 

@@ -32,28 +32,7 @@
 
 `tef6686-esp32-idf`는 **[TEFDeck](https://github.com/wwek/tef-deck)** (데스크톱/모바일 정밀 DX 콘솔) 및 `xdr-gtk`, `fm-dx-webserver`와 연동되는 통합 임베디드 수신 엔진입니다.
 
-```
-                         +---------------------------------------------------+
-                         |            TEFDeck / xdr-gtk / Web Browser        |
-                         |  (USB CDC + UAC  |  XDR-TCP :7373  |  HTTP API)   |
-                         +-------------------------+-------------------------+
-                                                   |
-         +-----------------------------------------+-----------------------------------------+
-         |                        tef6686-esp32-idf  (ESP-IDF v5.3.1)                        |
-         |                                                                                   |
-         |  +-----------------+   +--------------------+   +------------------------------+  |
-         |  | Transports      |   | Layer 1 Radio Core |   | Layers 2-4 Local UI          |  |
-         |  | - USB CDC/UAC   |<->| tuner_controller   |<->| (CONFIG_TEF_UI_ENABLED=y)    |  |
-         |  | - XDR-TCP :7373 |   | app_settings (NVS) |   | - L2: display_ops/input_ops  |  |
-         |  | - BLE SPP       |   | rds_decoder        |   | - L3: ui_presenter (pure C)  |  |
-         |  | - Wi-Fi Web UI  |   | tuner_spectrum     |   | - L4: ui_layout_320x240      |  |
-         |  +-----------------+   +---------+----------+   +------------------------------+  |
-         |                                  | I2C (400 kHz)                                  |
-         |                        +---------v----------+                                     |
-         |                        |    NXP TEF6686     |                                     |
-         |                        +--------------------+                                     |
-         +-----------------------------------------------------------------------------------+
-```
+![tef6686-esp32-idf Control & Audio Architecture](docs/images/architecture.svg)
 
 > **4계층 분리 아키텍처**: Radio Core / Board BSP & HAL / 공용 UI 로직 / 해상도별 레이아웃 경계와 새 보드 추가 가이드는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ([중국어판](docs/ARCHITECTURE.zh.md))을 참고하세요.
 

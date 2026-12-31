@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 540" width="1040" height="540" role="img" aria-label="tef6686-esp32-idf Architecture: Control, Digital I2S Audio, and Analog Audio Paths">
+  <defs>
+    <style>
+      .bg { fill: #0e1319; }
+      .outer { fill: #141b24; stroke: #2b3848; stroke-width: 1.5; rx: 12; }
+      .box { fill: #1a2330; stroke: #334357; stroke-width: 1.25; rx: 8; }
+      .box-host { fill: #182536; stroke: #4a90e2; stroke-width: 1.5; rx: 10; }
+      .box-chip { fill: #1e2733; stroke: #5a6c82; stroke-width: 1.5; rx: 10; }
+      .box-audio { fill: #132620; stroke: #2ea67d; stroke-width: 1.3; rx: 8; }
+      .box-out { fill: #262016; stroke: #c98a2e; stroke-width: 1.3; rx: 8; }
+      .title { font: 700 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #eef3f8; }
+      .subtitle { font: 500 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #8fa3b8; }
+      .card-title { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #e6edf5; }
+      .mono { font: 500 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #c2d0de; }
+      .mono-dim { font: 500 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #8ea2b6; }
+      .tag-ctrl { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #6cb6ff; }
+      .tag-i2s { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #4ce0ae; }
+      .tag-ana { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #f5b951; }
+      .line-ctrl { stroke: #4aa3ff; stroke-width: 2; fill: none; }
+      .line-i2s { stroke: #3ad29f; stroke-width: 2.2; fill: none; }
+      .line-ana { stroke: #f5a623; stroke-width: 2; fill: none; }
+      .line-ana-dash { stroke: #f5a623; stroke-width: 1.8; stroke-dasharray: 5 4; fill: none; }
+    </style>
+
+    <marker id="arr-ctrl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#4aa3ff"/>
+    </marker>
+    <marker id="arr-i2s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#3ad29f"/>
+    </marker>
+    <marker id="arr-ana" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#f5a623"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect class="bg" width="1040" height="540" rx="14"/>
+
+  <!-- Header & Legend -->
+  <text x="32" y="34" class="title">tef6686-esp32-idf — Control &amp; Audio Architecture</text>
+  <g transform="translate(590, 22)">
+    <line x1="0" y1="6" x2="24" y2="6" class="line-ctrl"/>
+    <text x="30" y="10" class="subtitle">Control (I2C / API)</text>
+
+    <line x1="145" y1="6" x2="169" y2="6" class="line-i2s"/>
+    <text x="175" y="10" class="subtitle">Digital I2S Audio</text>
+
+    <line x1="290" y1="6" x2="314" y2="6" class="line-ana"/>
+    <text x="320" y="10" class="subtitle">Analog L/R &amp; MPX</text>
+  </g>
+
+  <!-- Host / Client Layer -->
+  <rect class="box-host" x="150" y="54" width="740" height="68"/>
+  <text x="520" y="79" text-anchor="middle" class="card-title" font-size="14.5">TEFDeck  /  xdr-gtk  /  fm-dx-webserver  /  Web Browser  /  Host PC</text>
+  <text x="520" y="99" text-anchor="middle" class="tag-ctrl">Control:  USB CDC  |  XDR-TCP :7373  |  BLE SPP  |  HTTP REST &amp; Web UI</text>
+  <text x="520" y="114" text-anchor="middle" class="tag-i2s">Audio:  USB UAC (48kHz)  |  HTTP /audio  |  WS /ws/audio  |  RTP / RTSP   <tspan class="tag-ana"> |  PC 3.5mm Line-In</tspan></text>
+
+  <!-- ESP-IDF Container -->
+  <rect class="outer" x="32" y="172" width="976" height="224"/>
+  <text x="52" y="196" class="card-title" fill="#9fb6cd">tef6686-esp32-idf  (ESP-IDF v5.3.1  ·  Multi-Board: headless_esp32s3 / display_esp32s3 / pe5pvb / dp666 / attaky)</text>
+
+  <!-- Transports Card -->
+  <rect class="box" x="56" y="214" width="246" height="104"/>
+  <text x="72" y="236" class="card-title">Transports &amp; Streaming</text>
+  <text x="72" y="256" class="mono">• USB CDC + UAC (48 kHz 16-bit)</text>
+  <text x="72" y="273" class="mono">• XDR-TCP :7373  (SHA-1, @CAP)</text>
+  <text x="72" y="290" class="mono">• BLE SPP  (wireless control)</text>
+  <text x="72" y="307" class="mono">• Web UI /audio /ws/audio RTP/RTSP</text>
+
+  <!-- Layer 1 Radio Core Card -->
+  <rect class="box" x="336" y="214" width="268" height="104"/>
+  <text x="352" y="236" class="card-title">Layer 1 — Radio Core</text>
+  <text x="352" y="256" class="mono">• tuner_controller (single truth)</text>
+  <text x="352" y="273" class="mono">• app_settings (NVS safe)</text>
+  <text x="352" y="290" class="mono">• rds_decoder (RT+/DI/ODA/TMC)</text>
+  <text x="352" y="307" class="mono">• tuner_spectrum (MPX 512pt FFT)</text>
+
+  <!-- Layers 2-4 Local UI Card -->
+  <rect class="box" x="638" y="214" width="346" height="104"/>
+  <text x="654" y="236" class="card-title">Layers 2–4 — Local UI</text>
+  <text x="654" y="255" class="mono-dim">CONFIG_TEF_UI_ENABLED=y (0 objs on headless)</text>
+  <text x="654" y="274" class="mono">• L2: display_ops / input_ops (SPI / EC11)</text>
+  <text x="654" y="291" class="mono">• L3: ui_presenter (pure C state machine)</text>
+  <text x="654" y="308" class="mono">• L4: ui_layout_320x240 (shared profiles)</text>
+
+  <!-- I2S Audio Rx + Fanout Bar -->
+  <rect class="box-audio" x="56" y="334" width="548" height="48"/>
+  <text x="72" y="355" class="card-title" fill="#4ce0ae">I2S Audio Rx &amp; audio_fanout</text>
+  <text x="72" y="372" class="mono">WS / BCLK / DIN / MCLK (configurable GPIO templates)  →  Digital Gain + DSP  →  Ring Buffer</text>
+
+  <!-- Board Peripherals Card -->
+  <rect class="box" x="638" y="334" width="346" height="48"/>
+  <text x="654" y="355" class="card-title">Board Peripherals (Shared I2C)</text>
+  <text x="654" y="372" class="mono-dim">External RTC (RX8010/PCF8563/DS3231) · PCA9555</text>
+
+  <!-- Bottom Hardware Layer -->
+  <!-- NXP TEF6686 -->
+  <rect class="box-chip" x="280" y="438" width="324" height="80"/>
+  <text x="442" y="462" text-anchor="middle" class="card-title" font-size="14.5">NXP TEF6686 Tuner</text>
+  <text x="442" y="481" text-anchor="middle" class="mono">FM / OIRT / AIR / LW / MW / SW</text>
+  <text x="442" y="498" text-anchor="middle" class="mono-dim">Digital I2S Out  ·  Analog L/R &amp; MPX</text>
+  <text x="442" y="512" text-anchor="middle" class="mono-dim">DSP MPX buffer via I2C (162.5 kHz)</text>
+
+  <!-- Analog Out / Speaker / PC Line-In -->
+  <rect class="box-out" x="688" y="438" width="296" height="80"/>
+  <text x="706" y="462" class="card-title" fill="#f5b951">Analog Audio Output</text>
+  <text x="706" y="481" class="mono">3.5mm Line-Out / Speaker / Amp</text>
+  <text x="706" y="498" class="mono-dim">Unaffected by ESP32 DSP / digital gain</text>
+  <text x="706" y="512" class="mono-dim">Direct feed to PC Line-In (works w/o I2S)</text>
+
+  <!-- ===== ARROWS ===== -->
+  <!-- Host <-> Transports (Control) -->
+  <line x1="205" y1="122" x2="205" y2="212" class="line-ctrl" marker-start="url(#arr-ctrl)" marker-end="url(#arr-ctrl)"/>
+  <text x="213" y="152" class="tag-ctrl">CDC / TCP / BLE / HTTP</text>
+
+  <!-- Transports -> Host (Digital Audio Out: UAC / HTTP / WS / RTP / RTSP) -->
+  <line x1="170" y1="212" x2="170" y2="122" class="line-i2s" marker-end="url(#arr-i2s)"/>
+  <text x="58" y="152" class="tag-i2s">UAC / /audio / RTP</text>
+
+  <!-- Transports <-> Layer 1 Radio Core -->
+  <line x1="302" y1="266" x2="334" y2="266" class="line-ctrl" marker-start="url(#arr-ctrl)" marker-end="url(#arr-ctrl)"/>
+
+  <!-- Layer 1 <-> Local UI -->
+  <line x1="604" y1="266" x2="636" y2="266" class="line-ctrl" marker-start="url(#arr-ctrl)" marker-end="url(#arr-ctrl)"/>
+
+  <!-- audio_fanout -> Transports -->
+  <line x1="174" y1="334" x2="174" y2="320" class="line-i2s" marker-end="url(#arr-i2s)"/>
+
+  <!-- Layer 1 <-> TEF6686 (I2C 400 kHz) -->
+  <line x1="510" y1="318" x2="510" y2="436" class="line-ctrl" marker-start="url(#arr-ctrl)" marker-end="url(#arr-ctrl)"/>
+  <rect x="518" y="408" width="112" height="17" fill="#0e1319" rx="3"/>
+  <text x="522" y="420" class="tag-ctrl">I2C 400kHz (Ctrl/RDS)</text>
+
+  <!-- TEF6686 -> I2S Audio Rx (Digital I2S) -->
+  <line x1="390" y1="438" x2="390" y2="384" class="line-i2s" marker-end="url(#arr-i2s)"/>
+  <rect x="308" y="408" width="76" height="17" fill="#0e1319" rx="3"/>
+  <text x="312" y="420" class="tag-i2s">I2S 48kHz</text>
+
+  <!-- TEF6686 -> Analog Output -->
+  <line x1="604" y1="478" x2="686" y2="478" class="line-ana" marker-end="url(#arr-ana)"/>
+  <text x="615" y="470" class="tag-ana">L/R, MPX</text>
+
+  <!-- Analog Output -> Host PC Line-In -->
+  <path d="M 984 478 L 1022 478 L 1022 88 L 892 88" class="line-ana-dash" marker-end="url(#arr-ana)"/>
+  <rect x="910" y="79" width="96" height="17" fill="#0e1319" rx="3"/>
+  <text x="914" y="91" class="tag-ana">3.5mm Line-In</text>
+</svg>

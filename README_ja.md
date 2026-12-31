@@ -32,28 +32,7 @@
 
 `tef6686-esp32-idf` は **[TEFDeck](https://github.com/wwek/tef-deck)**（デスクトップ／モバイル精密 DX コンソール）および `xdr-gtk`、`fm-dx-webserver` と連携する共通受信エンジンとして動作します。
 
-```
-                         +---------------------------------------------------+
-                         |            TEFDeck / xdr-gtk / Web Browser        |
-                         |  (USB CDC + UAC  |  XDR-TCP :7373  |  HTTP API)   |
-                         +-------------------------+-------------------------+
-                                                   |
-         +-----------------------------------------+-----------------------------------------+
-         |                        tef6686-esp32-idf  (ESP-IDF v5.3.1)                        |
-         |                                                                                   |
-         |  +-----------------+   +--------------------+   +------------------------------+  |
-         |  | Transports      |   | Layer 1 Radio Core |   | Layers 2-4 Local UI          |  |
-         |  | - USB CDC/UAC   |<->| tuner_controller   |<->| (CONFIG_TEF_UI_ENABLED=y)    |  |
-         |  | - XDR-TCP :7373 |   | app_settings (NVS) |   | - L2: display_ops/input_ops  |  |
-         |  | - BLE SPP       |   | rds_decoder        |   | - L3: ui_presenter (pure C)  |  |
-         |  | - Wi-Fi Web UI  |   | tuner_spectrum     |   | - L4: ui_layout_320x240      |  |
-         |  +-----------------+   +---------+----------+   +------------------------------+  |
-         |                                  | I2C (400 kHz)                                  |
-         |                        +---------v----------+                                     |
-         |                        |    NXP TEF6686     |                                     |
-         |                        +--------------------+                                     |
-         +-----------------------------------------------------------------------------------+
-```
+![tef6686-esp32-idf Control & Audio Architecture](docs/images/architecture.svg)
 
 > **4 層分離アーキテクチャ**：Radio Core・Board BSP/HAL・共通 UI ロジック・解像度別レイアウトの依存境界および新規ボード移植手順は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（[中文版](docs/ARCHITECTURE.zh.md)）を参照してください。
 

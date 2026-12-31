@@ -32,28 +32,7 @@
 
 `tef6686-esp32-idf` 作為統一底層接收引擎，與 **[TEFDeck](https://github.com/wwek/tef-deck)**（桌面/行動裝置精密 DX 控制台）以及 `xdr-gtk`、`fm-dx-webserver` 無縫協同：
 
-```
-                         +---------------------------------------------------+
-                         |            TEFDeck / xdr-gtk / Web 瀏覽器          |
-                         |  (USB CDC + UAC  |  XDR-TCP :7373  |  HTTP API)   |
-                         +-------------------------+-------------------------+
-                                                   |
-         +-----------------------------------------+-----------------------------------------+
-         |                        tef6686-esp32-idf  (ESP-IDF v5.3.1)                        |
-         |                                                                                   |
-         |  +-----------------+   +--------------------+   +------------------------------+  |
-         |  | 通訊傳輸層       |   | L1 Radio Core      |   | L2-L4 本地 UI（按需編譯）     |  |
-         |  | - USB CDC/UAC   |<->| tuner_controller   |<->| (CONFIG_TEF_UI_ENABLED=y)    |  |
-         |  | - XDR-TCP :7373 |   | app_settings (NVS) |   | - L2: display_ops/input_ops  |  |
-         |  | - BLE SPP       |   | rds_decoder        |   | - L3: ui_presenter（純 C）    |  |
-         |  | - Wi-Fi Web UI  |   | tuner_spectrum     |   | - L4: ui_layout_320x240      |  |
-         |  +-----------------+   +---------+----------+   +------------------------------+  |
-         |                                  | I2C (400 kHz)                                  |
-         |                        +---------v----------+                                     |
-         |                        |    NXP TEF6686     |                                     |
-         |                        +--------------------+                                     |
-         +-----------------------------------------------------------------------------------+
-```
+![tef6686-esp32-idf Control & Audio Architecture](docs/images/architecture.svg)
 
 > **四層解耦架構設計**：請參閱 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 與 [docs/ARCHITECTURE.zh.md](docs/ARCHITECTURE.zh.md)，內含單向依賴邊界與 **「如何新增板級/新螢幕」** 分步指南。
 

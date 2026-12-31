@@ -32,28 +32,7 @@ Native **ESP-IDF** multi-board receiver firmware for **NXP TEF6686** tuners (har
 
 `tef6686-esp32-idf` serves as the unified embedded receiver engine that pairs seamlessly with **[TEFDeck](https://github.com/wwek/tef-deck)** (desktop/mobile precision DX console) as well as classic `xdr-gtk` and `fm-dx-webserver`.
 
-```
-                         +---------------------------------------------------+
-                         |            TEFDeck / xdr-gtk / Web Browser        |
-                         |  (USB CDC + UAC  |  XDR-TCP :7373  |  HTTP API)   |
-                         +-------------------------+-------------------------+
-                                                   |
-         +-----------------------------------------+-----------------------------------------+
-         |                        tef6686-esp32-idf  (ESP-IDF v5.3.1)                        |
-         |                                                                                   |
-         |  +-----------------+   +--------------------+   +------------------------------+  |
-         |  | Transports      |   | Layer 1 Radio Core |   | Layers 2-4 Local UI          |  |
-         |  | - USB CDC/UAC   |<->| tuner_controller   |<->| (CONFIG_TEF_UI_ENABLED=y)    |  |
-         |  | - XDR-TCP :7373 |   | app_settings (NVS) |   | - L2: display_ops/input_ops  |  |
-         |  | - BLE SPP       |   | rds_decoder        |   | - L3: ui_presenter (pure C)  |  |
-         |  | - Wi-Fi Web UI  |   | tuner_spectrum     |   | - L4: ui_layout_320x240      |  |
-         |  +-----------------+   +---------+----------+   +------------------------------+  |
-         |                                  | I2C (400 kHz)                                  |
-         |                        +---------v----------+                                     |
-         |                        |    NXP TEF6686     |                                     |
-         |                        +--------------------+                                     |
-         +-----------------------------------------------------------------------------------+
-```
+![tef6686-esp32-idf Control & Audio Architecture](docs/images/architecture.svg)
 
 > **4-Layer Decoupled Architecture**: See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ([中文架构设计](docs/ARCHITECTURE.zh.md)) for the strict one-way boundaries across Radio Core, Board BSP/HAL, Common UI Logic, and Screen Profiles, plus the step-by-step **How to Add a New Board** guide.
 
