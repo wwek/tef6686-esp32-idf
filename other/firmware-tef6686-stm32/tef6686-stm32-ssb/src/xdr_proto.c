@@ -613,7 +613,6 @@ static void handle_ext_band(char **tok, uint8_t n)
         return;
     }
 
-    const uint32_t min_fm = (active_chip_version(st) == 205U) ? 64000000UL : 65000000UL;
     const char *band_name = NULL;
     uint32_t f_min = 0;
     uint32_t f_max = 0;
@@ -628,7 +627,7 @@ static void handle_ext_band(char **tok, uint8_t n)
         is_fm = true;
     } else if (str_ieq(tok[1], "OIRT")) {
         band_name = "OIRT";
-        f_min = min_fm;
+        f_min = 65000000UL;
         f_max = 74000000UL;
         f_def = 65900000UL;
         is_fm = true;
@@ -663,8 +662,8 @@ static void handle_ext_band(char **tok, uint8_t n)
     }
 
     if (st->iq_active) {
-        (void)tef_iq_exit();
-        st = tef_get_state();
+        ext_err("state");
+        return;
     }
 
     uint32_t target_hz = (st->freq_hz >= f_min && st->freq_hz <= f_max) ? st->freq_hz : f_def;
@@ -707,11 +706,26 @@ static void handle_ext_line(char *line)
         return;
     }
 #endif
+    /* Guard all non-raw-control @ commands while @SIG is active (matches ESP32 xdr_core.c). */
+    const bool guarded_in_sig = str_ieq(tok[0], "@BAND") ||
+                                str_ieq(tok[0], "@TUNE") ||
+                                str_ieq(tok[0], "@BW") ||
+                                str_ieq(tok[0], "@SSB_AGC") ||
+                                str_ieq(tok[0], "@SAM_SIDE");
+    if (guarded_in_sig && tef_get_state()->iq_active) {
+        ext_err("state");
+        return;
+    }
+
     if (str_ieq(tok[0], "@BAND")) {
         handle_ext_band(tok, n);
         return;
     }
-    if (str_ieq(tok[0], "@MODE") && n == 2U) {
+    if (str_ieq(tok[0], "@MODE")) {
+        if (n != 2U) {
+            ext_err("arg");
+            return;
+        }
         tef_demod_t d;
         if (!parse_demod_atom(tok[1], &d)) {
             ext_err("mode");
@@ -729,9 +743,9 @@ static void handle_ext_line(char *line)
         usb_cdc_putc('\n');
         return;
     }
-    if (str_ieq(tok[0], "@TUNE") && n == 2U) {
-        if (tef_get_state()->iq_active) {
-            ext_err("state");
+    if (str_ieq(tok[0], "@TUNE")) {
+        if (n != 2U) {
+            ext_err("arg");
             return;
         }
         uint32_t hz = 0;
@@ -748,7 +762,11 @@ static void handle_ext_line(char *line)
         usb_cdc_putc('\n');
         return;
     }
-    if (str_ieq(tok[0], "@BW") && n == 2U) {
+    if (str_ieq(tok[0], "@BW")) {
+        if (n != 2U) {
+            ext_err("arg");
+            return;
+        }
         uint32_t hz = 0;
         if (!parse_u32(tok[1], &hz)) {
             ext_err("range");
@@ -772,7 +790,11 @@ static void handle_ext_line(char *line)
         usb_cdc_putc('\n');
         return;
     }
-    if (str_ieq(tok[0], "@SSB_AGC") && n == 2U) {
+    if (str_ieq(tok[0], "@SSB_AGC")) {
+        if (n != 2U) {
+            ext_err("arg");
+            return;
+        }
         bool fast = str_ieq(tok[1], "fast");
         if (!fast && !str_ieq(tok[1], "slow")) {
             ext_err("arg");
@@ -783,7 +805,11 @@ static void handle_ext_line(char *line)
         usb_cdc_puts(fast ? "fast\n" : "slow\n");
         return;
     }
-    if (str_ieq(tok[0], "@SAM_SIDE") && n == 2U) {
+    if (str_ieq(tok[0], "@SAM_SIDE")) {
+        if (n != 2U) {
+            ext_err("arg");
+            return;
+        }
         uint8_t side = str_ieq(tok[1], "both") ? 0U
                      : str_ieq(tok[1], "usb")  ? 1U
                      : str_ieq(tok[1], "lsb")  ? 2U : 9U;

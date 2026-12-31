@@ -662,7 +662,7 @@ static void ext_tx_raw(xdr_ext_ctx_t *e, const char *buf)
 
 static void ext_printf(xdr_ext_ctx_t *e, const char *fmt, ...)
 {
-    char buf[384];
+    char buf[448];
     va_list args;
     va_start(args, fmt);
     int len = vsnprintf(buf, sizeof(buf), fmt, args);
@@ -939,7 +939,7 @@ static void ext_handle_diag(xdr_ext_ctx_t *e)
         ext_send_error_detail(e, "failed", esp_err_to_name(err));
         return;
     }
-    char fw_info[256] = {0};
+    char fw_info[320] = {0};
     firmware_info_format_line(fw_info, sizeof(fw_info), "INFO");
     const char *fw_kv = (strncmp(fw_info, "INFO ", 5) == 0) ? (fw_info + 5) : fw_info;
     ext_printf(e,

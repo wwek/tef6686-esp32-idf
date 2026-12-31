@@ -465,6 +465,17 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
     cdc_feed_and_run("@MODE,iq\n");
     assert(strcmp(g_tx_buf, "@ERR,mode\n") == 0);
+    /* Missing arguments return @ERR,arg (not @ERR,unknown) */
+    cdc_feed_and_run("@MODE\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@TUNE\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@BW\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@SSB_AGC\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@SAM_SIDE\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
 
     /* Overlong line (>= 128 B) rejected explicitly with @ERR,range,line_too_long */
     {
@@ -540,9 +551,23 @@ static void test_protocol_auto_iq_and_rollback(void)
     cdc_feed_and_run("@INFO\n");
     assert(strstr(g_tx_buf, ",sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
 
-    /* @TUNE rejected with @ERR,state while @SIG is active */
+    /* All non-raw-control @ commands rejected with @ERR,state while @SIG is active */
+    cdc_feed_and_run("@BAND,FM\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
     cdc_feed_and_run("@TUNE,7100000\n");
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@BW,4000\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@SSB_AGC,fast\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@SAM_SIDE,usb\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    /* Unknown/retired commands still return @ERR,unknown during @SIG */
+    cdc_feed_and_run("@IQ,off\n");
+    assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
+    /* Active @SIG bandwidth remains intact in @INFO */
+    cdc_feed_and_run("@INFO\n");
+    assert(strstr(g_tx_buf, ",bw=17000,sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
 
     cdc_feed_and_run("@SIG,if,12\n");
     assert(strcmp(g_tx_buf, "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") == 0);
@@ -619,9 +644,20 @@ static void test_protocol_auto_iq_and_rollback(void)
     cdc_feed_and_run("@INFO\n");
     assert(strstr(g_tx_buf, ",bw=12000,sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
 
-    /* @TUNE rejected with @ERR,state while @SIG is active */
+    /* All non-raw-control @ commands rejected with @ERR,state while @SIG is active */
+    cdc_feed_and_run("@BAND,FM\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
     cdc_feed_and_run("@TUNE,7100000\n");
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@BW,4000\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@SSB_AGC,fast\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    cdc_feed_and_run("@SAM_SIDE,usb\n");
+    assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
+    /* Active @SIG bandwidth remains intact in @INFO */
+    cdc_feed_and_run("@INFO\n");
+    assert(strstr(g_tx_buf, ",bw=12000,sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
 
     /* V205 stereo @SIG,iq failure rollback (patch stream fail) */
     g_sim_fail_patch_streams = 2U;
