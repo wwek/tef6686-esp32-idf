@@ -44,6 +44,21 @@ typedef struct {
 // seeking/sweeping/RAW mode is active.
 esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out);
 
+typedef struct {
+    tef_band_t band;
+    uint32_t start_khz;
+    uint32_t end_khz;
+    uint32_t step_khz;
+    uint16_t total_points;
+} tuner_sweep_plan_t;
+
+// Validate and clamp sweep parameters for a target band (pure helper, host-testable).
+esp_err_t tuner_spectrum_plan_sweep(tef_band_t band, uint32_t start_khz,
+                                    uint32_t end_khz, uint32_t step_khz,
+                                    tef_band_t cur_band, uint32_t cur_freq_khz,
+                                    bool air_supported,
+                                    tuner_sweep_plan_t *out);
+
 // Start a background band sweep. Passing 0 for start/end/step selects band defaults.
 esp_err_t tuner_spectrum_sweep_start(tef_band_t band, uint32_t start_khz,
                                      uint32_t end_khz, uint32_t step_khz);

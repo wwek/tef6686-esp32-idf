@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
 </head>
 <body>
-<div class="wrap">
+<div class="wrap wrap-status">
 <header class="site">
 <div class="brand">
 <h1 data-i18n="status_title">TEF6686 Status</h1>
@@ -39,8 +39,25 @@
 <span class="num" id="rawBannerText"></span>
 <button class="secondary compact" id="rawBannerExit" type="button" data-i18n="v3_exit_raw"></button>
 </div>
+<div class="inst-bar" id="instBar" aria-label="Receiver telemetry summary">
+<div class="inst-bar-group">
+<span class="inst-chip band" id="instBand">FM</span>
+<span class="inst-chip mode-wfm" id="instMode">WFM</span>
+<span class="inst-chip" id="instStep">50k</span>
+<span class="inst-chip bw" id="instBw">BW --</span>
+<span class="inst-chip st-off" id="instStereo">MONO</span>
+<span class="inst-chip fmsi hidden" id="instFmsi">FMSI</span>
+<span class="inst-chip fmsi hidden" id="instNmt">NMT</span>
+</div>
+<div class="inst-bar-group">
+<span class="inst-chip metric">SIG <b id="instSig">--.- dBf</b></span>
+<span class="inst-chip metric">SNR <b id="instSnr">-- dB</b></span>
+<span class="inst-chip metric">OFF <b id="instOff">--</b></span>
+</div>
+</div>
 <main class="grid">
 <section class="card hero">
+<div class="hero-tuner">
 <div class="band-bar" id="bandBar">
 <button class="band-btn" type="button" data-band="FM">FM</button>
 <button class="band-btn hidden" id="bandOirtBtn" type="button" data-band="OIRT">OIRT</button>
@@ -83,10 +100,10 @@
 <span class="pill" id="bwPill">BW --</span>
 <span class="pill warn hidden" id="seekPill" data-i18n="status_seeking">Seeking</span>
 </div>
-<div class="note" data-i18n="tune_hint"></div>
+<div class="hero-hint" data-i18n="tune_hint"></div>
 <div class="msg" id="tuneMsg" aria-live="polite"></div>
-</section>
-<section class="card" id="modeContextCard">
+</div>
+<div class="hero-context" id="modeContextCard">
 <div class="section-head"><h2 id="ctxTitle">Mode options</h2></div>
 <div class="ctx-body">
 <div class="ctx-row" id="ctxCommonRow">
@@ -198,25 +215,13 @@
 </div>
 <div class="msg" id="v3Msg" aria-live="polite"></div>
 </div>
+</div>
 </section>
 <section class="card" id="audioCard">
-<div class="section-head">
+<div class="audio-head">
+<div class="audio-head-left">
 <h2 data-i18n="audio_title">Web Audio Stream</h2>
 <span class="pill info" id="audioBadge" data-i18n="audio_status_stopped">Stopped</span>
-</div>
-<div class="audio-buttons">
-<button id="audioPlayBtn" type="button" data-i18n="audio_play">Play</button>
-<button id="audioStopBtn" type="button" class="secondary" data-i18n="audio_stop" disabled>Stop</button>
-<button id="audioMuteBtn" type="button" class="secondary" data-i18n="audio_mute">Mute</button>
-<label class="field audio-vol-field"><span data-i18n="audio_volume">Volume (local)</span>
-<span class="audio-vol-row"><input id="audioVol" type="range" min="0" max="100" step="1" value="70"><span id="audioVolValue" class="value mono num">70%</span></span>
-</label>
-<label class="field"><span data-i18n="audio_format">Format</span>
-<select id="audioFmt">
-<option value="pcm" data-i18n="audio_fmt_pcm"></option>
-<option value="adpcm" data-i18n="audio_fmt_adpcm"></option>
-</select>
-</label>
 </div>
 <div class="audio-meta">
 <span><span data-i18n="audio_rate">Bitrate</span> <b id="audioRate">--</b></span>
@@ -224,8 +229,23 @@
 <span><span data-i18n="audio_drops">Drops</span> <b id="audioDrops">0</b></span>
 <span class="pill bad hidden" id="audioRawBadge" data-i18n="audio_raw_badge">DISC / IQ</span>
 </div>
-<div class="toolbar">
+</div>
+<div class="audio-controls">
+<div class="audio-buttons">
+<button id="audioPlayBtn" type="button" data-i18n="audio_play">Play</button>
+<button id="audioStopBtn" type="button" class="secondary" data-i18n="audio_stop" disabled>Stop</button>
+<button id="audioMuteBtn" type="button" class="secondary" data-i18n="audio_mute">Mute</button>
 <button id="audioReconnectBtn" class="secondary compact hidden" type="button" data-i18n="audio_reconnect">Reconnect</button>
+</div>
+<label class="field audio-vol-field"><span data-i18n="audio_volume">Volume (local)</span>
+<span class="audio-vol-row"><input id="audioVol" type="range" min="0" max="100" step="1" value="70"><span id="audioVolValue" class="value mono num">70%</span></span>
+</label>
+<label class="field audio-fmt-field"><span data-i18n="audio_format">Format</span>
+<select id="audioFmt">
+<option value="pcm" data-i18n="audio_fmt_pcm"></option>
+<option value="adpcm" data-i18n="audio_fmt_adpcm"></option>
+</select>
+</label>
 </div>
 <details class="drawer wave-drawer" id="waveDrawer">
 <summary data-i18n="audio_wave">Waveform</summary>
@@ -234,31 +254,52 @@
 <div class="msg" id="audioMsg" aria-live="polite"></div>
 </section>
 <section class="card meters" id="signalCard">
+<div class="section-head">
+<h2 data-i18n="status_signal">Signal Quality</h2>
+<span class="smeter-peak" id="levelPeak">PK --.-</span>
+</div>
+<div class="meters-stack">
 <div class="meter-block">
-<div class="meter-head"><span data-i18n="status_level">Level</span><span class="v" id="levelv">--.- dBf</span></div>
-<div class="meter"><div class="fill" id="levelfill"></div></div>
+<div class="smeter-top">
+<div class="smeter-readout">
+<span class="smeter-main" id="levelv">--.- dBf</span>
+<span class="smeter-sub"><span data-i18n="status_snr">SNR</span> <b id="snrv">-- dB</b></span>
+</div>
+<span class="smeter-sub" id="levelDbuv">--.- dBµV</span>
+</div>
+<div class="seg-bar" id="smeterSegs" aria-hidden="true"></div>
+<div class="meter hidden"><div class="fill" id="levelfill"></div></div>
+<div class="smeter-scale"><span>0</span><span>20</span><span>40</span><span>60</span><span>80 dBf</span></div>
 </div>
 <div class="meter-block">
-<div class="meter-head"><span data-i18n="status_snr">SNR</span><span class="v" id="snrv">-- dB</span></div>
-<div class="meter"><div class="fill" id="snrfill"></div></div>
+<div class="meter-head"><span data-i18n="status_snr">SNR</span><span class="v" id="snrvBar">-- dB</span></div>
+<div class="seg-bar seg-10" id="snrSegs" aria-hidden="true"></div>
+<div class="meter hidden"><div class="fill" id="snrfill"></div></div>
 </div>
 <div class="quality">
-<div class="stat"><div class="label" data-i18n="status_usn">USN</div><div class="value mono" id="usn">--</div></div>
-<div class="stat"><div class="label" data-i18n="status_wam">WAM</div><div class="value mono" id="wam">--</div></div>
-<div class="stat"><div class="label" data-i18n="status_offset">Offset</div><div class="value mono" id="offset">--</div></div>
-<div class="stat"><div class="label" data-i18n="status_dev">Deviation</div><div class="value mono" id="dev">--</div></div>
+<div class="stat"><div class="label" data-i18n="status_usn">USN</div><div class="value mono" id="usn">--</div><div class="mini-bar"><span id="usnBar"></span></div></div>
+<div class="stat"><div class="label" data-i18n="status_wam">WAM</div><div class="value mono" id="wam">--</div><div class="mini-bar"><span id="wamBar"></span></div></div>
+<div class="stat"><div class="label" data-i18n="status_offset">Offset</div><div class="value mono" id="offset">--</div><div class="mini-bar"><span id="offBar"></span></div></div>
+<div class="stat"><div class="label" data-i18n="status_dev">Deviation</div><div class="value mono" id="dev">--</div><div class="mini-bar"><span id="devBar"></span></div></div>
+</div>
 </div>
 <div class="rds-box" id="rdsBox">
-<div class="rds-ps empty" id="rdsps">--------</div>
-<div class="rds-rt" id="rdsrt" data-placeholder="—"></div>
+<div class="rds-top">
+<span class="rds-ps empty" id="rdsps">--------</span>
 <div class="rds-info">
 <span id="rdspi">PI:----</span>
 <span id="rdspty">PTY:-</span>
+<span id="rdsecc" hidden>ECC:--</span>
+<span id="rdsms" hidden>M/S</span>
+<span id="rdsaf" hidden>AF:0</span>
+<span id="rdslps" class="on-green" hidden>LPS</span>
 <span id="rdsptyn" hidden>PTYN:-</span>
 <span id="rdsct" hidden>CT:-</span>
 <span id="rdstp">TP</span>
 <span id="rdsta">TA</span>
 </div>
+</div>
+<div class="rds-rt" id="rdsrt" data-placeholder="—"></div>
 </div>
 </section>
 <section class="card" id="spectrumCard">
@@ -281,6 +322,7 @@
 <option value="CUR" data-i18n="spec_band_cur">Current band</option>
 <option value="FM">FM</option>
 <option value="OIRT">OIRT</option>
+<option value="AIR" id="specSweepAirOpt" data-i18n="spec_band_air">AIR (118-137 MHz)</option>
 <option value="LW">LW</option>
 <option value="MW">MW</option>
 <option value="SW">SW</option>
@@ -565,45 +607,186 @@ if(Number.isFinite(d.level))updateLevel(d.level);
 if(Number.isFinite(d.snr))updateSnr(d.snr);
 updateWorkBadge();
 }
+const RDS_PTY_NAMES=['None','News','Affairs','Info','Sport','Educate','Drama','Culture','Science','Varied','Pop M','Rock M','Easy M','Light M','Classics','Other M','Weather','Finance','Children','Social','Religion','Phone In','Travel','Leisure','Jazz','Country','Nation M','Oldies','Folk M','Document','Alarm T','Alarm'];
+let smeterPeakVal=null,smeterPeakAt=0;
+function initSegBar(id,count){
+const el=document.getElementById(id);
+if(!el||el.childElementCount===count)return;
+el.textContent='';
+for(let i=0;i<count;i++)el.appendChild(document.createElement('i'));
+}
+function renderSmeterSegs(val){
+initSegBar('smeterSegs',24);
+const el=document.getElementById('smeterSegs');
+if(!el)return;
+const now=Date.now();
+if(Number.isFinite(val)){
+if(smeterPeakVal===null||val>=smeterPeakVal||now-smeterPeakAt>3000){smeterPeakVal=val;smeterPeakAt=now;}
+}
+const clamped=Number.isFinite(val)?Math.max(0,Math.min(80,val)):0;
+const lit=Math.round((clamped/80)*24);
+const pk=smeterPeakVal!==null?Math.max(0,Math.min(24,Math.round((Math.max(0,Math.min(80,smeterPeakVal))/80)*24))):0;
+for(let i=0;i<24;i++){
+const seg=el.children[i];
+if(!seg)continue;
+let cls='';
+if(pk>0&&i===pk-1&&pk>lit)cls='peak';
+else if(i<lit)cls=i<14?'on-g':i<20?'on-y':'on-r';
+seg.className=cls;
+}
+text('levelPeak',smeterPeakVal!==null?('PK '+smeterPeakVal.toFixed(1)+' dBf'):'PK --.-');
+}
+function renderSnrSegs(val){
+initSegBar('snrSegs',10);
+const el=document.getElementById('snrSegs');
+if(!el)return;
+const clamped=Number.isFinite(val)?Math.max(0,Math.min(50,val)):0;
+const lit=Math.round((clamped/50)*10);
+for(let i=0;i<10;i++){
+const seg=el.children[i];
+if(!seg)continue;
+seg.className=i<lit?(i<3?'on-r':i<6?'on-a':'on-g'):'';
+}
+}
+function setMiniBar(id,pctVal,cls){
+const el=document.getElementById(id);
+if(!el)return;
+const p=Math.max(0,Math.min(100,Number.isFinite(pctVal)?pctVal:0));
+el.style.width=p+'%';
+el.className=cls||'';
+}
+function updateInstBar(){
+const mode=activeMode();
+const bEl=document.getElementById('instBand');
+if(bEl)bEl.textContent=currentBand||'FM';
+const mEl=document.getElementById('instMode');
+if(mEl){
+const lbl=mode==='psk'?'PSK31':String(mode||'wfm').toUpperCase();
+let mCls='mode-wfm';
+if(mode==='am')mCls='mode-am';
+else if(mode==='sam')mCls='mode-sam';
+else if(mode==='usb'||mode==='lsb')mCls='mode-ssb';
+else if(mode==='nfm'||mode==='cw'||mode==='rtty'||mode==='psk')mCls='mode-dig';
+else if(mode==='disc'||mode==='iq')mCls='mode-raw';
+mEl.textContent=lbl;
+mEl.className='inst-chip '+mCls;
+}
+const sEl=document.getElementById('instStep');
+if(sEl){
+const s=currentStepHz;
+sEl.textContent=s===8330?'8.33k':s===12500?'12.5k':s>=1000?(s/1000)+'k':s+'Hz';
+}
+const bwEl=document.getElementById('instBw');
+if(bwEl){
+const bw=currentQuality&&currentQuality.bw?currentQuality.bw:0;
+bwEl.textContent=bw?('BW '+bw+'k'):'BW --';
+}
+const stEl=document.getElementById('instStereo');
+if(stEl){
+const x=currentExt||{};
+if(lastV3RawMode!=='off'){stEl.textContent=lastV3RawMode.toUpperCase();stEl.className='inst-chip mode-raw';}
+else if(mode==='wfm'&&x.polar_active){stEl.textContent='POLAR';stEl.className='inst-chip '+(x.polar_locked?'st-on':'bw');}
+else if(mode==='wfm'&&currentStatus&&currentStatus.stereo){stEl.textContent='ST';stEl.className='inst-chip st-on';}
+else if(mode==='sam'){stEl.textContent=String(x.sam_side||'both').toUpperCase();stEl.className='inst-chip mode-sam';}
+else if(mode==='usb'||mode==='lsb'||DECODER_MODES[mode]){stEl.textContent=x.ssb_agc_fast?'FAST':'SLOW';stEl.className='inst-chip '+(x.ssb_agc_fast?'fmsi':'st-off');}
+else{stEl.textContent='MONO';stEl.className='inst-chip st-off';}
+}
+const fmsiEl=document.getElementById('instFmsi');
+if(fmsiEl)fmsiEl.classList.toggle('hidden',!(mode==='wfm'&&currentExt&&currentExt.fmsi));
+const nmtEl=document.getElementById('instNmt');
+if(nmtEl){
+const nmt=!!(currentExt&&(currentExt.no_mute_tuning??currentExt.mute_while_tuning===false));
+nmtEl.classList.toggle('hidden',!(nmt&&lastV3RawMode==='off'));
+}
+}
 function updateQuality(d){
 if(!d)return;
 currentQuality=d;
 if(Number.isFinite(d.level))updateLevel(d.level);
 if(Number.isFinite(d.snr))updateSnr(d.snr);
 text('bwPill',d.bw?('BW '+d.bw+' kHz'):'BW --');
-text('usn',Number.isFinite(d.usn)?String(d.usn):'--');
-text('wam',Number.isFinite(d.wam)?String(d.wam):'--');
-text('offset',Number.isFinite(d.offset)?String(d.offset):'--');
+text('usn',Number.isFinite(d.usn)?(d.usn+'%'):'--');
+text('wam',Number.isFinite(d.wam)?(d.wam+'%'):'--');
+const offStr=Number.isFinite(d.offset)?((d.offset>0?'+':'')+d.offset+' kHz'):'--';
+text('offset',offStr);
+text('instOff',Number.isFinite(d.offset)?((d.offset>0?'+':'')+d.offset):'--');
+setMiniBar('usnBar',Number.isFinite(d.usn)?d.usn:0,d.usn>=50?'bad':d.usn>=25?'warn':'');
+setMiniBar('wamBar',Number.isFinite(d.wam)?d.wam:0,d.wam>=50?'bad':d.wam>=25?'warn':'');
+setMiniBar('offBar',Number.isFinite(d.offset)?Math.min(100,Math.abs(d.offset)*4):0,Math.abs(d.offset||0)>=10?'warn':'good');
 const isFmDev=(currentBand==='FM'||currentBand==='OIRT')&&currentDemod==='wfm'&&lastV3RawMode==='off';
-text('dev',isFmDev&&Number.isFinite(d.dev_khz10)?((d.dev_khz10/10).toFixed(1)+' kHz'):'--');
+if(isFmDev&&Number.isFinite(d.dev_khz10)){
+const devKhz=d.dev_khz10/10;
+text('dev',devKhz.toFixed(1)+' kHz');
+setMiniBar('devBar',devKhz,devKhz>85?'bad':devKhz>75?'warn':'good');
+}else if(Number.isFinite(d.mod)){
+text('dev',d.mod+'%');
+setMiniBar('devBar',d.mod,d.mod>90?'bad':d.mod>75?'warn':'good');
+}else{
+text('dev','--');
+setMiniBar('devBar',0,'');
+}
+updateInstBar();
 if(typeof specRedrawCurrent==='function')specRedrawCurrent();
 }
 function updateLevel(value){
 const p=pct(value,0,80),fill=document.getElementById('levelfill');
 if(fill){fill.style.width=p+'%';fill.className='fill '+meterClass(p);}
-text('levelv',value.toFixed(1)+' dBf');
+const txt=value.toFixed(1)+' dBf';
+text('levelv',txt);
+text('instSig',txt);
+const dbuvEl=document.getElementById('levelDbuv');
+if(dbuvEl){
+const isFmLike=currentBand==='FM'||currentBand==='OIRT';
+dbuvEl.textContent=isFmLike?((value-11.2).toFixed(1)+' dBµV'):'';
+}
+renderSmeterSegs(value);
 }
 function updateSnr(value){
 const p=pct(value,0,50),fill=document.getElementById('snrfill');
 if(fill){fill.style.width=p+'%';fill.className='fill '+meterClass(p*0.8);}
-text('snrv',value+' dB');
+const txt=value+' dB';
+text('snrv',txt);
+text('snrvBar',txt);
+text('instSnr',txt);
+renderSnrSegs(value);
 }
 function updateRds(d){
 if(!d)return;
+const box=document.getElementById('rdsBox');
+if(box)box.classList.toggle('synced',!!d.synced);
 const ps=document.getElementById('rdsps');
 if(!ps)return;
-ps.textContent=d.ps||'--------';
-ps.className='rds-ps'+(d.ps&&d.ps!=='--------'?'':' empty');
+const lps=d.long_ps&&d.long_ps.trim()?d.long_ps.trim():'';
+const shownPs=lps||(d.ps||'--------');
+ps.textContent=shownPs;
+ps.className='rds-ps'+(lps?' long':'')+(shownPs&&shownPs!=='--------'?'':' empty');
+const lpsBadge=document.getElementById('rdslps');
+if(lpsBadge)lpsBadge.hidden=!lps;
 text('rdsrt',d.rt||'');
-text('rdspi','PI:'+(d.pi||'----'));
-text('rdspty','PTY:'+(Number.isFinite(d.pty)?d.pty:'-'));
+const piEl=document.getElementById('rdspi');
+if(piEl){
+piEl.textContent='PI:'+(d.pi||'----');
+piEl.className=d.pi?(d.pi_sure?'on-green':'on-accent'):'';
+}
+const ptyEl=document.getElementById('rdspty');
+if(ptyEl){
+const ptyName=(Number.isFinite(d.pty)&&d.pty>=0&&d.pty<RDS_PTY_NAMES.length)?RDS_PTY_NAMES[d.pty]:'';
+ptyEl.textContent=ptyName?('PTY:'+d.pty+' '+ptyName):'PTY:-';
+ptyEl.className=ptyName&&d.pty>0?'on-amber':'';
+}
+const eccEl=document.getElementById('rdsecc');
+if(eccEl){eccEl.hidden=!d.ecc;if(d.ecc){eccEl.textContent='ECC:'+d.ecc;eccEl.className='on-green';}}
+const msEl=document.getElementById('rdsms');
+if(msEl){msEl.hidden=(d.ms===undefined);if(d.ms!==undefined){msEl.textContent=d.ms?'MUS':'SPC';msEl.className='on-indigo';}}
+const afEl=document.getElementById('rdsaf');
+if(afEl){const afc=Number(d.af_count)||0;afEl.hidden=!(afc>0);if(afc>0){afEl.textContent='AF:'+afc;afEl.className='on-green';}}
 const ptyn=document.getElementById('rdsptyn');
 if(ptyn){ptyn.hidden=!d.ptyn;if(d.ptyn)ptyn.textContent='PTYN:'+d.ptyn;}
 const ct=document.getElementById('rdsct');
 if(ct){ct.hidden=!d.ct;if(d.ct)ct.textContent='CT:'+d.ct.replace('T',' ').slice(0,16);}
 const tp=document.getElementById('rdstp'),ta=document.getElementById('rdsta');
-if(tp)tp.style.opacity=d.tp?1:.35;
-if(ta)ta.style.opacity=d.ta?1:.35;
+if(tp){tp.className=d.tp?'on-accent':'';tp.style.opacity=d.tp?1:.4;}
+if(ta){ta.className=d.ta?'on-red':'';ta.style.opacity=d.ta?1:.4;}
 }
 function updateWorkBadge(){
 const badge=document.getElementById('workModeBadge');
@@ -1035,26 +1218,31 @@ waveSamples[i]=samples[idx*2];
 function drawAudioWave(){
 const canvas=document.getElementById('audioWave');
 if(!canvas)return;
+const dpr=Math.min(window.devicePixelRatio||1,2);
+const cw=Math.max(300,Math.floor(canvas.clientWidth||640));
+const ch=Math.max(64,Math.floor(canvas.clientHeight||84));
+const pw=Math.floor(cw*dpr),ph=Math.floor(ch*dpr);
+if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;}
 const ctx=canvas.getContext('2d');
 if(!ctx)return;
-const w=canvas.width,h=canvas.height;
-ctx.clearRect(0,0,w,h);
+ctx.setTransform(dpr,0,0,dpr,0,0);
+ctx.clearRect(0,0,cw,ch);
 ctx.fillStyle='#0b0d0f';
-ctx.fillRect(0,0,w,h);
+ctx.fillRect(0,0,cw,ch);
 ctx.strokeStyle='#262b31';
 ctx.lineWidth=1;
 ctx.beginPath();
-ctx.moveTo(0,h/2);
-ctx.lineTo(w,h/2);
+ctx.moveTo(0,ch/2);
+ctx.lineTo(cw,ch/2);
 ctx.stroke();
 if(!audioPlaying)return;
 ctx.strokeStyle=audioRawActive?'#e74c3c':'#3ad29f';
 ctx.lineWidth=1.5;
 ctx.beginPath();
 for(let i=0;i<waveSamples.length;i++){
-const x=i/(waveSamples.length-1)*w;
+const x=i/(waveSamples.length-1)*cw;
 const v=Math.max(-1,Math.min(1,waveSamples[i]));
-const y=h/2-v*(h/2-4);
+const y=ch/2-v*(ch/2-4);
 if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
 }
 ctx.stroke();
@@ -1452,6 +1640,14 @@ const analogHint=document.getElementById('iqAnalogHint');
 if(analogHint)analogHint.classList.toggle('hidden',iqAudioProfile!=='tef-analog-adc');
 const capsHint=document.getElementById('iqCapsHint');
 if(capsHint)capsHint.classList.toggle('hidden',caps.iq_stereo_offset!==false);
+const airOpt=document.getElementById('specSweepAirOpt');
+if(airOpt){
+const airHidden=caps.air===false&&currentBand!=='AIR';
+airOpt.hidden=airHidden;
+airOpt.disabled=airHidden;
+const sb=document.getElementById('specSweepBand');
+if(airHidden&&sb&&sb.value==='AIR')sb.value='CUR';
+}
 updateBandButtons();
 updateModeBar();
 }
@@ -1562,6 +1758,7 @@ updateModeBar();
 updateModeContext();
 const rdsBox=document.getElementById('rdsBox');
 if(rdsBox)rdsBox.classList.toggle('hidden',!((currentBand==='FM'||currentBand==='OIRT')&&raw==='off'));
+updateInstBar();
 updateWorkBadge();
 }
 async function refreshExt(){
@@ -1641,6 +1838,7 @@ else if(saved==='0')d.open=false;
 else if(window.innerWidth>760)d.open=true;
 d.addEventListener('toggle',()=>{
 try{localStorage.setItem('tef_drawer_'+d.id,d.open?'1':'0');}catch(_e){}
+if(d.open)drawAudioWave();
 });
 }
 // --- Wire up ---
@@ -1661,6 +1859,7 @@ const hz=Number(btn.dataset.step);
 if(!(hz>0))return;
 currentStepHz=hz;
 renderStepRuler(currentBand,currentDemod);
+updateInstBar();
 if(window.AuthBar&&AuthBar.getToken()&&lastV3RawMode==='off'){
 const bStep=backendStepFor(currentStepHz,currentBand,currentDemod);
 const curExtStep=normExtStep(currentExt&&currentExt.step_hz);
@@ -1685,6 +1884,26 @@ if(freqEditing)return;
 e.preventDefault();
 stepTune(e.deltaY<0?1:-1);
 },{passive:false});
+function cycleStep(delta){
+const c=stepsForBandMode(currentBand,currentDemod);
+if(!c||!c.list||!c.list.length)return;
+const idx=Math.max(0,c.list.indexOf(currentStepHz));
+const nextIdx=(idx+delta+c.list.length)%c.list.length;
+const hz=c.list[nextIdx];
+currentStepHz=hz;
+renderStepRuler(currentBand,currentDemod);
+updateInstBar();
+updateInstBar();
+if(window.AuthBar&&AuthBar.getToken()&&lastV3RawMode==='off'){
+const bStep=backendStepFor(currentStepHz,currentBand,currentDemod);
+const curExtStep=normExtStep(currentExt&&currentExt.step_hz);
+if(bStep!==curExtStep){
+lastBackendStepHz=bStep;
+if(currentExt)currentExt.step_hz=bStep;
+AuthBar.apiPost('/api/tuner-ext',{step_hz:bStep},true).catch(()=>{});
+}
+}
+}
 document.addEventListener('keydown',e=>{
 const t=e.target;
 if(t&&(t.tagName==='INPUT'||t.tagName==='SELECT'||t.tagName==='TEXTAREA'||t.isContentEditable))return;
@@ -1694,6 +1913,16 @@ if(!effectiveFreqHz())return;
 e.preventDefault();
 const mult=e.shiftKey?5:1;
 stepTune((e.key==='ArrowRight'?1:-1)*mult);
+}else if(e.key==='ArrowUp'||e.key==='ArrowDown'){
+e.preventDefault();
+cycleStep(e.key==='ArrowUp'?-1:1);
+}else if(e.key==='f'||e.key==='F'){
+if(!effectiveFreqHz())return;
+e.preventDefault();beginFreqEdit();
+}else if(e.key===' '){
+if(t&&(t.tagName==='BUTTON'||t.tagName==='SUMMARY'||t.tagName==='A'))return;
+e.preventDefault();
+if(audioPlaying||audioConnecting)stopAudio(true);else startAudio();
 }else if(e.key==='m'||e.key==='M'){
 e.preventDefault();toggleMute();
 }
@@ -1818,7 +2047,7 @@ function specResolveSweepBand(){
 const sel=document.getElementById('specSweepBand');
 const v=sel?sel.value:'CUR';
 if(v==='CUR'){
-if(currentBand==='FM'||currentBand==='OIRT'||currentBand==='LW'||currentBand==='MW'||currentBand==='SW')return currentBand;
+if(currentBand==='FM'||currentBand==='OIRT'||currentBand==='AIR'||currentBand==='LW'||currentBand==='MW'||currentBand==='SW')return currentBand;
 return 'FM';
 }
 return v;
@@ -1828,9 +2057,11 @@ const band=specResolveSweepBand();
 const zoomEl=document.getElementById('specSweepZoom');
 const zoom=zoomEl?Number(zoomEl.value)||0:0;
 const isFm=(band==='FM'||band==='OIRT');
+const isAir=(band==='AIR');
 let lo,hi,step;
 if(band==='FM'){lo=87500;hi=108000;step=100;}
 else if(band==='OIRT'){lo=65000;hi=74000;step=50;}
+else if(isAir){lo=118000;hi=137000;step=50;}
 else if(band==='LW'){lo=144;hi=288;step=3;}
 else if(band==='MW'){lo=522;hi=1710;step=9;}
 else{
@@ -1845,13 +2076,18 @@ lo=Math.max(1711,c-500);hi=Math.min(29999,lo+1000);lo=Math.max(1711,hi-1000);ste
 }
 }
 if(zoom>0){
-const w=isFm?(zoom===1?10000:zoom===2?4000:2000):(zoom===1?200:zoom===2?100:50);
-const st=isFm?(zoom===1?50:zoom===2?20:10):1;
-if(hi-lo>w){
-const center=(currentBand===band&&currentFreqKhz>=lo&&currentFreqKhz<=hi)?currentFreqKhz:Math.round((lo+hi)/2);
+const w=isFm?(zoom===1?10000:zoom===2?4000:2000):isAir?(zoom===1?6000:zoom===2?2500:1000):(zoom===1?200:zoom===2?100:50);
+const st=isFm?(zoom===1?50:zoom===2?20:10):isAir?(zoom===3?10:25):1;
+const minLim=isAir?108000:lo;
+const maxLim=isAir?327100:hi;
+const curOk=currentBand===band&&currentFreqKhz>=minLim&&currentFreqKhz<=maxLim;
+if(maxLim-minLim>w&&(hi-lo>w||curOk)){
+const center=curOk?currentFreqKhz:Math.round((lo+hi)/2);
+const bLo=curOk&&isAir?minLim:lo;
+const bHi=curOk&&isAir?maxLim:hi;
 let a=Math.round(center-w/2);
-if(a<lo)a=lo;
-if(a>hi-w)a=hi-w;
+if(a<bLo)a=bLo;
+if(a>bHi-w)a=bHi-w;
 lo=a;hi=a+w;
 }
 step=st;
@@ -1859,6 +2095,10 @@ step=st;
 return {band,start_khz:lo,end_khz:hi,step_khz:step};
 }
 function specFormatFreq(band,khz){
+if(band==='AIR'){
+const r=Math.round(khz);
+return (khz/1000).toFixed(r%10===0?2:3)+' MHz';
+}
 return (band==='FM'||band==='OIRT')?(khz/1000).toFixed(2)+' MHz':Math.round(khz)+' kHz';
 }
 function specInkRgb(t){
@@ -2270,7 +2510,8 @@ const frac=(x-padL)/pw;
 const rawKhz=sweepLastData.start_khz+frac*(sweepLastData.end_khz-sweepLastData.start_khz);
 const band=sweepLastData.band;
 const isFm=(band==='FM'||band==='OIRT');
-const snapStep=isFm?(band==='OIRT'?30:100):(band==='SW'?5:9);
+const isAir=(band==='AIR');
+const snapStep=isFm?(band==='OIRT'?30:100):isAir?25:(band==='SW'?5:9);
 const snappedKhz=Math.max(sweepLastData.start_khz,Math.min(sweepLastData.end_khz,Math.round(rawKhz/snapStep)*snapStep));
 if(sweepAuto){sweepAuto=false;if(sweepAutoTimer){clearTimeout(sweepAutoTimer);sweepAutoTimer=null;}}
 if(!AuthBar.getToken()){
@@ -2281,7 +2522,8 @@ return;
 }
 const body={band:band,freq_hz:snappedKhz*1000};
 if(isFm&&currentDemod!=='wfm')body.demod='wfm';
-else if(!isFm&&currentDemod==='wfm')body.demod='am';
+else if(isAir&&currentDemod!=='am'&&!compatibleDemodForBand(currentDemod,'AIR'))body.demod='am';
+else if(!isFm&&!isAir&&currentDemod==='wfm')body.demod='am';
 try{
 const d=await AuthBar.apiPost('/api/tuner-ext',body,true);
 applyExtState(d);
@@ -2319,7 +2561,7 @@ specRedrawCurrent();
 canvas.addEventListener('mouseleave',()=>{specHoverX=-1;text('specCursor','');specRedrawCurrent();});
 canvas.addEventListener('click',e=>specClickTune(e.clientX));
 }
-window.addEventListener('resize',()=>specRedrawCurrent());
+window.addEventListener('resize',()=>{specRedrawCurrent();drawAudioWave();});
 specUpdateButtons();
 specRedrawCurrent();
 })();
@@ -2330,6 +2572,8 @@ updateAudioStatusLine();
 drawAudioWave();
 bindDrawers();
 renderStepRuler(currentBand,currentDemod);
+renderSmeterSegs(NaN);
+renderSnrSegs(NaN);
 updateV3UI();
 getJson('/api/version',d=>{
 text('fw',d.version||'--');

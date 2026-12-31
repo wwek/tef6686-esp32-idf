@@ -836,6 +836,7 @@ static void add_rds_state(cJSON *root)
     cJSON_AddBoolToObject(root, "synced", rds.synced);
     cJSON_AddStringToObject(root, "pi", rds.has_pi ? rds.pi : "");
     cJSON_AddStringToObject(root, "ps", rds.has_ps ? rds.ps : "");
+    cJSON_AddStringToObject(root, "long_ps", rds.has_long_ps ? rds.long_ps : "");
     cJSON_AddStringToObject(root, "rt", rds.has_rt ? rds.rt : "");
     cJSON_AddStringToObject(root, "ptyn", rds.has_ptyn ? rds.ptyn : "");
     cJSON_AddStringToObject(root, "ct", rds.has_ct ? rds.ct : "");
@@ -845,6 +846,16 @@ static void add_rds_state(cJSON *root)
     if (rds.has_pty) {
         cJSON_AddNumberToObject(root, "pty", rds.pty);
     }
+    if (rds.has_ecc) {
+        char ecc_hex[4];
+        snprintf(ecc_hex, sizeof(ecc_hex), "%02X", (unsigned)rds.ecc);
+        cJSON_AddStringToObject(root, "ecc", ecc_hex);
+    }
+    if (rds.has_ms) {
+        cJSON_AddBoolToObject(root, "ms", rds.ms);
+    }
+    cJSON_AddNumberToObject(root, "af_count", rds.af_count);
+    cJSON_AddBoolToObject(root, "pi_sure", rds.pi_sure);
     cJSON_AddBoolToObject(root, "tp", rds.has_tp && rds.tp);
     cJSON_AddBoolToObject(root, "ta", rds.has_ta && rds.ta);
 }
@@ -2917,6 +2928,7 @@ static bool parse_spectrum_band(const char *s, tef_band_t *out)
     }
     if (strcasecmp(s, "FM") == 0) { *out = TEF_BAND_FM; return true; }
     if (strcasecmp(s, "OIRT") == 0) { *out = TEF_BAND_OIRT; return true; }
+    if (strcasecmp(s, "AIR") == 0) { *out = TEF_BAND_AIR; return true; }
     if (strcasecmp(s, "LW") == 0) { *out = TEF_BAND_LW; return true; }
     if (strcasecmp(s, "MW") == 0) { *out = TEF_BAND_MW; return true; }
     if (strcasecmp(s, "SW") == 0) { *out = TEF_BAND_SW; return true; }

@@ -54,15 +54,7 @@ static volatile bool s_sweep_abort;
 static volatile bool s_sweep_skip_restore_freq;
 static tuner_sweep_snapshot_t *s_sweep_snap;
 
-typedef struct {
-    tef_band_t band;
-    uint32_t start_khz;
-    uint32_t end_khz;
-    uint32_t step_khz;
-    uint16_t total_points;
-} sweep_job_t;
-
-static sweep_job_t s_sweep_job;
+static tuner_sweep_plan_t s_sweep_job;
 
 static void ensure_locks(void)
 {
@@ -412,10 +404,16 @@ static bool band_is_fm_sweep(tef_band_t band)
     return band == TEF_BAND_FM || band == TEF_BAND_OIRT;
 }
 
-static esp_err_t normalize_sweep_params(tef_band_t band, uint32_t start_khz,
-                                        uint32_t end_khz, uint32_t step_khz,
-                                        sweep_job_t *job)
+esp_err_t tuner_spectrum_plan_sweep(tef_band_t band, uint32_t start_khz,
+                                    uint32_t end_khz, uint32_t step_khz,
+                                    tef_band_t cur_band, uint32_t cur_freq_khz,
+                                    bool air_supported,
+                                    tuner_sweep_plan_t *job)
 {
+    if (!job) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
     uint32_t band_lo = 87500U, band_hi = 108000U, def_step = 100U;
     uint32_t min_step = 10U;
 
@@ -431,6 +429,15 @@ static esp_err_t normalize_sweep_params(tef_band_t band, uint32_t start_khz,
         band_hi = 74000U;
         def_step = 50U;
         min_step = 10U;
+        break;
+    case TEF_BAND_AIR:
+        if (!air_supported) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        band_lo = 108000U;
+        band_hi = 327100U;
+        def_step = 50U;
+        min_step = 5U;
         break;
     case TEF_BAND_LW:
         band_lo = 144U;
@@ -457,11 +464,10 @@ static esp_err_t normalize_sweep_params(tef_band_t band, uint32_t start_khz,
     if (start_khz == 0U || end_khz == 0U) {
         if (band == TEF_BAND_SW) {
             // Default to a 1000 kHz window around current SW frequency or 49m band.
-            tuner_state_t st = tuner_controller_get_state();
-            uint32_t center = (st.active_band == TEF_BAND_SW &&
-                               st.status.frequency >= band_lo &&
-                               st.status.frequency <= band_hi)
-                                  ? st.status.frequency
+            uint32_t center = (cur_band == TEF_BAND_SW &&
+                               cur_freq_khz >= band_lo &&
+                               cur_freq_khz <= band_hi)
+                                  ? cur_freq_khz
                                   : 6050U;
             start_khz = (center > band_lo + 500U) ? (center - 500U) : band_lo;
             end_khz = start_khz + 1000U;
@@ -469,6 +475,10 @@ static esp_err_t normalize_sweep_params(tef_band_t band, uint32_t start_khz,
                 end_khz = band_hi;
                 start_khz = (end_khz > 1000U) ? (end_khz - 1000U) : band_lo;
             }
+        } else if (band == TEF_BAND_AIR) {
+            // Default to the civil aviation voice band (118-137 MHz, 381 pts @ 50 kHz).
+            start_khz = 118000U;
+            end_khz = 137000U;
         } else {
             start_khz = band_lo;
             end_khz = band_hi;
@@ -501,6 +511,8 @@ static esp_err_t normalize_sweep_params(tef_band_t band, uint32_t start_khz,
         uint32_t min_needed = (span + (TUNER_SWEEP_MAX_POINTS - 2U)) / (TUNER_SWEEP_MAX_POINTS - 1U);
         if (band_is_fm_sweep(band)) {
             min_needed = ((min_needed + 9U) / 10U) * 10U;
+        } else if (band == TEF_BAND_AIR) {
+            min_needed = ((min_needed + 4U) / 5U) * 5U;
         }
         step_khz = min_needed;
         points = (span + step_khz - 1U) / step_khz + 1U;
@@ -517,11 +529,24 @@ static esp_err_t normalize_sweep_params(tef_band_t band, uint32_t start_khz,
     return ESP_OK;
 }
 
+static esp_err_t normalize_sweep_params(tef_band_t band, uint32_t start_khz,
+                                        uint32_t end_khz, uint32_t step_khz,
+                                        tuner_sweep_plan_t *job)
+{
+    tuner_state_t st = tuner_controller_get_state();
+    tef_capabilities_t caps = {0};
+    tef6686_get_capabilities(&caps);
+    return tuner_spectrum_plan_sweep(band, start_khz, end_khz, step_khz,
+                                     st.active_band, st.status.frequency,
+                                     caps.supports_air_band, job);
+}
+
 static void sweep_task(void *arg)
 {
     (void)arg;
-    sweep_job_t job = s_sweep_job;
+    tuner_sweep_plan_t job = s_sweep_job;
     const bool is_fm = band_is_fm_sweep(job.band);
+    const bool is_air = (job.band == TEF_BAND_AIR);
 
     tuner_state_t saved_state = tuner_controller_get_state();
     tuner_ext_state_t saved_ext = {0};
@@ -563,7 +588,9 @@ static void sweep_task(void *arg)
             f = job.end_khz;
         }
 
-        esp_err_t tune_err = is_fm ? tef6686_tune_fm(f) : tef6686_tune_am(f);
+        esp_err_t tune_err = is_fm ? tef6686_tune_fm(f)
+                           : is_air ? tef6686_tune_hz(f * 1000U, TEF_DEMOD_AM, 0, false, 0)
+                                    : tef6686_tune_am(f);
         int16_t level_db10 = TUNER_SWEEP_LEVEL_NONE;
         if (tune_err == ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(is_fm ? SWEEP_SETTLE_FM_MS : SWEEP_SETTLE_AM_MS));
@@ -674,7 +701,7 @@ esp_err_t tuner_spectrum_sweep_start(tef_band_t band, uint32_t start_khz,
         return ESP_ERR_INVALID_STATE;
     }
 
-    sweep_job_t job = {0};
+    tuner_sweep_plan_t job = {0};
     esp_err_t err = normalize_sweep_params(band, start_khz, end_khz, step_khz, &job);
     if (err != ESP_OK) {
         return err;
