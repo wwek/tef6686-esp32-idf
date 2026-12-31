@@ -71,20 +71,24 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport,
     if (entity == 4U) {
         if (ctrl_sel == AUDIO_CS_CTRL_SAM_FREQ) {
             if (p_request->bRequest == AUDIO_CS_REQ_CUR) {
-                return tud_control_xfer(rhport, p_request, (void *)&s_sample_rate, sizeof(s_sample_rate));
+                return tud_audio_buffer_and_schedule_control_xfer(
+                    rhport, p_request, (void *)&s_sample_rate, sizeof(s_sample_rate));
             }
             if (p_request->bRequest == AUDIO_CS_REQ_RANGE) {
-                return tud_control_xfer(rhport, p_request, &s_sample_range, sizeof(s_sample_range));
+                return tud_audio_buffer_and_schedule_control_xfer(
+                    rhport, p_request, (void *)&s_sample_range, sizeof(s_sample_range));
             }
         } else if (ctrl_sel == AUDIO_CS_CTRL_CLK_VALID) {
-            return tud_control_xfer(rhport, p_request, (void *)&s_clk_valid, sizeof(s_clk_valid));
+            return tud_audio_buffer_and_schedule_control_xfer(
+                rhport, p_request, (void *)&s_clk_valid, sizeof(s_clk_valid));
         }
     }
 
     return false;
 }
 
-/* Handle host SET_CUR requests for RW MUTE/VOLUME on Feature Unit (entity 2). */
+/* Handle host SET_CUR requests for RW MUTE/VOLUME on Feature Unit (entity 2)
+ * and accept fixed 48 kHz SET_CUR on Clock Source (entity 4) without STALL. */
 bool tud_audio_set_req_entity_cb(uint8_t rhport,
                                  tusb_control_request_t const *p_request,
                                  uint8_t *pBuff)
@@ -104,5 +108,15 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport,
             return true;
         }
     }
+
+    if (entity == 4U && ctrl_sel == AUDIO_CS_CTRL_SAM_FREQ &&
+        p_request->bRequest == AUDIO_CS_REQ_CUR && pBuff && p_request->wLength == 4U) {
+        uint32_t req_hz = (uint32_t)pBuff[0] |
+                          ((uint32_t)pBuff[1] << 8U) |
+                          ((uint32_t)pBuff[2] << 16U) |
+                          ((uint32_t)pBuff[3] << 24U);
+        return (req_hz == CFG_TUD_AUDIO_FUNC_1_SAMPLE_RATE);
+    }
+
     return false;
 }

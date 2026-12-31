@@ -186,6 +186,28 @@ static void handle_ext_diag(void)
     usb_cdc_put_u32(st->chip_version);
     usb_cdc_puts(",exp=V");
     usb_cdc_put_u32(TEF_CHIP_VERSION);
+#if AUDIO_I2S_ENABLED
+    {
+        stm32_i2s_diag_t ad;
+        stm32_i2s_get_diag(&ad);
+        usb_cdc_puts(",i2s_en=");
+        usb_cdc_putc(ad.started ? '1' : '0');
+        usb_cdc_puts(",i2s_ws_to=");
+        usb_cdc_put_u32(ad.ws_timeouts);
+        usb_cdc_puts(",i2s_dma_cnt=");
+        usb_cdc_put_u32(ad.dma_cnt);
+        usb_cdc_puts(",i2s_peak=");
+        usb_cdc_put_u32(ad.last_peak);
+        usb_cdc_puts(",i2s_ovr=");
+        usb_cdc_put_u32(ad.ovr_err);
+        usb_cdc_puts(",uac_alt=");
+        usb_cdc_put_u32(ad.uac_alt);
+        usb_cdc_puts(",uac_tx_cnt=");
+        usb_cdc_put_u32(ad.uac_tx_cnt);
+        usb_cdc_puts(",i2s_pins=");
+        usb_cdc_put_u32(ad.pins);
+    }
+#endif
     usb_cdc_putc('\n');
 }
 

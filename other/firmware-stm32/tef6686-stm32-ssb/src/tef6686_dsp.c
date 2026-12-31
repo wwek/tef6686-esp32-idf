@@ -8,6 +8,7 @@
 #include "tef6686_dsp.h"
 #include "tef6686_patch_data.h"
 #include "stm32_i2c.h"
+#include "stm32_i2s.h"
 #include <Arduino.h>
 #include <string.h>
 
@@ -74,11 +75,16 @@ enum {
 };
 
 enum {
-    AUD_SET_VOLUME   = 10,
-    AUD_SET_MUTE     = 11,
-    AUD_SET_ANA_OUT  = 21,
-    AUD_SET_DIG_IO   = 22,
+    AUD_SET_VOLUME     = 10,
+    AUD_SET_MUTE       = 11,
+    AUD_SET_OUTPUT_SRC = 13,
+    AUD_SET_ANA_OUT    = 21,
+    AUD_SET_DIG_IO     = 22,
 };
+
+#define TEF_AUDIO_SIG_IIS_SD_1 33U
+#define TEF_AUDIO_SIG_DAC_LR   128U
+#define TEF_AUDIO_SRC_DSP      224U
 
 enum {
     APPL_SET_OPMODE  = 1,
@@ -394,6 +400,30 @@ static bool tef_init_clock_and_unlock(tef_patch_variant_t variant, bool fast)
     return read_op_state() >= 2U;
 }
 
+static bool tef_apply_audio_route(void)
+{
+    bool ok = true;
+    /* Route both analog DAC L/R (128) and digital IIS_SD_1 (33) from Audio DSP (224). */
+    ok = ok && cmd2(MOD_AUDIO, AUD_SET_ANA_OUT, TEF_AUDIO_SIG_DAC_LR, 1U);
+    ok = ok && cmd2(MOD_AUDIO, AUD_SET_OUTPUT_SRC, TEF_AUDIO_SIG_DAC_LR, TEF_AUDIO_SRC_DSP);
+#if AUDIO_I2S_ENABLED
+    ok = ok && cmd2(MOD_AUDIO, AUD_SET_OUTPUT_SRC, TEF_AUDIO_SIG_IIS_SD_1, TEF_AUDIO_SRC_DSP);
+    {
+        uint16_t dig[5] = {
+            TEF_AUDIO_SIG_IIS_SD_1,
+            2U,  /* Output mode */
+            16U, /* 16-bit I2S Philips */
+            (uint16_t)(AUDIO_I2S_MASTER ? 256U : 0U),
+            4800U /* 48.00 kHz in 10 Hz units */
+        };
+        ok = ok && tef_cmd_write(MOD_AUDIO, AUD_SET_DIG_IO, 5U, dig);
+    }
+#endif
+    ok = ok && tef_set_volume(s_volume_pct);
+    ok = ok && tef_set_mute(s_muted);
+    return ok;
+}
+
 static bool tef_apply_base_config(void)
 {
     bool ok = true;
@@ -454,17 +484,13 @@ static bool tef_apply_base_config(void)
         ok = ok && cmd2(MOD_FM, CMD_SET_ST_MIN, 0, 400);
     }
 
-    ok = ok && cmd2(MOD_AUDIO, AUD_SET_ANA_OUT, 128, 1);
-#if AUDIO_I2S_ENABLED
-    {
-        uint16_t dig[5] = {33, 2, 16, (uint16_t)(AUDIO_I2S_MASTER ? 256 : 0), 4800};
-        ok = ok && tef_cmd_write(MOD_AUDIO, AUD_SET_DIG_IO, 5U, dig);
-    }
-#endif
-    ok = ok && tef_set_volume(s_volume_pct);
-    ok = ok && tef_set_mute(s_muted);
+    /* Enter active operation mode BEFORE applying audio routing/I2S/unmute so
+     * TEF6686 does not keep its post-standby mute asserted and IIS_SD_1 starts
+     * driving 48 kHz BCLK/WS cleanly. */
     ok = ok && cmd1(MOD_APPL, APPL_SET_OPMODE, 0);
-    delay(32);
+    delay(50);
+    ok = ok && tef_apply_audio_route();
+    delay(10);
     return ok;
 }
 
@@ -542,6 +568,13 @@ static bool tef_load_image(tef_patch_variant_t variant, tef_iq_mode_t iq_mode, b
     if (!tef_apply_base_config()) {
         return false;
     }
+
+    /* Patch reload resets TEF6686 and briefly drops I2S BCLK/WS; re-sync slave. */
+#if AUDIO_I2S_ENABLED
+    if (s_st.initialized) {
+        stm32_i2s_request_restart();
+    }
+#endif
 
     if (s_st.patch_shared) {
         return tef_patch_mode(variant);
@@ -811,6 +844,9 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
         if (!cmd2(MOD_FM, CMD_TUNE_TO, 1U, (uint16_t)(f_khz / 10UL))) {
             return false;
         }
+        if (!s_muted) {
+            (void)cmd1(MOD_AUDIO, AUD_SET_MUTE, 0U);
+        }
         s_tuned_am = 0;
         s_st.demod = TEF_DEMOD_WFM;
         s_st.freq_hz = f_khz * 1000UL;
@@ -826,6 +862,9 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
             ok = tef_tune_fine(freq_hz, demod, true);
         }
         if (ok) {
+            if (!s_muted) {
+                (void)cmd1(MOD_AUDIO, AUD_SET_MUTE, 0U);
+            }
             s_st.demod = demod;
             s_st.freq_hz = freq_hz;
         }
@@ -844,6 +883,9 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
         if (!tef_tune_am_common((uint16_t)(freq_hz / 1000UL))) {
             return false;
         }
+        if (!s_muted) {
+            (void)cmd1(MOD_AUDIO, AUD_SET_MUTE, 0U);
+        }
         s_st.demod = TEF_DEMOD_AM;
         s_st.freq_hz = (freq_hz / 1000UL) * 1000UL;
         return true;
@@ -851,6 +893,9 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
 
     if (!tef_tune_fine(freq_hz, demod, false)) {
         return false;
+    }
+    if (!s_muted) {
+        (void)cmd1(MOD_AUDIO, AUD_SET_MUTE, 0U);
     }
     s_st.demod = demod;
     s_st.freq_hz = freq_hz;
@@ -1184,6 +1229,18 @@ static bool tef_disable_postprocessing_raw(bool stereo_iq)
     ok = ok && cmd1(MOD_FM, CMD_SET_SI, 0);
     ok = ok && cmd1(MOD_FM, CMD_SET_DEEMP, 0);
     ok = ok && cmd1(MOD_FM, CMD_SET_SPECIALS, 0);
+    ok = ok && cmd2(MOD_AUDIO, AUD_SET_ANA_OUT, TEF_AUDIO_SIG_DAC_LR, 1U);
+    ok = ok && cmd2(MOD_AUDIO, AUD_SET_OUTPUT_SRC, TEF_AUDIO_SIG_DAC_LR, TEF_AUDIO_SRC_DSP);
+#if AUDIO_I2S_ENABLED
+    ok = ok && cmd2(MOD_AUDIO, AUD_SET_OUTPUT_SRC, TEF_AUDIO_SIG_IIS_SD_1, TEF_AUDIO_SRC_DSP);
+    {
+        uint16_t dig[5] = {
+            TEF_AUDIO_SIG_IIS_SD_1, 2U, 16U,
+            (uint16_t)(AUDIO_I2S_MASTER ? 256U : 0U), 4800U
+        };
+        ok = ok && tef_cmd_write(MOD_AUDIO, AUD_SET_DIG_IO, 5U, dig);
+    }
+#endif
     ok = ok && cmd1(MOD_AUDIO, AUD_SET_VOLUME, 0);
     ok = ok && cmd1(MOD_AUDIO, AUD_SET_MUTE, 0);
     return ok;
