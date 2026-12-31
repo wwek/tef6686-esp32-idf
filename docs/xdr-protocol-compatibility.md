@@ -81,7 +81,7 @@
 1. **强制同名回显**：发送 `@CMD,...` 成功时，回应前缀必须为 **`@CMD,...`**（例如发 `@SIG,...` 必回 `@SIG,...`，绝不允许回 `@IQ,...`）。
 2. **统一错误格式与固定 12 个错误码**：`@ERR,<code>[,<detail>]`
    - 固定集合：`arg`、`range`、`mode`、`band`、`state`、`busy`、`denied`、`unknown`、`unsupported`、`timeout`、`rate_limited`、`failed`
-   - 细分原因一律放第 3 段 `<detail>`（如 `@ERR,failed,hw`、`@ERR,unsupported,chip`、`@ERR,unsupported,profile`、`@ERR,band,iq_am_band_only`、`@ERR,range,line_too_long`、`@ERR,failed,nomem`）。
+   - 细分原因一律放第 3 段 `<detail>`（如 `@ERR,failed,hw`、`@ERR,unsupported,chip`、`@ERR,unsupported,profile`、`@ERR,band,iq_am_band_only`、`@ERR,band,disc_fm_only`、`@ERR,band,disc_am_only`、`@ERR,band,demod_band_mismatch`、`@ERR,range,line_too_long`、`@ERR,failed,nomem`）。
 3. **输入与日志安全红线**：
    - 单行接收缓冲 **≥ 128 B**（ESP32 推荐 256 B，STM32 至少 128 B）；超长行显式丢弃并回 `@ERR,range,line_too_long`，绝不静默截断。
    - 所有数值参数全串严格校验，禁止 `atoi` 导致非数字误动作。
@@ -129,7 +129,7 @@
 - **只负责常规解调模式，不再承载 `iq` 或 `disc`**。
 - 若当前处于 `@SIG` 非 `off` 状态，先安全退出基带直出再切入目标解调模式。
 - 成功回显：`@MODE,<mode>`
-- 失败：`@ERR,mode` / `@ERR,unsupported` / `@ERR,state`
+- 失败：`@ERR,mode` / `@ERR,band,demod_band_mismatch`（如 FM/OIRT 下切 `nfm`/`sam`/`usb`/`lsb`/`cw`/`rtty`/`psk`）/ `@ERR,unsupported` / `@ERR,state`
 
 #### 5) `@TUNE,<hz>` — Hz 精度调谐
 
@@ -165,6 +165,7 @@
 - **安全边界**：
   - `@SIG` 状态**绝不持久化到 NVS**，重启固定为 `off`。
   - 仅在 LW/MW/SW（AM 段）允许 `if`/`iq`（否则回 `@ERR,band,iq_am_band_only`）。
+- `disc` 波段门控：`fm28|fm32|fm36|fm42|fm48` 仅适用于 FM/OIRT/VHF/UHF 族（`46..327.1 MHz`，否则回 `@ERR,band,disc_fm_only`）；`nfm12|nfm17` 仅适用于 AM/LW/MW/SW（`5 kHz..32.766 MHz`）及 AIR（`108..327.1 MHz`，否则回 `@ERR,band,disc_am_only`）。频率对齐错误仍回 `@ERR,range`。
   - 硬件不支持复数 I/Q（如 TEF6686 V102）请求 `@SIG,iq,...` 时回 `@ERR,unsupported,chip`。
   - 进入失败必须完整回滚内部状态并恢复常规解调路径。
   - `V205` 实验复数 I/Q 补丁在回显与 `@CAP` 中如实标记 `draft=1`。

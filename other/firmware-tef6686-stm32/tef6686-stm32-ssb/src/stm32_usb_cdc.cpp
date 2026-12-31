@@ -23,14 +23,44 @@
 static volatile uint8_t s_rx_buf[CDC_RX_SIZE];
 static volatile uint8_t s_rx_head = 0;
 static volatile uint8_t s_rx_tail = 0;
+/* Set when s_rx_buf fills while TinyUSB still holds unread RX bytes; leaves
+ * bytes in TinyUSB's FIFO for USB OUT NAK backpressure instead of dropping EOL. */
+static volatile bool s_rx_paused = false;
 
 static volatile uint8_t s_tx_buf[CDC_TX_SIZE];
 static volatile uint16_t s_tx_head = 0;
 static volatile uint16_t s_tx_tail = 0;
 
+/* Drain TinyUSB CDC RX FIFO into s_rx_buf (called from PendSV context only). */
+void usb_cdc_rx_pump(void)
+{
+    while (tud_cdc_n_available(0)) {
+        uint8_t next = (uint8_t)((s_rx_head + 1U) & CDC_RX_MASK);
+        if (next == s_rx_tail) {
+            s_rx_paused = true;
+            return;
+        }
+        uint8_t b;
+        if (!tud_cdc_n_read(0, &b, 1)) {
+            break;
+        }
+        s_rx_buf[s_rx_head] = b;
+        __DMB();
+        s_rx_head = next;
+    }
+    s_rx_paused = false;
+}
+
 uint8_t usb_cdc_rx_available(void)
 {
-    return (uint8_t)((s_rx_head - s_rx_tail) & CDC_RX_MASK);
+    uint8_t avail = (uint8_t)((s_rx_head - s_rx_tail) & CDC_RX_MASK);
+    if (avail == 0U && s_rx_paused) {
+        SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
+        __DSB();
+        __ISB();
+        avail = (uint8_t)((s_rx_head - s_rx_tail) & CDC_RX_MASK);
+    }
+    return avail;
 }
 
 uint8_t usb_cdc_rx_read(void)
@@ -41,12 +71,20 @@ uint8_t usb_cdc_rx_read(void)
     uint8_t v = s_rx_buf[s_rx_tail];
     __DMB();
     s_rx_tail = (uint8_t)((s_rx_tail + 1U) & CDC_RX_MASK);
+    if (s_rx_paused) {
+        SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
+        __DSB();
+        __ISB();
+    }
     return v;
 }
 
 void usb_cdc_rx_flush(void)
 {
     s_rx_tail = s_rx_head;
+    if (s_rx_paused) {
+        SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
+    }
 }
 
 uint16_t usb_cdc_tx_available(void)
@@ -182,17 +220,10 @@ void usb_cdc_put_decimal(int16_t v, uint8_t precision)
 
 extern "C" void tud_cdc_rx_cb(uint8_t itf)
 {
-    uint8_t b;
-    while (tud_cdc_n_available(itf)) {
-        if (tud_cdc_n_read(itf, &b, 1)) {
-            uint8_t next = (uint8_t)((s_rx_head + 1U) & CDC_RX_MASK);
-            if (next != s_rx_tail) {
-                s_rx_buf[s_rx_head] = b;
-                __DMB();
-                s_rx_head = next;
-            }
-        }
+    if (itf != 0U) {
+        return;
     }
+    usb_cdc_rx_pump();
 }
 
 /* Resume draining any remaining TX ring bytes after each USB IN packet completes. */
