@@ -22,12 +22,12 @@ static const char *TAG = "tef6686";
 #endif
 
 // Extended frequency limits from upstream constants.h.
-#define TEF_FREQ_AM_MIN_HZ        5000UL
-#define TEF_FREQ_AM_MAX_HZ        32766000UL
-#define TEF_FREQ_FM_MIN_HZ        46000000UL
-#define TEF_FREQ_FM_MAX_HZ        327100000UL
+#define TEF_FREQ_AM_MIN_HZ        144000UL
+#define TEF_FREQ_AM_MAX_HZ        30000000UL
+#define TEF_FREQ_FM_MIN_HZ        65000000UL
+#define TEF_FREQ_FM_MAX_HZ        108000000UL
 #define TEF_FREQ_AIR_MIN_HZ       108000000UL
-#define TEF_FREQ_AIR_MAX_HZ       327100000UL
+#define TEF_FREQ_AIR_MAX_HZ       137000000UL
 #define TEF_FREQ_OIRT_MIN_KHZ     65000UL
 #define TEF_FREQ_OIRT_MAX_KHZ     74000UL
 #define TEF_RF_SPLIT_HZ           2300000L
@@ -3258,10 +3258,17 @@ esp_err_t tef6686_set_bandwidth_fm(uint16_t bandwidth_khz)
 
 esp_err_t tef6686_set_bandwidth_fm_auto(void)
 {
-    esp_err_t err = tef_send_cmd(MOD_FM, RADIO_SET_BANDWIDTH, 2, 1, 3110);
-    if (err == ESP_OK) {
-        s_fm_own_width = 0;
+    // Prime the FM IF filter to nominal 236 kHz fixed bandwidth before enabling
+    // automatic control. Exiting custom narrow slots (0x0B3B/0x0B4D) or tuning
+    // into a strong +/-75 kHz modulated FM station while still at 56 kHz creates
+    // self-induced WAM/USN clipping that latches TEF6686 auto-BW at 56 kHz.
+    esp_err_t err = tef_send_cmd(MOD_FM, RADIO_SET_BANDWIDTH, 2, 0, 2360);
+    if (err != ESP_OK) {
+        return err;
     }
+    s_fm_own_width = 0;
+    vTaskDelay(pdMS_TO_TICKS(12));
+    err = tef_send_cmd(MOD_FM, RADIO_SET_BANDWIDTH, 4, 1, 3110, 1000, 1000);
     return err;
 }
 

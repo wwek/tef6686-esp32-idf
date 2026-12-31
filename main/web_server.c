@@ -12,10 +12,13 @@
 #include "storage_fs.h"
 #include "tef6686_xtal_config.h"
 #include "tuner_controller.h"
+#include "tuner_rules.h"
 #include "tuner_spectrum.h"
 #include "web_audio_stream.h"
 #include "wifi_manager.h"
 #include "xdr_core.h"
+#include "xdr_proto_util.h"
+#include "xdr_tcp.h"
 #include "version.h"
 #include "esp_chip_info.h"
 #include "esp_app_desc.h"
@@ -402,7 +405,15 @@ static esp_err_t read_json_body(httpd_req_t *req, cJSON **root)
 
     *root = cJSON_ParseWithLength(body, received);
     http_diag_record_json_body_read((uint32_t)(esp_timer_get_time() - start_us));
-    return *root != NULL ? ESP_OK : ESP_ERR_INVALID_ARG;
+    if (*root == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!cJSON_IsObject(*root)) {
+        cJSON_Delete(*root);
+        *root = NULL;
+        return ESP_ERR_INVALID_ARG;
+    }
+    return ESP_OK;
 }
 
 static bool request_has_valid_auth(httpd_req_t *req)
@@ -598,13 +609,19 @@ static esp_err_t apply_tuner_settings_from_json(cJSON *root)
     err = json_read_int(root, "fm_bandwidth_khz", &int_value, &present);
     if (err != ESP_OK) return err;
     if (present) {
-        if (int_value < 0 || int_value > UINT16_MAX) return ESP_ERR_INVALID_ARG;
+        if (int_value < 0 || int_value > UINT16_MAX ||
+            !tuner_rule_fm_bw_khz_valid((uint16_t)int_value)) {
+            return ESP_ERR_INVALID_ARG;
+        }
         candidate.fm_bandwidth_khz = (uint16_t)int_value;
     }
     err = json_read_int(root, "am_bandwidth_khz", &int_value, &present);
     if (err != ESP_OK) return err;
     if (present) {
-        if (int_value <= 0 || int_value > UINT16_MAX) return ESP_ERR_INVALID_ARG;
+        if (int_value <= 0 || int_value > UINT16_MAX ||
+            !tuner_rule_am_bw_khz_valid((uint16_t)int_value)) {
+            return ESP_ERR_INVALID_ARG;
+        }
         candidate.am_bandwidth_khz = (uint16_t)int_value;
     }
     err = json_read_int(root, "agc_index", &int_value, &present);
@@ -639,7 +656,9 @@ static esp_err_t apply_tuner_settings_from_json(cJSON *root)
     err = json_read_int(root, "squelch_threshold_db", &int_value, &present);
     if (err != ESP_OK) return err;
     if (present) {
-        if (int_value < INT16_MIN || int_value > INT16_MAX) return ESP_ERR_INVALID_ARG;
+        if (int_value < TUNER_RULE_SQUELCH_MIN_DB || int_value > TUNER_RULE_SQUELCH_MAX_DB) {
+            return ESP_ERR_INVALID_ARG;
+        }
         candidate.squelch_threshold_db = (int16_t)int_value;
     }
 
@@ -655,7 +674,10 @@ static esp_err_t apply_tuner_settings_from_json(cJSON *root)
     err = json_read_int(root, "freq_khz", &int_value, &present);
     if (err != ESP_OK) return err;
     if (present) {
-        if (int_value <= 0) return ESP_ERR_INVALID_ARG;
+        if (int_value <= 0 ||
+            !tuner_rule_band_freq_khz_valid((int)target_band, (uint32_t)int_value)) {
+            return ESP_ERR_INVALID_ARG;
+        }
         set_candidate_frequency(&candidate, target_band, (uint32_t)int_value);
     }
 
@@ -732,6 +754,25 @@ static void add_tuner_settings_state(cJSON *root, const app_tuner_settings_t *se
     cJSON_AddNumberToObject(root, "squelch_threshold_db", settings->squelch_threshold_db);
 }
 
+static void add_tcp_runtime_status(cJSON *root, const app_device_settings_t *settings)
+{
+    if (root == NULL || settings == NULL) {
+        return;
+    }
+    wifi_mgr_mode_t mode = wifi_manager_get_mode();
+    bool wifi_ready = wifi_manager_is_connected() ||
+                      mode == WIFI_MGR_MODE_AP ||
+                      mode == WIFI_MGR_MODE_APSTA;
+    bool listening = xdr_tcp_is_listening();
+    const char *reason = xdr_tcp_status_reason(settings->tcp_enabled,
+                                               settings->tcp_password[0] != '\0',
+                                               wifi_ready,
+                                               listening);
+    cJSON_AddBoolToObject(root, "tcp_listening", listening);
+    cJSON_AddBoolToObject(root, "tcp_client_connected", xdr_tcp_is_client_connected());
+    cJSON_AddStringToObject(root, "tcp_status_reason", reason);
+}
+
 static void add_device_settings_state(cJSON *root, const app_device_settings_t *settings)
 {
     if (root == NULL || settings == NULL) {
@@ -743,6 +784,7 @@ static void add_device_settings_state(cJSON *root, const app_device_settings_t *
     cJSON_AddBoolToObject(root, "tcp_enabled", settings->tcp_enabled);
     cJSON_AddBoolToObject(root, "tcp_password_set", settings->tcp_password[0] != '\0');
     cJSON_AddNumberToObject(root, "tcp_port", settings->tcp_port);
+    add_tcp_runtime_status(root, settings);
     cJSON_AddBoolToObject(root, "net_audio_enabled", settings->net_audio_enabled);
     cJSON_AddStringToObject(root, "net_audio_host", settings->net_audio_host);
     cJSON_AddNumberToObject(root, "net_audio_port", settings->net_audio_port);
@@ -1432,6 +1474,7 @@ static esp_err_t h_get_auth_status(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "password_changed", status.password_changed);
     cJSON_AddBoolToObject(root, "default_password_active", status.default_password_active);
     cJSON_AddNumberToObject(root, "failed_attempts", status.failed_attempts);
+    cJSON_AddNumberToObject(root, "lock_remaining_s", status.lock_remaining_s);
     esp_err_t err = send_json_response(req, root);
     cJSON_Delete(root);
     return err;
@@ -1449,6 +1492,21 @@ static esp_err_t h_post_auth_login(httpd_req_t *req)
     char token[AUTH_MANAGER_TOKEN_HEX_LEN + 1] = {0};
     err = auth_manager_create_session(password, token, sizeof(token));
     cJSON_Delete(body);
+    if (err == ESP_ERR_TIMEOUT) {
+        auth_manager_status_t status = {0};
+        auth_manager_get_status(&status);
+        cJSON *locked = cJSON_CreateObject();
+        if (locked == NULL) {
+            return send_json_error(req, "429 Too Many Requests", "auth_locked");
+        }
+        cJSON_AddBoolToObject(locked, "ok", false);
+        cJSON_AddStringToObject(locked, "error", "auth_locked");
+        cJSON_AddNumberToObject(locked, "retry_after_s", status.lock_remaining_s);
+        httpd_resp_set_status(req, "429 Too Many Requests");
+        esp_err_t send_err = send_json_response(req, locked);
+        cJSON_Delete(locked);
+        return send_err;
+    }
     if (err != ESP_OK) {
         return send_json_error(req, "401 Unauthorized", "invalid_password");
     }
@@ -1765,6 +1823,7 @@ static esp_err_t h_post_tcp(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "tcp_enabled", dev.tcp_enabled);
     cJSON_AddBoolToObject(root, "tcp_password_set", dev.tcp_password[0] != '\0');
     cJSON_AddNumberToObject(root, "tcp_port", dev.tcp_port);
+    add_tcp_runtime_status(root, &dev);
     // All TCP settings take effect at boot, so a reboot is always expected after a change.
     cJSON_AddBoolToObject(root, "reboot_required", true);
     err = send_json_response(req, root);
@@ -1947,11 +2006,38 @@ static esp_err_t h_post_ota(httpd_req_t *req)
     return err;
 }
 
-static esp_err_t h_options(httpd_req_t *req)
+static esp_err_t h_favicon(httpd_req_t *req)
 {
-    esp_err_t err = set_short_response_headers(req);
-    if (err != ESP_OK) return err;
+    esp_err_t err = set_cached_asset_response_headers(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+    httpd_resp_set_status(req, "204 No Content");
     return httpd_resp_send(req, NULL, 0);
+}
+
+static esp_err_t h_err_not_found(httpd_req_t *req, httpd_err_code_t err)
+{
+    (void)err;
+    if (strncmp(req->uri, "/api/", 5) == 0) {
+        return send_json_error(req, "404 Not Found", "not_found");
+    }
+    (void)set_short_response_headers(req);
+    httpd_resp_set_status(req, "404 Not Found");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_send(req, "Not Found", HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t h_err_method_not_allowed(httpd_req_t *req, httpd_err_code_t err)
+{
+    (void)err;
+    if (strncmp(req->uri, "/api/", 5) == 0) {
+        return send_json_error(req, "405 Method Not Allowed", "method_not_allowed");
+    }
+    (void)set_short_response_headers(req);
+    httpd_resp_set_status(req, "405 Method Not Allowed");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_send(req, "Method Not Allowed", HTTPD_RESP_USE_STRLEN);
 }
 
 static bool ext_mode_from_atom_local(const char *atom, cw_decoder_mode_t *out)
@@ -3888,7 +3974,7 @@ static const char k_logbook_page_html[] =
     "table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}"
     "th,td{border-bottom:1px solid #30363d;padding:6px 8px;text-align:left}"
     "th{color:#8b949e}code{color:#79c0ff}.meta{color:#8b949e;font-size:12px}</style></head><body>"
-    "<h2>DX Logbook</h2><div class=meta id=meta>Loading...</div>"
+    "<h2>DX Logbook</h2><div class=meta id=meta>Loading...</div><div class=meta id=err style='color:#f85149'></div>"
     "<div class=bar>"
     "<a href='/'>Tuner</a>"
     "<button onclick='logNow()'>Log Current</button>"
@@ -3901,9 +3987,12 @@ static const char k_logbook_page_html[] =
     "<tbody id=rows></tbody></table>"
     "<script>"
     "let udpOn=false;"
-    "function tok(){return localStorage.getItem('tef_auth_token')||'';}"
+    "function tok(){try{return localStorage.getItem('adminToken')||sessionStorage.getItem('adminToken')||localStorage.getItem('tef_auth_token')||'';}catch(e){return '';}}"
     "function hdrs(){const h={'Content-Type':'application/json'};if(tok())h['Authorization']='Bearer '+tok();return h;}"
+    "function setErr(m){document.getElementById('err').textContent=m||'';}"
     "function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}"
+    "async function postJson(u,b){setErr('');const r=await fetch(u,{method:'POST',headers:hdrs(),body:JSON.stringify(b)});"
+    "if(!r.ok){let d={};try{d=await r.json();}catch(e){}setErr('Error ('+r.status+'): '+(d.error||r.statusText));return false;}return true;}"
     "async function load(){"
     "const r=await fetch('/api/logbook');const d=await r.json();"
     "udpOn=!!d.udp_enabled;"
@@ -3916,15 +4005,18 @@ static const char k_logbook_page_html[] =
     "tr.innerHTML='<td>'+esc(e.utc)+'</td><td>'+esc(e.band)+'</td><td>'+e.freq_khz+'</td>'"
     "+'<td>'+e.dbf+'</td><td><code>'+esc(e.pi)+'</code></td><td>'+esc(e.ps)+'</td><td>'+esc(e.info)+'</td>';"
     "tb.appendChild(tr);});}"
-    "async function logNow(){await fetch('/api/logbook/add',{method:'POST',headers:hdrs(),body:'{}'});load();}"
-    "async function toggleUdp(){await fetch('/api/logbook/udp',{method:'POST',headers:hdrs(),body:JSON.stringify({enabled:!udpOn})});load();}"
+    "async function logNow(){if(await postJson('/api/logbook/add',{}))load();}"
+    "async function toggleUdp(){if(await postJson('/api/logbook/udp',{enabled:!udpOn}))load();}"
     "async function clearLog(){if(!confirm('Clear all DX Logbook entries?'))return;"
-    "await fetch('/api/logbook/clear',{method:'POST',headers:hdrs(),body:JSON.stringify({confirm:true})});load();}"
+    "if(await postJson('/api/logbook/clear',{confirm:true}))load();}"
     "load();</script></body></html>";
 
 static esp_err_t h_logbook_page(httpd_req_t *req)
 {
-    set_common_response_headers(req);
+    esp_err_t err = set_short_response_headers(req);
+    if (err != ESP_OK) {
+        return err;
+    }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, k_logbook_page_html, HTTPD_RESP_USE_STRLEN);
 }
@@ -4280,7 +4372,7 @@ static const uri_entry_t s_uris[] = {
     { "/api/ota",       HTTP_POST, h_post_ota      , false },
     { "/api/reboot",    HTTP_POST, h_post_reboot   , false },
     { "/api/version",   HTTP_GET,  h_get_version   , false },
-    { "/*",             HTTP_OPTIONS, h_options     , false },
+    { "/favicon.ico",   HTTP_GET,  h_favicon       , false },
 };
 
 #define NUM_URIS (sizeof(s_uris) / sizeof(s_uris[0]))
@@ -4344,6 +4436,9 @@ esp_err_t web_server_start(void)
             return err;
         }
     }
+
+    (void)httpd_register_err_handler(s_server, HTTPD_404_NOT_FOUND, h_err_not_found);
+    (void)httpd_register_err_handler(s_server, HTTPD_405_METHOD_NOT_ALLOWED, h_err_method_not_allowed);
 
     ESP_LOGI(TAG, "web server started");
     return ESP_OK;

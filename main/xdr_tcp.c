@@ -6,10 +6,12 @@
 #include "xdr_tcp.h"
 
 #include "xdr_core.h"
+#include "xdr_proto_util.h"
 #include "app_settings.h"
 #include "esp_log.h"
 #include "esp_err.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -34,14 +36,18 @@
 // constant, so it can be changed via Web UI / USB without rebuilding.
 static uint16_t s_listen_port = APP_TCP_PORT_DEFAULT;
 
-#define XDR_TCP_LISTEN_BACKLOG   1
-#define XDR_TCP_RX_LINE_MAX      256
+#define XDR_TCP_LISTEN_BACKLOG   2
+#define XDR_TCP_RX_LINE_MAX      XDR_LINE_FRAMER_CAP
 #define XDR_TCP_RX_QUEUE_DEPTH   16
+#define XDR_TCP_RX_PUMP_BUDGET   512
 #define XDR_TCP_SALT_LEN         16
 #define XDR_TCP_SALT_CHARS       "QWERTYUIOPASDFGHJKLZXCVBNMqwertyuiopasdfghjklzxcvbnm0123456789_-"
 #define XDR_TCP_SHA1_HEX_LEN     40
 #define XDR_TCP_AUTH_REPLY_LEN   41   // 40 hex + trailing byte xdrd reads
 #define XDR_TCP_LOOP_DELAY_MS    10
+#define XDR_TCP_KEEPIDLE_SEC     30
+#define XDR_TCP_KEEPINTVL_SEC    10
+#define XDR_TCP_KEEPCNT          3
 
 static const char *TAG = "xdr_tcp";
 
@@ -58,9 +64,33 @@ static int s_conn_fd = -1;
 // is not strictly needed, but it keeps the read_line primitive uniform with BLE
 // and buffers lines arriving faster than the 10ms reactor cadence).
 static QueueHandle_t s_rx_queue;
-// Byte accumulation buffer for the recv side.
-static char s_rx_buf[XDR_TCP_RX_LINE_MAX];
-static int s_rx_len;
+// Overflow-safe line accumulator for the recv side.
+static xdr_line_framer_t s_rx_framer;
+// Non-blocking per-peer auth failure backoff so bad peers never stall accept().
+static xdr_auth_backoff_t s_auth_backoff;
+
+static uint32_t tcp_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000LL);
+}
+
+static void tcp_enable_keepalive(int fd)
+{
+    int keepalive = 1;
+    int keepidle = XDR_TCP_KEEPIDLE_SEC;
+    int keepintvl = XDR_TCP_KEEPINTVL_SEC;
+    int keepcnt = XDR_TCP_KEEPCNT;
+    (void)setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive));
+#ifdef TCP_KEEPIDLE
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &keepidle, sizeof(keepidle));
+#endif
+#ifdef TCP_KEEPINTVL
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &keepintvl, sizeof(keepintvl));
+#endif
+#ifdef TCP_KEEPCNT
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &keepcnt, sizeof(keepcnt));
+#endif
+}
 
 // ---- SHA1(salt+password) verification --------------------------------
 
@@ -118,15 +148,17 @@ static bool tcp_transport_connected(xdr_client_t *c)
     return s_conn_alive;
 }
 
+static bool tcp_transport_tx(xdr_client_t *c, const char *buf, size_t len, bool drop_on_overflow);
+
 static void tcp_pump_recv(void)
 {
-    // Non-blocking drain of the socket into the line splitter. Called once per
-    // reactor iteration so read_line can consume completed lines from the queue.
+    // Non-blocking drain of the socket into the overflow-safe line framer.
+    // Bounded per reactor tick so a flooding peer cannot starve other tasks,
+    // and never stops calling recv() on overlong lines (prevents deadlock/DoS).
     if (!s_conn_alive) return;
 
-    while (true) {
-        int avail = (int)sizeof(s_rx_buf) - 1 - s_rx_len;
-        if (avail <= 0) break;
+    int budget = XDR_TCP_RX_PUMP_BUDGET;
+    while (budget-- > 0 && s_conn_alive) {
         char byte;
         int n = recv(s_conn_fd, &byte, 1, MSG_DONTWAIT);
         if (n == 0) {
@@ -144,24 +176,23 @@ static void tcp_pump_recv(void)
             ESP_LOGW(TAG, "recv error: errno=%d", errno);
             break;
         }
-        s_rx_buf[s_rx_len++] = byte;
-        if (byte == '\n') {
-            // Boundary: emit the accumulated line (trim trailing \r\n).
-            int end = s_rx_len - 1;
-            while (end > 0 && (s_rx_buf[end - 1] == '\r' || s_rx_buf[end - 1] == '\n')) {
-                end--;
+
+        char line[XDR_TCP_RX_LINE_MAX];
+        xdr_line_result_t res = xdr_line_framer_push(&s_rx_framer, byte, line, sizeof(line));
+        if (res == XDR_LINE_READY) {
+            if (xQueueSend(s_rx_queue, line, 0) != pdTRUE) {
+                ESP_LOGW(TAG, "rx queue full, dropping line");
             }
-            if (end > 0) {
-                char line[XDR_TCP_RX_LINE_MAX];
-                int llen = end;
-                if (llen >= (int)sizeof(line)) llen = (int)sizeof(line) - 1;
-                memcpy(line, s_rx_buf, (size_t)llen);
-                line[llen] = '\0';
-                if (xQueueSend(s_rx_queue, line, 0) != pdTRUE) {
-                    ESP_LOGW(TAG, "rx queue full, dropping line");
-                }
-            }
-            s_rx_len = 0;
+        } else if (res == XDR_LINE_OVERFLOW_DROPPED) {
+            static const char k_err[] = "@ERR,line_too_long\n";
+            ESP_LOGW(TAG, "overlong rx line dropped");
+            (void)tcp_transport_tx(&s_client, k_err, sizeof(k_err) - 1U, true);
+        } else if (res == XDR_LINE_FLOOD_DISCONNECT) {
+            static const char k_err[] = "@ERR,line_too_long\n";
+            ESP_LOGW(TAG, "rx line flood without newline; disconnecting peer");
+            (void)tcp_transport_tx(&s_client, k_err, sizeof(k_err) - 1U, true);
+            s_conn_alive = false;
+            break;
         }
     }
 }
@@ -309,16 +340,30 @@ static void xdr_tcp_task(void *arg)
             break;
         }
 
-        ESP_LOGI(TAG, "peer connected");
-
-        // SHA1 handshake. On failure, drop the peer and loop back to accept.
-        if (!tcp_handshake(fd)) {
-            // Brief delay mirrors xdrd to avoid a tight reject loop.
-            vTaskDelay(pdMS_TO_TICKS(2000));
+        uint32_t peer_ipv4 = src.sin_addr.s_addr;
+        uint32_t now_ms = tcp_now_ms();
+        if (xdr_auth_backoff_is_blocked(&s_auth_backoff, peer_ipv4, now_ms)) {
+            ESP_LOGW(TAG, "rejecting rate-limited peer without blocking accept");
+            (void)send(fd, "a0\n", 3, MSG_DONTWAIT);
             close(fd);
             continue;
         }
 
+        ESP_LOGI(TAG, "peer connected");
+
+        // SHA1 handshake. On failure, close immediately and record per-peer
+        // non-blocking backoff so bad peers never stall accept() for others.
+        if (!tcp_handshake(fd)) {
+            uint32_t backoff_ms = xdr_auth_backoff_record_failure(&s_auth_backoff,
+                                                                  peer_ipv4,
+                                                                  tcp_now_ms());
+            ESP_LOGW(TAG, "auth failed; peer backed off for %" PRIu32 " ms", backoff_ms);
+            close(fd);
+            continue;
+        }
+
+        xdr_auth_backoff_record_success(&s_auth_backoff, peer_ipv4);
+        tcp_enable_keepalive(fd);
         ESP_LOGI(TAG, "peer authenticated");
 
         // xdrd protocol: after auth, notify the client of the online user count
@@ -327,7 +372,7 @@ static void xdr_tcp_task(void *arg)
         // initial frequency; without it the client stalls and reconnects.
         s_conn_fd = fd;
         s_conn_alive = true;
-        s_rx_len = 0;
+        xdr_line_framer_reset(&s_rx_framer);
         {
             const char *online = "o1,0\n";
             if (send(fd, online, 5, 0) != 5) {
@@ -349,7 +394,7 @@ static void xdr_tcp_task(void *arg)
         s_client.transport = &s_tcp_transport;
         s_client.tx = tcp_transport_tx;
         xdr_core_register_client(&s_client);
-        s_rx_len = 0;
+        xdr_line_framer_reset(&s_rx_framer);
         xQueueReset(s_rx_queue);
 
         // Liveness is driven purely by recv return values inside pump_recv
@@ -368,7 +413,7 @@ static void xdr_tcp_task(void *arg)
         close(fd);
         s_conn_fd = -1;
         s_conn_alive = false;
-        s_rx_len = 0;
+        xdr_line_framer_reset(&s_rx_framer);
         xQueueReset(s_rx_queue);
         ESP_LOGI(TAG, "peer disconnected");
     }
@@ -434,6 +479,8 @@ esp_err_t xdr_tcp_start(void)
         return ESP_FAIL;
     }
 
+    xdr_auth_backoff_reset(&s_auth_backoff);
+    xdr_line_framer_reset(&s_rx_framer);
     s_running = true;
     // Stack in internal DRAM (see xdr_ble: flash/NVS during command handling
     // forbids PSRAM stacks).
@@ -472,6 +519,11 @@ void xdr_tcp_stop(void)
 bool xdr_tcp_is_running(void)
 {
     return s_running;
+}
+
+bool xdr_tcp_is_listening(void)
+{
+    return s_running && s_listen_fd >= 0;
 }
 
 bool xdr_tcp_is_client_connected(void)

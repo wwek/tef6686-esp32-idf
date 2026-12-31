@@ -306,3 +306,179 @@ bool xdr_ipv4_dest_is_allowed(uint32_t ipv4_host_order)
 {
     return net_audio_ipv4_dest_is_allowed(ipv4_host_order);
 }
+
+void xdr_line_framer_reset(xdr_line_framer_t *f)
+{
+    if (f == NULL) {
+        return;
+    }
+    memset(f, 0, sizeof(*f));
+}
+
+xdr_line_result_t xdr_line_framer_push(xdr_line_framer_t *f, char byte,
+                                       char *out_line, size_t out_cap)
+{
+    if (f == NULL) {
+        return XDR_LINE_NONE;
+    }
+
+    if (f->dropping_until_nl) {
+        if (byte == '\n') {
+            f->dropping_until_nl = false;
+            f->len = 0U;
+            f->discarded_bytes = 0U;
+            return XDR_LINE_OVERFLOW_DROPPED;
+        }
+        f->discarded_bytes++;
+        if (f->discarded_bytes >= XDR_LINE_MAX_DISCARD_BYTES) {
+            f->dropping_until_nl = false;
+            f->len = 0U;
+            f->discarded_bytes = 0U;
+            return XDR_LINE_FLOOD_DISCONNECT;
+        }
+        return XDR_LINE_NONE;
+    }
+
+    if (byte == '\n') {
+        size_t end = f->len;
+        while (end > 0U && (f->buf[end - 1U] == '\r' || f->buf[end - 1U] == '\n')) {
+            end--;
+        }
+        f->len = 0U;
+        if (end == 0U) {
+            return XDR_LINE_NONE;
+        }
+        if (out_line != NULL && out_cap > 0U) {
+            size_t copy_len = end < (out_cap - 1U) ? end : (out_cap - 1U);
+            memcpy(out_line, f->buf, copy_len);
+            out_line[copy_len] = '\0';
+        }
+        return XDR_LINE_READY;
+    }
+
+    // Reserve 1 byte for NUL terminator; overflow transitions to drop-until-LF
+    // rather than stalling recv() or executing a silently truncated command.
+    if (f->len >= (XDR_LINE_FRAMER_CAP - 1U)) {
+        f->dropping_until_nl = true;
+        f->len = 0U;
+        f->discarded_bytes = 1U;
+        return XDR_LINE_NONE;
+    }
+
+    f->buf[f->len++] = byte;
+    return XDR_LINE_NONE;
+}
+
+void xdr_auth_backoff_reset(xdr_auth_backoff_t *b)
+{
+    if (b == NULL) {
+        return;
+    }
+    memset(b, 0, sizeof(*b));
+}
+
+bool xdr_auth_backoff_is_blocked(const xdr_auth_backoff_t *b,
+                                 uint32_t peer_ipv4, uint32_t now_ms)
+{
+    if (b == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < XDR_AUTH_BACKOFF_SLOTS; i++) {
+        const xdr_auth_backoff_slot_t *s = &b->slots[i];
+        if (!s->in_use || s->peer_ipv4 != peer_ipv4) {
+            continue;
+        }
+        return (int32_t)(now_ms - s->blocked_until_ms) < 0;
+    }
+    return false;
+}
+
+uint32_t xdr_auth_backoff_record_failure(xdr_auth_backoff_t *b,
+                                         uint32_t peer_ipv4, uint32_t now_ms)
+{
+    if (b == NULL) {
+        return 0U;
+    }
+
+    size_t target = XDR_AUTH_BACKOFF_SLOTS;
+    size_t free_idx = XDR_AUTH_BACKOFF_SLOTS;
+    size_t expired_idx = XDR_AUTH_BACKOFF_SLOTS;
+    size_t oldest_idx = 0U;
+
+    for (size_t i = 0U; i < XDR_AUTH_BACKOFF_SLOTS; i++) {
+        const xdr_auth_backoff_slot_t *s = &b->slots[i];
+        if (s->in_use && s->peer_ipv4 == peer_ipv4) {
+            target = i;
+            break;
+        }
+        if (!s->in_use && free_idx == XDR_AUTH_BACKOFF_SLOTS) {
+            free_idx = i;
+        } else if (s->in_use) {
+            if (expired_idx == XDR_AUTH_BACKOFF_SLOTS &&
+                (int32_t)(now_ms - s->blocked_until_ms) >= 0) {
+                expired_idx = i;
+            }
+            if ((int32_t)(s->last_seen_ms - b->slots[oldest_idx].last_seen_ms) < 0) {
+                oldest_idx = i;
+            }
+        }
+    }
+
+    if (target == XDR_AUTH_BACKOFF_SLOTS) {
+        if (free_idx < XDR_AUTH_BACKOFF_SLOTS) {
+            target = free_idx;
+        } else if (expired_idx < XDR_AUTH_BACKOFF_SLOTS) {
+            target = expired_idx;
+        } else {
+            target = oldest_idx;
+        }
+        memset(&b->slots[target], 0, sizeof(b->slots[target]));
+        b->slots[target].in_use = true;
+        b->slots[target].peer_ipv4 = peer_ipv4;
+    }
+
+    xdr_auth_backoff_slot_t *slot = &b->slots[target];
+    if (slot->fail_count < 255U) {
+        slot->fail_count++;
+    }
+    uint32_t delay_ms = XDR_AUTH_BACKOFF_BASE_MS;
+    if (slot->fail_count == 2U) {
+        delay_ms = XDR_AUTH_BACKOFF_BASE_MS * 2U;
+    } else if (slot->fail_count >= 3U) {
+        delay_ms = XDR_AUTH_BACKOFF_MAX_MS;
+    }
+    slot->last_seen_ms = now_ms;
+    slot->blocked_until_ms = now_ms + delay_ms;
+    return delay_ms;
+}
+
+void xdr_auth_backoff_record_success(xdr_auth_backoff_t *b, uint32_t peer_ipv4)
+{
+    if (b == NULL) {
+        return;
+    }
+    for (size_t i = 0U; i < XDR_AUTH_BACKOFF_SLOTS; i++) {
+        if (b->slots[i].in_use && b->slots[i].peer_ipv4 == peer_ipv4) {
+            memset(&b->slots[i], 0, sizeof(b->slots[i]));
+            return;
+        }
+    }
+}
+
+const char *xdr_tcp_status_reason(bool tcp_enabled, bool password_set,
+                                  bool wifi_ready, bool listening)
+{
+    if (listening) {
+        return "listening";
+    }
+    if (!tcp_enabled) {
+        return "disabled";
+    }
+    if (!password_set) {
+        return "password_not_set";
+    }
+    if (!wifi_ready) {
+        return "wifi_not_ready";
+    }
+    return "reboot_required";
+}

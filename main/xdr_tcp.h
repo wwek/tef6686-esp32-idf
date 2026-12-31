@@ -11,4 +11,5 @@
 esp_err_t xdr_tcp_start(void);
 void xdr_tcp_stop(void);
 bool xdr_tcp_is_running(void);
+bool xdr_tcp_is_listening(void);
 bool xdr_tcp_is_client_connected(void);

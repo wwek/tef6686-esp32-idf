@@ -10,6 +10,7 @@ typedef struct {
     bool password_changed;
     bool default_password_active;
     uint32_t failed_attempts;
+    uint32_t lock_remaining_s;
 } auth_manager_status_t;
 
 esp_err_t auth_manager_init(void);

@@ -86,3 +86,55 @@ bool xdr_ct_hex_equal_40(const char *a, const char *b);
 // Reject unspecified (0.0.0.0), broadcast (255.255.255.255 / x.x.x.255),
 // multicast (224.0.0.0/4), and reserved (240.0.0.0/4) IPv4 destinations.
 bool xdr_ipv4_dest_is_allowed(uint32_t ipv4_host_order);
+
+// ---- XDR-TCP RX line framer (overflow-safe, never stalls recv) --------
+
+#define XDR_LINE_FRAMER_CAP           256U
+#define XDR_LINE_MAX_DISCARD_BYTES    4096U
+
+typedef enum {
+    XDR_LINE_NONE = 0,
+    XDR_LINE_READY,            // Valid trimmed line emitted into out_line
+    XDR_LINE_OVERFLOW_DROPPED, // Overlong line ended at '\n' and was discarded
+    XDR_LINE_FLOOD_DISCONNECT, // Overlong stream exceeded max discard budget
+} xdr_line_result_t;
+
+typedef struct {
+    char buf[XDR_LINE_FRAMER_CAP];
+    size_t len;
+    bool dropping_until_nl;
+    size_t discarded_bytes;
+} xdr_line_framer_t;
+
+void xdr_line_framer_reset(xdr_line_framer_t *f);
+xdr_line_result_t xdr_line_framer_push(xdr_line_framer_t *f, char byte,
+                                       char *out_line, size_t out_cap);
+
+// ---- XDR-TCP per-peer non-blocking auth-failure backoff ---------------
+
+#define XDR_AUTH_BACKOFF_SLOTS        8U
+#define XDR_AUTH_BACKOFF_BASE_MS      2000U
+#define XDR_AUTH_BACKOFF_MAX_MS       8000U
+
+typedef struct {
+    bool in_use;
+    uint32_t peer_ipv4;
+    uint8_t fail_count;
+    uint32_t blocked_until_ms;
+    uint32_t last_seen_ms;
+} xdr_auth_backoff_slot_t;
+
+typedef struct {
+    xdr_auth_backoff_slot_t slots[XDR_AUTH_BACKOFF_SLOTS];
+} xdr_auth_backoff_t;
+
+void xdr_auth_backoff_reset(xdr_auth_backoff_t *b);
+bool xdr_auth_backoff_is_blocked(const xdr_auth_backoff_t *b,
+                                 uint32_t peer_ipv4, uint32_t now_ms);
+uint32_t xdr_auth_backoff_record_failure(xdr_auth_backoff_t *b,
+                                         uint32_t peer_ipv4, uint32_t now_ms);
+void xdr_auth_backoff_record_success(xdr_auth_backoff_t *b, uint32_t peer_ipv4);
+
+// Truthful status reason string for XDR-TCP runtime state.
+const char *xdr_tcp_status_reason(bool tcp_enabled, bool password_set,
+                                  bool wifi_ready, bool listening);

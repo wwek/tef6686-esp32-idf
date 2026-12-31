@@ -239,6 +239,10 @@ esp_err_t auth_manager_create_session(const char *password, char *token, size_t 
     if (!lock_auth()) {
         return ESP_ERR_NO_MEM;
     }
+    if (auth_locked()) {
+        unlock_auth();
+        return ESP_ERR_TIMEOUT;
+    }
     if (!verify_password_locked(password)) {
         unlock_auth();
         return ESP_ERR_INVALID_STATE;
@@ -393,5 +397,11 @@ void auth_manager_get_status(auth_manager_status_t *status)
     status->password_changed = s_has_saved_password;
     status->default_password_active = !s_has_saved_password;
     status->failed_attempts = s_failed_attempts;
+    int64_t now = esp_timer_get_time();
+    if (s_locked_until_us > now) {
+        status->lock_remaining_s = (uint32_t)((s_locked_until_us - now + 999999LL) / 1000000LL);
+    } else {
+        status->lock_remaining_s = 0U;
+    }
     unlock_auth();
 }
