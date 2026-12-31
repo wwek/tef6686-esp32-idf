@@ -42,6 +42,7 @@
 <div class="inst-bar" id="instBar" aria-label="Receiver telemetry summary">
 <div class="inst-bar-group">
 <span class="inst-chip band" id="instBand">FM</span>
+<span class="inst-chip fmsi hidden" id="instExt" title="">EXT</span>
 <span class="inst-chip mode-wfm" id="instMode">WFM</span>
 <span class="inst-chip" id="instStep">50k</span>
 <span class="inst-chip bw" id="instBw">BW --</span>
@@ -833,6 +834,13 @@ function updateInstBar(){
 const mode=activeMode();
 const bEl=document.getElementById('instBand');
 if(bEl)bEl.textContent=currentBand||'FM';
+const extEl=document.getElementById('instExt');
+if(extEl){
+const hint=extSubbandHint(currentBand,effectiveFreqHz());
+extEl.classList.toggle('hidden',!hint);
+if(hint){extEl.textContent='EXT · '+hint.label;extEl.title=hint.detail;}
+else{extEl.title='';}
+}
 const mEl=document.getElementById('instMode');
 if(mEl){
 const lbl=mode==='psk'?'PSK31':String(mode||'wfm').toUpperCase();
@@ -1010,7 +1018,28 @@ badge.className='status-badge hidden';
 badge.textContent='';
 }
 // --- Tuning & Seek controls (Hz-accurate across 6 bands) ---
-const BAND_RANGE_HZ={FM:[64000000,108000000],OIRT:[65000000,74000000],AIR:[108000000,327100000],LW:[5000,519000],MW:[520000,1710000],SW:[1711000,32766000]};
+const BAND_RANGE_HZ={FM:[46000000,327100000],OIRT:[65000000,74000000],AIR:[108000000,327100000],LW:[5000,519000],MW:[520000,1710000],SW:[1711000,32766000]};
+function extSubbandHint(band,hz){
+if(!Number.isFinite(hz)||hz<=0)return null;
+if(band==='FM'&&hz>=64000000&&hz<=108000000)return null;
+if(band==='OIRT'&&hz>=65000000&&hz<=74000000)return null;
+if(band==='AIR'&&hz>=108000000&&hz<=137000000)return null;
+if(band==='LW'&&hz>=144000&&hz<=519000)return null;
+if(band==='MW'&&hz>=520000&&hz<=1710000)return null;
+if(band==='SW'&&hz>=1711000&&hz<=27000000)return null;
+if(hz>=46000000&&hz<64000000)return {label:'VHF Low',detail:'VHF Low Band (46-64 MHz)'};
+if(hz>108000000&&hz<118000000)return {label:'VOR/ILS',detail:'VHF VOR / ILS Nav (108-118 MHz)'};
+if(hz>=118000000&&hz<=137000000)return {label:'Airband',detail:'Civil Airband AM (118-137 MHz)'};
+if(hz>137000000&&hz<=138000000)return {label:'WX Sat',detail:'Weather Satellite (137-138 MHz)'};
+if(hz>=144000000&&hz<=148000000)return {label:'2m VHF',detail:'2m Amateur VHF (144-148 MHz)'};
+if(hz>=162400000&&hz<=162550000)return {label:'NOAA WX',detail:'NOAA Weather Radio (162.5 MHz)'};
+if(hz>=156000000&&hz<=163000000)return {label:'Marine VHF',detail:'Marine VHF Band (156-163 MHz)'};
+if(hz>=225000000&&hz<=327100000)return {label:'UHF Mil',detail:'UHF Mil / Airband (225-327 MHz)'};
+if(hz>108000000&&hz<=327100000)return {label:'VHF/UHF',detail:'VHF / UHF Wideband (108-327 MHz)'};
+if(hz>=5000&&hz<144000)return {label:'VLF',detail:'VLF / Sub-LW (5-144 kHz)'};
+if(hz>27000000&&hz<=32766000)return {label:'27-32.8M',detail:'SW / 10m Extended (27-32.766 MHz)'};
+return {label:'Wide',detail:'Extended Range'};
+}
 function stepsForBandMode(b,d){
 const f=d==='usb'||d==='lsb'||d==='cw'||d==='rtty'||d==='psk',c=d==='cw'||d==='rtty'||d==='psk';
 if(b==='FM'||b==='OIRT')return{list:[100000,50000,10000,1000],def:50000};

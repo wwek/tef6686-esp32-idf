@@ -25,9 +25,4 @@ typedef struct {
     // Write a frame back to the peer. drop_on_overflow selects retry-until-
     // delivered (command responses) vs drop-when-full (15Hz status push).
     bool (*tx)(struct xdr_client *c, const char *buf, size_t len, bool drop_on_overflow);
-
-    // Handle an out-of-band management line (VI/WI/BI/...) received before the
-    // 'x' handshake. Return true if recognized. Transports that do not expose
-    // management commands return false.
-    bool (*pre_handshake_line)(struct xdr_client *c, const char *line);
 } xdr_transport_t;

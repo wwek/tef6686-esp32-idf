@@ -903,7 +903,7 @@ static bool tef_tune_fine(uint32_t freq_hz, tef_demod_t demod, bool air)
 
     if (!air) {
         if (tuned < 5000L) tuned = 5000L;
-        else if (tuned > 27000000L) tuned = 27000000L;
+        else if (tuned > 32766000L) tuned = 32766000L;
     }
 
     int32_t shift = tuned + half - station;
@@ -947,8 +947,7 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
     }
 
     if (demod == TEF_DEMOD_WFM) {
-        uint32_t min_fm = chip_is_v205() ? 64000000UL : 65000000UL;
-        if (freq_hz < min_fm || freq_hz > 108000000UL) {
+        if (freq_hz < 46000000UL || freq_hz > 327100000UL) {
             return false;
         }
         if (!tef_use_patch(TEF_PATCH_NORMAL, true)) {
@@ -976,7 +975,7 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
     }
 
 #if TEF_ENABLE_AIR
-    if (freq_hz >= 108000000UL && freq_hz <= 138000000UL) {
+    if (freq_hz >= 108000000UL && freq_hz <= 327100000UL) {
         bool ok;
         if (demod == TEF_DEMOD_AM) {
             ok = tef_use_patch(TEF_PATCH_AIR, false) && tef_tune_air_am(freq_hz);
@@ -994,7 +993,7 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
     }
 #endif
 
-    if (freq_hz < 144000UL || freq_hz > 27000000UL) {
+    if (freq_hz < 5000UL || freq_hz > 32766000UL) {
         return false;
     }
 
@@ -1032,8 +1031,7 @@ bool tef_tune_scan_khz(uint32_t freq_khz, tef_demod_t demod)
     /* Fast Jump tune (mode=4) when stepping within WFM NORMAL patch. */
     if (demod == TEF_DEMOD_WFM && s_st.demod == TEF_DEMOD_WFM &&
         s_st.patch_variant == TEF_PATCH_NORMAL && !s_st.patch_shared) {
-        uint32_t min_khz = chip_is_v205() ? 64000UL : 65000UL;
-        if (freq_khz < min_khz || freq_khz > 108000UL) {
+        if (freq_khz < 46000UL || freq_khz > 327100UL) {
             return false;
         }
         uint8_t rem_khz = (uint8_t)(freq_khz % 10UL);
@@ -1060,13 +1058,13 @@ bool tef_set_demod(tef_demod_t demod)
     }
     uint32_t f = s_st.freq_hz;
     if (demod == TEF_DEMOD_WFM) {
-        if (f < 64000000UL || f > 108000000UL) {
+        if (f < 46000000UL || f > 327100000UL) {
             f = 87500000UL;
         }
     } else {
-        bool in_am = (f >= 144000UL && f <= 27000000UL);
+        bool in_am = (f >= 5000UL && f <= 32766000UL);
 #if TEF_ENABLE_AIR
-        bool in_air = (f >= 108000000UL && f <= 138000000UL);
+        bool in_air = (f >= 108000000UL && f <= 327100000UL);
 #else
         bool in_air = false;
 #endif

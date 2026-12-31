@@ -54,16 +54,13 @@ uint8_t xdr_ext_required_perm(const char *cmd, bool has_arg)
     if (strcasecmp(cmd, "@FMSI") == 0) {
         return has_arg ? XDR_PERM_TUNER_WRITE : XDR_PERM_READ;
     }
-    if (strcasecmp(cmd, "@SYS") == 0 || strcasecmp(cmd, "@DBG") == 0) {
+    if (strcasecmp(cmd, "@SYS") == 0 || strcasecmp(cmd, "@DIAG") == 0) {
         return XDR_PERM_LOCAL_ADMIN;
     }
     if (strcasecmp(cmd, "@SIG") == 0 ||
-        strcasecmp(cmd, "@IQ") == 0 ||
-        strcasecmp(cmd, "@DISC") == 0 ||
         strcasecmp(cmd, "@MODE") == 0 ||
         strcasecmp(cmd, "@BAND") == 0 ||
         strcasecmp(cmd, "@TUNE") == 0 ||
-        strcasecmp(cmd, "@FILTER") == 0 ||
         strcasecmp(cmd, "@BW") == 0 ||
         strcasecmp(cmd, "@STEP") == 0 ||
         strcasecmp(cmd, "@MUTE_TUNE") == 0 ||
@@ -126,13 +123,19 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
                       : "none";
 
     // Line 0: protocol header + hardware identity
+    char patch_buf[12];
+    if (cap->patch_version == 0U) {
+        snprintf(patch_buf, sizeof(patch_buf), "auto");
+    } else {
+        snprintf(patch_buf, sizeof(patch_buf), "%u", (unsigned)cap->patch_version);
+    }
     int n0 = snprintf(out_lines[0], XDR_CAP_LINE_MAX,
-                      "@CAP,proto=%u,fw=%s,board=%s,chip=%s,patch=%u,rtc=%s\n",
+                      "@CAP,proto=%u,fw=%s,board=%s,chip=%s,patch=%s,rtc=%s\n",
                       (unsigned)XDR_CAP_PROTO_VERSION,
                       fw,
                       board,
                       chip,
-                      (unsigned)cap->patch_version,
+                      patch_buf,
                       rtc);
     if (!format_checked_line(out_lines[0], n0)) {
         return false;
@@ -177,12 +180,12 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     }
 
     int n1 = snprintf(out_lines[1], XDR_CAP_LINE_MAX,
-                      "@CAP,rx,bands=%s,demod=%s,feat=%s,am_flt=%u,fm_flt=%u\n",
+                      "@CAP,rx,bands=%s,demod=%s,am_flt=%u,fm_flt=%u,feat=%s\n",
                       bands,
                       demod,
-                      feat,
                       (unsigned)cap->am_filter_count,
-                      (unsigned)cap->fm_filter_custom_count);
+                      (unsigned)cap->fm_filter_custom_count,
+                      feat);
     if (!format_checked_line(out_lines[1], n1)) {
         return false;
     }
@@ -193,32 +196,39 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     (void)append_pipe_item(paths, sizeof(paths), &ppos, "af");
     (void)append_pipe_item(paths, sizeof(paths), &ppos, "disc");
     if (cap->iq_lowif12) {
-        (void)append_pipe_item(paths, sizeof(paths), &ppos, "if12");
+        (void)append_pipe_item(paths, sizeof(paths), &ppos, "if");
+    }
+    if (cap->iq_zero_if || cap->iq_stereo_offset) {
+        (void)append_pipe_item(paths, sizeof(paths), &ppos, "iq");
     }
 
-    char iq_draft[32] = {0};
+    char iq_modes[48] = {0};
     size_t qpos = 0;
-    if (cap->iq_stereo_offset) (void)append_pipe_item(iq_draft, sizeof(iq_draft), &qpos, "stereo_offset");
-    if (cap->iq_zero_if)       (void)append_pipe_item(iq_draft, sizeof(iq_draft), &qpos, "zero_if");
-    // Leave iq_draft empty when no draft stereo IQ modes exist (e.g. V102),
-    // matching TEFDeck's `!iq_draft.empty()` contract and audio_http=/audio_ws= convention.
+    if (cap->iq_zero_if) {
+        (void)append_pipe_item(iq_modes, sizeof(iq_modes), &qpos, "zero_if");
+    }
+    if (cap->iq_stereo_offset) {
+        (void)append_pipe_item(iq_modes, sizeof(iq_modes), &qpos, "offset6");
+        (void)append_pipe_item(iq_modes, sizeof(iq_modes), &qpos, "offset8");
+        (void)append_pipe_item(iq_modes, sizeof(iq_modes), &qpos, "offset12");
+    }
 
-    const char *iq_off = cap->iq_stereo_offset ? "6000|8000|12000" :
-                         cap->iq_lowif12 ? "12000" : "0";
-    const char *iq_bw = (cap->iq_lowif12 || cap->iq_stereo_offset || cap->iq_zero_if)
-                        ? "12|17" : "0";
+    const char *sig_bw = (cap->sig_bw && cap->sig_bw[0])
+                         ? cap->sig_bw
+                         : ((cap->iq_lowif12 || cap->iq_stereo_offset || cap->iq_zero_if)
+                            ? "12|17" : "0");
     uint32_t fs = cap->sample_rate_hz ? cap->sample_rate_hz : 48000U;
 
     int n2 = snprintf(out_lines[2], XDR_CAP_LINE_MAX,
                       "@CAP,sig,i2s=%d,fs=%" PRIu32 ",paths=%s,"
                       "disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,"
-                      "iq_draft=%s,iq_off=%s,iq_bw=%s\n",
+                      "iq_modes=%s,sig_bw=%s,iq_draft=%d\n",
                       cap->has_i2s ? 1 : 0,
                       fs,
                       paths,
-                      iq_draft,
-                      iq_off,
-                      iq_bw);
+                      iq_modes,
+                      sig_bw,
+                      cap->iq_draft_q ? 1 : 0);
     if (!format_checked_line(out_lines[2], n2)) {
         return false;
     }
