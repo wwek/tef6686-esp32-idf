@@ -342,7 +342,11 @@ extern "C" void SPI1_IRQHandler(void)
 
 extern "C" void HAL_I2S_ErrorCallback(I2S_HandleTypeDef *hi2s)
 {
-    (void)hi2s;
+    /* Mask I2S_IT_ERR immediately so an active OVR flag cannot re-enter this
+     * ISR in a storm before stm32_i2s_loop() runs Stop/Clear/Start recovery
+     * (which re-enables I2S_IT_ERR on restart). */
+    __HAL_I2S_DISABLE_IT(hi2s, I2S_IT_ERR);
+    __HAL_I2S_CLEAR_OVRFLAG(hi2s);
 #if TEF_ENABLE_DIAG
     s_ovr_err++;
 #endif
