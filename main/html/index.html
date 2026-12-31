@@ -11,15 +11,17 @@
 <title>TEF6686-ESP32-IDF</title>
 <link rel="stylesheet" href="/common.css?v=__ASSET_VERSION__">
 <style id="instrumentPolishCss">
-/* Precision Radio Instrument Polish - aligned with 320x240 ui_gfx.c Dark Instrument */
+/* Minimal Radio Cockpit v2 - "less is more" precision instrument layout */
 :root{
---inst-bg:#0a0e14;
---inst-card:#121923;
---inst-card-alt:#182230;
---inst-screen:#080c12;
---inst-border:#28384c;
---inst-text:#f0f5fa;
---inst-muted:#8092a8;
+--inst-bg:#080c12;
+--inst-surface:#0f1620;
+--inst-surface-alt:#151f2d;
+--inst-screen:#060a0f;
+--inst-border:#223042;
+--inst-border-soft:#1a2534;
+--inst-text:#edf3f9;
+--inst-muted:#7f93aa;
+--inst-muted-2:#56677c;
 --inst-accent:#38bdf8;
 --inst-freq:#f8fafc;
 --inst-amber:#f59e0b;
@@ -28,272 +30,280 @@
 --inst-orange:#f97316;
 --inst-red:#ef4444;
 --inst-indigo:#818cf8;
---inst-bar-off:#1e2938;
+--inst-bar-off:#1b2635;
 }
-html,body{overflow-x:clip;max-width:100%}
-.wrap.wrap-status{overflow-x:clip;max-width:100%}
-.wrap.wrap-status header.site{
-background:linear-gradient(180deg,#151e2b 0%,var(--inst-card) 100%);
-border-color:var(--inst-border);
-}
-.inst-bar{
-background:var(--inst-card);
-border-color:var(--inst-border);
-box-shadow:inset 0 1px 0 rgba(255,255,255,.03);
-}
-.inst-chip.ext-chip{
-background:rgba(56,189,248,.16);
-color:var(--inst-accent);
-border-color:var(--inst-accent);
-font-weight:700;
-}
-.pill.ext-pill{
-color:var(--inst-accent);
-border-color:rgba(56,189,248,.65);
-background:rgba(56,189,248,.14);
-font-family:var(--font-mono);
-font-weight:700;
-letter-spacing:.02em;
-}
-.card.hero{
-background:linear-gradient(180deg,#141d2a 0%,var(--inst-card) 100%);
-border-color:var(--inst-border);
-}
-.hero-row{
-background:var(--inst-screen);
+html,body{overflow-x:clip;max-width:100%;background:var(--inst-bg)}
+body{background:radial-gradient(1000px 420px at 50% -140px,#121c29 0%,var(--inst-bg) 62%) fixed,var(--inst-bg)}
+.wrap.wrap-status{overflow-x:clip;max-width:100%;width:min(1440px,100%);margin:0 auto;padding:8px 14px 20px}
+
+/* 1. Slim single-row header */
+.wrap.wrap-status header.site.cockpit-header{
+display:flex;
+align-items:center;
+justify-content:space-between;
+gap:10px;
+margin-bottom:8px;
+padding:5px 10px;
+background:var(--inst-surface);
 border:1px solid var(--inst-border);
-box-shadow:inset 0 0 0 1px rgba(56,189,248,.06),inset 0 2px 10px rgba(0,0,0,.45);
-padding:6px 8px;
-}
-.freq{
-color:var(--inst-freq);
-text-shadow:0 0 22px rgba(56,189,248,.2);
-}
-.freq .unit{color:var(--inst-accent)}
-.hero-context .section-head{
-margin-bottom:5px;
-}
-.ctx-toggle-btn{
-display:none;
-background:var(--inst-card-alt);
-color:var(--inst-muted);
-border:1px solid var(--inst-border);
-border-radius:var(--radius-sm);
-padding:2px 9px;
-font-size:.72rem;
+border-radius:8px;
 box-shadow:none;
-line-height:1.2;
 }
-.ctx-toggle-btn:hover{color:var(--inst-text);border-color:var(--inst-accent)}
-#spectrumCard{
+.wrap.wrap-status header.site.cockpit-header .brand{display:flex;flex-direction:row;align-items:center;gap:8px;flex:0 0 auto;min-width:0}
+.cockpit-header .brand h1{margin:0;font-size:.86rem;font-weight:700;letter-spacing:.03em;color:var(--inst-freq);white-space:nowrap}
+.cockpit-header .brand .top{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:.72rem;color:var(--inst-muted)}
+.cockpit-header .brand #conntext{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.cockpit-ext-chip{
+display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;
+font-family:var(--font-mono);font-size:.66rem;font-weight:700;letter-spacing:.02em;
+color:var(--inst-accent);border:1px solid rgba(56,189,248,.6);background:rgba(56,189,248,.12);
+white-space:nowrap;
+}
+.cockpit-radio-bar{
+display:flex;align-items:center;justify-content:center;gap:8px;
+flex:1 1 auto;min-width:0;
+}
+.cockpit-radio-bar .band-bar{display:flex;align-items:center;gap:3px;flex-wrap:nowrap}
+.cockpit-radio-bar .band-btn{
+background:transparent;color:var(--inst-muted);border:1px solid transparent;border-radius:5px;
+box-shadow:none;padding:4px 9px;min-width:38px;min-height:30px;
+font-family:var(--font-mono);font-size:.74rem;font-weight:650;letter-spacing:.02em;
+}
+.cockpit-radio-bar .band-btn:hover{background:var(--inst-surface-alt);color:var(--inst-text);border-color:var(--inst-border)}
+.cockpit-radio-bar .band-btn.active{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.7);color:var(--inst-accent)}
+.demod-sep{width:1px;height:16px;background:var(--inst-border);flex:0 0 auto}
+.demod-select{
+width:auto;min-width:74px;min-height:30px;
+padding:2px 22px 2px 9px;
+background-color:var(--inst-surface-alt);
+border:1px solid var(--inst-border);
+border-radius:5px;
+color:var(--inst-freq);
+font-family:var(--font-mono);font-size:.74rem;font-weight:650;
+cursor:pointer;
+}
+.demod-select:hover,.demod-select:focus{border-color:var(--inst-accent)}
+.cockpit-header .links{display:flex;align-items:center;gap:4px;flex:0 0 auto;flex-wrap:nowrap;justify-content:flex-end}
+.cockpit-header .auth-bar{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
+.cockpit-header .auth-state{display:none}
+.cockpit-header .divider{width:1px;height:16px;background:var(--inst-border);margin:0 2px}
+.cockpit-header .auth-bar button,
+.cockpit-header .lang-btn,
+.cockpit-header .icon-nav{
+display:inline-flex;align-items:center;justify-content:center;gap:4px;
+min-height:30px;padding:3px 9px;
+border-radius:5px;border:1px solid var(--inst-border);
+background:var(--inst-surface-alt);color:var(--inst-muted);
+font-size:.72rem;font-weight:550;box-shadow:none;white-space:nowrap;
+}
+.cockpit-header .icon-nav{padding:3px 7px;text-decoration:none}
+.cockpit-header .icon-nav svg{width:15px;height:15px;display:block;flex:0 0 auto}
+.cockpit-header .auth-bar button:hover,
+.cockpit-header .lang-btn:hover,
+.cockpit-header .icon-nav:hover{color:var(--inst-freq);border-color:var(--inst-accent);background:rgba(56,189,248,.12);text-decoration:none}
+
+/* 2. Main calm cockpit grid: huge analyzer + slim side strip + collapsed drawers below */
+.wrap.wrap-status main.grid.cockpit-grid{
+display:grid;
+grid-template-columns:minmax(0,1fr) 256px;
+grid-template-areas:
+  "spectrum rail"
+  "drawers drawers";
+grid-template-rows:auto auto;
+gap:10px;
+align-items:stretch;
+}
+
+/* Primary Focal Area: Spectrum + Waterfall + Single Unified Tuning Strip */
+#spectrumCard.cockpit-analyzer{
+grid-area:spectrum;
 display:flex;
 flex-direction:column;
 gap:6px;
-background:var(--inst-card);
-border-color:var(--inst-border);
+padding:8px 10px 7px;
+background:var(--inst-surface);
+border:1px solid var(--inst-border);
+border-radius:8px;
+box-shadow:none;
+min-width:0;
 }
-#spectrumCard .section-head{margin-bottom:2px}
-#spectrumCard .spec-controls{margin-bottom:0}
+.spec-toolbar-row{
+display:flex;
+align-items:center;
+justify-content:space-between;
+gap:8px;
+flex-wrap:wrap;
+min-height:32px;
+}
+.spec-tabs{
+display:flex;align-items:center;gap:4px;flex-wrap:nowrap;flex:0 0 auto;
+padding:2px;border-radius:6px;background:var(--inst-screen);border:1px solid var(--inst-border-soft);
+}
+.spec-tabs .mode-btn{
+min-width:0;min-height:26px;padding:3px 10px;border:0;border-radius:4px;
+background:transparent;color:var(--inst-muted);font-family:var(--font-mono);font-size:.73rem;font-weight:600;
+box-shadow:none;white-space:nowrap;
+}
+.spec-tabs .mode-btn:hover{color:var(--inst-text);background:rgba(255,255,255,.04)}
+.spec-tabs .mode-btn.active{background:rgba(56,189,248,.18);color:var(--inst-accent);box-shadow:inset 0 0 0 1px rgba(56,189,248,.45)}
+.spec-toolbar-right{
+display:flex;align-items:center;gap:6px;flex:1 1 auto;justify-content:flex-end;min-width:0;flex-wrap:wrap;
+}
+#spectrumCard .spec-controls{
+display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:0;
+}
+#spectrumCard .spec-controls button{
+min-height:28px;padding:2px 9px;font-size:.72rem;border-radius:5px;box-shadow:none;white-space:nowrap;
+}
+#spectrumCard .spec-controls button.secondary{
+background:var(--inst-surface-alt);border:1px solid var(--inst-border);color:var(--inst-muted);
+}
+#spectrumCard .spec-controls button.secondary:hover{color:var(--inst-freq);border-color:var(--inst-accent)}
+#spectrumCard .spec-controls button.secondary.active{
+background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.65);color:var(--inst-accent);
+}
+#spectrumCard .spec-controls .field{
+display:inline-flex;flex-direction:row;align-items:center;gap:4px;min-width:0;flex:0 0 auto;margin:0;
+}
+#spectrumCard .spec-controls .field > span{font-size:.69rem;color:var(--inst-muted);white-space:nowrap}
+#spectrumCard .spec-controls select{
+width:auto;min-width:70px;min-height:28px;padding:2px 22px 2px 7px;
+font-size:.72rem;font-family:var(--font-mono);background-color:var(--inst-surface-alt);border-color:var(--inst-border);
+}
+#specBadge{flex:0 0 auto;font-family:var(--font-mono);font-size:.66rem;padding:2px 7px}
+.spec-est-note{display:none}
+
 .spec-stack{
 display:flex;
 flex-direction:column;
 border:1px solid var(--inst-border);
-border-radius:var(--radius-sm);
+border-radius:6px;
 background:var(--inst-screen);
 overflow:hidden;
 }
 .spec-stack .spec-canvas-wrap{
+position:relative;
 border:0;
 border-radius:0;
 background:var(--inst-screen);
+}
+.spec-stack .spec-canvas{
+display:block;
+width:100%;
+height:clamp(225px,32vh,310px);
+cursor:crosshair;
+touch-action:pan-y;
+}
+.spec-stack.is-sweep .spec-canvas{
+height:clamp(420px,62vh,620px);
 }
 .spec-stack .spec-wf-wrap{
 position:relative;
 margin-top:0;
 border:0;
-border-top:1px solid var(--inst-border);
+border-top:1px solid var(--inst-border-soft);
 border-radius:0;
-background:#05080d;
+background:#04070c;
 }
 .spec-stack .spec-wf-canvas{
+display:block;
+width:100%;
+height:clamp(255px,35vh,360px);
 cursor:crosshair;
 touch-action:pan-y;
 }
 .spec-wf-crosshair{
-position:absolute;
-top:0;
-bottom:0;
-width:1px;
-background:rgba(248,250,252,.58);
+position:absolute;top:0;bottom:0;width:1px;
+background:rgba(248,250,252,.55);
 box-shadow:0 0 4px rgba(56,189,248,.45);
-pointer-events:none;
-z-index:3;
+pointer-events:none;z-index:3;
 }
 .spec-wf-readout{
-position:absolute;
-top:5px;
-transform:translateX(-50%);
-padding:2px 7px;
-border-radius:4px;
+position:absolute;top:6px;transform:translateX(-50%);
+padding:2px 7px;border-radius:4px;
 border:1px solid rgba(56,189,248,.55);
-background:rgba(8,12,18,.9);
-color:var(--inst-freq);
-font-family:var(--font-mono);
-font-size:.69rem;
-font-weight:600;
-line-height:1.25;
-white-space:nowrap;
-pointer-events:none;
-z-index:4;
-font-variant-numeric:tabular-nums;
+background:rgba(6,10,15,.92);color:var(--inst-freq);
+font-family:var(--font-mono);font-size:.69rem;font-weight:600;
+white-space:nowrap;pointer-events:none;z-index:4;font-variant-numeric:tabular-nums;
 }
-/* Tight waterfall-hugging one-hand tuning strip */
+
+/* Single Unified Tuning Strip hugging bottom of waterfall */
 .spec-tune-bar{
 display:grid;
-grid-template-columns:44px minmax(0,1fr) auto 44px;
+grid-template-columns:42px 42px minmax(0,1fr) auto 42px 42px;
 gap:5px;
 align-items:center;
-padding:5px 6px;
+padding:6px 8px;
 border-top:1px solid var(--inst-border);
-background:#0c131d;
+background:#0b111a;
 }
 .spec-tune-btn{
-display:inline-flex;
-align-items:center;
-justify-content:center;
-padding:0;
-min-height:34px;
-border-radius:var(--radius-sm);
-border:1px solid var(--inst-border);
-background:var(--inst-card-alt);
-color:var(--inst-freq);
-font-family:var(--font-mono);
-font-size:1.1rem;
-font-weight:700;
-box-shadow:none;
-touch-action:manipulation;
+display:inline-flex;align-items:center;justify-content:center;
+padding:0;min-height:38px;min-width:38px;
+border-radius:6px;border:1px solid var(--inst-border);
+background:var(--inst-surface-alt);color:var(--inst-freq);
+font-family:var(--font-mono);font-size:1.1rem;font-weight:700;
+box-shadow:none;touch-action:manipulation;
 }
-.spec-tune-btn:hover{border-color:var(--inst-accent);background:rgba(56,189,248,.16)}
-.spec-tune-freq{
-display:inline-flex;
-align-items:center;
-justify-content:center;
-gap:6px;
-min-width:0;
-min-height:34px;
-padding:2px 10px;
-border-radius:var(--radius-sm);
-border:1px solid var(--inst-border);
+.spec-tune-btn.seek-btn{font-size:.98rem;color:var(--inst-muted)}
+.spec-tune-btn.seek-btn.seeking{background:rgba(245,158,11,.18);border-color:var(--inst-amber);color:var(--inst-amber)}
+.spec-tune-btn:hover{border-color:var(--inst-accent);background:rgba(56,189,248,.16);color:var(--inst-freq)}
+.spec-tune-freq-wrap{display:flex;justify-content:center;min-width:0}
+.spec-tune-freq-wrap .freq{
+width:100%;max-width:320px;min-height:38px;
+display:inline-flex;align-items:baseline;justify-content:center;
+padding:3px 12px;margin:0;
+border-radius:6px;border:1px solid var(--inst-border-soft);
 background:var(--inst-screen);
-color:var(--inst-freq);
-font-family:var(--font-mono);
-font-size:.86rem;
-font-weight:700;
-box-shadow:none;
-white-space:nowrap;
-overflow:hidden;
-text-overflow:ellipsis;
-font-variant-numeric:tabular-nums;
-touch-action:manipulation;
+font-family:var(--font-mono);font-size:1.38rem;line-height:1.2;font-weight:700;letter-spacing:.02em;
+color:var(--inst-freq);text-shadow:0 0 18px rgba(56,189,248,.18);
+cursor:text;white-space:nowrap;overflow:hidden;
 }
-.spec-tune-freq:hover{border-color:var(--inst-accent)}
-.spec-tune-freq small{color:var(--inst-accent);font-size:.72rem;font-weight:600}
+.spec-tune-freq-wrap .freq.freq-compact{font-size:1.16rem}
+.spec-tune-freq-wrap .freq .unit{font-size:.66rem;color:var(--inst-accent);margin-left:5px;font-weight:650;text-shadow:none}
+.spec-tune-freq-wrap .freq input{
+font-size:1.16rem;font-weight:700;padding:0 6px;border-radius:6px;
+}
 .spec-tune-step{
-min-height:34px;
-min-width:48px;
-padding:2px 9px;
-border-radius:var(--radius-sm);
-border:1px solid rgba(56,189,248,.45);
-background:rgba(56,189,248,.1);
-color:var(--inst-accent);
-font-family:var(--font-mono);
-font-size:.74rem;
-font-weight:600;
-box-shadow:none;
-white-space:nowrap;
-touch-action:manipulation;
+min-height:38px;min-width:52px;padding:2px 10px;
+border-radius:6px;border:1px solid rgba(56,189,248,.42);
+background:rgba(56,189,248,.09);color:var(--inst-accent);
+font-family:var(--font-mono);font-size:.76rem;font-weight:650;
+box-shadow:none;white-space:nowrap;touch-action:manipulation;
 }
-.spec-tune-step:hover{background:rgba(56,189,248,.22);border-color:var(--inst-accent)}
-.spec-canvas-wrap.is-empty{min-height:220px}
+.spec-tune-step:hover{background:rgba(56,189,248,.2);border-color:var(--inst-accent)}
+.spec-foot{
+display:flex;justify-content:space-between;align-items:center;gap:8px;
+margin-top:0;padding:0 2px;font-size:.68rem;color:var(--inst-muted);min-height:16px;
+}
+#specMsg:empty,#tuneMsg:empty,#audioMsg:empty,#modeContextCard .msg:empty{display:none}
+.spec-canvas-wrap.is-empty{min-height:280px}
+
 /* Inline Live IQ empty / auth / unsupported overlay */
 .live-iq-empty{
-position:absolute;
-inset:0;
-z-index:4;
-display:flex;
-flex-direction:column;
-align-items:center;
-justify-content:center;
-gap:10px;
-padding:16px 18px;
-text-align:center;
-background:radial-gradient(circle at 50% 25%,rgba(24,34,48,.96) 0%,rgba(8,12,18,.97) 75%);
+position:absolute;inset:0;z-index:4;
+display:flex;flex-direction:column;align-items:center;justify-content:center;
+gap:10px;padding:18px;text-align:center;
+background:radial-gradient(circle at 50% 25%,rgba(21,31,45,.96) 0%,rgba(6,10,15,.98) 76%);
 backdrop-filter:blur(4px);
 }
 .live-iq-empty-badge{
-display:inline-flex;
-align-items:center;
-gap:6px;
-padding:2px 10px;
-border-radius:999px;
-font-family:var(--font-mono);
-font-size:.72rem;
-font-weight:700;
-letter-spacing:.04em;
-border:1px solid var(--inst-amber);
-color:var(--inst-amber);
-background:rgba(245,158,11,.14);
+display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;
+font-family:var(--font-mono);font-size:.72rem;font-weight:700;letter-spacing:.04em;
+border:1px solid var(--inst-amber);color:var(--inst-amber);background:rgba(245,158,11,.14);
 }
-.live-iq-empty.kind-unauth .live-iq-empty-badge{
-border-color:var(--inst-accent);
-color:var(--inst-accent);
-background:rgba(56,189,248,.14);
-}
+.live-iq-empty.kind-unauth .live-iq-empty-badge{border-color:var(--inst-accent);color:var(--inst-accent);background:rgba(56,189,248,.14)}
 .live-iq-empty.kind-raw .live-iq-empty-badge,
 .live-iq-empty.kind-error .live-iq-empty-badge,
-.live-iq-empty.kind-unsupported .live-iq-empty-badge{
-border-color:var(--inst-red);
-color:#fca5a5;
-background:rgba(239,68,68,.16);
-}
-.live-iq-empty-title{
-margin:0;
-font-size:.96rem;
-font-weight:650;
-color:var(--inst-freq);
-line-height:1.3;
-}
-.live-iq-empty-desc{
-margin:0;
-max-width:520px;
-font-size:.8rem;
-color:var(--inst-muted);
-line-height:1.45;
-}
-.live-iq-quick-actions{
-display:flex;
-flex-wrap:wrap;
-justify-content:center;
-gap:8px;
-width:100%;
-max-width:560px;
-}
+.live-iq-empty.kind-unsupported .live-iq-empty-badge{border-color:var(--inst-red);color:#fca5a5;background:rgba(239,68,68,.16)}
+.live-iq-empty-title{margin:0;font-size:.98rem;font-weight:650;color:var(--inst-freq);line-height:1.3}
+.live-iq-empty-desc{margin:0;max-width:480px;font-size:.8rem;color:var(--inst-muted);line-height:1.45}
+.live-iq-quick-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;width:100%;max-width:520px}
 .live-iq-quick-btn{
-display:inline-flex;
-align-items:center;
-justify-content:center;
-gap:5px;
-padding:7px 13px;
-min-height:36px;
-border-radius:var(--radius-sm);
-border:1px solid var(--inst-accent);
-background:rgba(56,189,248,.14);
-color:var(--inst-freq);
-font-family:var(--font-mono);
-font-size:.78rem;
-font-weight:600;
-cursor:pointer;
-box-shadow:none;
+display:inline-flex;align-items:center;justify-content:center;gap:5px;
+padding:8px 14px;min-height:38px;border-radius:6px;
+border:1px solid var(--inst-accent);background:rgba(56,189,248,.14);color:var(--inst-freq);
+font-family:var(--font-mono);font-size:.78rem;font-weight:600;cursor:pointer;box-shadow:none;
 }
 .live-iq-quick-btn:hover{background:var(--inst-accent);color:#06111b}
 .live-iq-quick-btn.sw{border-color:var(--inst-green);background:rgba(34,197,94,.14)}
@@ -301,352 +311,350 @@ box-shadow:none;
 .live-iq-quick-btn.air{border-color:var(--inst-amber);background:rgba(245,158,11,.14)}
 .live-iq-quick-btn.air:hover{background:var(--inst-amber);color:#0b0e12}
 .live-iq-quick-btn.auth{border-color:var(--inst-accent);background:linear-gradient(180deg,var(--inst-accent) 0%,#0ea5e9 100%);color:#06111b}
-.live-iq-quick-btn.retry{border-color:var(--inst-border);background:var(--inst-card-alt);color:var(--inst-text)}
+.live-iq-quick-btn.retry{border-color:var(--inst-border);background:var(--inst-surface-alt);color:var(--inst-text)}
 .live-iq-quick-btn:disabled{opacity:.45;cursor:not-allowed}
-.live-iq-empty-foot{
+.live-iq-empty-foot{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;font-size:.74rem;color:var(--inst-muted)}
+.live-iq-empty-foot button{padding:6px 14px;font-size:.74rem;min-height:34px;box-shadow:none}
+
+/* Slim, airy side strip: 3 core readouts + Audio Play/Mute + concise RDS PS */
+#cockpitRail.cockpit-rail{
+grid-area:rail;
 display:flex;
-align-items:center;
-justify-content:center;
-gap:8px;
-flex-wrap:wrap;
-font-size:.74rem;
-color:var(--inst-muted);
+flex-direction:column;
+gap:14px;
+padding:14px 13px;
+background:var(--inst-surface);
+border:1px solid var(--inst-border);
+border-radius:8px;
+min-width:0;
 }
-.live-iq-empty-foot button{
-padding:6px 14px;
-font-size:.74rem;
-min-height:34px;
-min-width:64px;
+.rail-top-row{
+display:flex;align-items:center;justify-content:space-between;gap:6px;
+}
+.rail-label{
+font-size:.66rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--inst-muted);
+}
+.rail-pills{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.core-metrics{
+display:grid;
+grid-template-columns:1fr;
+gap:10px;
+}
+.core-stat{
+display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+padding:9px 11px;
+border-radius:6px;
+border:1px solid var(--inst-border-soft);
+background:var(--inst-screen);
+}
+.core-stat .k{
+font-family:var(--font-mono);font-size:.7rem;font-weight:600;letter-spacing:.06em;color:var(--inst-muted);
+}
+.core-stat .v{
+font-family:var(--font-mono);font-size:1.35rem;font-weight:700;color:var(--inst-freq);font-variant-numeric:tabular-nums;line-height:1.1;
+}
+.core-stat .v.accent{color:var(--inst-accent)}
+.core-stat .v.muted{font-size:1.08rem;color:#c9d8ea}
+
+.rail-divider{height:1px;background:var(--inst-border-soft);margin:0}
+
+.rail-audio{
+display:flex;flex-direction:column;gap:9px;padding:0;background:transparent;border:0;box-shadow:none;
+}
+.rail-audio .audio-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.rail-audio .audio-buttons{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%}
+.rail-audio .audio-buttons #audioPlayBtn{grid-column:1/-1;min-height:38px;font-weight:650}
+.rail-audio .audio-buttons #audioStopBtn,
+.rail-audio .audio-buttons #audioMuteBtn{min-height:34px;font-size:.78rem}
+.rail-audio .audio-buttons #audioReconnectBtn{grid-column:1/-1;min-height:32px}
+.rail-audio .audio-vol-field{display:grid;gap:4px;margin:0;flex:none;width:100%;min-width:0}
+.rail-audio .audio-vol-field > span:first-child{font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;color:var(--inst-muted)}
+.rail-audio .audio-vol-row input[type=range]{min-height:24px}
+
+.rds-mini{
+display:flex;flex-direction:column;gap:4px;
+padding:10px 11px;
+border-radius:6px;
+border:1px solid var(--inst-border-soft);
+background:var(--inst-screen);
+}
+.rds-mini-top{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
+.rds-mini-ps{
+font-family:var(--font-mono);font-size:1.05rem;font-weight:700;letter-spacing:.06em;
+color:var(--inst-freq);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.rds-mini-ps.empty{color:var(--inst-muted-2)}
+.rds-mini-pi{font-family:var(--font-mono);font-size:.68rem;color:var(--inst-muted);flex:0 0 auto}
+.rds-mini-rt{
+font-size:.72rem;color:var(--inst-muted);line-height:1.35;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.rds-mini-rt:empty{display:none}
+
+.rail-star-wrap{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.preset-star-btn{
+width:100%;justify-content:center;padding:6px 10px;min-height:34px;border-radius:6px;
+background:var(--inst-surface-alt);color:var(--inst-muted);border:1px solid var(--inst-border);
+font-size:.74rem;font-weight:600;box-shadow:none;
+}
+.preset-star-btn:hover{color:var(--inst-freq);border-color:var(--inst-accent)}
+.preset-star-btn.active{background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.55);color:var(--inst-amber)}
+
+/* Below-the-fold collapsible drawers */
+.cockpit-drawers{
+grid-area:drawers;
+display:grid;
+grid-template-columns:1fr;
+gap:8px;
+margin-top:2px;
+}
+details.drawer.cockpit-drawer{
+background:var(--inst-surface);
+border:1px solid var(--inst-border);
+border-radius:8px;
 box-shadow:none;
 }
-/* Collapsible MPX deep telemetry drawer */
+details.drawer.cockpit-drawer > summary{
+padding:9px 13px;
+min-height:40px;
+font-size:.82rem;
+font-weight:600;
+color:var(--inst-text);
+letter-spacing:.01em;
+}
+details.drawer.cockpit-drawer > summary:hover{color:var(--inst-accent)}
+details.drawer.cockpit-drawer > .drawer-body{
+padding:4px 13px 13px;
+border-top:1px solid var(--inst-border-soft);
+gap:10px;
+}
+.drawer-subgrid{
+display:grid;
+grid-template-columns:repeat(auto-fit,minmax(280px,1fr));
+gap:12px;
+align-items:start;
+}
+.cockpit-drawer .card,
+.cockpit-drawer #signalCard,
+.cockpit-drawer .presets-bar,
+.cockpit-drawer .hero-context{
+background:transparent;border:0;box-shadow:none;padding:0;margin:0;
+}
+.cockpit-drawer .presets-bar{padding-top:4px}
+.cockpit-drawer .hero-context .section-head{display:none}
+.cockpit-drawer .audio-extra-box{
+display:grid;gap:8px;padding-top:8px;border-top:1px solid var(--inst-border-soft);
+}
+.cockpit-drawer .audio-extra-row{
+display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end;
+}
+.cockpit-drawer .audio-fmt-field{min-width:190px;flex:0 1 240px;margin:0}
+.cockpit-drawer .mode-bar{justify-content:flex-start;padding-top:4px}
+.cockpit-drawer .step-ruler{justify-content:flex-start}
+.cockpit-drawer .spec-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
+.cockpit-drawer .mpx-audit-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cockpit-drawer .mpx-rds-grid{grid-template-columns:1.1fr 1fr}
+
+/* Collapsible MPX audit drawer inside Signal drawer */
 .mpx-details-drawer{
-margin-top:7px;
-border:1px solid var(--inst-border);
-border-radius:var(--radius-sm);
-background:#0c1118;
-overflow:hidden;
+margin-top:8px;border:1px solid var(--inst-border);border-radius:6px;background:var(--inst-screen);overflow:hidden;
 }
 .mpx-details-drawer > summary{
-display:flex;
-align-items:center;
-justify-content:space-between;
-gap:8px;
-padding:7px 10px;
-min-height:34px;
-cursor:pointer;
-list-style:none;
-font-size:.74rem;
-font-weight:650;
-letter-spacing:.03em;
-text-transform:uppercase;
-color:var(--inst-accent);
-background:var(--inst-card-alt);
-user-select:none;
+display:flex;align-items:center;justify-content:space-between;gap:8px;
+padding:7px 10px;min-height:36px;cursor:pointer;list-style:none;
+font-size:.73rem;font-weight:650;letter-spacing:.03em;text-transform:uppercase;
+color:var(--inst-accent);background:var(--inst-surface-alt);user-select:none;
 }
 .mpx-details-drawer > summary::-webkit-details-marker{display:none}
 .mpx-details-drawer > summary::after{content:"▸";color:var(--inst-muted);transition:transform var(--ease)}
 .mpx-details-drawer[open] > summary::after{transform:rotate(90deg)}
-.mpx-details-body{padding:7px 8px 8px}
+.mpx-details-body{padding:8px}
 .mpx-details-body .mpx-audit-grid{margin-top:0}
-/* Desktop >= 1024px: Two-column Precision Instrument Cockpit (fits 1280x900 & 1024x900 in 1 screen) */
-@media(min-width:1024px){
-.wrap.wrap-status{width:min(1380px,100%);padding:6px 14px 14px}
-.wrap.wrap-status header.site{margin-bottom:5px;padding:5px 10px}
-.wrap.wrap-status header.site h1{font-size:.94rem}
-.wrap.wrap-status .inst-bar{margin-bottom:5px;padding:4px 9px}
-.wrap.wrap-status main.grid{
-display:grid;
-grid-template-columns:minmax(0,1.56fr) minmax(320px,384px);
-grid-template-areas:
-  "hero signal"
-  "spectrum audio"
-  "spectrum quickscan";
-grid-template-rows:auto auto 1fr;
-gap:7px;
-align-items:start;
-}
-.wrap.wrap-status .card.hero{
-text-align:left;
-padding:8px 11px;
-gap:5px;
-}
-.wrap.wrap-status .hero-tuner{
-display:grid;
-grid-template-columns:minmax(0,1fr) auto;
-gap:4px 8px;
-align-items:center;
-}
-.wrap.wrap-status .band-bar{justify-content:flex-start;grid-column:1}
-.wrap.wrap-status .step-row{justify-content:flex-end;grid-column:2}
-.wrap.wrap-status .hero-row{grid-column:1/-1;justify-content:space-between;padding:3px 8px}
-.wrap.wrap-status .freq{font-size:clamp(2.05rem,3vw,2.9rem);padding:1px 6px}
-.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.75rem,2.4vw,2.35rem)}
-.wrap.wrap-status .tune-btn{width:36px;height:36px;min-height:36px}
-.wrap.wrap-status .freq-wrap{justify-content:center}
-.wrap.wrap-status .mode-bar{grid-column:1;justify-content:flex-start}
-.wrap.wrap-status .hero-pills{grid-column:2;justify-content:flex-end}
-.wrap.wrap-status .presets-bar{
-grid-column:1/-1;
-display:flex;
-align-items:center;
-gap:8px;
-padding-top:4px;
-}
-.wrap.wrap-status .presets-head{flex:0 0 auto;gap:6px}
-.wrap.wrap-status .presets-chips{flex:1 1 auto;min-width:0;max-height:30px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
-.wrap.wrap-status .presets-chips.expanded{max-height:180px;flex-wrap:wrap;overflow-y:auto}
-.wrap.wrap-status .hero-hint,.wrap.wrap-status #tuneMsg{grid-column:1/-1;text-align:left;font-size:.68rem}
-.wrap.wrap-status .hero-hint{display:none}
-.wrap.wrap-status .hero-context{padding-top:5px}
-.wrap.wrap-status .hero-context .section-head{margin-bottom:3px}
-.wrap.wrap-status #spectrumCard{padding:7px 11px;gap:4px}
-.wrap.wrap-status #spectrumCard .spec-canvas{height:192px}
-.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:132px}
-.wrap.wrap-status .spec-tune-bar{grid-template-columns:40px minmax(0,1fr) auto 40px;padding:3px 6px}
-.wrap.wrap-status #signalCard{gap:5px;padding:8px 11px}
-.wrap.wrap-status #signalCard .meters-stack{gap:5px}
-.wrap.wrap-status #signalCard .seg-bar i{height:9px}
-.wrap.wrap-status #signalCard .seg-bar.seg-10 i{height:6px}
-.wrap.wrap-status #signalCard .quality{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-.wrap.wrap-status #signalCard .quality .stat{padding:3px 6px}
-.wrap.wrap-status #signalCard .rds-box{padding:5px 8px;gap:3px}
-.wrap.wrap-status #signalCard .rds-ps{font-size:1.05rem}
-.wrap.wrap-status #signalCard .rds-rt{min-height:20px;padding:2px 6px;font-size:.72rem}
-.wrap.wrap-status #audioCard{padding:8px 11px;gap:6px}
-.wrap.wrap-status #audioCard .audio-controls{flex-direction:column;align-items:stretch;gap:6px}
-.wrap.wrap-status #audioCard .audio-buttons{width:100%}
-.wrap.wrap-status #audioCard .audio-buttons button{flex:1 1 auto}
-.wrap.wrap-status #audioCard label.field.audio-vol-field,
-.wrap.wrap-status #audioCard label.field.audio-fmt-field{display:grid;gap:3px;min-width:0;width:100%;flex:none}
-.wrap.wrap-status #audioCard label.field.audio-fmt-field select{width:100%;min-width:0}
-.wrap.wrap-status #quickScanCard{padding:8px 11px}
-.wrap.wrap-status .spec-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
-.wrap.wrap-status .mpx-audit-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
-.wrap.wrap-status .mpx-rds-grid{grid-template-columns:1.1fr 1fr}
-}
+
 /* Tablet 769px..1023px */
 @media(min-width:769px) and (max-width:1023px){
-.wrap.wrap-status main.grid{
+.wrap.wrap-status main.grid.cockpit-grid{
 grid-template-columns:1fr;
-grid-template-areas:"hero" "spectrum" "signal" "audio" "quickscan";
-align-items:start;
+grid-template-areas:"spectrum" "rail" "drawers";
 }
-.wrap.wrap-status #spectrumCard .spec-canvas{height:200px}
-.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:120px}
+.cockpit-header{flex-wrap:wrap}
+.cockpit-radio-bar{order:3;flex:1 1 100%;justify-content:flex-start;padding-top:4px;border-top:1px solid var(--inst-border-soft)}
+.core-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+.rail-audio .audio-buttons{grid-template-columns:repeat(3,minmax(0,1fr))}
+.rail-audio .audio-buttons #audioPlayBtn{grid-column:auto}
+.spec-stack .spec-canvas{height:240px}
+.spec-stack .spec-wf-canvas{height:240px}
+.cockpit-drawer .spec-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cockpit-drawer .mpx-audit-grid,
+.cockpit-drawer .mpx-rds-grid{grid-template-columns:1fr}
 }
-/* Mobile <= 768px (390px iPhone priority): above-the-fold spectrum + waterfall + tune bar, >=44x44 targets, zero overflow */
+
+/* Mobile <= 768px (390x844 iPhone priority): >=44x44 targets, zero overflow, big waterfall */
 @media(max-width:768px){
-.wrap.wrap-status{width:100%;padding:4px 6px 16px}
-.wrap.wrap-status header.site{
-flex-direction:row;
-flex-wrap:nowrap;
-align-items:center;
-justify-content:space-between;
-gap:4px 6px;
-padding:3px 6px;
-margin-bottom:4px;
-}
-.wrap.wrap-status header.site .brand{flex:0 0 auto;min-width:0}
-.wrap.wrap-status header.site h1{display:none}
-.wrap.wrap-status header.site .top{font-size:.69rem;gap:4px;flex-wrap:nowrap;white-space:nowrap;padding:0 2px}
-.wrap.wrap-status header.site .top .dot{flex:0 0 8px;width:8px;height:8px}
-.wrap.wrap-status header.site .top #conntext{display:none}
-.wrap.wrap-status header.site .links{
-flex:1 1 auto;
-width:auto;
-min-width:0;
-display:flex;
-flex-wrap:nowrap;
-align-items:center;
-justify-content:flex-start;
-gap:3px;
-overflow-x:auto;
--webkit-overflow-scrolling:touch;
-scrollbar-width:none;
-padding-top:0;
-}
-.wrap.wrap-status header.site .links::-webkit-scrollbar{display:none}
-.wrap.wrap-status header.site .divider{display:none}
-.wrap.wrap-status header.site .auth-bar{
-width:auto;
-flex:0 0 auto;
-flex-wrap:nowrap;
-gap:3px;
-}
-.wrap.wrap-status header.site .auth-state{display:none}
-.wrap.wrap-status header.site .nav-link,
-.wrap.wrap-status header.site .lang-btn,
-.wrap.wrap-status header.site .auth-bar button{
-flex:0 0 auto;
-min-height:44px;
-min-width:44px;
-padding:4px 8px;
-font-size:.73rem;
-white-space:nowrap;
-display:inline-flex;
-align-items:center;
-justify-content:center;
-}
-.inst-bar{
-margin-bottom:4px;
-padding:2px 5px;
-gap:3px;
-flex-wrap:wrap;
-justify-content:flex-start;
-max-width:100%;
-}
-.inst-bar-group{display:flex;align-items:center;gap:3px;flex-wrap:nowrap}
-.inst-chip{font-size:.61rem;padding:1px 4px;border-radius:3px}
-.wrap.wrap-status main.grid{
+.wrap.wrap-status{width:100%;padding:4px 6px 20px}
+.wrap.wrap-status header.site.cockpit-header{
 display:grid;
+grid-template-columns:auto minmax(0,1fr);
+grid-template-areas:
+  "brand links"
+  "radio radio";
+gap:4px 6px;
+padding:4px 6px;
+margin-bottom:5px;
+}
+.cockpit-header .brand{grid-area:brand;gap:5px}
+.cockpit-header .brand h1{display:none}
+.cockpit-header .brand .dot{width:9px;height:9px}
+.wrap.wrap-status header.site.cockpit-header .links{
+grid-area:links;
+width:auto;min-width:0;
+display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-end;gap:3px;
+overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
+}
+.wrap.wrap-status header.site.cockpit-header .auth-bar{
+width:auto;flex:0 0 auto;flex-wrap:nowrap;justify-content:flex-end;gap:3px;
+}
+.cockpit-header .links::-webkit-scrollbar{display:none}
+.cockpit-header .divider{display:none}
+.cockpit-header .auth-bar button,
+.cockpit-header .lang-btn,
+.cockpit-header .icon-nav{
+min-height:44px;min-width:44px;padding:4px 8px;font-size:.73rem;flex:0 0 auto;
+}
+.cockpit-header .icon-nav .nav-lbl{display:none}
+.cockpit-radio-bar{
+grid-area:radio;
+justify-content:space-between;
+gap:5px;
+padding-top:4px;
+border-top:1px solid var(--inst-border-soft);
+}
+.cockpit-radio-bar .band-bar{
+flex:1 1 auto;min-width:0;
+overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
+justify-content:flex-start;gap:4px;
+}
+.cockpit-radio-bar .band-bar::-webkit-scrollbar{display:none}
+.cockpit-radio-bar .band-btn{
+flex:0 0 auto;min-height:44px;min-width:44px;padding:4px 9px;font-size:.74rem;
+}
+.demod-sep{height:24px}
+.demod-select{
+flex:0 0 auto;min-height:44px;min-width:74px;padding:4px 22px 4px 8px;font-size:.76rem;
+}
+.wrap.wrap-status main.grid.cockpit-grid{
 grid-template-columns:minmax(0,1fr);
 grid-template-areas:
-  "hero"
   "spectrum"
-  "signal"
-  "audio"
-  "quickscan";
-gap:5px;
-align-items:start;
-}
-.wrap.wrap-status .card.hero,
-.wrap.wrap-status #spectrumCard,
-.wrap.wrap-status #signalCard,
-.wrap.wrap-status #audioCard,
-.wrap.wrap-status #quickScanCard{
-padding:6px 7px;
-min-width:0;
-max-width:100%;
-}
-.wrap.wrap-status .card.hero{gap:4px}
-.wrap.wrap-status .hero-tuner{gap:4px}
-.wrap.wrap-status .step-row{display:none}
-.wrap.wrap-status .band-bar,
-.wrap.wrap-status .mode-bar,
-.wrap.wrap-status .step-ruler,
-.wrap.wrap-status .presets-chips,
-.wrap.wrap-status .spec-tabs,
-.wrap.wrap-status .spec-controls{
-flex-wrap:nowrap !important;
-overflow-x:auto;
--webkit-overflow-scrolling:touch;
-scrollbar-width:none;
-justify-content:flex-start;
-max-width:100%;
-padding-bottom:1px;
-}
-.wrap.wrap-status .band-bar::-webkit-scrollbar,
-.wrap.wrap-status .mode-bar::-webkit-scrollbar,
-.wrap.wrap-status .step-ruler::-webkit-scrollbar,
-.wrap.wrap-status .presets-chips::-webkit-scrollbar,
-.wrap.wrap-status .spec-tabs::-webkit-scrollbar,
-.wrap.wrap-status .spec-controls::-webkit-scrollbar{display:none}
-.wrap.wrap-status .mode-bar{
--webkit-mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent 100%);
-mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent 100%);
-padding-right:18px;
-}
-.wrap.wrap-status .band-btn,
-.wrap.wrap-status .mode-btn,
-.wrap.wrap-status .step-mark,
-.wrap.wrap-status .pill-btn,
-.wrap.wrap-status .tune-btn,
-.wrap.wrap-status .preset-star-btn,
-.wrap.wrap-status .live-iq-quick-btn,
-.wrap.wrap-status .live-iq-empty-foot button,
-.wrap.wrap-status #specLiveControls button,
-.wrap.wrap-status #specMpxControls button,
-.wrap.wrap-status #specSweepControls button,
-.wrap.wrap-status .audio-buttons button,
-.wrap.wrap-status .quick-scan-actions button,
-.wrap.wrap-status .ctx-toggle-btn{
-flex:0 0 auto;
-min-height:44px;
-min-width:44px;
-}
-.wrap.wrap-status .band-btn{padding:6px 11px;min-width:48px}
-.wrap.wrap-status .mode-bar .mode-btn{padding:6px 10px;min-width:48px}
-.wrap.wrap-status .step-mark{padding:6px 10px;min-width:46px}
-.wrap.wrap-status .hero-row{
-display:grid;
-grid-template-columns:48px minmax(0,1fr) 48px;
-align-items:center;
+  "rail"
+  "drawers";
 gap:6px;
-padding:4px 5px;
 }
-.wrap.wrap-status .hero-row #tuneDownBtn,
-.wrap.wrap-status .hero-row #tuneUpBtn{display:none}
-.wrap.wrap-status .hero-row .freq-wrap{
-grid-column:2;
-order:0;
-padding:0;
+#spectrumCard.cockpit-analyzer{padding:5px 5px 6px;gap:5px}
+.spec-toolbar-row{gap:4px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.spec-toolbar-row::-webkit-scrollbar{display:none}
+.spec-tabs{flex:0 0 auto}
+.spec-tabs .mode-btn{min-height:44px;min-width:44px;padding:4px 10px;font-size:.74rem}
+.spec-toolbar-right{flex:0 0 auto;flex-wrap:nowrap}
+#spectrumCard .spec-controls{flex-wrap:nowrap;gap:4px}
+#spectrumCard .spec-controls button,
+#spectrumCard .spec-controls select{min-height:44px;min-width:44px;padding:4px 10px;font-size:.74rem}
+#spectrumCard .spec-controls select{padding-right:24px}
+#specBadge{min-height:24px;padding:2px 7px}
+.spec-stack .spec-canvas{height:clamp(164px,22vh,205px)}
+.spec-stack.is-sweep .spec-canvas{height:clamp(280px,42vh,360px)}
+.spec-stack .spec-wf-canvas{height:clamp(192px,25.5vh,240px)}
+.spec-canvas-wrap.is-empty{min-height:235px}
+
+/* Mobile unified tuning bar: all 6 controls >=44x44px, fit cleanly in 390px! */
+.spec-tune-bar{
+grid-template-columns:44px 44px minmax(0,1fr) 44px 44px 44px;
+gap:3px;
+padding:4px;
 }
-.wrap.wrap-status .hero-row #seekDownBtn{grid-column:1;order:-1}
-.wrap.wrap-status .hero-row #seekUpBtn{grid-column:3;order:1}
-.wrap.wrap-status .freq{font-size:clamp(1.75rem,8.4vw,2.2rem);padding:0 2px;line-height:1.05}
-.wrap.wrap-status .freq.freq-compact{font-size:clamp(1.45rem,6.6vw,1.85rem)}
-.wrap.wrap-status .hero-row .tune-btn{width:48px;height:44px;min-height:44px;font-size:1.1rem}
-.wrap.wrap-status .hero-pills{justify-content:center;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
-.wrap.wrap-status .hero-pills::-webkit-scrollbar{display:none}
-.wrap.wrap-status .hero-pills .pill{padding:1px 6px;font-size:.66rem;flex:0 0 auto}
-.wrap.wrap-status .hero-pills .preset-star-btn{min-height:44px;min-width:44px;padding:4px 10px;font-size:.72rem}
-.wrap.wrap-status .hero-hint{display:none}
-.wrap.wrap-status .presets-bar{display:none}
-.wrap.wrap-status .presets-chips{max-height:46px}
-.wrap.wrap-status .presets-chips.expanded{flex-wrap:wrap !important;max-height:200px;overflow-y:auto}
-.wrap.wrap-status .preset-chip{flex:0 0 auto;min-height:44px;min-width:44px;padding:4px 10px}
-.wrap.wrap-status .preset-editor{grid-template-columns:1fr 1fr}
-/* Mobile collapsible mode options card so spectrum sits right below frequency */
-.wrap.wrap-status .hero-context{padding-top:3px}
-.wrap.wrap-status .ctx-toggle-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:44px;min-width:44px;padding:4px 10px}
-.wrap.wrap-status .hero-context.ctx-collapsed .ctx-body{display:none}
-.wrap.wrap-status .hero-context.ctx-collapsed .section-head{margin-bottom:0}
-/* Compact spectrum header & controls above the fold */
-.wrap.wrap-status #spectrumCard{gap:4px}
-.wrap.wrap-status #spectrumCard .section-head{gap:5px;flex-wrap:nowrap;margin-bottom:0}
-.wrap.wrap-status #spectrumCard .section-head h2{display:none}
-.wrap.wrap-status .spec-tabs{flex:1 1 auto;min-width:0;gap:4px}
-.wrap.wrap-status .spec-tabs .mode-btn{padding:6px 10px;font-size:.74rem}
-.wrap.wrap-status #specBadge{flex:0 0 auto}
-.wrap.wrap-status #spectrumCard .spec-controls{gap:4px;align-items:center}
-.wrap.wrap-status .spec-est-note{display:none}
-.wrap.wrap-status #spectrumCard .spec-canvas{height:140px}
-.wrap.wrap-status #spectrumCard .spec-wf-canvas{height:146px}
-.wrap.wrap-status .spec-tune-bar{grid-template-columns:48px minmax(0,1fr) minmax(52px,auto) 48px;gap:4px;padding:4px}
-.wrap.wrap-status .spec-tune-btn,
-.wrap.wrap-status .spec-tune-freq,
-.wrap.wrap-status .spec-tune-step{min-height:44px;min-width:48px}
-.spec-canvas-wrap.is-empty{min-height:228px}
-.live-iq-empty{padding:10px 8px;gap:6px}
-.live-iq-empty-title{font-size:.86rem}
-.live-iq-empty-desc{font-size:.72rem;line-height:1.35}
-.live-iq-quick-actions{gap:6px}
-.live-iq-quick-btn{flex:1 1 calc(50% - 6px);min-width:136px;padding:6px 9px;font-size:.73rem}
-.live-iq-empty-foot button{min-height:44px;min-width:56px;padding:6px 14px;font-size:.76rem}
-.wrap.wrap-status .mpx-details-drawer > summary{min-height:44px;padding:8px 10px}
-.wrap.wrap-status .quality{grid-template-columns:repeat(2,minmax(0,1fr))}
-.wrap.wrap-status .spec-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
-.wrap.wrap-status .mpx-audit-grid,
-.wrap.wrap-status .mpx-rds-grid{grid-template-columns:1fr}
-.wrap.wrap-status .audio-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
-.wrap.wrap-status .audio-vol-field,
-.wrap.wrap-status .audio-fmt-field{min-width:0;width:100%;flex:1 1 100%}
-.wrap.wrap-status .quick-scan-actions button{flex:1 1 auto}
-.wrap.wrap-status .spec-foot{font-size:.68rem}
+.spec-tune-btn,
+.spec-tune-step{
+min-height:44px;min-width:44px;padding:0;font-size:.98rem;
+}
+.spec-tune-step{font-size:.72rem;padding:0 2px}
+.spec-tune-freq-wrap .freq{
+min-height:44px;padding:2px 4px;font-size:1.0rem;letter-spacing:0;align-items:center;
+}
+.spec-tune-freq-wrap .freq.freq-compact{font-size:.88rem}
+.spec-tune-freq-wrap .freq .unit{font-size:.6rem;margin-left:2px}
+.spec-tune-freq-wrap .freq input{font-size:.96rem;padding:0 2px}
+.spec-foot{font-size:.65rem;padding:0 2px}
+
+.live-iq-empty{padding:12px 10px;gap:7px}
+.live-iq-empty-title{font-size:.88rem}
+.live-iq-empty-desc{font-size:.73rem}
+.live-iq-quick-btn{min-height:44px;padding:6px 10px;font-size:.74rem;flex:1 1 calc(50% - 6px)}
+.live-iq-empty-foot button{min-height:44px;min-width:60px}
+
+/* Mobile slim rail */
+#cockpitRail.cockpit-rail{padding:8px 9px;gap:8px}
+.core-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.core-stat{flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;text-align:center}
+.core-stat .k{font-size:.62rem}
+.core-stat .v{font-size:1.02rem}
+.core-stat .v.muted{font-size:.92rem}
+.rail-audio{gap:6px}
+.rail-audio .audio-buttons{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.rail-audio .audio-buttons #audioPlayBtn,
+.rail-audio .audio-buttons #audioStopBtn,
+.rail-audio .audio-buttons #audioMuteBtn{grid-column:auto;min-height:44px;padding:4px 8px;font-size:.78rem}
+.rail-audio .audio-vol-row input[type=range]{min-height:44px}
+.rds-mini{padding:7px 9px}
+.rds-mini-ps{font-size:.95rem}
+.preset-star-btn{min-height:44px}
+
+details.drawer.cockpit-drawer > summary{min-height:44px;padding:9px 11px}
+.cockpit-drawer button,.cockpit-drawer select,.cockpit-drawer input{min-height:44px}
+.cockpit-drawer .preset-chip{min-height:44px;min-width:44px;padding:4px 10px}
+.cockpit-drawer .preset-editor{grid-template-columns:1fr 1fr}
+.cockpit-drawer .quality{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cockpit-drawer .spec-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cockpit-drawer .mpx-audit-grid,
+.cockpit-drawer .mpx-rds-grid{grid-template-columns:1fr}
+.cockpit-drawer .mpx-details-drawer > summary{min-height:44px}
 }
 </style>
 </head>
 <body>
 <div class="wrap wrap-status">
-<header class="site">
+<header class="site cockpit-header">
 <div class="brand">
-<h1 data-i18n="status_title">TEF6686-ESP32-IDF</h1>
-<div class="top">
 <span class="dot" id="conn" aria-hidden="true"></span>
+<h1 data-i18n="status_title">TEF6686</h1>
+<div class="top">
 <span id="conntext" data-i18n="status_disconnected">Disconnected</span>
 <span class="status-badge hidden" id="workModeBadge"></span>
+<span class="cockpit-ext-chip hidden" id="instExt" title="">EXT</span>
 </div>
+</div>
+<div class="cockpit-radio-bar" aria-label="Band and demodulator">
+<div class="band-bar" id="bandBar">
+<button class="band-btn" type="button" data-band="FM">FM</button>
+<button class="band-btn hidden" id="bandOirtBtn" type="button" data-band="OIRT">OIRT</button>
+<button class="band-btn hidden" id="bandAirBtn" type="button" data-band="AIR">AIR</button>
+<button class="band-btn" type="button" data-band="LW">LW</button>
+<button class="band-btn" type="button" data-band="MW">MW</button>
+<button class="band-btn" type="button" data-band="SW">SW</button>
+</div>
+<span class="demod-sep" aria-hidden="true"></span>
+<select id="demodSelect" class="demod-select" aria-label="Demodulation mode">
+<option value="wfm">WFM</option>
+<option value="am">AM</option>
+<option value="sam">SAM</option>
+<option value="nfm">NFM</option>
+<option value="usb">USB</option>
+<option value="lsb">LSB</option>
+<option value="cw">CW</option>
+<option value="rtty">RTTY</option>
+<option value="psk">PSK31</option>
+<option value="disc">DISC</option>
+<option value="iq">IQ</option>
+</select>
 </div>
 <div class="links">
 <div class="auth-bar">
@@ -656,279 +664,46 @@ padding:0;
 </div>
 <span class="divider"></span>
 <button class="lang-btn" type="button" data-lang-toggle>中文</button>
-<a class="nav-link current" href="/" aria-current="page" data-i18n="nav_status">Status</a>
-<a class="nav-link" href="/settings" data-auth="required" data-i18n="nav_settings">Settings</a>
-<a class="nav-link" href="/system" data-auth="required" data-i18n="nav_system">System</a>
+<a class="nav-link icon-nav" href="/settings" data-auth="required" title="Settings" aria-label="Settings">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+<span class="nav-lbl" data-i18n="nav_settings">Settings</span>
+</a>
+<a class="nav-link icon-nav" href="/system" data-auth="required" title="System" aria-label="System">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+<span class="nav-lbl" data-i18n="nav_system">System</span>
+</a>
 </div>
 </header>
 <div class="banner banner-raw hidden" id="rawBanner">
 <span class="num" id="rawBannerText"></span>
 <button class="secondary compact" id="rawBannerExit" type="button" data-i18n="v3_exit_raw"></button>
 </div>
-<div class="inst-bar" id="instBar" aria-label="Receiver telemetry summary">
-<div class="inst-bar-group">
-<span class="inst-chip band" id="instBand">FM</span>
-<span class="inst-chip fmsi hidden" id="instExt" title="">EXT</span>
-<span class="inst-chip mode-wfm" id="instMode">WFM</span>
-<span class="inst-chip" id="instStep">50k</span>
-<span class="inst-chip bw" id="instBw">BW --</span>
-<span class="inst-chip st-off" id="instStereo">MONO</span>
-<span class="inst-chip fmsi hidden" id="instFmsi">FMSI</span>
-<span class="inst-chip fmsi hidden" id="instNmt">NMT</span>
+<main class="grid cockpit-grid">
+<section class="card cockpit-analyzer" id="spectrumCard">
+<div class="spec-toolbar-row">
+<div class="spec-tabs" role="tablist" aria-label="Spectrum analyzer mode">
+<button class="mode-btn pill-btn active" id="specTabMpx" type="button" role="tab" data-i18n="spec_tab_mpx">FM MPX</button>
+<button class="mode-btn pill-btn" id="specTabLive" type="button" role="tab">Live IQ</button>
+<button class="mode-btn pill-btn" id="specTabSweep" type="button" role="tab" data-i18n="spec_tab_sweep">Band Sweep</button>
 </div>
-<div class="inst-bar-group">
-<span class="inst-chip metric">SIG <b id="instSig">--.- dBf</b></span>
-<span class="inst-chip metric">SNR <b id="instSnr">-- dB</b></span>
-<span class="inst-chip metric">OFF <b id="instOff">--</b></span>
+<div class="spec-toolbar-right">
+<div class="spec-controls" id="specMpxControls">
+<button id="specMpxToggle" type="button" class="compact">Start</button>
+<button id="specMpxHold" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
+<button id="specMpxSmooth" type="button" class="secondary compact" data-i18n="spec_smooth_fast">Smooth: Fast</button>
+<button id="specMpxWaterfall" type="button" class="secondary compact active" data-i18n="spec_wf_toggle">Waterfall</button>
+<button id="specMpxWfClear" type="button" class="secondary compact" data-i18n="spec_wf_clear">Clear WF</button>
+<button id="specMpxReset" type="button" class="secondary compact" data-i18n="spec_reset">Reset</button>
+<span class="spec-est-note" id="specMpxEstNote" data-i18n="spec_mpx_approx_note">Approx. · ~317.4 Hz FFT bin</span>
 </div>
+<div class="spec-controls hidden" id="specLiveControls">
+<button id="specLiveToggle" type="button" class="compact">Start</button>
+<button id="specLiveZoom" type="button" class="secondary compact">Span: 40 kHz</button>
+<button id="specLiveTheme" type="button" class="secondary compact">Theme: Cobalt</button>
+<button id="specLiveWfClear" type="button" class="secondary compact">Clear WF</button>
+<span class="spec-est-note" id="specLiveNote">AM/SSB/NFM/AIR · 40 kHz I/Q (exp.)</span>
 </div>
-<main class="grid">
-<section class="card hero">
-<div class="hero-tuner">
-<div class="band-bar" id="bandBar">
-<button class="band-btn" type="button" data-band="FM">FM</button>
-<button class="band-btn hidden" id="bandOirtBtn" type="button" data-band="OIRT">OIRT</button>
-<button class="band-btn hidden" id="bandAirBtn" type="button" data-band="AIR">AIR</button>
-<button class="band-btn" type="button" data-band="LW">LW</button>
-<button class="band-btn" type="button" data-band="MW">MW</button>
-<button class="band-btn" type="button" data-band="SW">SW</button>
-</div>
-<div class="hero-row">
-<button class="tune-btn seek-btn secondary" id="seekDownBtn" type="button" data-i18n-title="seek_down" aria-label="Seek down">«</button>
-<button class="tune-btn" id="tuneDownBtn" type="button" data-i18n-title="tune_down" aria-label="-">−</button>
-<div class="freq-wrap">
-<div class="freq empty" id="freq">
-<span id="freqNum">--</span><span class="unit" id="freqUnit">MHz</span>
-<input id="freqInput" class="hidden num" inputmode="decimal" autocomplete="off" aria-label="Frequency">
-</div>
-</div>
-<button class="tune-btn" id="tuneUpBtn" type="button" data-i18n-title="tune_up" aria-label="+">+</button>
-<button class="tune-btn seek-btn secondary" id="seekUpBtn" type="button" data-i18n-title="seek_up" aria-label="Seek up">»</button>
-</div>
-<div class="step-row">
-<div class="step-ruler" id="stepRuler"></div>
-</div>
-<div class="mode-bar" id="modeBar">
-<button class="mode-btn" type="button" data-mode="wfm">WFM</button>
-<button class="mode-btn" type="button" data-mode="am">AM</button>
-<button class="mode-btn" type="button" data-mode="sam">SAM</button>
-<button class="mode-btn" type="button" data-mode="nfm">NFM</button>
-<button class="mode-btn" type="button" data-mode="usb">USB</button>
-<button class="mode-btn" type="button" data-mode="lsb">LSB</button>
-<button class="mode-btn" type="button" data-mode="cw">CW</button>
-<button class="mode-btn" type="button" data-mode="rtty">RTTY</button>
-<button class="mode-btn" type="button" data-mode="psk">PSK31</button>
-<span class="mode-sep" id="modeSep" aria-hidden="true"></span>
-<button class="mode-btn" type="button" data-mode="disc">DISC</button>
-<button class="mode-btn" type="button" data-mode="iq">IQ</button>
-</div>
-<div class="hero-pills">
-<span class="pill ext-pill hidden" id="heroExtPill"></span>
-<span class="pill info" id="stereoPill">--</span>
-<span class="pill" id="bwPill">BW --</span>
-<span class="pill warn hidden" id="seekPill" data-i18n="status_seeking">Seeking</span>
-<button class="preset-star-btn" id="presetStarBtn" type="button" title="Save / edit preset">☆ 收藏</button>
-</div>
-<div class="presets-bar" id="presetsBar">
-<div class="presets-head">
-<span class="presets-head-left"><span id="presetsTitle">收藏</span><span class="mono" id="presetsCount">0/64</span></span>
-<span class="presets-head-actions">
-<button class="secondary compact hidden" id="presetsExpandBtn" type="button">展开</button>
-<button class="secondary compact" id="presetsAddBtn" type="button">+ 当前台</button>
-</span>
-</div>
-<div class="presets-chips" id="presetsChips"><span class="presets-empty">暂无收藏，点击「☆ 收藏」保存当前电台。</span></div>
-<div class="preset-editor hidden" id="presetEditor">
-<label class="field"><span id="presetLabelCaption">名称</span><input id="presetLabelInput" maxlength="15" autocomplete="off" placeholder="台名 / 备注"></label>
-<label class="field"><span id="presetSlotCaption">槽位 (1-64)</span><input id="presetSlotInput" type="number" min="1" max="64" inputmode="numeric"></label>
-<button class="compact" id="presetSaveBtn" type="button">保存</button>
-<button class="danger compact hidden" id="presetDeleteBtn" type="button">删除</button>
-<button class="secondary compact" id="presetCancelBtn" type="button">取消</button>
-</div>
-<div class="msg" id="presetMsg" aria-live="polite"></div>
-</div>
-<div class="hero-hint" data-i18n="tune_hint"></div>
-<div class="msg" id="tuneMsg" aria-live="polite"></div>
-</div>
-<div class="hero-context" id="modeContextCard">
-<div class="section-head"><h2 id="ctxTitle">Mode options</h2><button class="ctx-toggle-btn" id="ctxToggleBtn" type="button" aria-expanded="true">Options</button></div>
-<div class="ctx-body">
-<div class="ctx-row" id="ctxCommonRow">
-<label class="field hidden" id="fmBwField"><span data-i18n="v3_fm_bw">FM bandwidth</span>
-<select id="fmCustomBw">
-<option value="0" data-i18n="v3_fm_auto">Auto</option>
-<option value="28">28 kHz</option>
-<option value="32">32 kHz</option>
-<option value="36">36 kHz</option>
-<option value="42">42 kHz</option>
-<option value="48">48 kHz</option>
-</select>
-</label>
-<button class="mode-btn pill-btn hidden" id="fmsiBtn" type="button">FMSI</button>
-<button class="mode-btn pill-btn hidden" id="polarModeBtn" type="button">Polar off</button>
-<label class="field hidden" id="amFilterField"><span data-i18n="v3_am_filter">AM filter</span>
-<select id="amFilter">
-<option value="0" data-i18n="v3_am_auto">Default</option>
-<option value="1">1 · 3.0 kHz</option>
-<option value="2">2 · 4.0 kHz</option>
-<option value="3">3 · 6.0 kHz</option>
-<option value="4">4 · 8.0 kHz</option>
-<option value="5">5 · 1.8 kHz</option>
-<option value="6">6 · 2.0 kHz</option>
-<option value="7">7 · 2.4 kHz</option>
-<option value="8">8 · 3.5 kHz</option>
-<option value="9">9 · 4.7 kHz</option>
-<option value="10">10 · 5.1 kHz</option>
-<option value="11">11 · 7.0 kHz</option>
-<option value="12">12 · 10.0 kHz</option>
-<option value="13">13 · 12.0 kHz</option>
-<option value="14">14 · 17.0 kHz</option>
-</select>
-</label>
-<button class="mode-btn pill-btn hidden" id="samSideBtn" type="button">SAM Both</button>
-<button class="mode-btn pill-btn hidden" id="ssbAgcBtn" type="button">AGC slow</button>
-<button class="mode-btn pill-btn hidden" id="noMuteBtn" type="button">Keep audio</button>
-</div>
-<div class="note num hidden" id="polarState"></div>
-<div class="ctx-panel guide-gap hidden" id="decoderPanel">
-<div class="ctx-row">
-<button class="mode-btn pill-btn" id="decoderToggleBtn" type="button">Decoder</button>
-<button class="mode-btn pill-btn hidden" id="decoderPitchBtn" type="button">CW 700 Hz</button>
-<button class="mode-btn pill-btn hidden" id="decoderRttyBtn" type="button">RTTY 45/170</button>
-<button class="mode-btn pill-btn hidden" id="decoderReverseBtn" type="button">Reverse</button>
-</div>
-<div class="toolbar">
-<span class="pill info" id="decoderRunPill">--</span>
-<span id="decoderMode" class="value mono">--</span>
-<button class="secondary compact" id="decoderCopyBtn" type="button" data-i18n="v3_copy">Copy</button>
-<button class="secondary compact" id="decoderClearBtn" type="button" data-i18n="v3_clear">Clear</button>
-<label class="toggle-label"><input id="decoderAutoScroll" type="checkbox" checked> <span data-i18n="v3_autoscroll">Auto-scroll</span></label>
-</div>
-<div class="decoder-head"><span data-i18n="v3_decoder_text">Decoded text</span></div>
-<pre id="decoderText" class="decoder-box"></pre>
-<div class="msg" id="decoderMsg" aria-live="polite"></div>
-</div>
-<div class="ctx-panel guide-gap hidden" id="discPanel">
-<div class="ctx-row">
-<label class="field"><span data-i18n="v3_disc_profile">DISC profile</span>
-<select id="discProfile">
-<option value="auto" data-i18n="disc_prof_auto">auto · by band</option>
-<option value="nfm12" data-i18n="disc_prof_nfm12">nfm12 · DMR / P25 / NXDN</option>
-<option value="nfm17" data-i18n="disc_prof_nfm17">nfm17 · DMR / P25 / NXDN</option>
-<option value="fm28" data-i18n="disc_prof_fm28">fm28 · APRS / AIS / 9600</option>
-<option value="fm32" data-i18n="disc_prof_fm32">fm32 · wide FM</option>
-<option value="fm36" data-i18n="disc_prof_fm36">fm36 · wide FM</option>
-<option value="fm42" data-i18n="disc_prof_fm42">fm42 · wide FM</option>
-<option value="fm48" data-i18n="disc_prof_fm48">fm48 · widest FM</option>
-</select>
-</label>
-<button class="danger compact" id="exitDiscBtn" type="button" data-i18n="v3_exit_disc">Exit DISC</button>
-</div>
-<div class="note warn-text hidden" id="discAnalogNote" data-i18n="v3_disc_analog_note"></div>
-<div class="guide-box">
-<div><b>OnAir</b> · <span data-i18n="guide_disc_onair"></span></div>
-<div><b>DSD-FME / DSD+</b> · <span data-i18n="guide_disc_dsd"></span></div>
-<div><b>Direwolf</b> · <span data-i18n="guide_disc_direwolf"></span></div>
-<div><b>Multimon-NG</b> · <code data-i18n="guide_disc_multimon"></code></div>
-</div>
-</div>
-<div class="ctx-panel guide-gap hidden" id="iqPanel">
-<div class="ctx-row">
-<label class="field"><span data-i18n="v3_iq_bw">IQ bandwidth</span>
-<select id="iqBw"><option value="12">12 kHz</option><option value="17">17 kHz</option></select>
-</label>
-<label class="field"><span data-i18n="v3_iq_offset">IQ offset</span>
-<select id="iqOffset">
-<option value="12000" data-i18n="iq_off_12"></option>
-<option value="8000" data-i18n="iq_off_8"></option>
-<option value="6000" data-i18n="iq_off_6"></option>
-<option value="0" data-i18n="iq_off_0"></option>
-</select>
-</label>
-<button class="danger compact" id="exitIqBtn" type="button" data-i18n="v3_exit_iq">Exit I/Q</button>
-</div>
-<div class="note warn-text hidden" id="iqCapsHint" data-i18n="v3_iq_v102_hint"></div>
-<div class="note warn-text hidden" id="iqAnalogHint" data-i18n="v3_iq_analog_hint"></div>
-<div class="note warn-text hidden" id="iqDraftHint" data-i18n="v3_iq_draft_hint"></div>
-<div class="iq-wf-box" id="iqWfBox">
-<div class="iq-wf-bar">
-<span class="iq-wf-title">IQ Spectrum &amp; Waterfall (48 kHz client FFT)</span>
-<label class="iq-wf-ctl">FFT
-<select id="iqWfSize"><option value="1024" selected>1024</option><option value="2048">2048</option></select>
-</label>
-<label class="iq-wf-ctl">Floor
-<input id="iqWfFloor" type="range" min="-110" max="-45" step="1" value="-92">
-<span id="iqWfFloorVal" class="mono">-92 dB</span>
-</label>
-<label class="iq-wf-ctl"><input id="iqWfCal" type="checkbox" checked> I/Q Cal</label>
-<button class="secondary compact" id="iqWfClearBtn" type="button">Clear</button>
-<button class="compact" id="iqWfStartBtn" type="button">Start PCM</button>
-</div>
-<div class="iq-wf-wrap">
-<canvas class="iq-wf-spec" id="iqWfSpec" width="512" height="96"></canvas>
-<canvas class="iq-wf-fall" id="iqWfFall" width="512" height="150"></canvas>
-</div>
-<div class="iq-wf-foot">
-<span id="iqWfStatus">Idle - click Start PCM to stream lossless 48 kHz stereo PCM</span>
-<span id="iqWfCursor">--</span>
-</div>
-</div>
-<div class="guide-box" id="iqGuideBaseline">
-<div><b>OnAir</b> · <span data-i18n="guide_iq_onair"></span></div>
-<div><b>Dream</b> · <span data-i18n="guide_iq_dream"></span></div>
-<div><b>SDR++ / HDSDR</b> · <span data-i18n="guide_iq_sdr"></span></div>
-</div>
-<div class="guide-box hidden" id="iqGuideExp">
-<div><b>OnAir</b> · <span data-i18n="guide_iq_exp_onair"></span></div>
-<div><b>Dream / SDR++ / HDSDR</b> · <span data-i18n="guide_iq_exp_sdr"></span></div>
-</div>
-</div>
-<div class="msg" id="v3Msg" aria-live="polite"></div>
-</div>
-</div>
-</section>
-<section class="card" id="audioCard">
-<div class="audio-head">
-<div class="audio-head-left">
-<h2 data-i18n="audio_title">Web Audio Stream</h2>
-<span class="pill info" id="audioBadge" data-i18n="audio_status_stopped">Stopped</span>
-</div>
-<div class="audio-meta">
-<span><span data-i18n="audio_rate">Bitrate</span> <b id="audioRate">--</b></span>
-<span><span data-i18n="audio_buffer">Buffer</span> <b id="audioBuf">--</b></span>
-<span><span data-i18n="audio_drops">Drops</span> <b id="audioDrops">0</b></span>
-<span class="pill bad hidden" id="audioRawBadge" data-i18n="audio_raw_badge">DISC / IQ</span>
-</div>
-</div>
-<div class="audio-controls">
-<div class="audio-buttons">
-<button id="audioPlayBtn" type="button" data-i18n="audio_play">Play</button>
-<button id="audioStopBtn" type="button" class="secondary" data-i18n="audio_stop" disabled>Stop</button>
-<button id="audioMuteBtn" type="button" class="secondary" data-i18n="audio_mute">Mute</button>
-<button id="audioReconnectBtn" class="secondary compact hidden" type="button" data-i18n="audio_reconnect">Reconnect</button>
-</div>
-<label class="field audio-vol-field"><span data-i18n="audio_volume">Volume (local)</span>
-<span class="audio-vol-row"><input id="audioVol" type="range" min="0" max="100" step="1" value="70"><span id="audioVolValue" class="value mono num">70%</span></span>
-</label>
-<label class="field audio-fmt-field"><span data-i18n="audio_format">Format</span>
-<select id="audioFmt">
-<option value="pcm" data-i18n="audio_fmt_pcm"></option>
-<option value="adpcm" data-i18n="audio_fmt_adpcm"></option>
-</select>
-</label>
-</div>
-<details class="drawer wave-drawer" id="waveDrawer">
-<summary data-i18n="audio_wave">Waveform</summary>
-<div class="drawer-body"><canvas class="audio-wave" id="audioWave" width="640" height="92"></canvas></div>
-</details>
-<div class="msg" id="audioMsg" aria-live="polite"></div>
-</section>
-<section class="card" id="quickScanCard">
-<div class="section-head">
-<h2 data-i18n="spec_tab_sweep">Band Sweep</h2>
-<span class="pill info" id="quickScanBadge" data-i18n="spec_idle">Idle</span>
-</div>
-<div class="quick-scan-grid">
+<div class="spec-controls hidden" id="specSweepControls">
 <label class="field"><span data-i18n="spec_band">Band</span>
 <select id="specSweepBand">
 <option value="CUR" data-i18n="spec_band_cur">Current band</option>
@@ -948,17 +723,122 @@ padding:0;
 <option value="3">×3</option>
 </select>
 </label>
-<label class="field hidden span-all" id="specSwBandField"><span data-i18n="spec_sw_band">SW meter band</span>
+<label class="field hidden" id="specSwBandField"><span data-i18n="spec_sw_band">SW</span>
 <select id="specSwBand"></select>
 </label>
-</div>
-<div class="quick-scan-actions">
 <button id="specSweepBtn" type="button" class="compact" data-i18n="spec_sweep_once">Sweep</button>
 <button id="specSweepAutoBtn" type="button" class="secondary compact" data-i18n="spec_sweep_auto">Auto Sweep</button>
 <button id="specSweepStopBtn" type="button" class="secondary compact" data-i18n="spec_stop" disabled>Stop</button>
+<button id="specSweepScaleBtn" type="button" class="secondary compact" data-i18n="spec_scale_auto">Auto scale</button>
+<button id="specSweepHoldBtn" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
 </div>
-<div class="quick-scan-note" id="quickScanHint">一键扫频并自动切换下方全宽频谱图。</div>
+<span class="pill info" id="specBadge">Idle</span>
+</div>
+</div>
+<div class="spec-stack" id="specStack">
+<div class="spec-canvas-wrap" id="specCanvasWrap">
+<canvas class="spec-canvas" id="specCanvas" width="960" height="280"></canvas>
+<div class="live-iq-empty hidden" id="liveIqEmptyState" role="status" aria-live="polite"></div>
+</div>
+<div class="spec-wf-wrap" id="specWfWrap">
+<canvas class="spec-wf-canvas" id="specWfCanvas" width="960" height="300"></canvas>
+<div class="spec-wf-crosshair hidden" id="specWfCrosshair" aria-hidden="true"></div>
+<div class="spec-wf-readout hidden" id="specWfReadout" aria-hidden="true"></div>
+</div>
+<div class="spec-tune-bar" id="specTuneBar" aria-label="Unified tuning controls">
+<button class="spec-tune-btn seek-btn" id="seekDownBtn" type="button" data-i18n-title="seek_down" aria-label="Seek down">«</button>
+<button class="spec-tune-btn" id="tuneDownBtn" type="button" data-i18n-title="tune_down" aria-label="Step down">−</button>
+<div class="spec-tune-freq-wrap">
+<div class="freq empty" id="freq" title="Click to enter frequency">
+<span id="freqNum">--</span><span class="unit" id="freqUnit">MHz</span>
+<input id="freqInput" class="hidden num" inputmode="decimal" autocomplete="off" aria-label="Frequency">
+</div>
+</div>
+<button class="spec-tune-step" id="specTuneStepBtn" type="button" title="Cycle tuning step">50k</button>
+<button class="spec-tune-btn" id="tuneUpBtn" type="button" data-i18n-title="tune_up" aria-label="Step up">+</button>
+<button class="spec-tune-btn seek-btn" id="seekUpBtn" type="button" data-i18n-title="seek_up" aria-label="Seek up">»</button>
+</div>
+</div>
+<div class="spec-foot">
+<span id="specHint" data-i18n="spec_mpx_hint"></span>
+<span class="mono" id="specCursor"></span>
+</div>
+<div class="msg" id="tuneMsg" aria-live="polite"></div>
+<div class="msg" id="specMsg" aria-live="polite"></div>
 </section>
+
+<aside class="cockpit-rail" id="cockpitRail" aria-label="Core telemetry and audio">
+<div class="rail-top-row">
+<span class="rail-label" id="railSignalLbl">Signal</span>
+<div class="rail-pills">
+<span class="pill ext-pill hidden" id="heroExtPill"></span>
+<span class="pill warn hidden" id="seekPill" data-i18n="status_seeking">Seeking</span>
+<span class="pill info" id="stereoPill">--</span>
+</div>
+</div>
+<div class="core-metrics">
+<div class="core-stat"><span class="k">SIG</span><span class="v" id="coreDbf">--.- <small style="font-size:.58em;color:var(--inst-muted)">dBf</small></span></div>
+<div class="core-stat"><span class="k">SNR</span><span class="v accent" id="coreSnr">-- <small style="font-size:.58em;color:var(--inst-muted)">dB</small></span></div>
+<div class="core-stat"><span class="k">BW</span><span class="v muted" id="coreBw">--</span></div>
+</div>
+<div class="rail-divider"></div>
+<div class="rail-audio" id="audioCard">
+<div class="audio-head">
+<span class="rail-label" data-i18n="audio_title">Web Audio</span>
+<span class="pill info" id="audioBadge" data-i18n="audio_status_stopped">Stopped</span>
+</div>
+<span class="pill bad hidden" id="audioRawBadge" data-i18n="audio_raw_badge">DISC / IQ</span>
+<div class="audio-buttons">
+<button id="audioPlayBtn" type="button" data-i18n="audio_play">Play</button>
+<button id="audioStopBtn" type="button" class="secondary" data-i18n="audio_stop" disabled>Stop</button>
+<button id="audioMuteBtn" type="button" class="secondary" data-i18n="audio_mute">Mute</button>
+<button id="audioReconnectBtn" class="secondary compact hidden" type="button" data-i18n="audio_reconnect">Reconnect</button>
+</div>
+<label class="field audio-vol-field"><span data-i18n="audio_volume">Volume</span>
+<span class="audio-vol-row"><input id="audioVol" type="range" min="0" max="100" step="1" value="70"><span id="audioVolValue" class="value mono num">70%</span></span>
+</label>
+<div class="msg" id="audioMsg" aria-live="polite"></div>
+</div>
+<div class="rds-mini hidden" id="rdsMiniBar">
+<div class="rds-mini-top">
+<span class="rds-mini-ps empty" id="rdsMiniPs">--------</span>
+<span class="rds-mini-pi" id="rdsMiniPi">PI:----</span>
+</div>
+<div class="rds-mini-rt" id="rdsMiniRt"></div>
+</div>
+<div class="rail-star-wrap">
+<button class="preset-star-btn" id="presetStarBtn" type="button" title="Save / edit preset">☆ Save</button>
+</div>
+</aside>
+
+<div class="cockpit-drawers">
+<details class="drawer cockpit-drawer" id="presetsDrawer">
+<summary id="presetsDrawerSummary">Presets</summary>
+<div class="drawer-body">
+<div class="presets-bar" id="presetsBar">
+<div class="presets-head">
+<span class="presets-head-left"><span id="presetsTitle">Presets</span><span class="mono" id="presetsCount">0/64</span></span>
+<span class="presets-head-actions">
+<button class="secondary compact hidden" id="presetsExpandBtn" type="button">All</button>
+<button class="secondary compact" id="presetsAddBtn" type="button">+ Current</button>
+</span>
+</div>
+<div class="presets-chips" id="presetsChips"><span class="presets-empty">No presets yet.</span></div>
+<div class="preset-editor hidden" id="presetEditor">
+<label class="field"><span id="presetLabelCaption">Label</span><input id="presetLabelInput" maxlength="15" autocomplete="off" placeholder="Station name"></label>
+<label class="field"><span id="presetSlotCaption">Slot (1-64)</span><input id="presetSlotInput" type="number" min="1" max="64" inputmode="numeric"></label>
+<button class="compact" id="presetSaveBtn" type="button">Save</button>
+<button class="danger compact hidden" id="presetDeleteBtn" type="button">Delete</button>
+<button class="secondary compact" id="presetCancelBtn" type="button">Cancel</button>
+</div>
+<div class="msg" id="presetMsg" aria-live="polite"></div>
+</div>
+</div>
+</details>
+
+<details class="drawer cockpit-drawer" id="signalDrawer">
+<summary id="signalDrawerSummary">Signal &amp; RDS Details</summary>
+<div class="drawer-body">
 <section class="card meters" id="signalCard">
 <div class="section-head">
 <h2 data-i18n="status_signal">Signal Quality</h2>
@@ -988,6 +868,9 @@ padding:0;
 <div class="stat"><div class="label" data-i18n="status_offset">Offset</div><div class="value mono" id="offset">--</div><div class="mini-bar"><span id="offBar"></span></div></div>
 <div class="stat"><div class="label" data-i18n="status_dev">Deviation</div><div class="value mono" id="dev">--</div><div class="mini-bar"><span id="devBar"></span></div></div>
 </div>
+<div class="hero-pills" style="justify-content:flex-start">
+<span class="pill" id="bwPill">BW --</span>
+</div>
 </div>
 <div class="rds-box" id="rdsBox">
 <div class="rds-top">
@@ -1009,53 +892,6 @@ padding:0;
 <div class="rds-rtplus-row hidden" id="rdsRtPlusBar"></div>
 </div>
 </section>
-<section class="card" id="spectrumCard">
-<div class="section-head">
-<div class="spec-tabs">
-<h2 data-i18n="spec_title">Spectrum Analyzer</h2>
-<button class="mode-btn pill-btn active" id="specTabMpx" type="button" data-i18n="spec_tab_mpx">FM MPX</button>
-<button class="mode-btn pill-btn" id="specTabLive" type="button">Live IQ</button>
-<button class="mode-btn pill-btn" id="specTabSweep" type="button" data-i18n="spec_tab_sweep">Band Sweep</button>
-</div>
-<span class="pill info" id="specBadge" data-i18n="spec_idle">Idle</span>
-</div>
-<div class="spec-controls" id="specMpxControls">
-<button id="specMpxToggle" type="button" class="compact" data-i18n="spec_start">Start</button>
-<button id="specMpxHold" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
-<button id="specMpxSmooth" type="button" class="secondary compact" data-i18n="spec_smooth_fast">Smooth: Fast</button>
-<button id="specMpxWaterfall" type="button" class="secondary compact active" data-i18n="spec_wf_toggle">Waterfall</button>
-<button id="specMpxWfClear" type="button" class="secondary compact" data-i18n="spec_wf_clear">Clear WF</button>
-<button id="specMpxReset" type="button" class="secondary compact" data-i18n="spec_reset">Reset</button>
-<span class="spec-est-note" id="specMpxEstNote" data-i18n="spec_mpx_approx_note">Approx. · ~317.4 Hz FFT bin</span>
-</div>
-<div class="spec-controls hidden" id="specLiveControls">
-<button id="specLiveToggle" type="button" class="compact">Start</button>
-<button id="specLiveZoom" type="button" class="secondary compact">Span: 40 kHz</button>
-<button id="specLiveTheme" type="button" class="secondary compact">Theme: Cobalt</button>
-<button id="specLiveWfClear" type="button" class="secondary compact">Clear WF</button>
-<span class="spec-est-note" id="specLiveNote">AM/SSB/NFM/AIR · 40 kHz I/Q (exp.)</span>
-</div>
-<div class="spec-controls hidden" id="specSweepControls">
-<button id="specSweepScaleBtn" type="button" class="secondary compact" data-i18n="spec_scale_auto">Auto scale</button>
-<button id="specSweepHoldBtn" type="button" class="secondary compact" data-i18n="spec_peak_hold">Peak Hold</button>
-</div>
-<div class="spec-stack" id="specStack">
-<div class="spec-canvas-wrap" id="specCanvasWrap">
-<canvas class="spec-canvas" id="specCanvas" width="880" height="216"></canvas>
-<div class="live-iq-empty hidden" id="liveIqEmptyState" role="status" aria-live="polite"></div>
-</div>
-<div class="spec-wf-wrap" id="specWfWrap">
-<canvas class="spec-wf-canvas" id="specWfCanvas" width="880" height="148"></canvas>
-<div class="spec-wf-crosshair hidden" id="specWfCrosshair" aria-hidden="true"></div>
-<div class="spec-wf-readout hidden" id="specWfReadout" aria-hidden="true"></div>
-</div>
-<div class="spec-tune-bar" id="specTuneBar" aria-label="Spectrum direct tuning controls">
-<button class="spec-tune-btn" id="specTuneDownBtn" type="button" aria-label="Step down">−</button>
-<button class="spec-tune-freq" id="specTuneFreqBtn" type="button" title="Direct frequency entry"><span id="specTuneFreqVal">--</span><small id="specTuneFreqUnit">MHz</small></button>
-<button class="spec-tune-step" id="specTuneStepBtn" type="button" title="Cycle tuning step">50k</button>
-<button class="spec-tune-btn" id="specTuneUpBtn" type="button" aria-label="Step up">+</button>
-</div>
-</div>
 <div id="specMpxDetails">
 <div class="spec-metrics" id="specMpxMetrics">
 <div class="stat"><div class="label" data-i18n="spec_mpx_peak">Peak Dev</div><div class="value mono" id="mpxPeakDev">--</div><div class="spec-sub-val" id="mpxPeakSub">±75 kHz ref</div></div>
@@ -1180,12 +1016,185 @@ padding:0;
 </div>
 </details>
 </div>
-<div class="spec-foot">
-<span id="specHint" data-i18n="spec_mpx_hint"></span>
-<span class="mono" id="specCursor"></span>
 </div>
-<div class="msg" id="specMsg" aria-live="polite"></div>
-</section>
+</details>
+
+<details class="drawer cockpit-drawer" id="optionsDrawer">
+<summary id="optionsDrawerSummary">Mode &amp; Audio Options</summary>
+<div class="drawer-body">
+<div class="hero-context" id="modeContextCard">
+<div class="section-head"><h2 id="ctxTitle">Mode options</h2><button class="ctx-toggle-btn hidden" id="ctxToggleBtn" type="button" aria-expanded="true">Options</button></div>
+<div class="ctx-body">
+<div class="ctx-row" id="ctxCommonRow">
+<label class="field hidden" id="fmBwField"><span data-i18n="v3_fm_bw">FM bandwidth</span>
+<select id="fmCustomBw">
+<option value="0" data-i18n="v3_fm_auto">Auto</option>
+<option value="28">28 kHz</option>
+<option value="32">32 kHz</option>
+<option value="36">36 kHz</option>
+<option value="42">42 kHz</option>
+<option value="48">48 kHz</option>
+</select>
+</label>
+<button class="mode-btn pill-btn hidden" id="fmsiBtn" type="button">FMSI</button>
+<button class="mode-btn pill-btn hidden" id="polarModeBtn" type="button">Polar off</button>
+<label class="field hidden" id="amFilterField"><span data-i18n="v3_am_filter">AM filter</span>
+<select id="amFilter">
+<option value="0" data-i18n="v3_am_auto">Default</option>
+<option value="1">1 · 3.0 kHz</option>
+<option value="2">2 · 4.0 kHz</option>
+<option value="3">3 · 6.0 kHz</option>
+<option value="4">4 · 8.0 kHz</option>
+<option value="5">5 · 1.8 kHz</option>
+<option value="6">6 · 2.0 kHz</option>
+<option value="7">7 · 2.4 kHz</option>
+<option value="8">8 · 3.5 kHz</option>
+<option value="9">9 · 4.7 kHz</option>
+<option value="10">10 · 5.1 kHz</option>
+<option value="11">11 · 7.0 kHz</option>
+<option value="12">12 · 10.0 kHz</option>
+<option value="13">13 · 12.0 kHz</option>
+<option value="14">14 · 17.0 kHz</option>
+</select>
+</label>
+<button class="mode-btn pill-btn hidden" id="samSideBtn" type="button">SAM Both</button>
+<button class="mode-btn pill-btn hidden" id="ssbAgcBtn" type="button">AGC slow</button>
+<button class="mode-btn pill-btn hidden" id="noMuteBtn" type="button">Keep audio</button>
+</div>
+<div class="note num hidden" id="polarState"></div>
+<div class="mode-bar" id="modeBar">
+<button class="mode-btn" type="button" data-mode="wfm">WFM</button>
+<button class="mode-btn" type="button" data-mode="am">AM</button>
+<button class="mode-btn" type="button" data-mode="sam">SAM</button>
+<button class="mode-btn" type="button" data-mode="nfm">NFM</button>
+<button class="mode-btn" type="button" data-mode="usb">USB</button>
+<button class="mode-btn" type="button" data-mode="lsb">LSB</button>
+<button class="mode-btn" type="button" data-mode="cw">CW</button>
+<button class="mode-btn" type="button" data-mode="rtty">RTTY</button>
+<button class="mode-btn" type="button" data-mode="psk">PSK31</button>
+<span class="mode-sep" id="modeSep" aria-hidden="true"></span>
+<button class="mode-btn" type="button" data-mode="disc">DISC</button>
+<button class="mode-btn" type="button" data-mode="iq">IQ</button>
+</div>
+<div class="step-ruler" id="stepRuler"></div>
+<div class="ctx-panel guide-gap hidden" id="decoderPanel">
+<div class="ctx-row">
+<button class="mode-btn pill-btn" id="decoderToggleBtn" type="button">Decoder</button>
+<button class="mode-btn pill-btn hidden" id="decoderPitchBtn" type="button">CW 700 Hz</button>
+<button class="mode-btn pill-btn hidden" id="decoderRttyBtn" type="button">RTTY 45/170</button>
+<button class="mode-btn pill-btn hidden" id="decoderReverseBtn" type="button">Reverse</button>
+</div>
+<div class="toolbar">
+<span class="pill info" id="decoderRunPill">--</span>
+<span id="decoderMode" class="value mono">--</span>
+<button class="secondary compact" id="decoderCopyBtn" type="button" data-i18n="v3_copy">Copy</button>
+<button class="secondary compact" id="decoderClearBtn" type="button" data-i18n="v3_clear">Clear</button>
+<label class="toggle-label"><input id="decoderAutoScroll" type="checkbox" checked> <span data-i18n="v3_autoscroll">Auto-scroll</span></label>
+</div>
+<div class="decoder-head"><span data-i18n="v3_decoder_text">Decoded text</span></div>
+<pre id="decoderText" class="decoder-box"></pre>
+<div class="msg" id="decoderMsg" aria-live="polite"></div>
+</div>
+<div class="ctx-panel guide-gap hidden" id="discPanel">
+<div class="ctx-row">
+<label class="field"><span data-i18n="v3_disc_profile">DISC profile</span>
+<select id="discProfile">
+<option value="auto" data-i18n="disc_prof_auto">auto · by band</option>
+<option value="nfm12" data-i18n="disc_prof_nfm12">nfm12 · DMR / P25 / NXDN</option>
+<option value="nfm17" data-i18n="disc_prof_nfm17">nfm17 · DMR / P25 / NXDN</option>
+<option value="fm28" data-i18n="disc_prof_fm28">fm28 · APRS / AIS / 9600</option>
+<option value="fm32" data-i18n="disc_prof_fm32">fm32 · wide FM</option>
+<option value="fm36" data-i18n="disc_prof_fm36">fm36 · wide FM</option>
+<option value="fm42" data-i18n="disc_prof_fm42">fm42 · wide FM</option>
+<option value="fm48" data-i18n="disc_prof_fm48">fm48 · widest FM</option>
+</select>
+</label>
+<button class="danger compact" id="exitDiscBtn" type="button" data-i18n="v3_exit_disc">Exit DISC</button>
+</div>
+<div class="note warn-text hidden" id="discAnalogNote" data-i18n="v3_disc_analog_note"></div>
+<div class="guide-box">
+<div><b>OnAir</b> · <span data-i18n="guide_disc_onair"></span></div>
+<div><b>DSD-FME / DSD+</b> · <span data-i18n="guide_disc_dsd"></span></div>
+<div><b>Direwolf</b> · <span data-i18n="guide_disc_direwolf"></span></div>
+<div><b>Multimon-NG</b> · <code data-i18n="guide_disc_multimon"></code></div>
+</div>
+</div>
+<div class="ctx-panel guide-gap hidden" id="iqPanel">
+<div class="ctx-row">
+<label class="field"><span data-i18n="v3_iq_bw">IQ bandwidth</span>
+<select id="iqBw"><option value="12">12 kHz</option><option value="17">17 kHz</option></select>
+</label>
+<label class="field"><span data-i18n="v3_iq_offset">IQ offset</span>
+<select id="iqOffset">
+<option value="12000" data-i18n="iq_off_12"></option>
+<option value="8000" data-i18n="iq_off_8"></option>
+<option value="6000" data-i18n="iq_off_6"></option>
+<option value="0" data-i18n="iq_off_0"></option>
+</select>
+</label>
+<button class="danger compact" id="exitIqBtn" type="button" data-i18n="v3_exit_iq">Exit I/Q</button>
+</div>
+<div class="note warn-text hidden" id="iqCapsHint" data-i18n="v3_iq_v102_hint"></div>
+<div class="note warn-text hidden" id="iqAnalogHint" data-i18n="v3_iq_analog_hint"></div>
+<div class="note warn-text hidden" id="iqDraftHint" data-i18n="v3_iq_draft_hint"></div>
+<div class="iq-wf-box" id="iqWfBox">
+<div class="iq-wf-bar">
+<span class="iq-wf-title">IQ Spectrum &amp; Waterfall (48 kHz client FFT)</span>
+<label class="iq-wf-ctl">FFT
+<select id="iqWfSize"><option value="1024" selected>1024</option><option value="2048">2048</option></select>
+</label>
+<label class="iq-wf-ctl">Floor
+<input id="iqWfFloor" type="range" min="-110" max="-45" step="1" value="-92">
+<span id="iqWfFloorVal" class="mono">-92 dB</span>
+</label>
+<label class="iq-wf-ctl"><input id="iqWfCal" type="checkbox" checked> I/Q Cal</label>
+<button class="secondary compact" id="iqWfClearBtn" type="button">Clear</button>
+<button class="compact" id="iqWfStartBtn" type="button">Start PCM</button>
+</div>
+<div class="iq-wf-wrap">
+<canvas class="iq-wf-spec" id="iqWfSpec" width="512" height="96"></canvas>
+<canvas class="iq-wf-fall" id="iqWfFall" width="512" height="150"></canvas>
+</div>
+<div class="iq-wf-foot">
+<span id="iqWfStatus">Idle - click Start PCM to stream lossless 48 kHz stereo PCM</span>
+<span id="iqWfCursor">--</span>
+</div>
+</div>
+<div class="guide-box" id="iqGuideBaseline">
+<div><b>OnAir</b> · <span data-i18n="guide_iq_onair"></span></div>
+<div><b>Dream</b> · <span data-i18n="guide_iq_dream"></span></div>
+<div><b>SDR++ / HDSDR</b> · <span data-i18n="guide_iq_sdr"></span></div>
+</div>
+<div class="guide-box hidden" id="iqGuideExp">
+<div><b>OnAir</b> · <span data-i18n="guide_iq_exp_onair"></span></div>
+<div><b>Dream / SDR++ / HDSDR</b> · <span data-i18n="guide_iq_exp_sdr"></span></div>
+</div>
+</div>
+<div class="msg" id="v3Msg" aria-live="polite"></div>
+</div>
+</div>
+<div class="audio-extra-box">
+<div class="audio-extra-row">
+<label class="field audio-fmt-field"><span data-i18n="audio_format">Format</span>
+<select id="audioFmt">
+<option value="pcm" data-i18n="audio_fmt_pcm"></option>
+<option value="adpcm" data-i18n="audio_fmt_adpcm"></option>
+</select>
+</label>
+<div class="audio-meta">
+<span><span data-i18n="audio_rate">Bitrate</span> <b id="audioRate">--</b></span>
+<span><span data-i18n="audio_buffer">Buffer</span> <b id="audioBuf">--</b></span>
+<span><span data-i18n="audio_drops">Drops</span> <b id="audioDrops">0</b></span>
+</div>
+</div>
+<details class="drawer wave-drawer" id="waveDrawer">
+<summary data-i18n="audio_wave">Waveform</summary>
+<div class="drawer-body"><canvas class="audio-wave" id="audioWave" width="640" height="92"></canvas></div>
+</details>
+</div>
+</div>
+</details>
+</div>
 </main>
 <div class="footer">
 <a id="repoLink" href="https://github.com/wwek/tef6686-esp32-idf" target="_blank" rel="noopener noreferrer">github.com/wwek/tef6686-esp32-idf</a> · <span id="boardId">--</span> · <span data-i18n="status_firmware">Firmware</span> <span id="fw">--</span> · <span id="commit">--</span> · <span id="builddate">--</span> · <span data-i18n="status_uptime">Uptime</span> <span id="uptime">--</span>
@@ -1424,11 +1433,11 @@ stereo.className='pill '+(d.stereo?'good':'info');
 }
 const seek=document.getElementById('seekPill');
 if(seek)seek.classList.toggle('hidden',!d.seeking);
-const rdsBox=document.getElementById('rdsBox');
-if(rdsBox){
 const showRds=(currentBand==='FM'||currentBand==='OIRT')&&lastV3RawMode==='off';
-rdsBox.classList.toggle('hidden',!showRds);
-}
+const rdsBox=document.getElementById('rdsBox');
+if(rdsBox)rdsBox.classList.toggle('hidden',!showRds);
+const rdsMini=document.getElementById('rdsMiniBar');
+if(rdsMini)rdsMini.classList.toggle('hidden',!showRds);
 if(Number.isFinite(d.level))updateLevel(d.level);
 if(Number.isFinite(d.snr))updateSnr(d.snr);
 updateWorkBadge();
@@ -1546,6 +1555,7 @@ currentQuality=d;
 if(Number.isFinite(d.level))updateLevel(d.level);
 if(Number.isFinite(d.snr))updateSnr(d.snr);
 text('bwPill',d.bw?('BW '+d.bw+' kHz'):'BW --');
+text('coreBw',d.bw?(d.bw+' kHz'):'--');
 text('usn',Number.isFinite(d.usn)?(d.usn+'%'):'--');
 text('wam',Number.isFinite(d.wam)?(d.wam+'%'):'--');
 const offStr=Number.isFinite(d.offset)?((d.offset>0?'+':'')+d.offset+' kHz'):'--';
@@ -1575,6 +1585,8 @@ if(fill){fill.style.width=p+'%';fill.className='fill '+meterClass(p);}
 const txt=value.toFixed(1)+' dBf';
 text('levelv',txt);
 text('instSig',txt);
+const cd=document.getElementById('coreDbf');
+if(cd){cd.innerHTML=value.toFixed(1)+' <small style="font-size:.58em;color:var(--inst-muted)">dBf</small>';}
 const dbuvEl=document.getElementById('levelDbuv');
 if(dbuvEl){
 const isFmLike=currentBand==='FM'||currentBand==='OIRT';
@@ -1589,6 +1601,8 @@ const txt=value+' dB';
 text('snrv',txt);
 text('snrvBar',txt);
 text('instSnr',txt);
+const cs=document.getElementById('coreSnr');
+if(cs){cs.innerHTML=value+' <small style="font-size:.58em;color:var(--inst-muted)">dB</small>';}
 renderSnrSegs(value);
 }
 let currentRdsData=null;
@@ -1606,6 +1620,10 @@ ps.className='rds-ps'+(lps?' long':'')+(shownPs&&shownPs!=='--------'?'':' empty
 const lpsBadge=document.getElementById('rdslps');
 if(lpsBadge)lpsBadge.hidden=!lps;
 text('rdsrt',d.rt||'');
+const mPs=document.getElementById('rdsMiniPs');
+if(mPs){mPs.textContent=shownPs;mPs.className='rds-mini-ps'+(shownPs&&shownPs!=='--------'?'':' empty');}
+text('rdsMiniPi','PI:'+(d.pi||'----'));
+text('rdsMiniRt',(d.rt&&d.rt.trim())?d.rt.trim():'');
 const piEl=document.getElementById('rdspi');
 if(piEl){
 piEl.textContent='PI:'+(d.pi||'----');
@@ -2503,6 +2521,16 @@ if(vis){if(m==='disc'||m==='iq')hasRaw=true;else hasNorm=true;}
 });
 const sep=document.getElementById('modeSep');
 if(sep)sep.classList.toggle('hidden',!(hasNorm&&hasRaw));
+const sel=document.getElementById('demodSelect');
+if(sel){
+for(let i=0;i<sel.options.length;i++){
+const opt=sel.options[i],m=opt.value;
+const isCur=m===cur,sup=modeSupported(m),vis=(allowed.indexOf(m)>=0&&sup)||isCur;
+opt.hidden=!vis;
+opt.disabled=!sup&&!isCur;
+}
+if(sel.value!==cur)sel.value=cur;
+}
 }
 function applyCaps(){
 const caps=capabilities||{};
@@ -2626,6 +2654,13 @@ showEl('discPanel',mode==='disc');
 showEl('iqPanel',mode==='iq');
 if(mode==='iq')iqWfSyncStatus();
 else iqWfStopLoop();
+const optDrawer=document.getElementById('optionsDrawer');
+if(optDrawer&&(isDec||mode==='disc'||mode==='iq')&&optDrawer.dataset.lastSpecial!==mode){
+optDrawer.open=true;
+optDrawer.dataset.lastSpecial=mode;
+}else if(optDrawer&&!(isDec||mode==='disc'||mode==='iq')){
+optDrawer.dataset.lastSpecial='';
+}
 renderPills();
 syncDiscProfileOptions();
 renderIqHints();
@@ -2646,11 +2681,15 @@ text('rawBannerText',tr('raw_banner',{detail}));
 updateBandButtons();
 updateModeBar();
 updateModeContext();
+const showRds=(currentBand==='FM'||currentBand==='OIRT')&&raw==='off';
 const rdsBox=document.getElementById('rdsBox');
-if(rdsBox)rdsBox.classList.toggle('hidden',!((currentBand==='FM'||currentBand==='OIRT')&&raw==='off'));
+if(rdsBox)rdsBox.classList.toggle('hidden',!showRds);
+const rdsMini=document.getElementById('rdsMiniBar');
+if(rdsMini)rdsMini.classList.toggle('hidden',!showRds);
 updateInstBar();
 updateWorkBadge();
-if(typeof syncLiveIqAvailability==='function')syncLiveIqAvailability();
+if(typeof specAutoSelectMode==='function')specAutoSelectMode(false);
+else if(typeof syncLiveIqAvailability==='function')syncLiveIqAvailability();
 }
 async function refreshExt(){
 try{const r=await fetch('/api/tuner-ext');if(r.ok){applyExtState(await r.json());updateV3UI();}}catch(_e){}
@@ -3240,6 +3279,50 @@ let rdsFrameRing=[],rdsLastSigByGrp={},rdsLastPiFreq='';
 let sweepAuto=false,sweepPollTimer=null,sweepAutoTimer=null,sweepInFlight=false;
 let sweepAutoScale=true,sweepPeakHold=false,sweepPeakLevels=null,sweepLastData=null,sweepLastGen=0;
 let specHoverX=-1,pendingSweepAction=null,pendingLiveAction=null;
+let specLastGroup='',specUserTabByGroup={iq:null,wfm:null};
+let liveUserPaused=false,mpxUserPaused=false;
+let liveUiSig='',liveLastHint='',liveMsgDirty=false;
+let liveWfImg=null,liveWfImgW=0,liveWfImgH=0,liveWfHexLut=null;
+const liveWfPalLut=[null,null,null];
+function specCurrentGroup(){
+if(lastV3RawMode!=='off')return 'raw';
+return currentDemod==='wfm'?'wfm':'iq';
+}
+function liveWfEnsurePal(){
+if(!liveWfHexLut){
+liveWfHexLut=new Uint8Array(128);
+for(let i=0;i<10;i++)liveWfHexLut[48+i]=i;
+for(let i=0;i<6;i++){liveWfHexLut[65+i]=10+i;liveWfHexLut[97+i]=10+i;}
+}
+if(!liveWfPalLut[liveTheme]){
+const pal=new Uint8Array(16*3);
+for(let c=0;c<16;c++){
+const rgb=livePaletteRgb(c,liveTheme);
+pal[c*3]=rgb[0];pal[c*3+1]=rgb[1];pal[c*3+2]=rgb[2];
+}
+liveWfPalLut[liveTheme]=pal;
+}
+return liveWfPalLut[liveTheme];
+}
+function specLiveUiSig(){
+return [
+specMode,liveRunning?1:0,liveZoom,liveTheme,
+(typeof liveIqStateKind==='function'?liveIqStateKind():''),
+liveLastData?1:0,liveLastError,
+currentBand,currentDemod,lastV3RawMode,
+liveSwitchBusy?1:0,liveIqZh()?1:0,
+(capabilities&&capabilities.live_iq===false)?0:1,
+(sweepLastData&&sweepLastData.running)?1:0
+].join('|');
+}
+function specUpdateLiveHint(d){
+const hint=document.getElementById('specHint');
+if(!hint||specMode!=='live')return;
+const zh=liveIqZh();
+const expTag=(d&&d.experimental)||(capabilities&&capabilities.live_iq_experimental)?(zh?' [V205 实验性 / 实机待验证]':' [V205 exp. / unverified on silicon]'):'';
+const txt=d?((zh?'中心 ':'Center ')+(d.center_hz/1000).toFixed(1)+' kHz · '+(zh?'调谐 ':'Dial ')+(d.dial_hz/1000).toFixed(2)+' kHz · Fs '+(d.rate_hz||0)+' Hz'+expTag):((zh?'40 kHz 复数 I/Q 实时频谱与瀑布图（AM/SSB/CW/SAM/NFM/AIR，实验）':'Non-intrusive 40 kHz complex I/Q spectrum & waterfall (AM/SSB/CW/SAM/NFM/AIR, exp.)')+expTag);
+if(txt!==liveLastHint){liveLastHint=txt;hint.textContent=txt;}
+}
 function specStopTimers(){
 if(mpxTimer){clearTimeout(mpxTimer);mpxTimer=null;}
 if(liveTimer){clearTimeout(liveTimer);liveTimer=null;}
@@ -3376,8 +3459,11 @@ if(tSwp)tSwp.classList.toggle('active',specMode==='sweep');
 showEl('specMpxControls',specMode==='mpx');
 showEl('specMpxDetails',specMode==='mpx');
 showEl('specLiveControls',specMode==='live');
+const stackEl=document.getElementById('specStack');
+if(stackEl)stackEl.classList.toggle('is-sweep',specMode==='sweep');
 const liveEmptyKind=(specMode==='live'&&typeof liveIqStateKind==='function')?liveIqStateKind():'';
-showEl('specWfWrap',(specMode==='mpx'&&mpxWaterfallOn)||(specMode==='live'&&(!liveEmptyKind||!!liveLastData)));
+const liveShowWf=(specMode==='live')&&(liveIqIsModeSupported()||!!liveLastData)&&liveEmptyKind!=='unsupported';
+showEl('specWfWrap',(specMode==='mpx'&&mpxWaterfallOn)||liveShowWf);
 showEl('specSweepControls',specMode==='sweep');
 const liveTog=document.getElementById('specLiveToggle');
 if(liveTog){liveTog.textContent=tr(liveRunning?'spec_stop':'spec_start');liveTog.className=liveRunning?'danger compact':'compact';}
@@ -3421,7 +3507,8 @@ if(specMode==='mpx')hint.textContent=tr('spec_mpx_hint');
 else if(specMode==='live'){
 const zh=liveIqZh();
 const expTag=(liveLastData&&liveLastData.experimental)||(capabilities&&capabilities.live_iq_experimental)?(zh?' [V205 实验性 / 实机待验证]':' [V205 exp. / unverified on silicon]'):'';
-hint.textContent=liveLastData?((zh?'中心 ':'Center ')+(liveLastData.center_hz/1000).toFixed(1)+' kHz · '+(zh?'调谐 ':'Dial ')+(liveLastData.dial_hz/1000).toFixed(2)+' kHz · Fs '+(liveLastData.rate_hz||0)+' Hz'+expTag):((zh?'40 kHz 复数 I/Q 实时频谱与瀑布图（AM/SSB/CW/SAM/NFM/AIR，实验）':'Non-intrusive 40 kHz complex I/Q spectrum & waterfall (AM/SSB/CW/SAM/NFM/AIR, exp.)')+expTag);
+liveLastHint=liveLastData?((zh?'中心 ':'Center ')+(liveLastData.center_hz/1000).toFixed(1)+' kHz · '+(zh?'调谐 ':'Dial ')+(liveLastData.dial_hz/1000).toFixed(2)+' kHz · Fs '+(liveLastData.rate_hz||0)+' Hz'+expTag):((zh?'40 kHz 复数 I/Q 实时频谱与瀑布图（AM/SSB/CW/SAM/NFM/AIR，实验）':'Non-intrusive 40 kHz complex I/Q spectrum & waterfall (AM/SSB/CW/SAM/NFM/AIR, exp.)')+expTag);
+hint.textContent=liveLastHint;
 }
 else if(sweepLastData&&sweepLastData.running&&sweepLastData.total>0){
 const pctVal=Math.round((sweepLastData.scanned*100)/sweepLastData.total);
@@ -3431,6 +3518,7 @@ hint.textContent=tr('spec_sweep_done',{lo:specFormatFreq(sweepLastData.band,swee
 }else hint.textContent=tr('spec_sweep_hint');
 }
 specUpdateBadge();
+liveUiSig=specLiveUiSig();
 }
 function specPrepCanvas(){
 const canvas=document.getElementById('specCanvas');
@@ -3717,7 +3805,7 @@ if(c0){c0.fillStyle='#05080d';c0.fillRect(0,0,cw,ch);}
 }
 const ctx=canvas.getContext('2d');
 if(!ctx)return;
-const padL=40,padR=10,pw=Math.max(10,cw-padL-padR);
+const padL=cw<500?30:40,padR=10,pw=Math.max(10,cw-padL-padR);
 const rowH=2;
 ctx.drawImage(canvas,0,0,cw,ch-rowH,0,rowH,cw,ch-rowH);
 ctx.fillStyle='#05080d';
@@ -3747,7 +3835,8 @@ const g=specPrepCanvas();
 if(!g)return;
 const {ctx,w,h}=g;
 ctx.textBaseline='alphabetic';
-const padL=40,padR=10,padT=18,padB=22;
+const narrow=w<500;
+const padL=narrow?30:40,padR=10,padT=18,padB=22;
 const pw=w-padL-padR,ph=h-padT-padB;
 ctx.fillStyle='#080c12';
 ctx.fillRect(0,0,w,h);
@@ -3757,26 +3846,26 @@ const xAt=f=>padL+(f/73)*pw;
 // Sub-band shaded zones (0-15k L+R, 23-53k L-R, 55-59k RDS, >60k SCA/RDS2/DARC).
 const zones=polar?[
 {a:0,b:15,bg:'rgba(56,189,248,0.06)',lbl:'L+R',col:'#38bdf8'},
-{a:20,b:42.5,bg:'rgba(34,197,94,0.06)',lbl:'Polar 31.25k',col:'#22c55e'},
+{a:20,b:42.5,bg:'rgba(34,197,94,0.06)',lbl:narrow?'31.25k':'Polar 31.25k',col:'#22c55e'},
 {a:55,b:59,bg:'rgba(129,140,248,0.09)',lbl:'RDS',col:'#818cf8'},
-{a:60,b:73,bg:'rgba(249,115,22,0.055)',lbl:'SCA/RDS2',col:'#f97316'}
+{a:60,b:73,bg:'rgba(249,115,22,0.055)',lbl:narrow?'SCA':'SCA/RDS2',col:'#f97316'}
 ]:[
-{a:0,b:15,bg:'rgba(56,189,248,0.065)',lbl:'0-15k L+R',col:'#38bdf8'},
+{a:0,b:15,bg:'rgba(56,189,248,0.065)',lbl:narrow?'L+R':'0-15k L+R',col:'#38bdf8'},
 {a:18.2,b:19.8,bg:'rgba(245,158,11,0.11)',lbl:'',col:'#f59e0b'},
-{a:23,b:53,bg:'rgba(34,197,94,0.055)',lbl:'23-53k L-R (38k)',col:'#22c55e'},
-{a:55,b:59,bg:'rgba(129,140,248,0.09)',lbl:'57k RDS',col:'#818cf8'},
-{a:60,b:73,bg:'rgba(249,115,22,0.055)',lbl:'>60k SCA/RDS2',col:'#f97316'}
+{a:23,b:53,bg:'rgba(34,197,94,0.055)',lbl:narrow?'L-R (38k)':'23-53k L-R (38k)',col:'#22c55e'},
+{a:55,b:59,bg:'rgba(129,140,248,0.09)',lbl:narrow?'RDS':'57k RDS',col:'#818cf8'},
+{a:60,b:73,bg:'rgba(249,115,22,0.055)',lbl:narrow?'SCA':'>60k SCA/RDS2',col:'#f97316'}
 ];
 ctx.font='10px SFMono-Regular,Consolas,monospace';
 zones.forEach(z=>{
 const x0=xAt(z.a),x1=xAt(z.b);
 ctx.fillStyle=z.bg;
 ctx.fillRect(x0,padT,x1-x0,ph);
-if(z.lbl&&(x1-x0)>=34){
+if(z.lbl&&(x1-x0)>=(narrow?28:34)){
 ctx.fillStyle=z.col;
-ctx.textAlign='center';
+ctx.textAlign=z.b>=73?'right':'center';
 ctx.textBaseline='top';
-ctx.fillText(z.lbl,(x0+x1)/2,4);
+ctx.fillText(z.lbl,z.b>=73?x1-2:(x0+x1)/2,4);
 }
 });
 ctx.font='11px SFMono-Regular,Consolas,monospace';
@@ -3812,6 +3901,7 @@ markers.forEach(m=>{
 const x=xAt(m.f);
 ctx.strokeStyle=m.c;
 ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+ph);ctx.stroke();
+if(narrow&&(m.f===15||m.f===60))return;
 ctx.fillStyle=m.f===19||m.f===31.25?'#f59e0b':m.f===38?'#22c55e':m.f===57?'#818cf8':'#8092a8';
 ctx.fillText(m.t,x,padT+ph+5);
 });
@@ -4261,6 +4351,60 @@ specUpdateButtons();
 specDrawLive();
 }
 }
+function specAutoSelectMode(force){
+const grp=specCurrentGroup();
+const grpChanged=(grp!==specLastGroup);
+if(grpChanged){
+specLastGroup=grp;
+if(grp==='iq'){liveUserPaused=false;liveLastError='';}
+else if(grp==='wfm'){mpxUserPaused=false;}
+}
+if(grp==='raw'){
+if(liveRunning)specSetLiveRunning(false,true);
+if(mpxRunning)specSetMpxRunning(false);
+if(typeof syncLiveIqAvailability==='function')syncLiveIqAvailability();
+return;
+}
+if(grp==='iq'&&!(capabilities&&capabilities.live_iq===false)){
+const wantTab=(specUserTabByGroup.iq==='sweep')?'sweep':'live';
+if((force||grpChanged||specMode==='mpx')&&specMode!==wantTab){
+if(mpxRunning)specSetMpxRunning(false);
+specMode=wantTab;
+liveLastError='';
+specWfClear();
+specUpdateButtons();
+specRedrawCurrent();
+}
+if(specMode==='live'&&!liveUserPaused&&!liveRunning&&!liveLastError&&!document.hidden&&window.AuthBar&&AuthBar.getToken()){
+specSetLiveRunning(true,true);
+}else if(force||grpChanged){
+specUpdateButtons();
+specRedrawCurrent();
+}
+return;
+}
+if(grp==='wfm'){
+const wantTab=(specUserTabByGroup.wfm==='sweep')?'sweep':'mpx';
+if(liveRunning)specSetLiveRunning(false,true);
+if((force||grpChanged)&&specMode!==wantTab){
+specMode=wantTab;
+liveLastData=null;
+liveLastError='';
+specWfClear();
+specUpdateButtons();
+specRedrawCurrent();
+}
+if(specMode==='mpx'&&!mpxUserPaused&&!mpxRunning&&!document.hidden){
+mpxWaterfallOn=true;
+specSetMpxRunning(true);
+}else if(force||grpChanged){
+specUpdateButtons();
+specRedrawCurrent();
+}
+return;
+}
+syncLiveIqAvailability();
+}
 function syncLiveIqAvailability(){
 if(specMode!=='live')return;
 if(liveRunning&&!liveIqIsModeSupported()){
@@ -4356,7 +4500,7 @@ if(!ch||!ro||!wf||!sourceCanvas||wf.classList.contains('hidden'))return;
 const w=sourceCanvas.getBoundingClientRect().width||sourceCanvas.clientWidth||880;
 const wfWrap=document.getElementById('specWfWrap');
 if(wfWrap&&wfWrap.classList.contains('hidden')){specHideWfCrosshair();return;}
-const pads=(specMode==='live')?specLivePadX(w):{padL:40,padR:10};
+const pads=(specMode==='live')?specLivePadX(w):(specMode==='mpx'&&w<500?{padL:30,padR:10}:{padL:40,padR:10});
 const padL=pads.padL,padR=pads.padR,pw=Math.max(10,w-padL-padR);
 if(localX<padL||localX>padL+pw){specHideWfCrosshair();return;}
 let label='';
@@ -4373,7 +4517,7 @@ const frac=(localX-padL)/pw;
 const rawKhz=sweepLastData.start_khz+frac*(sweepLastData.end_khz-sweepLastData.start_khz);
 label=specFormatFreq(sweepLastData.band,rawKhz);
 }else if(specMode==='mpx'&&mpxLastData){
-const maxK=mpxIsOirtPolar(mpxLastData)?78:75;
+const maxK=73;
 const khz=((localX-padL)/pw)*maxK;
 label=khz.toFixed(1)+' kHz';
 }
@@ -4474,21 +4618,29 @@ const rowH=2;
 ctx.drawImage(canvas,0,0,cw,ch-rowH,0,rowH,cw,ch-rowH);
 ctx.fillStyle=liveTheme===0?'#f6f1e7':'#05080d';
 ctx.fillRect(0,0,cw,rowH);
-const img=ctx.createImageData(pw,rowH);
-const data=img.data;
+if(!liveWfImg||liveWfImgW!==pw||liveWfImgH!==rowH){
+liveWfImg=ctx.createImageData(pw,rowH);liveWfImgW=pw;liveWfImgH=rowH;
+}
+const data=liveWfImg.data;
+const pal=liveWfEnsurePal();
+const hex=liveWfHexLut;
+const wfStr=d.wf;
 const {spanHz,centerHz,dialHz,leftHz}=specLiveBounds(d);
 const baseHz=centerHz-20000;
+const invStep=spanHz/((pw-1)*80);
+const startIdx=(leftHz-baseHz)/80;
 for(let x=0;x<pw;x++){
-const hz=leftHz+(x/(pw-1))*spanHz;
-const idx=Math.round((hz-baseHz)/80);
-const code=(idx>=0&&idx<501)?(parseInt(d.wf[idx],16)||0):0;
-const rgb=livePaletteRgb(code,liveTheme);
-for(let y=0;y<rowH;y++){
-const off=(y*pw+x)*4;
-data[off]=rgb[0];data[off+1]=rgb[1];data[off+2]=rgb[2];data[off+3]=255;
+const idx=Math.round(startIdx+x*invStep);
+const ch=(idx>=0&&idx<501)?wfStr.charCodeAt(idx):48;
+const code=(ch<128)?hex[ch]:0;
+const po=code*3;
+const r=pal[po],g=pal[po+1],b=pal[po+2];
+const off0=x*4;
+data[off0]=r;data[off0+1]=g;data[off0+2]=b;data[off0+3]=255;
+const off1=off0+pw*4;
+data[off1]=r;data[off1+1]=g;data[off1+2]=b;data[off1+3]=255;
 }
-}
-ctx.putImageData(img,padL,0);
+ctx.putImageData(liveWfImg,padL,0);
 const dx=Math.round(padL+((dialHz-leftHz)/spanHz)*pw);
 if(dx>=padL&&dx<padL+pw){ctx.fillStyle='rgba(239,68,68,0.65)';ctx.fillRect(dx,0,1,rowH);}
 }
@@ -4520,6 +4672,7 @@ if(Date.now()-livePendingSince>10000){
 liveRunning=false;
 livePendingSince=0;
 liveLastError=liveIqT('pending_slow');
+liveMsgDirty=true;
 const el=document.getElementById('specMsg');
 if(el){el.textContent=liveLastError;el.className='msg warn';}
 specUpdateButtons();
@@ -4535,13 +4688,19 @@ if(el){el.textContent=liveLastError;el.className='msg err';}
 liveRunning=false;
 specUpdateButtons();
 }else{
+const hadNoData=!liveLastData;
+const hadErr=!!liveLastError;
 livePendingSince=0;
 liveLastError='';
 liveLastData=d;
 specDrawLive();
 specLiveWfPush(d);
+if(hadNoData||hadErr||specLiveUiSig()!==liveUiSig){
 specUpdateButtons();
-setMsgKey('specMsg','',null,'');
+}else{
+specUpdateLiveHint(d);
+}
+if(liveMsgDirty){liveMsgDirty=false;setMsgKey('specMsg','',null,'');}
 }
 }catch(e){
 if(AuthBar.handleAuthError(e)){liveRunning=false;livePendingSince=0;liveLastError='';specUpdateButtons();specDrawLive();return;}
@@ -4566,7 +4725,7 @@ liveRunning=false;specUpdateButtons();specDrawLive();
 }finally{
 liveInFlight=false;
 if(liveRunning&&specMode==='live'&&!document.hidden){
-liveTimer=setTimeout(specLiveTick,140);
+liveTimer=setTimeout(specLiveTick,15);
 }
 }
 }
@@ -4666,7 +4825,7 @@ text('mpxRangeVal','-'+((d.range_db)||60)+' dB');
 const rateKhz=Number.isFinite(d.rate_hz)&&d.rate_hz>0?((d.rate_hz/1000).toFixed(1)+' kHz'):'--';
 text('mpxRateVal','Fs '+rateKhz);
 const binHzTxt=Number.isFinite(d.rate_hz)&&d.rate_hz>0?(d.rate_hz/512).toFixed(1):'317.4';
-text('specMpxEstNote',(window.I18N&&I18N.lang()==='zh')?('近似估算 · ~'+binHzTxt+' Hz FFT bin'):('Approx. · ~'+binHzTxt+' Hz FFT bin'));
+text('specMpxEstNote',liveIqZh()?('近似估算 · ~'+binHzTxt+' Hz FFT bin'):('Approx. · ~'+binHzTxt+' Hz FFT bin'));
 const stereoActive=!!(currentStatus&&currentStatus.stereo);
 text('mpxStereoMode',d.polar?'OIRT Polar':(polarScale?'OIRT 31.25k':(stereoActive?tr('status_stereo'):tr('status_mono'))));
 if(Array.isArray(d.bins)&&d.bins.length>=240){
@@ -5036,7 +5195,7 @@ setMsgKey('specMsg','spec_err',{err:e.message||'network'},'err');
 }finally{
 mpxInFlight=false;
 if(mpxRunning&&specMode==='mpx'&&!document.hidden){
-mpxTimer=setTimeout(specMpxTick,160);
+mpxTimer=setTimeout(specMpxTick,90);
 }
 }
 }
@@ -5113,18 +5272,33 @@ specSweepPoll();
 specUpdateButtons();
 }
 function specSwitchTab(mode){
+const grp=specCurrentGroup();
+if(grp==='iq'||grp==='wfm')specUserTabByGroup[grp]=mode;
 specMode=mode;
 specHoverX=-1;
 text('specCursor','');
 setMsgKey('specMsg','',null,'');
+liveMsgDirty=false;
 if(mode!=='mpx'&&mpxRunning)specSetMpxRunning(false);
 if(mode!=='live'&&liveRunning)specSetLiveRunning(false,true);
 if(mode==='sweep'){
 specSweepPoll();
 }else if(mode==='live'){
+liveUserPaused=false;
 liveLastError='';
 if(!liveIqIsModeSupported())liveLastData=null;
 specWfClear();
+if(liveIqIsModeSupported()&&!document.hidden&&window.AuthBar&&AuthBar.getToken()){
+specSetLiveRunning(true,true);
+return;
+}
+}else if(mode==='mpx'){
+mpxUserPaused=false;
+if(!mpxRunning&&!document.hidden&&currentDemod==='wfm'&&lastV3RawMode==='off'){
+mpxWaterfallOn=true;
+specSetMpxRunning(true);
+return;
+}
 }
 specUpdateButtons();
 specRedrawCurrent();
@@ -5267,7 +5441,7 @@ canvas.addEventListener('touchcancel',()=>{touchState=null;},{passive:true});
 (function initSpectrumUI(){
 specPopulateSwBands();
 const mpxDrawer=document.getElementById('mpxDetailsDrawer');
-if(mpxDrawer)mpxDrawer.open=window.innerWidth>=1024;
+if(mpxDrawer)mpxDrawer.open=false;
 const bind=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el.addEventListener(ev,fn);};
 bind('ctxToggleBtn','click',()=>{
 const card=document.getElementById('modeContextCard');
@@ -5279,11 +5453,12 @@ syncMobileCtxCollapse();
 bind('specTabMpx','click',()=>specSwitchTab('mpx'));
 bind('specTabLive','click',()=>specSwitchTab('live'));
 bind('specTabSweep','click',()=>specSwitchTab('sweep'));
-bind('specLiveToggle','click',()=>specSetLiveRunning(!liveRunning,true));
+bind('demodSelect','change',e=>{if(e.target&&e.target.value)onModeClick(e.target.value);});
+bind('specLiveToggle','click',()=>{liveUserPaused=liveRunning;specSetLiveRunning(!liveRunning,true);});
 bind('specLiveZoom','click',()=>{liveZoom=(liveZoom+1)%4;specWfClear();specUpdateButtons();specDrawLive();});
 bind('specLiveTheme','click',()=>{liveTheme=(liveTheme+1)%3;specWfClear();specUpdateButtons();specDrawLive();});
 bind('specLiveWfClear','click',()=>specWfClear());
-bind('specMpxToggle','click',()=>specSetMpxRunning(!mpxRunning));
+bind('specMpxToggle','click',()=>{mpxUserPaused=mpxRunning;specSetMpxRunning(!mpxRunning);});
 bind('specMpxHold','click',()=>{mpxPeakHold=!mpxPeakHold;if(mpxPeakHold&&mpxLastData&&Array.isArray(mpxLastData.bins))mpxPeakBins=mpxLastData.bins.slice();specUpdateButtons();specDrawMpx();});
 bind('specMpxSmooth','click',()=>{mpxSmoothMode=(mpxSmoothMode+1)%3;mpxSmoothBins=null;specUpdateButtons();specDrawMpx();});
 bind('specMpxWaterfall','click',()=>{mpxWaterfallOn=!mpxWaterfallOn;specUpdateButtons();if(mpxWaterfallOn&&mpxLastData)specWfPush(mpxLastData);});
@@ -5335,6 +5510,7 @@ fetch('/api/spectrum/live-iq',{method:'POST',keepalive:true,headers:{'Content-Ty
 });
 specUpdateButtons();
 specRedrawCurrent();
+specAutoSelectMode(true);
 })();
 loadAudioPrefs();
 updateAudioButtons();
@@ -5374,7 +5550,7 @@ loadPresets();
 if(pendingPresetAction){const fn=pendingPresetAction;pendingPresetAction=null;fn();}
 if(pendingSweepAction){const fn=pendingSweepAction;pendingSweepAction=null;fn();}
 if(pendingLiveAction){const fn=pendingLiveAction;pendingLiveAction=null;fn();}
-else if(specMode==='live'){liveLastError='';specUpdateButtons();specDrawLive();}
+else{liveUserPaused=false;liveLastError='';if(typeof specAutoSelectMode==='function')specAutoSelectMode(false);}
 poll();
 },
 onCancel(){
@@ -5399,6 +5575,7 @@ if(specMode==='live'){specUpdateButtons();specDrawLive();}
 if(window.I18N){
 I18N.init('status_title');
 updateV3UI();
+if(typeof specUpdateButtons==='function')specUpdateButtons();
 document.addEventListener('i18nchange',()=>{
 Object.keys(msgStates).forEach(id=>{
 const st=msgStates[id];
@@ -5467,6 +5644,10 @@ const wrap=document.getElementById('presetsChips');
 const expBtn=document.getElementById('presetsExpandBtn');
 const zh=presetLangZh();
 text('presetsTitle',zh?'收藏':'Presets');
+text('presetsDrawerSummary',zh?'收藏电台 (Presets)':'Presets');
+text('signalDrawerSummary',zh?'信号质量与 RDS 详情':'Signal & RDS Details');
+text('optionsDrawerSummary',zh?'模式与音频选项':'Mode & Audio Options');
+text('railSignalLbl',zh?'信号':'Signal');
 text('presetsAddBtn',zh?'+ 当前台':'+ Current');
 text('presetLabelCaption',zh?'名称':'Label');
 text('presetSlotCaption',zh?'槽位 (1-64)':'Slot (1-64)');
@@ -5642,6 +5823,8 @@ presetMsg((e&&e.message)||'delete failed','err');
 (function initPresetsUI(){
 const bind=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el.addEventListener(ev,fn);};
 bind('presetStarBtn','click',()=>{
+const dr=document.getElementById('presetsDrawer');
+if(dr)dr.open=true;
 const cur=findCurrentPreset();
 openPresetEditor(cur||null);
 });
