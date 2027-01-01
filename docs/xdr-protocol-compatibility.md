@@ -166,9 +166,9 @@
   - `@SIG` 状态**绝不持久化到 NVS**，重启固定为 `off`。
   - 仅在 LW/MW/SW（AM 段）允许探测器式 `if`/`iq`（否则回 `@ERR,band,iq_am_band_only`）；`iq,mem` 在非 FM/OIRT 且非 WFM 的当前解调上运行，FM/OIRT 回 `@ERR,band,iq_memory_not_fm`，其余不支持的路径回 `@ERR,state`。
 - `disc` 波段门控：`fm28|fm32|fm36|fm42|fm48` 仅适用于 FM/OIRT/VHF/UHF 族（`46..327.1 MHz`，否则回 `@ERR,band,disc_fm_only`）；`nfm12|nfm17` 仅适用于 AM/LW/MW/SW（`5 kHz..32.766 MHz`）及 AIR（`108..327.1 MHz`，否则回 `@ERR,band,disc_am_only`）。频率对齐错误仍回 `@ERR,range`。
-  - 硬件不支持复数 I/Q（如 TEF6686 V102）请求 `@SIG,iq,...` 时回 `@ERR,unsupported,chip`。
+  - 硬件不支持对应探测器式复数 I/Q 时（如 TEF6686 V102 请求 `@SIG,iq,zero_if|offset6|offset8|offset12`）回 `@ERR,unsupported,chip`；`@SIG,iq,mem` 在 V102/V205 均已接线，但连续内存 IQ 尚未硅片实测，回显固定 `draft=1`。
   - 进入失败必须完整回滚内部状态并恢复常规解调路径。
-  - `V205` 实验复数 I/Q 补丁在回显与 `@CAP` 中如实标记 `draft=1`。
+  - `V205` 实验复数 I/Q 补丁以及 V102/V205 连续内存 IQ（`mem`）在回显与状态中如实标记 `draft=1`。
 
 ### 4.4 Optional 可选扩展（严格经 `@CAP` 门控，禁止再新增零碎顶级 `@` 命令）
 

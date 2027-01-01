@@ -3507,7 +3507,8 @@ static esp_err_t tef_iq_enter_locked(tef_iq_mode_t mode, int32_t offset_hz, uint
         s_iq_offset_hz = 0;
         s_iq_am_filter_choice = am_filter_choice;
         s_iq_shift = 0;
-        s_iq_draft = false;
+        // Continuous memory IQ has not been measured on silicon yet.
+        s_iq_draft = true;
         return ESP_OK;
     }
     if (mode == TEF_IQ_LOWIF12) {
