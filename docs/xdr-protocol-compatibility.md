@@ -158,13 +158,13 @@
 | `@SIG,off` | 退出基带直出，恢复普通解调音频（AF）与后处理 | `off` |
 | `@SIG,disc,<profile>` | 鉴频器原始基带直出（`nfm12\|nfm17\|fm28\|fm32\|fm36\|fm42\|fm48`） | `real_disc` |
 | `@SIG,if[,<bw_khz>]` | 实信号低中频（Low-IF，`L=R`，单声道麦克风可用；中心频率由固件回显 `center=`，TEF6686 当前为 `12000`） | `real_if` |
-| `@SIG,iq,<zero_if\|offset6\|offset8\|offset12>[,<bw_khz>]` | 双声道复数正交 I/Q（`L=I, R=Q`） | `complex_iq` |
+| `@SIG,iq,<mem\|zero_if\|offset6\|offset8\|offset12>[,<bw_khz>]` | 双声道复数正交 I/Q（`L=I, R=Q`）；`mem` 为 DSP 内存环原样 IQ（无带宽参数，仅非 FM/WFM/polar 模式） | `complex_iq` |
 
 - **统一回显**（砍掉重复键 `offset=` 与 `experimental=`）：
   `@SIG,<off|disc|if|iq>[,<profile|submode>],fmt=<off|real_disc|real_if|complex_iq>,fs=<hz>,center=<hz>,bw=<hz>,draft=<0|1>`
 - **安全边界**：
   - `@SIG` 状态**绝不持久化到 NVS**，重启固定为 `off`。
-  - 仅在 LW/MW/SW（AM 段）允许 `if`/`iq`（否则回 `@ERR,band,iq_am_band_only`）。
+  - 仅在 LW/MW/SW（AM 段）允许探测器式 `if`/`iq`（否则回 `@ERR,band,iq_am_band_only`）；`iq,mem` 在非 FM/OIRT 且非 WFM 的当前解调上运行，FM/OIRT 回 `@ERR,band,iq_memory_not_fm`，其余不支持的路径回 `@ERR,state`。
 - `disc` 波段门控：`fm28|fm32|fm36|fm42|fm48` 仅适用于 FM/OIRT/VHF/UHF 族（`46..327.1 MHz`，否则回 `@ERR,band,disc_fm_only`）；`nfm12|nfm17` 仅适用于 AM/LW/MW/SW（`5 kHz..32.766 MHz`）及 AIR（`108..327.1 MHz`，否则回 `@ERR,band,disc_am_only`）。频率对齐错误仍回 `@ERR,range`。
   - 硬件不支持复数 I/Q（如 TEF6686 V102）请求 `@SIG,iq,...` 时回 `@ERR,unsupported,chip`。
   - 进入失败必须完整回滚内部状态并恢复常规解调路径。

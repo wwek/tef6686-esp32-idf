@@ -1437,7 +1437,13 @@ static bool ext_enter_iq_common(xdr_ext_ctx_t *e, tef_iq_mode_t mode,
         return false;
     }
     tuner_state_t tuner_state = tuner_controller_get_state();
-    if (!band_mode_is_am(tuner_state.active_band)) {
+    if (mode == TEF_IQ_MEMORY) {
+        if (tuner_state.active_band == TEF_BAND_FM ||
+            tuner_state.active_band == TEF_BAND_OIRT) {
+            ext_send_error_detail(e, "band", "iq_memory_not_fm");
+            return false;
+        }
+    } else if (!band_mode_is_am(tuner_state.active_band)) {
         ext_send_error_detail(e, "band", "iq_am_band_only");
         return false;
     }
@@ -1445,7 +1451,12 @@ static bool ext_enter_iq_common(xdr_ext_ctx_t *e, tef_iq_mode_t mode,
         ext_send_error_detail(e, "unsupported", "chip");
         return false;
     }
-    if (mode == TEF_IQ_STEREO_OFFSET) {
+    if (mode == TEF_IQ_MEMORY) {
+        if (!iq_caps.memory_iq_supported) {
+            ext_send_error_detail(e, "unsupported", "chip");
+            return false;
+        }
+    } else if (mode == TEF_IQ_STEREO_OFFSET) {
         if (!iq_caps.stereo_offset_supported) {
             ext_send_error_detail(e, "unsupported", "chip");
             return false;
@@ -1510,7 +1521,7 @@ static bool ext_enter_iq_common(xdr_ext_ctx_t *e, tef_iq_mode_t mode,
 //   @SIG,off
 //   @SIG,disc,<nfm12|nfm17|fm28|fm32|fm36|fm42|fm48>
 //   @SIG,if[,<bw_khz>]
-//   @SIG,iq,<zero_if|offset6|offset8|offset12>[,<bw_khz>]
+//   @SIG,iq,<mem|zero_if|offset6|offset8|offset12>[,<bw_khz>]
 static void ext_handle_sig(xdr_ext_ctx_t *e, char **tokens, int count)
 {
     if (count < 2 || !tokens[1][0]) {
@@ -1610,7 +1621,7 @@ static void ext_handle_sig(xdr_ext_ctx_t *e, char **tokens, int count)
 
     if (strcasecmp(kind, "iq") == 0) {
         if (count < 3 || count > 4 || !tokens[2][0]) {
-            ext_send_error_detail(e, "arg", "usage=@SIG,iq,<zero_if|offset6|offset8|offset12>[,<bw_khz>]");
+            ext_send_error_detail(e, "arg", "usage=@SIG,iq,<mem|zero_if|offset6|offset8|offset12>[,<bw_khz>]");
             return;
         }
         const char *sub = tokens[2];
@@ -1618,7 +1629,11 @@ static void ext_handle_sig(xdr_ext_ctx_t *e, char **tokens, int count)
         int32_t offset_hz = 0;
         uint8_t bw_khz = 17U; // Omit bw_khz => chip max supported bandwidth.
         const char *sub_name = NULL;
-        if (strcasecmp(sub, "zero_if") == 0) {
+        if (strcasecmp(sub, "mem") == 0) {
+            mode = TEF_IQ_MEMORY;
+            offset_hz = 0;
+            sub_name = "mem";
+        } else if (strcasecmp(sub, "zero_if") == 0) {
             mode = TEF_IQ_ZERO_IF;
             offset_hz = 0;
             sub_name = "zero_if";
@@ -1642,10 +1657,17 @@ static void ext_handle_sig(xdr_ext_ctx_t *e, char **tokens, int count)
             ext_send_error(e, "range");
             return;
         }
+        if (mode == TEF_IQ_MEMORY && count == 4) {
+            ext_send_error_detail(e, "arg", "memory IQ has no bandwidth option");
+            return;
+        }
         tef_iq_status_t status = {0};
         uint32_t bw_hz = (uint32_t)bw_khz * 1000U;
         if (!ext_enter_iq_common(e, mode, offset_hz, bw_khz, &status, &bw_hz)) {
             return;
+        }
+        if (mode == TEF_IQ_MEMORY) {
+            bw_hz = 40000U;
         }
         ext_printf(e,
                    "@SIG,iq,%s,fmt=complex_iq,fs=%" PRIu32 ",center=%" PRId32

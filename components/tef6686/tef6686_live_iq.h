@@ -75,6 +75,13 @@ bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
                        uint16_t chip_version, uint32_t generation,
                        bool nfm, bool ssb_patch);
 
+// Arm the continuous audio variant of the hook. It uses the same validation
+// as tef_live_iq_begin() but skips the 128-pair snapshot trial because the
+// patched hook writes every sample pair to the fixed cells X[1EF0]/X[1EF1].
+bool tef_live_iq_audio_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+                             uint16_t chip_version, uint32_t generation,
+                             bool nfm, bool ssb_patch);
+
 // Trigger one 128-pair capture and burst-read it into out.
 // Returns true only when a complete, validated, non-constant frame is ready.
 bool tef_live_iq_poll(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,

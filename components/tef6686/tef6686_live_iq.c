@@ -283,9 +283,9 @@ void tef_live_iq_end(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     ctx->rate_word = 0;
 }
 
-bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
-                       uint16_t chip_version, uint32_t generation,
-                       bool nfm, bool ssb_patch)
+static bool begin_prepare(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+                          uint16_t chip_version, uint32_t generation,
+                          bool nfm, bool ssb_patch, uint16_t *out_speed)
 {
     if (!ctx || !ops) {
         return false;
@@ -374,6 +374,23 @@ bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     if (!put_verified(ops, ctx->slot, ctx->tap)) {
         return fail_and_end(ctx, ops, 5);
     }
+    if (out_speed) {
+        *out_speed = speed;
+    }
+    return true;
+}
+
+bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+                       uint16_t chip_version, uint32_t generation,
+                       bool nfm, bool ssb_patch)
+{
+    uint16_t speed = 0;
+    if (!ctx || !ops) {
+        return false;
+    }
+    if (!begin_prepare(ctx, ops, chip_version, generation, nfm, ssb_patch, &speed)) {
+        return false;
+    }
 
     // Two-pair trial must stop at zero without corrupting either sentinel.
     if (!ops->write_mem(ops->ctx, LIVE_CELL_LEFT, 2U) ||
@@ -387,6 +404,21 @@ bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
          !capture_complete(ops))) {
         return fail_and_end(ctx, ops, 19);
     }
+    return true;
+}
+
+bool tef_live_iq_audio_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+                             uint16_t chip_version, uint32_t generation,
+                             bool nfm, bool ssb_patch)
+{
+    if (!ctx || !ops) {
+        return false;
+    }
+    if (!begin_prepare(ctx, ops, chip_version, generation, nfm, ssb_patch, NULL)) {
+        return false;
+    }
+    // The continuous hook ignores the snapshot count and stop branch, so it
+    // starts writing fixed cells immediately after slot arming.
     return true;
 }
 
