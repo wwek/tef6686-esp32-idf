@@ -60,6 +60,7 @@ body.v45 .stage,
 body.v45 .side{
   grid-area:auto !important;
 }
+body.v45 #audioCard{display:flex !important}
 
 /* 1. Compact 40px Topbar */
 body.v45 .topbar{
@@ -73,8 +74,10 @@ body.v45 .dot{
   transition:background .2s,box-shadow .2s;
 }
 body.v45 .dot.on{background:var(--ok);box-shadow:0 0 8px rgba(52,211,153,.75)}
+body.v45 .brand h1,
 body.v45 .brand-name{
-  font-family:var(--mono);font-size:.82rem;font-weight:750;letter-spacing:.03em;white-space:nowrap;
+  margin:0;padding:0;font-family:var(--mono);font-size:.8rem;font-weight:750;
+  letter-spacing:.02em;white-space:nowrap;line-height:1.2;color:var(--text);
 }
 body.v45 .work-pill{
   padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:.62rem;font-weight:700;
@@ -88,8 +91,8 @@ body.v45 .mode-pills{
 }
 body.v45 .mode-pills::-webkit-scrollbar{display:none}
 body.v45 .mode-pill{
-  padding:3px 8px;border-radius:4px;font-family:var(--mono);
-  font-size:.72rem;font-weight:650;color:var(--muted);white-space:nowrap;flex:0 0 auto;
+  padding:3px 7px;border-radius:4px;font-family:var(--mono);
+  font-size:.7rem;font-weight:650;color:var(--muted);white-space:nowrap;flex:0 0 auto;
 }
 body.v45 .mode-pill:hover{color:var(--text);background:rgba(255,255,255,.05)}
 body.v45 .mode-pill.active{
@@ -451,8 +454,10 @@ body.v45 .opt-chip{
   padding:2px 7px;min-height:22px;border-radius:4px;font-family:var(--mono);font-size:.65rem;font-weight:650;
   background:var(--surface-3);border:1px solid var(--line);color:var(--muted);
 }
+body.v45 .opt-chip.custom{border-color:rgba(251,191,36,.28);color:#e2c77b}
 body.v45 .opt-chip:hover{color:var(--text);border-color:var(--line-strong)}
 body.v45 .opt-chip.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+body.v45 .opt-chip.custom.active{background:var(--amber-soft);border-color:var(--amber);color:var(--amber)}
 body.v45 .seg{display:inline-flex;background:var(--surface-3);border:1px solid var(--line);border-radius:4px;padding:1px}
 body.v45 .seg button{padding:2px 6px;min-height:20px;border-radius:3px;font-family:var(--mono);font-size:.63rem;font-weight:650;color:var(--muted)}
 body.v45 .seg button.active{background:var(--accent-soft);color:var(--accent)}
@@ -518,6 +523,7 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
 @media (max-width:720px){
   body.v45 .shell{padding:4px 5px 12px;gap:5px}
   body.v45 .topbar{flex-wrap:wrap;gap:4px;padding:4px 6px}
+  body.v45 .brand h1{font-size:.72rem;max-width:110px;overflow:hidden;text-overflow:ellipsis}
   body.v45 .mode-pills{order:3;width:100%}
   body.v45 .topbar-right{gap:4px}
   body.v45 .shell .auth-bar .auth-state{display:none}
@@ -551,7 +557,7 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
   <header class="topbar">
     <div class="brand">
       <span class="dot" id="conn" aria-hidden="true"></span>
-      <span class="brand-name" id="brandTitle">TEF6686</span>
+      <h1 data-i18n="status_title">TEF6686-ESP32-IDF</h1>
       <span class="work-pill hidden" id="workModeBadge"></span>
     </div>
     <nav class="mode-pills" id="modePills" aria-label="Demodulation mode">
@@ -562,6 +568,8 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
       <button class="mode-pill" type="button" data-mode="usb">USB</button>
       <button class="mode-pill" type="button" data-mode="lsb">LSB</button>
       <button class="mode-pill" type="button" data-mode="cw">CW</button>
+      <button class="mode-pill" type="button" data-mode="rtty">RTTY</button>
+      <button class="mode-pill" type="button" data-mode="psk">PSK</button>
     </nav>
     <div class="topbar-right">
       <span class="stereo-badge mono" id="stereoBadge">MONO</span>
@@ -853,6 +861,7 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
           <button type="button" data-dec="psk">PSK</button>
         </div>
         <button class="mini-btn hidden" id="decPitchBtn" type="button">700Hz</button>
+        <button class="mini-btn hidden" id="decRttyBtn" type="button">45/170</button>
         <button class="mini-btn hidden" id="decRevBtn" type="button">REV</button>
       </div>
       <div class="dec-bar hidden" id="decBar">
@@ -1084,6 +1093,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
   };
 
   // Firmware bandwidth chip mappings
+  const FM_CUSTOM_BW_CHIPS = [28, 32, 36, 42, 48];
   const FM_BW_CHIPS = [
     { lbl:'Auto', fmBw:0 }, { lbl:'56k', fmBw:56 }, { lbl:'72k', fmBw:72 },
     { lbl:'97k', fmBw:97 }, { lbl:'114k', fmBw:114 }, { lbl:'168k', fmBw:168 },
@@ -1116,6 +1126,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
   let currentFmBwSetting = 0;
   let cwBwUiPref = '1.8';
   let currentStatus = null, currentQuality = null, currentExt = null, currentRds = null, capabilities = null;
+  let iqAudioProfile = '';
   let lastV3RawMode = 'off';
   let connOnline = false;
   let pollTimer = null, polling = false, pollQueued = false;
@@ -1195,14 +1206,19 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
   function allowedModesForBand(b) {
     const caps = capabilities || {};
     let list;
-    if (b.id === 'FM' || b.id === 'OIRT') list = ['wfm', 'nfm'];
-    else if (b.id === 'AIR') list = ['am', 'nfm'];
-    else if (b.id === 'LVHF' || b.id === '2m' || b.id === 'VHF' || b.id === 'UHF') list = ['nfm', 'am', 'wfm'];
-    else list = ['am', 'sam', 'usb', 'lsb', 'cw', 'nfm'];
+    // Strictly match firmware tuner_rules.c:
+    // - FM / OIRT / 46M (mapped to firmware FM): WFM only (firmware rejects NFM; AM jumps to MW)
+    // - AIR (108-137 MHz): AM / SAM / NFM
+    // - 2m / VHF+ / UHF (137-327.1 MHz): NFM / AM / SAM / WFM (in-place freq_hz tune prevents jumping to FM)
+    // - AM family (VLF / LW / MW / SW / CB / 10m / HF+): AM / SAM / USB / LSB / CW / RTTY / PSK / NFM
+    if (b.id === 'FM' || b.id === 'OIRT' || b.id === 'LVHF') list = ['wfm'];
+    else if (b.id === 'AIR') list = ['am', 'sam', 'nfm'];
+    else if (b.id === '2m' || b.id === 'VHF' || b.id === 'UHF') list = ['nfm', 'am', 'sam', 'wfm'];
+    else list = ['am', 'sam', 'usb', 'lsb', 'cw', 'rtty', 'psk', 'nfm'];
     return list.filter(m => {
       if (m === 'nfm' && caps.nfm === false) return false;
       if (m === 'sam' && caps.sam === false) return false;
-      if ((m === 'usb' || m === 'lsb' || m === 'cw') && caps.ssb === false) return false;
+      if ((m === 'usb' || m === 'lsb' || m === 'cw' || m === 'rtty' || m === 'psk') && caps.ssb === false) return false;
       return true;
     });
   }
@@ -1666,7 +1682,16 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     if (!allowed.includes(mode)) return;
     cancelPendingTune();
     if (lastV3RawMode === 'off' && mode === currentDemod) return;
+    const hz = effectiveFreqHz();
     const body = { raw_mode: 'off', demod: mode };
+    // On 2m / VHF+ / UHF (108-327.1 MHz), always send freq_hz alongside demod so firmware
+    // uses app_settings_tune_ext(hz, demod) in-place instead of jumping back to remembered FM.
+    if ((b.id === '2m' || b.id === 'VHF' || b.id === 'UHF') && hz >= 108000000 && hz <= 327100000) {
+      body.freq_hz = alignFreqHz(hz, mode === 'wfm' ? 'FM' : 'AIR', mode);
+    }
+    if ((mode === 'cw' || mode === 'rtty' || mode === 'psk') && currentExt && currentExt.decoder && currentExt.decoder !== 'off') {
+      body.decoder = mode;
+    }
     v3Post(body);
   }
 
@@ -1676,6 +1701,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     currentExt = currentExt || {};
     Object.keys(d).forEach(k => { currentExt[k] = d[k]; });
     if (d.capabilities) capabilities = d.capabilities;
+    if (d.iq_audio_profile) iqAudioProfile = d.iq_audio_profile;
     if (d.ext_band) currentBand = d.ext_band;
     if (d.demod !== undefined) currentDemod = String(d.demod || 'wfm').toLowerCase();
     if (d.raw_mode !== undefined) lastV3RawMode = d.raw_mode || 'off';
@@ -1715,7 +1741,30 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     if (mode === 'wfm') {
       const curCustom = Number(ext.fm_custom_bw_khz) || 0;
       const curBw = curCustom > 0 ? -1 : (currentFmBwSetting || 0);
-      FM_BW_CHIPS.forEach(item => {
+      const allowCustom = !(capabilities && capabilities.fm_own_filters === 0);
+      // Auto first
+      const autoBtn = document.createElement('button');
+      autoBtn.type = 'button';
+      autoBtn.className = 'opt-chip' + (curBw === 0 ? ' active' : '');
+      autoBtn.textContent = 'Auto';
+      autoBtn.disabled = lastV3RawMode !== 'off';
+      autoBtn.addEventListener('click', () => setFmBandwidthKhz(0));
+      c.appendChild(autoBtn);
+      // Firmware custom narrow FM filters (28..48 kHz via fm_custom_bw_khz)
+      if (allowCustom) {
+        FM_CUSTOM_BW_CHIPS.forEach(khz => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'opt-chip custom' + (curCustom === khz ? ' active' : '');
+          btn.textContent = khz + 'k';
+          btn.title = 'FM custom ' + khz + ' kHz';
+          btn.disabled = lastV3RawMode !== 'off';
+          btn.addEventListener('click', () => v3Post({ fm_custom_bw_khz: khz }));
+          c.appendChild(btn);
+        });
+      }
+      // Stock TEF6686 FM IF steps (56..311 kHz via fm_bandwidth_khz)
+      FM_BW_CHIPS.slice(1).forEach(item => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'opt-chip' + (curBw === item.fmBw ? ' active' : '');
@@ -1813,11 +1862,19 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     });
 
     const pitchBtn = $('decPitchBtn');
+    const rttyBtn = $('decRttyBtn');
     const revBtn = $('decRevBtn');
     const pitchHz = Number(ext.decoder_pitch_hz) || 700;
+    const rttyMode = Number(ext.decoder_rtty_mode) || 0;
+    const rttyLabels = ['45/170', '50/170', '75/850'];
     if (pitchBtn) {
       pitchBtn.classList.toggle('hidden', !(decOk && decCur === 'cw'));
       pitchBtn.textContent = pitchHz + 'Hz';
+    }
+    if (rttyBtn) {
+      rttyBtn.classList.toggle('hidden', !(decOk && decCur === 'rtty'));
+      rttyBtn.textContent = rttyLabels[rttyMode] || '45/170';
+      rttyBtn.classList.toggle('active', rttyMode !== 0);
     }
     if (revBtn) {
       revBtn.classList.toggle('hidden', !(decOk && (decCur === 'cw' || decCur === 'rtty')));
@@ -1829,6 +1886,36 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       const showLog = decOk && decCur !== 'off';
       decBar.classList.toggle('hidden', !showLog);
       if (showLog && !decoderLastRaw) text('decLog', '[' + decCur.toUpperCase() + '] ...');
+    }
+
+    // Gate IQ offset and DISC profile options strictly by capabilities and active audio profile
+    const iqOffSel = $('iqOffset');
+    if (iqOffSel) {
+      for (let i = 0; i < iqOffSel.options.length; i++) {
+        const opt = iqOffSel.options[i];
+        const val = Number(opt.value);
+        let disabled = false;
+        if (val === 8000 || val === 6000) disabled = caps.iq_stereo_offset === false;
+        if (val === 0) disabled = caps.iq_zero_if === false || iqAudioProfile === 'tef-analog-adc';
+        opt.disabled = disabled;
+      }
+      if (iqOffSel.options[iqOffSel.selectedIndex] && iqOffSel.options[iqOffSel.selectedIndex].disabled) {
+        iqOffSel.value = '12000';
+      }
+    }
+    const discSel = $('discProfile');
+    if (discSel) {
+      const fmOk = currentBand === 'FM' || currentBand === 'OIRT' || (currentBand === 'AIR' && hz > 0 && hz % 1000 === 0);
+      const nfmOk = isAmFamilyId(b.id) || currentBand === 'AIR';
+      for (let i = 0; i < discSel.options.length; i++) {
+        const opt = discSel.options[i], v = opt.value;
+        if (v === 'auto') opt.disabled = false;
+        else if (v === 'nfm12' || v === 'nfm17') opt.disabled = !nfmOk;
+        else opt.disabled = !fmOk;
+      }
+      if (lastV3RawMode !== 'disc' && discSel.options[discSel.selectedIndex] && discSel.options[discSel.selectedIndex].disabled) {
+        discSel.value = 'auto';
+      }
     }
 
     // Raw mode banner & inline selector
@@ -3835,6 +3922,10 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       const next = steps[(Math.max(0, steps.indexOf(cur)) + 1) % steps.length];
       v3Post({ decoder_pitch_hz: next });
     });
+    on('decRttyBtn', 'click', () => {
+      const cur = Number((currentExt && currentExt.decoder_rtty_mode) || 0);
+      v3Post({ decoder_rtty_mode: (cur + 1) % 3 });
+    });
     on('decRevBtn', 'click', () => { v3Post({ decoder_reverse: !(currentExt && currentExt.decoder_reverse) }); });
     on('decClearBtn', 'click', () => { decoderBase = decoderLastRaw || ''; text('decLog', '...'); });
 
@@ -3854,12 +3945,25 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       else v3Post({ raw_mode: 'disc', disc_profile: ($('discProfile') || {}).value || 'auto' });
     });
     on('btnRawIq', 'click', () => {
-      if (lastV3RawMode === 'iq') v3Post({ raw_mode: 'off' });
-      else v3Post({ raw_mode: 'iq', iq_bw_khz: Number(($('iqBw') || {}).value || 12), iq_offset_hz: Number(($('iqOffset') || {}).value || 12000) });
+      if (lastV3RawMode === 'iq') { v3Post({ raw_mode: 'off' }); return; }
+      const oSel = $('iqOffset');
+      if (oSel && oSel.options[oSel.selectedIndex] && oSel.options[oSel.selectedIndex].disabled) {
+        setMsg('v3Msg', apiErr('unsupported'), 'err');
+        return;
+      }
+      v3Post({ raw_mode: 'iq', iq_bw_khz: Number(($('iqBw') || {}).value || 12), iq_offset_hz: Number((oSel || {}).value || 12000) });
     });
     on('discProfile', 'change', e => { if (lastV3RawMode === 'disc') v3Post({ disc_profile: e.target.value }); });
     on('iqBw', 'change', () => { if (lastV3RawMode === 'iq') v3Post({ raw_mode: 'iq', iq_bw_khz: Number($('iqBw').value), iq_offset_hz: Number($('iqOffset').value) }); });
-    on('iqOffset', 'change', () => { if (lastV3RawMode === 'iq') v3Post({ raw_mode: 'iq', iq_bw_khz: Number($('iqBw').value), iq_offset_hz: Number($('iqOffset').value) }); });
+    on('iqOffset', 'change', () => {
+      const oSel = $('iqOffset');
+      if (oSel && oSel.options[oSel.selectedIndex] && oSel.options[oSel.selectedIndex].disabled) {
+        oSel.value = '12000';
+        setMsg('v3Msg', apiErr('unsupported'), 'err');
+        return;
+      }
+      if (lastV3RawMode === 'iq') v3Post({ raw_mode: 'iq', iq_bw_khz: Number($('iqBw').value), iq_offset_hz: Number(oSel.value) });
+    });
     on('rawBannerExit', 'click', () => v3Post({ raw_mode: 'off' }));
     on('btnRawExitInline', 'click', () => v3Post({ raw_mode: 'off' }));
 
