@@ -59,6 +59,7 @@ uint8_t xdr_ext_required_perm(const char *cmd, bool has_arg)
     }
     if (strcasecmp(cmd, "@SIG") == 0 ||
         strcasecmp(cmd, "@IQ") == 0 ||
+        strcasecmp(cmd, "@TIME") == 0 ||
         strcasecmp(cmd, "@MODE") == 0 ||
         strcasecmp(cmd, "@BAND") == 0 ||
         strcasecmp(cmd, "@TUNE") == 0 ||
@@ -738,6 +739,52 @@ void xdr_auth_backoff_record_success(xdr_auth_backoff_t *b, uint32_t peer_ipv4)
             return;
         }
     }
+}
+
+bool xdr_time_parse_action(const char *text, char *out, size_t out_size)
+{
+    if (text == NULL || out == NULL || out_size == 0U) {
+        return false;
+    }
+    static const char *const k_actions[] = {
+        "off", "bpc", "dcf77", "wwvb", "msf", "jjy40", "jjy60", "status", "sync",
+    };
+    for (size_t i = 0; i < sizeof(k_actions) / sizeof(k_actions[0]); i++) {
+        if (strcasecmp(text, k_actions[i]) == 0) {
+            size_t len = strlen(k_actions[i]);
+            if (len + 1U > out_size) {
+                return false;
+            }
+            memcpy(out, k_actions[i], len + 1U);
+            return true;
+        }
+    }
+    return false;
+}
+
+size_t xdr_time_format_status(const xdr_time_status_t *st,
+                              char *out, size_t out_size)
+{
+    if (st == NULL || out == NULL || out_size == 0U || st->station == NULL ||
+        st->state == NULL) {
+        return 0U;
+    }
+    const char *utc = st->utc ? st->utc : "";
+    const char *local = st->local ? st->local : "";
+    int n = snprintf(out, out_size,
+                     "@TIME,station=%s,freq=%" PRIu32 ",state=%s,sec=%u/%u,"
+                     "locked=%d,frames=%" PRIu32 ",err=%" PRIu32 ",utc=%s,local=%s\n",
+                     st->station, st->freq_hz, st->state,
+                     (unsigned)st->sec, (unsigned)st->frame_len,
+                     st->locked ? 1 : 0,
+                     st->frames, st->err, utc, local);
+    if (n <= 0 || (size_t)n >= out_size) {
+        if (out_size > 0U) {
+            out[0] = '\0';
+        }
+        return 0U;
+    }
+    return (size_t)n;
 }
 
 const char *xdr_tcp_status_reason(bool tcp_enabled, bool password_set,

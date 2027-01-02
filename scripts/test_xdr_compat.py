@@ -517,6 +517,56 @@ int main(void) {
     MUST(!xdr_parse_strict_i32("abc", false, 31, 1000, &iv));
     MUST(!xdr_parse_strict_i32("", false, 31, 1000, &iv));
 
+    // 9) @TIME protocol parse/format + RBAC
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@TIME", true)) == XDR_PERM_TUNER_WRITE);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@TIME", true)) == 0U);
+    char time_action[16];
+    MUST(xdr_time_parse_action("BPC", time_action, sizeof(time_action)) &&
+         strcmp(time_action, "bpc") == 0);
+    MUST(xdr_time_parse_action("jjy40", time_action, sizeof(time_action)) &&
+         strcmp(time_action, "jjy40") == 0);
+    MUST(xdr_time_parse_action("status", time_action, sizeof(time_action)) &&
+         strcmp(time_action, "status") == 0);
+    MUST(xdr_time_parse_action("sync", time_action, sizeof(time_action)) &&
+         strcmp(time_action, "sync") == 0);
+    MUST(xdr_time_parse_action("off", time_action, sizeof(time_action)) &&
+         strcmp(time_action, "off") == 0);
+    MUST(!xdr_time_parse_action("", time_action, sizeof(time_action)));
+    MUST(!xdr_time_parse_action("bpc,1", time_action, sizeof(time_action)));
+    MUST(!xdr_time_parse_action("jjy", time_action, sizeof(time_action)));
+    MUST(!xdr_time_parse_action("start", time_action, sizeof(time_action)));
+    MUST(!xdr_time_parse_action("bpc", time_action, 2U));
+
+    xdr_time_status_t tst = {
+        .station = "bpc",
+        .freq_hz = 68500U,
+        .state = "receiving",
+        .sec = 12U,
+        .frame_len = 20U,
+        .locked = false,
+        .frames = 1U,
+        .err = 0U,
+        .utc = "2024-02-29T05:46:00Z",
+        .local = "2024-02-29T13:46:00+08:00",
+    };
+    char time_line[256];
+    size_t tlen = xdr_time_format_status(&tst, time_line, sizeof(time_line));
+    MUST(tlen > 0U && time_line[tlen - 1U] == '\n');
+    MUST(strcmp(time_line,
+                "@TIME,station=bpc,freq=68500,state=receiving,sec=12/20,"
+                "locked=0,frames=1,err=0,utc=2024-02-29T05:46:00Z,"
+                "local=2024-02-29T13:46:00+08:00\n") == 0);
+    tst.station = "off";
+    tst.freq_hz = 0U;
+    tst.state = "idle";
+    tst.locked = true;
+    tst.sec = 0U;
+    tst.frame_len = 0U;
+    tlen = xdr_time_format_status(&tst, time_line, sizeof(time_line));
+    MUST(tlen > 0U && strstr(time_line, "@TIME,station=off,freq=0,state=idle,sec=0/0,locked=1,") != NULL);
+    MUST(xdr_time_format_status(NULL, time_line, sizeof(time_line)) == 0U);
+    MUST(xdr_time_format_status(&tst, time_line, 8U) == 0U);
+
     return 0;
 }
 '''

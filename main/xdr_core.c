@@ -25,6 +25,7 @@
 #include "wifi_manager.h"
 #include "xdr_sys.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -33,6 +34,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <inttypes.h>
 
 #ifndef CONFIG_XDR_USB_TASK_PRIO
@@ -1940,6 +1942,102 @@ static void ext_handle_iq(xdr_ext_ctx_t *e, char **tokens, int count)
     ext_tx_raw(e, line);
 }
 
+static void ext_send_time_status(xdr_ext_ctx_t *e)
+{
+    lf_time_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    (void)tuner_controller_time_signal_get_snapshot(&snap);
+
+    char utc_text[LF_TIME_ISO_MAX];
+    char local_text[LF_TIME_ISO_MAX];
+    if (snap.frame_valid || snap.locked) {
+        int64_t utc = snap.locked ? snap.locked_utc : snap.last_utc;
+        int16_t tz = snap.locked ? snap.locked_tz_offset_min : snap.tz_offset_min;
+        (void)lf_time_format_iso(utc, tz, false, utc_text, sizeof(utc_text));
+        (void)lf_time_format_iso(utc, tz, true, local_text, sizeof(local_text));
+    } else {
+        snprintf(utc_text, sizeof(utc_text), "-");
+        snprintf(local_text, sizeof(local_text), "-");
+    }
+
+    xdr_time_status_t st = {
+        .station = snap.station_name,
+        .freq_hz = snap.freq_hz,
+        .state = snap.state_name,
+        .sec = snap.sec_index,
+        .frame_len = snap.frame_len,
+        .locked = snap.locked,
+        .frames = snap.frames,
+        .err = snap.errors,
+        .utc = utc_text,
+        .local = local_text,
+    };
+    char line[320];
+    if (xdr_time_format_status(&st, line, sizeof(line)) == 0U) {
+        ext_send_error_detail(e, "failed", "time_format");
+        return;
+    }
+    ext_tx_raw(e, line);
+}
+
+static void ext_handle_time(xdr_ext_ctx_t *e, const char *arg)
+{
+    char action[16];
+    if (!arg || !xdr_time_parse_action(arg, action, sizeof(action))) {
+        ext_send_error_detail(e, "arg",
+                              "usage=@TIME,<off|bpc|dcf77|wwvb|msf|jjy40|jjy60|status|sync>");
+        return;
+    }
+
+    if (strcmp(action, "status") == 0) {
+        ext_send_time_status(e);
+        return;
+    }
+    if (strcmp(action, "sync") == 0) {
+        uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+        int64_t utc_epoch = 0;
+        esp_err_t err = tuner_controller_time_signal_compute_utc(now_ms, &utc_epoch);
+        if (err != ESP_OK) {
+            ext_send_error_detail(e, "state", "not_locked");
+            return;
+        }
+        struct timeval tv = {
+            .tv_sec = (time_t)utc_epoch,
+            .tv_usec = 0,
+        };
+        if (settimeofday(&tv, NULL) != 0) {
+            ext_send_error_detail(e, "failed", "settimeofday");
+            return;
+        }
+        esp_err_t rtc_err = board_rtc_sync_from_epoch(utc_epoch, "LF-TIME");
+        if (rtc_err != ESP_OK) {
+            ESP_LOGW(TAG, "LF time RTC sync failed: %s", esp_err_to_name(rtc_err));
+        }
+        ext_send_time_status(e);
+        return;
+    }
+
+    lf_time_station_t station = LF_TIME_STATION_OFF;
+    if (!lf_time_station_from_name(action, &station)) {
+        ext_send_error_detail(e, "arg", "station");
+        return;
+    }
+    esp_err_t err = tuner_controller_time_signal_set(station);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_INVALID_STATE) {
+            ext_send_error_detail(e, "state", "time_signal");
+        } else if (err == ESP_ERR_INVALID_ARG) {
+            ext_send_error(e, "arg");
+        } else if (err == ESP_ERR_NOT_SUPPORTED) {
+            ext_send_error_detail(e, "unsupported", "time_signal");
+        } else {
+            ext_send_error(e, "failed");
+        }
+        return;
+    }
+    ext_send_time_status(e);
+}
+
 static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
 {
     if (e->client) {
@@ -1985,6 +2083,7 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
     const bool is_opt_query = (strcasecmp(cmd, "@OPT") == 0 && count == 2);
     const bool raw_control_cmd = strcasecmp(cmd, "@SIG") == 0 ||
                                  strcasecmp(cmd, "@IQ") == 0 ||
+                                 strcasecmp(cmd, "@TIME") == 0 ||
                                  strcasecmp(cmd, "@CAP") == 0 ||
                                  strcasecmp(cmd, "@INFO") == 0 ||
                                  strcasecmp(cmd, "@DIAG") == 0 ||
@@ -2005,6 +2104,8 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
         ext_handle_sig(e, tokens, count);
     } else if (strcasecmp(cmd, "@IQ") == 0) {
         ext_handle_iq(e, tokens, count);
+    } else if (strcasecmp(cmd, "@TIME") == 0) {
+        ext_handle_time(e, arg);
     } else if (strcasecmp(cmd, "@MODE") == 0) {
         if (!arg) ext_send_error(e, "arg");
         else ext_handle_mode(e, tokens, count);
@@ -2493,7 +2594,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             // fall through
         case '\0':
             if (!abort_scan_for_command(c)) break;
-            if (xdr_raw_mode_active()) {
+            if (xdr_raw_mode_active() || tuner_controller_time_signal_is_active()) {
                 (void)xdr_client_tx_str(c, "E_BUSY\n");
                 break;
             }

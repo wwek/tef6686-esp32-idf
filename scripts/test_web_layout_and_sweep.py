@@ -130,6 +130,9 @@ def test_html_css_structure():
         "stepSelect", "stereoBadge", "subBandRow", "tefWorkletSource", "tuneDownBtn", "tuneInput",
         "tuneInputUnit", "tuneMsg", "tuneUpBtn", "uptime", "v3Msg", "v45Css",
         "volWrap", "workModeBadge",
+        "timeCard", "timeStations", "timePulseBar", "timeUtc", "timeLocal",
+        "timeSyncBtn", "timeStopBtn", "timeHeadState", "timeState", "timeSec",
+        "timeLocked", "timeFrames", "timeMod", "timeMsg",
     ]
     missing_ids = [i for i in required_ids if i not in ids]
     check(not missing_ids, f"All {len(required_ids)} required DOM IDs preserved")
@@ -187,6 +190,16 @@ def test_html_css_structure():
     check("lbl:'L+R'" in index_html and "lbl:'38k L-R'" in index_html and "lbl:'31.25k'" in index_html
           and "lbl:'RDS'" in index_html and "'73k'" in index_html,
           "FM MPX canvas sub-band zone labels present")
+
+    # Long-wave time signal UI + API wiring (BPC/DCF77/WWVB/MSF/JJY40/JJY60).
+    check('/api/time-signal' in index_html and '/api/time-signal' in web_c,
+          "Time signal API /api/time-signal wired in UI and web server")
+    check(all(f'data-time-station="{st}"' in index_html for st in
+              ["bpc", "dcf77", "wwvb", "msf", "jjy40", "jjy60"]),
+          "Web UI exposes all 6 LF time stations")
+    check('id="timeCard"' in index_html and 'id="timePulseBar"' in index_html
+          and 'id="timeSyncBtn"' in index_html,
+          "Compact collapsible LF time card with pulse bar and sync button present")
 
 
 def test_js_i18n_and_air_sweep():

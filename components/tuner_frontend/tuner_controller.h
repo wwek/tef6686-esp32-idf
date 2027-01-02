@@ -2,6 +2,7 @@
 
 #include "cw_decoder.h"
 #include "esp_err.h"
+#include "lf_time_decoder.h"
 #include "rds_decoder.h"
 #include "tef6686.h"
 #include <stdbool.h>
@@ -221,3 +222,13 @@ void tuner_controller_decoder_snapshot_text(char *out, size_t out_size);
 bool tuner_controller_decoder_get_stats(cw_decoder_stats_t *out);
 // Reapply tracked AM/SSB/CW/FM filters and DSP parameters after a patch reload.
 void tuner_controller_reapply_active_params(void);
+
+// --- Long-wave time signal capture (session-only, never persisted) ---
+// Enter/switch a time station (saves and restores prior band/freq/demod).
+// Passing LF_TIME_STATION_OFF stops capture and restores the saved state.
+esp_err_t tuner_controller_time_signal_set(lf_time_station_t station);
+esp_err_t tuner_controller_time_signal_stop(void);
+bool tuner_controller_time_signal_is_active(void);
+bool tuner_controller_time_signal_get_snapshot(lf_time_snapshot_t *out);
+// Compute current UTC epoch from locked_utc + elapsed since locked_at_ms.
+esp_err_t tuner_controller_time_signal_compute_utc(uint32_t now_ms, int64_t *utc_out);

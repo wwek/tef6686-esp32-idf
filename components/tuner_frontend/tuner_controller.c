@@ -188,6 +188,18 @@ static raw_saved_state_t s_raw_saved;
 static bool raw_mode_active(void);
 static esp_err_t raw_exit_and_restore(void);
 
+// 长波授时会话状态（仅运行期，不写 NVS；重启默认关闭）。
+static volatile bool s_time_active;
+static lf_time_station_t s_time_station = LF_TIME_STATION_OFF;
+static lf_time_decoder_t s_time_decoder;
+static TaskHandle_t s_time_task;
+static volatile bool s_time_task_running;
+static raw_saved_state_t s_time_saved;
+
+static bool time_signal_active(void);
+static esp_err_t time_signal_exit_and_restore(void);
+static void time_capture_task(void *arg);
+
 static cw_decoder_t *s_decoder_ctx;
 static volatile bool s_decoder_task_active;
 static uint16_t s_decoder_tone_cell;
@@ -268,6 +280,10 @@ static esp_err_t apply_effective_mute_locked(void)
 {
     if (raw_mode_active()) {
         // Raw IQ/DISC requires TEF audio unmuted at 0 dB; ignore mute requests.
+        return ESP_OK;
+    }
+    if (time_signal_active()) {
+        // 授时采集期间保持静音，退出时统一恢复静音状态。
         return ESP_OK;
     }
     const bool muted = s_user_muted || s_squelch_muted || s_scan_muted;
@@ -1861,6 +1877,12 @@ esp_err_t tuner_controller_start_seek(bool up, bool am_mode)
     if (s_seeking) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (time_signal_active()) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
+    }
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1920,6 +1942,12 @@ esp_err_t tuner_controller_tune_fm(uint32_t freq_khz)
     if (!tuner_rule_band_freq_khz_valid(TUNER_RULE_BAND_FM, freq_khz)) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (time_signal_active()) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
+    }
     if (tuner_spectrum_is_sweeping()) {
         tuner_spectrum_sweep_abort_for_tune();
     }
@@ -1956,6 +1984,12 @@ esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
 {
     if (!tuner_rule_am_freq_khz_valid(freq_khz)) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (time_signal_active()) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
     }
     if (tuner_spectrum_is_sweeping()) {
         tuner_spectrum_sweep_abort_for_tune();
@@ -1994,6 +2028,12 @@ esp_err_t tuner_controller_tune_am(uint32_t freq_khz)
 
 esp_err_t tuner_controller_switch_band(tef_band_t band, uint32_t *applied_freq_khz)
 {
+    if (time_signal_active()) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
+    }
     if (raw_mode_active()) {
         esp_err_t exit_err = raw_exit_and_restore();
         if (exit_err != ESP_OK) {
@@ -2618,6 +2658,12 @@ static uint32_t air_align_12500_hz(uint32_t freq_hz, bool up)
 static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod,
                                       bool sync_decoder, bool cancel_eon_ta)
 {
+    if (time_signal_active() || s_time_saved.valid) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
+    }
     if (tuner_spectrum_is_sweeping()) {
         tuner_spectrum_sweep_abort_for_tune();
     }
@@ -2795,6 +2841,12 @@ static uint32_t air_switch_target_hz(tef_demod_t demod, uint32_t current_hz, uin
 
 esp_err_t tuner_controller_switch_band_ext(tef_band_t band, uint32_t *applied_freq_hz)
 {
+    if (time_signal_active()) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
+    }
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -2851,6 +2903,12 @@ esp_err_t tuner_controller_switch_band_ext_demod(tef_band_t band, tef_demod_t de
 {
     if (demod < TEF_DEMOD_WFM || demod > TEF_DEMOD_NFM) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (time_signal_active()) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
     }
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
@@ -3429,13 +3487,13 @@ static bool raw_mode_active(void)
     return s_iq_active || s_disc_active;
 }
 
-static void raw_restore_saved_state(void)
+static void restore_saved_state(raw_saved_state_t *saved_ptr)
 {
-    if (!s_raw_saved.valid) {
+    if (!saved_ptr || !saved_ptr->valid) {
         return;
     }
-    raw_saved_state_t saved = s_raw_saved;
-    s_raw_saved.valid = false;
+    raw_saved_state_t saved = *saved_ptr;
+    saved_ptr->valid = false;
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_ext_settings = saved.ext_settings;
@@ -3448,7 +3506,7 @@ static void raw_restore_saved_state(void)
 
     esp_err_t err = tune_ext_hz_internal(saved.freq_hz, saved.ext_settings.demod, false, true);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "raw restore retune %" PRIu32 " Hz (%s) failed: %s",
+        ESP_LOGW(TAG, "restore retune %" PRIu32 " Hz (%s) failed: %s",
                  saved.freq_hz, tuner_demod_name(saved.ext_settings.demod),
                  esp_err_to_name(err));
     }
@@ -3460,7 +3518,7 @@ static void raw_restore_saved_state(void)
                 ? tef6686_set_bandwidth_fm_auto()
                 : tef6686_set_bandwidth_fm(saved.xdr_settings.fm_bandwidth_khz);
             if (err != ESP_OK) {
-                ESP_LOGW(TAG, "raw restore FM bandwidth failed: %s", esp_err_to_name(err));
+                ESP_LOGW(TAG, "restore FM bandwidth failed: %s", esp_err_to_name(err));
             }
         }
     } else if (saved.ext_settings.am_filter == 0) {
@@ -3470,7 +3528,7 @@ static void raw_restore_saved_state(void)
         }
         err = tef6686_set_bandwidth_am(bw);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "raw restore AM bandwidth failed: %s", esp_err_to_name(err));
+            ESP_LOGW(TAG, "restore AM bandwidth failed: %s", esp_err_to_name(err));
         }
     }
     ext_reapply_filters_after_tune();
@@ -3491,6 +3549,11 @@ static void raw_restore_saved_state(void)
     (void)tuner_controller_set_antenna(saved.xdr_settings.antenna_index);
     (void)refresh_squelch_state_now();
     decoder_sync_after_tune();
+}
+
+static void raw_restore_saved_state(void)
+{
+    restore_saved_state(&s_raw_saved);
 }
 
 // Stop decoder, leave POLAR patch and mute/flush before a raw DSP image load.
@@ -3568,6 +3631,202 @@ esp_err_t tuner_controller_exit_raw_mode(void)
     return raw_exit_and_restore();
 }
 
+// ---- 长波授时采集会话（运行期，不持久化） -----------------------------
+
+static bool time_signal_active(void)
+{
+    return s_time_active;
+}
+
+static uint32_t time_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000LL);
+}
+
+static void time_task_stop_wait(void)
+{
+    s_time_active = false;
+    for (int i = 0; i < 250; i++) {
+        if (!s_time_task_running && s_time_task == NULL) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+}
+
+static esp_err_t time_signal_exit_and_restore(void)
+{
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    time_task_stop_wait();
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_time_station = LF_TIME_STATION_OFF;
+    lf_time_decoder_init(&s_time_decoder, LF_TIME_STATION_OFF, time_now_ms());
+    s_effective_mute_known = false;
+    s_squelch_muted = false;
+    xSemaphoreGive(s_state_mutex);
+    if (s_time_saved.valid) {
+        audio_flush_pipeline();
+        restore_saved_state(&s_time_saved);
+    }
+    return ESP_OK;
+}
+
+static void time_capture_task(void *arg)
+{
+    (void)arg;
+    s_time_task_running = true;
+    TickType_t last_wake = xTaskGetTickCount();
+    while (s_time_active) {
+        float env = 0.0f;
+        uint8_t src = 0U;
+        esp_err_t err = tef6686_lf_time_read(&env, &src);
+        uint32_t now_ms = time_now_ms();
+        if (err == ESP_OK && s_state_mutex) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            lf_time_decoder_feed(&s_time_decoder, env, now_ms);
+            xSemaphoreGive(s_state_mutex);
+        }
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(10));
+    }
+    s_time_task_running = false;
+    s_time_task = NULL;
+    vTaskDelete(NULL);
+}
+
+esp_err_t tuner_controller_time_signal_set(lf_time_station_t station)
+{
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (station == LF_TIME_STATION_OFF) {
+        return time_signal_exit_and_restore();
+    }
+    if ((unsigned)station > (unsigned)LF_TIME_STATION_JJY60) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    // 切台或重进前先完整退出并恢复原调谐状态。
+    if (s_time_active || s_time_saved.valid) {
+        esp_err_t exit_err = time_signal_exit_and_restore();
+        if (exit_err != ESP_OK) {
+            return exit_err;
+        }
+    }
+    if (raw_mode_active()) {
+        esp_err_t exit_err = raw_exit_and_restore();
+        if (exit_err != ESP_OK) {
+            return exit_err;
+        }
+    }
+    if (tuner_spectrum_is_sweeping()) {
+        tuner_spectrum_sweep_abort_for_tune();
+    }
+    tuner_spectrum_stop_dsp_ring_iq();
+    if (!tuner_controller_abort_seek()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    decoder_stop_and_reset();
+
+    raw_saved_state_t saved;
+    memset(&saved, 0, sizeof(saved));
+    saved.valid = true;
+    saved.band = s_active_band;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    saved.freq_hz = s_ext_freq_hz;
+    saved.ext_settings = s_ext_settings;
+    saved.xdr_settings = s_xdr_settings;
+    xSemaphoreGive(s_state_mutex);
+    s_time_saved = saved;
+
+    (void)tef6686_set_mute(true);
+    audio_flush_pipeline();
+
+    const uint32_t freq_hz = lf_time_station_freq_hz(station);
+    esp_err_t err = tef6686_lf_time_enter(freq_hz);
+    if (err != ESP_OK) {
+        restore_saved_state(&s_time_saved);
+        return err;
+    }
+
+    uint32_t now_ms = time_now_ms();
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_ext_settings.demod = TEF_DEMOD_USB;
+    s_ext_freq_hz = freq_hz;
+    s_active_band = TEF_BAND_LW;
+    s_squelch_muted = false;
+    s_effective_mute_known = false;
+    lf_time_decoder_init(&s_time_decoder, station, now_ms);
+    s_time_station = station;
+    xSemaphoreGive(s_state_mutex);
+
+    s_time_task_running = false;
+    s_time_task = NULL;
+    s_time_active = true;
+    if (xTaskCreate(time_capture_task, "lf_time", 4096, NULL, 2, &s_time_task) != pdPASS) {
+        s_time_active = false;
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_time_station = LF_TIME_STATION_OFF;
+        lf_time_decoder_init(&s_time_decoder, LF_TIME_STATION_OFF, now_ms);
+        xSemaphoreGive(s_state_mutex);
+        restore_saved_state(&s_time_saved);
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+esp_err_t tuner_controller_time_signal_stop(void)
+{
+    return time_signal_exit_and_restore();
+}
+
+bool tuner_controller_time_signal_is_active(void)
+{
+    return s_time_active;
+}
+
+bool tuner_controller_time_signal_get_snapshot(lf_time_snapshot_t *out)
+{
+    if (!out) {
+        return false;
+    }
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        lf_time_decoder_get_snapshot(&s_time_decoder, out);
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        lf_time_decoder_get_snapshot(&s_time_decoder, out);
+    }
+    return out->station != LF_TIME_STATION_OFF;
+}
+
+esp_err_t tuner_controller_time_signal_compute_utc(uint32_t now_ms, int64_t *utc_out)
+{
+    if (!utc_out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_state_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool locked;
+    int64_t locked_utc;
+    uint32_t locked_at_ms;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    locked = s_time_decoder.locked;
+    locked_utc = s_time_decoder.locked_utc;
+    locked_at_ms = s_time_decoder.locked_at_ms;
+    xSemaphoreGive(s_state_mutex);
+    if (!locked) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    int32_t elapsed_ms = (int32_t)(now_ms - locked_at_ms);
+    int64_t elapsed_sec = elapsed_ms >= 0 ? (int64_t)(elapsed_ms / 1000)
+                                          : -(int64_t)((-elapsed_ms) / 1000);
+    *utc_out = locked_utc + elapsed_sec;
+    return ESP_OK;
+}
+
 static esp_err_t iq_enter_internal(tef_iq_mode_t mode, int32_t offset_hz,
                                    uint8_t am_filter_choice, uint8_t bw_khz,
                                    bool allow_demod_switch)
@@ -3583,6 +3842,12 @@ static esp_err_t iq_enter_internal(tef_iq_mode_t mode, int32_t offset_hz,
     }
     if (bw_khz != 0 && bw_khz != 12 && bw_khz != 17) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (time_signal_active()) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
     }
     if (s_seeking) {
         return ESP_ERR_INVALID_STATE;
@@ -3897,6 +4162,12 @@ esp_err_t tuner_controller_set_disc_profile(tuner_disc_profile_t profile)
     }
     if ((unsigned)profile > (unsigned)TUNER_DISC_PROFILE_FM48) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (time_signal_active()) {
+        esp_err_t time_exit_err = time_signal_exit_and_restore();
+        if (time_exit_err != ESP_OK) {
+            return time_exit_err;
+        }
     }
     if (profile == TUNER_DISC_PROFILE_OFF) {
         if (!s_disc_active) {

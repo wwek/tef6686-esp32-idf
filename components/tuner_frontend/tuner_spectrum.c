@@ -313,7 +313,8 @@ esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out)
     memset(out, 0, sizeof(*out));
     out->mpx_power_dbr = NAN;
 
-    if (tuner_controller_is_seeking() || s_sweep_running) {
+    if (tuner_controller_is_seeking() || s_sweep_running ||
+        tuner_controller_time_signal_is_active()) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -680,7 +681,8 @@ esp_err_t tuner_spectrum_capture_dsp_ring_iq(bool reset, int zoom, int theme,
     out->cursor_px = -1;
     out->experimental = tef6686_dsp_ring_iq_is_experimental();
 
-    if (tuner_controller_is_seeking() || s_sweep_running) {
+    if (tuner_controller_is_seeking() || s_sweep_running ||
+        tuner_controller_time_signal_is_active()) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -693,7 +695,8 @@ esp_err_t tuner_spectrum_capture_dsp_ring_iq(bool reset, int zoom, int theme,
     }
 
     // Re-check mutually exclusive states after acquiring s_live_mutex.
-    if (tuner_controller_is_seeking() || s_sweep_running) {
+    if (tuner_controller_is_seeking() || s_sweep_running ||
+        tuner_controller_time_signal_is_active()) {
         xSemaphoreGive(s_live_mutex);
         return ESP_ERR_INVALID_STATE;
     }
@@ -803,7 +806,8 @@ esp_err_t tuner_spectrum_capture_dsp_ring_iq_raw(tef_dsp_ring_iq_raw_t *out)
     }
     memset(out, 0, sizeof(*out));
 
-    if (tuner_controller_is_seeking() || s_sweep_running) {
+    if (tuner_controller_is_seeking() || s_sweep_running ||
+        tuner_controller_time_signal_is_active()) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -819,6 +823,7 @@ esp_err_t tuner_spectrum_capture_dsp_ring_iq_raw(tef_dsp_ring_iq_raw_t *out)
     tuner_ext_state_t ext = {0};
     tuner_controller_get_ext_state(&ext);
     if (tuner_controller_is_seeking() || s_sweep_running ||
+        tuner_controller_time_signal_is_active() ||
         state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT ||
         ext.settings.demod == TEF_DEMOD_WFM ||
         ext.raw_mode != TUNER_RAW_MODE_OFF || ext.iq_active) {
@@ -899,6 +904,7 @@ esp_err_t tuner_spectrum_stream_dsp_ring_iq_raw(
     tuner_ext_state_t ext = {0};
     tuner_controller_get_ext_state(&ext);
     if (tuner_controller_is_seeking() || s_sweep_running ||
+        tuner_controller_time_signal_is_active() ||
         state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT ||
         ext.settings.demod == TEF_DEMOD_WFM ||
         ext.raw_mode != TUNER_RAW_MODE_OFF || ext.iq_active) {
@@ -1257,7 +1263,8 @@ static void sweep_stop_internal(bool skip_restore_freq)
 esp_err_t tuner_spectrum_sweep_start(tef_band_t band, uint32_t start_khz,
                                      uint32_t end_khz, uint32_t step_khz)
 {
-    if (tuner_controller_is_seeking()) {
+    if (tuner_controller_is_seeking() ||
+        tuner_controller_time_signal_is_active()) {
         return ESP_ERR_INVALID_STATE;
     }
     tuner_ext_state_t ext = {0};

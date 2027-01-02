@@ -97,6 +97,30 @@ size_t xdr_sig_format_iq_echo(const char *sub_name, bool is_mem,
                               uint32_t bw_hz, bool draft,
                               char *out, size_t out_size);
 
+// ---- @TIME long-wave time signal helpers -------------------------------
+
+typedef struct {
+    const char *station;   // off|bpc|dcf77|wwvb|msf|jjy40|jjy60
+    uint32_t freq_hz;
+    const char *state;     // idle|searching|syncing|receiving|locked
+    uint16_t sec;
+    uint16_t frame_len;
+    bool locked;
+    uint32_t frames;
+    uint32_t err;
+    const char *utc;       // ISO-8601 UTC text
+    const char *local;     // ISO-8601 local text
+} xdr_time_status_t;
+
+// Parse @TIME action atom: off|bpc|dcf77|wwvb|msf|jjy40|jjy60|status|sync.
+// Canonical lowercase token is written to out; unknown/invalid returns false.
+bool xdr_time_parse_action(const char *text, char *out, size_t out_size);
+
+// Format @TIME status echo line (key=value style, trailing '\n').
+// Returns bytes written excluding NUL, or 0 on invalid args / short buffer.
+size_t xdr_time_format_status(const xdr_time_status_t *st,
+                              char *out, size_t out_size);
+
 // ---- @IQ direct DSP RAM (tap=dsp_ring, mode=snapshot|stream) helpers ---
 
 #define XDR_IQ_MAX_PAIRS          128U

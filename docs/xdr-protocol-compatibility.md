@@ -202,6 +202,16 @@
 @IQ,stream,end,ok=2,failed=0,elapsed_ms=13,avg_block_ms=6.5,blocks=2
 ```
 
+#### 9) `@TIME` — 长波授时采集与校时（ESP32 Grid / 本仓扩展）
+
+- 权限：`TUNER_WRITE`（USB CDC / XDR-TCP Owner / BLE SPP 可用；Guest 拒绝 `@ERR,denied`）。
+- 命令：`@TIME,<off|bpc|dcf77|wwvb|msf|jjy40|jjy60|status|sync>`；不允许省略参数（回 `@ERR,arg`）。
+- 会话仅运行期存在，绝不写 NVS，重启默认关闭；进入时保存当前波段/频率/模式并调到对应 VLF 频率（BPC `68.5 kHz`、DCF77 `77.5 kHz`、WWVB/MSF/JJY-60 `60 kHz`、JJY-40 `40 kHz`），`@TIME,off` 或切台/切波段/切模式立即停任务并恢复原状态；与 DSP Ring IQ、扫频、seek 互斥。
+- 状态回显（同名 `@TIME,` 前缀，key=value）：
+  `@TIME,station=bpc,freq=68500,state=receiving,sec=12/20,locked=0,frames=1,err=0,utc=2024-02-29T05:46:00Z,local=2024-02-29T13:46:00+08:00`
+  其中 `state` 为 `idle|searching|syncing|receiving|locked`，`frames` 为通过校验的单帧计数，`err` 为校验失败计数；`sync` 在 `locked=1` 时把 `locked_utc + (now_ms - locked_at_ms)/1000` 写入系统时钟（并同步板载 RTC），未锁定时回 `@ERR,state,not_locked`。
+- 未知动作/非法台名回 `@ERR,arg`；不产生任何周期性主动推送，不影响既有 Layer A / `@CAP` / `@INFO` / `@SIG` / `@IQ` 客户端。
+
 ### 4.3.1 `@SIG` 与 `@IQ` 职责边界及 IQ 取样术语表
 
 - **职责边界（互补共存，互不替代）**：
@@ -251,6 +261,6 @@
 
 | 端 | `@CAP` 形态 | `@OPT` 支持范围 | `@SYS` / `@DIAG` | Layer A §3.2 | 特殊说明 |
 | --- | --- | --- | --- | --- | --- |
-| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_ws`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空；`audio_http` 已退休不再输出） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz，`@SIG,iq,mem` 回显携带 `tap=i2s_mem`；三路传输复用 `xdr_line_framer_t` 并透传空行取消；`@IQ,read[,<pairs>]` / `@IQ,stream[,<blocks>]` 走 L15 引擎控制面带内 I2C 直读 DSP RAM 原始 IQ 快照/连续多块流（`tap=dsp_ring`，非 WFM/非 raw 模式） |
+| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_ws`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空；`audio_http` 已退休不再输出） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz，`@SIG,iq,mem` 回显携带 `tap=i2s_mem`；三路传输复用 `xdr_line_framer_t` 并透传空行取消；`@IQ,read[,<pairs>]` / `@IQ,stream[,<blocks>]` 走 L15 引擎控制面带内 I2C 直读 DSP RAM 原始 IQ 快照/连续多块流（`tap=dsp_ring`，非 WFM/非 raw 模式）；`@TIME` 支持 6 局长波授时（BPC/DCF77/WWVB/MSF/JJY40/JJY60）采集、状态回显与可选 `sync` 校时 |
 | **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`；兼容保留空 `audio_http=` 键） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控（含 `@DIAG,mem,...` / `@DIAG,memq` 本地诊断子命令）；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`I<31..1000>`；`C/H/J/K/Sf` 因 64 KB Flash 裁剪 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`@SIG,iq,mem` 已接线且回显 `tap=i2s_mem` 与 `draft=1`；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断 |
 | **TEFDeck**（`core/` + `app/` + `android/`） | `x` + `400 ms` `@CAP` 自动协商（`Extended` vs `Standard XDR`） | 按 `@CAP` 门控发送；保留 `@OPT,decoder_text` 含逗号文本 | 替换 `V?`/`VQ` 为 `@DIAG`；日志脱敏 `@SYS,tcp,pass,` 与 `@SYS,wifi,sta,` | 严格兼容 `PE5PVB v3.0.0` | 接收 `U` 扫频行需支持完整单轮长行 |
