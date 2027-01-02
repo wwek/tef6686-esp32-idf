@@ -51,6 +51,66 @@ void stm32_platform_post_setup(void)
     GPIOD->OSPEEDR = 0;
 }
 
+#if TEF_BOARD_HAS_LEDS
+static bool s_cmd_led_on = false;
+static uint32_t s_cmd_led_off_ms = 0;
+
+static void led_config_output(uint32_t pin)
+{
+    uint32_t moder = GPIOA->MODER;
+    moder &= ~(3UL << (pin * 2U));
+    moder |= (1UL << (pin * 2U));
+    GPIOA->MODER = moder;
+    GPIOA->OTYPER &= ~(1UL << pin);
+    uint32_t pupdr = GPIOA->PUPDR;
+    pupdr &= ~(3UL << (pin * 2U));
+    GPIOA->PUPDR = pupdr;
+    uint32_t ospeedr = GPIOA->OSPEEDR;
+    ospeedr &= ~(3UL << (pin * 2U));
+    GPIOA->OSPEEDR = ospeedr;
+}
+
+void stm32_led_init(void)
+{
+    RCC->AHBENR |= RCC_AHBENR_GPIOAEN;
+    (void)RCC->AHBENR;
+
+    GPIOA->BRR = (1UL << TEF_LED_POWER_PIN) | (1UL << TEF_LED_COMMAND_PIN);
+    led_config_output(TEF_LED_POWER_PIN);
+    led_config_output(TEF_LED_COMMAND_PIN);
+    /* Power LED (PA15 blue) stays on; command LED (PA8 red) starts off. */
+    GPIOA->BSRR = (1UL << TEF_LED_POWER_PIN);
+    s_cmd_led_on = false;
+}
+
+void stm32_led_command_pulse(void)
+{
+    GPIOA->BSRR = (1UL << TEF_LED_COMMAND_PIN);
+    s_cmd_led_off_ms = millis() + 40UL;
+    s_cmd_led_on = true;
+}
+
+void stm32_led_poll(void)
+{
+    if (s_cmd_led_on && (int32_t)(millis() - s_cmd_led_off_ms) >= 0) {
+        GPIOA->BRR = (1UL << TEF_LED_COMMAND_PIN);
+        s_cmd_led_on = false;
+    }
+}
+#else
+void stm32_led_init(void)
+{
+}
+
+void stm32_led_command_pulse(void)
+{
+}
+
+void stm32_led_poll(void)
+{
+}
+#endif
+
 static void nibble_utf16(uint8_t value, uint16_t *out)
 {
     uint8_t hi = (uint8_t)(value >> 4U);

@@ -14,6 +14,9 @@ extern "C" {
 
 void stm32_platform_setup(void);
 void stm32_platform_post_setup(void);
+void stm32_led_init(void);
+void stm32_led_command_pulse(void);
+void stm32_led_poll(void);
 void stm32_enter_bootloader(void);
 size_t stm32_read_serial_number(uint16_t *out);
 

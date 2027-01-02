@@ -95,20 +95,95 @@
 #endif
 
 /* -----------------------------------------------------------------------
- * Hardware configuration (STM32F072C8T6 + TEF6686)
- *   I2C1 : PB6 (SCL), PB7 (SDA), AF1, Open-Drain
+ * Board selection (one board per build, DIY C8T6 is the default)
+ *   TEF_BOARD_DIY_C8T6 : STM32F072C8T6 perfboard, PB6/PB7 I2C 100 kHz,
+ *                        9.216 MHz crystal, single-SMA Z0..Z3 placeholder.
+ *   TEF_BOARD_FMDX     : FMDX headless (F072CB, 128 KB Flash), PB8/PB9
+ *                        I2C 400 kHz, 55.46667 MHz crystal, PA15/PA8 LEDs,
+ *                        PB6 antenna switch (F2972NEGK, RF1=Z0 RF2=Z1).
+ *                        One image covers both the single-antenna Lite board
+ *                        (PB6 NC, default LOW is harmless) and dual-antenna
+ *                        standard board; override TEF_ANTENNA_COUNT=1 to
+ *                        disable Z1 switching on single-antenna builds.
+ * ----------------------------------------------------------------------- */
+#if defined(TEF_BOARD_FMDX) && TEF_BOARD_FMDX
+#define TEF_BOARD_DIY_C8T6 0
+#define TEF_BOARD_FMDX 1
+#define TEF_BOARD_NAME "fmdx"
+#else
+#define TEF_BOARD_DIY_C8T6 1
+#define TEF_BOARD_FMDX 0
+#define TEF_BOARD_NAME "diy-c8t6"
+#endif
+
+/* FMDX antenna switch count (F2972NEGK RF1/RF2 via PB6); 1 disables Z1. */
+#ifndef TEF_ANTENNA_COUNT
+#if TEF_BOARD_FMDX
+#define TEF_ANTENNA_COUNT 2
+#else
+#define TEF_ANTENNA_COUNT 4
+#endif
+#endif
+#if TEF_BOARD_FMDX && (TEF_ANTENNA_COUNT < 1 || TEF_ANTENNA_COUNT > 2)
+#error "FMDX supports TEF_ANTENNA_COUNT 1 or 2"
+#endif
+
+/* FMDX status LEDs: PA15 blue power (always on), PA8 red command pulse. */
+#if TEF_BOARD_FMDX
+#define TEF_BOARD_HAS_LEDS 1
+#define TEF_LED_POWER_PIN 15U
+#define TEF_LED_COMMAND_PIN 8U
+#else
+#define TEF_BOARD_HAS_LEDS 0
+#endif
+
+/* -----------------------------------------------------------------------
+ * Hardware configuration
+ *   I2C1 : PB6/PB7 (DIY, AF1, AFR[0]) or PB8/PB9 (FMDX, AF1, AFR[1])
  *   I2S1 : PA4 (WS), PA5 (BCLK), PA7 (SDATA), AF0, STM32 Slave RX
  *   USB  : PA11 (D-), PA12 (D+)
  * ----------------------------------------------------------------------- */
+#if defined(TEF_I2C_PINS_PB8_PB9) || defined(TEF_I2C_PINS_PB6_PB7)
+#if defined(TEF_I2C_PINS_PB8_PB9) && TEF_I2C_PINS_PB8_PB9
+#define TEF_I2C_USE_PB8_PB9 1
+#else
+#define TEF_I2C_USE_PB8_PB9 0
+#endif
+#else
+#define TEF_I2C_USE_PB8_PB9 TEF_BOARD_FMDX
+#endif
+
+#if TEF_I2C_USE_PB8_PB9
+#define TEF_I2C_PINS_PB6_PB7 0
+#define TEF_I2C_PINS_PB8_PB9 1
+#define TEF_I2C_SCL_PIN 8U
+#define TEF_I2C_SDA_PIN 9U
+#define TEF_I2C_PINS_NAME "PB8/PB9"
+#else
+#define TEF_I2C_PINS_PB6_PB7 1
+#define TEF_I2C_PINS_PB8_PB9 0
+#define TEF_I2C_SCL_PIN 6U
+#define TEF_I2C_SDA_PIN 7U
+#define TEF_I2C_PINS_NAME "PB6/PB7"
+#endif
+
 /* Default to 100 kHz for perfboard/jumper-wire reliability (matches verified
- * DIY hardware baseline; 400 kHz can NACK on long/weakly pulled-up wires). */
+ * DIY hardware baseline); FMDX PCBs use 400 kHz. */
 #ifndef TEF_I2C_CLOCK_HZ
+#if TEF_BOARD_FMDX
+#define TEF_I2C_CLOCK_HZ 400000UL
+#else
 #define TEF_I2C_CLOCK_HZ 100000UL
+#endif
 #endif
 
 /* TEF6686 reference crystal in Hz (4000000, 9216000, 12000000, 55466670) */
 #ifndef TEF_REF_CLOCK_HZ
+#if TEF_BOARD_FMDX
+#define TEF_REF_CLOCK_HZ 55466670UL
+#else
 #define TEF_REF_CLOCK_HZ 9216000UL
+#endif
 #endif
 
 /* 0 = external 8 MHz HSE crystal (default for F072C8T6 core board);

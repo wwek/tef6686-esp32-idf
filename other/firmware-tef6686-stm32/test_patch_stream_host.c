@@ -35,9 +35,11 @@
 #include "tef6686_dsp.h"
 #include "tef6686_patch_data.h"
 #include "tef6686_patch_stream.h"
+#include "stm32_antenna.h"
 #include "stm32_audio_gain.h"
 #include "stm32_i2c.h"
 #include "stm32_i2s.h"
+#include "stm32_platform.h"
 #include "stm32_usb_cdc.h"
 #include "xdr_proto.h"
 
@@ -169,8 +171,9 @@ static void check_variant(uint16_t chip, const char *label,
  * ========================================================================= */
 static uint32_t g_now_ms = 1000;
 static uint32_t g_now_us = 1000000;
+static uint32_t g_last_delay_ms = 0;
 
-void delay(unsigned long ms) { g_now_ms += (uint32_t)ms; g_now_us += (uint32_t)(ms * 1000UL); }
+void delay(unsigned long ms) { g_last_delay_ms = (uint32_t)ms; g_now_ms += (uint32_t)ms; g_now_us += (uint32_t)(ms * 1000UL); }
 void delayMicroseconds(unsigned int us) { g_now_us += (uint32_t)us; }
 uint32_t millis(void) { return g_now_ms; }
 uint32_t micros(void) { return g_now_us; }
@@ -349,6 +352,36 @@ static void sim_seed_memory(uint8_t hw, uint8_t sw)
     }
 }
 
+#if TEF_BOARD_FMDX
+/* Mock PB6 antenna GPIO for stm32_antenna.c host tests. */
+static bool g_mock_pb6_level = false;
+static uint32_t g_mock_pb6_init_count = 0;
+static uint32_t g_mock_pb6_write_count = 0;
+
+void stm32_antenna_hw_init(void)
+{
+    g_mock_pb6_init_count++;
+    g_mock_pb6_level = false;
+}
+
+void stm32_antenna_hw_write(bool high)
+{
+    g_mock_pb6_write_count++;
+    g_mock_pb6_level = high;
+}
+
+static void mock_gpio_reset(void)
+{
+    g_mock_pb6_level = false;
+    g_mock_pb6_init_count = 0;
+    g_mock_pb6_write_count = 0;
+}
+#endif
+
+void stm32_led_init(void) {}
+void stm32_led_command_pulse(void) {}
+void stm32_led_poll(void) {}
+
 static void sim_tef_set_chip(uint8_t type, uint8_t var, uint8_t hw, uint8_t sw)
 {
     g_sim_id[0] = (uint16_t)(((uint16_t)type << 8U) | var);
@@ -362,11 +395,16 @@ static void sim_tef_set_chip(uint8_t type, uint8_t var, uint8_t hw, uint8_t sw)
     sim_seed_memory(hw, sw);
 }
 
-void stm32_i2c_init(uint32_t clock_hz) { (void)clock_hz; }
+static uint32_t g_sim_i2c_clock_hz = 100000UL;
+static uint32_t g_sim_ref_clk_hz = 0U;
+static uint32_t g_sim_ref_clk_writes = 0U;
+static uint32_t g_sim_rds_reset_count = 0U;
+
+void stm32_i2c_init(uint32_t clock_hz) { g_sim_i2c_clock_hz = clock_hz; }
 void stm32_i2c_recover(void) {}
 bool stm32_i2c_probe(uint8_t addr7) { return addr7 == TEF_I2C_ADDR7; }
 bool stm32_i2c_scan_probe(uint8_t addr7) { return addr7 == TEF_I2C_ADDR7; }
-uint32_t stm32_i2c_clock_hz(void) { return 100000UL; }
+uint32_t stm32_i2c_clock_hz(void) { return g_sim_i2c_clock_hz; }
 stm32_i2c_err_t stm32_i2c_last_err(void) { return STM32_I2C_OK; }
 uint32_t stm32_i2c_last_isr(void) { return 0U; }
 const char *stm32_i2c_err_name(stm32_i2c_err_t err) { (void)err; return "ok"; }
@@ -407,6 +445,16 @@ bool stm32_i2c_write(uint8_t addr7, const uint8_t *data, uint16_t len)
     if (len == 7U && data[0] == 0xFAU && data[1] == 0x82U) {
         g_mem_read_addr = (uint16_t)(((uint16_t)data[5] << 8U) | data[6]);
         g_mem_read_pending = true;
+        return true;
+    }
+    if (len == 9U && data[0] == 64U && data[1] == 4U && data[2] == 1U) {
+        g_sim_ref_clk_hz = ((uint32_t)data[3] << 24U) | ((uint32_t)data[4] << 16U) |
+                           ((uint32_t)data[5] << 8U) | (uint32_t)data[6];
+        g_sim_ref_clk_writes++;
+        return true;
+    }
+    if (len == 9U && data[0] == 32U && data[1] == 81U) {
+        g_sim_rds_reset_count++;
         return true;
     }
     if (len == 3U && data[0] == 0x14U && data[1] == 0x00U && data[2] == 0x01U) {
@@ -1087,6 +1135,182 @@ static void test_protocol_auto_iq_and_rollback(void)
 #endif
 }
 
+static void test_board_config(void)
+{
+#if TEF_BOARD_FMDX
+    assert(TEF_BOARD_DIY_C8T6 == 0);
+    assert(TEF_BOARD_FMDX == 1);
+    assert(TEF_I2C_PINS_PB8_PB9 == 1 && TEF_I2C_PINS_PB6_PB7 == 0);
+    assert(TEF_I2C_SCL_PIN == 8U && TEF_I2C_SDA_PIN == 9U);
+    assert(strcmp(TEF_I2C_PINS_NAME, "PB8/PB9") == 0);
+    assert(TEF_I2C_CLOCK_HZ == 400000UL);
+    assert(TEF_REF_CLOCK_HZ == 55466670UL);
+    assert(TEF_BOARD_HAS_LEDS == 1);
+    assert(TEF_ANTENNA_COUNT >= 1 && TEF_ANTENNA_COUNT <= 2);
+    printf("[PASS] FMDX board config: PB8/PB9 400 kHz, 55.46667 MHz, LEDs, ant=%u\n",
+           (unsigned)TEF_ANTENNA_COUNT);
+#else
+    assert(TEF_BOARD_DIY_C8T6 == 1);
+    assert(TEF_BOARD_FMDX == 0);
+    assert(TEF_I2C_PINS_PB6_PB7 == 1 && TEF_I2C_PINS_PB8_PB9 == 0);
+    assert(TEF_I2C_SCL_PIN == 6U && TEF_I2C_SDA_PIN == 7U);
+    assert(strcmp(TEF_I2C_PINS_NAME, "PB6/PB7") == 0);
+    assert(TEF_I2C_CLOCK_HZ == 100000UL);
+    assert(TEF_REF_CLOCK_HZ == 9216000UL);
+    assert(TEF_BOARD_HAS_LEDS == 0);
+    assert(TEF_ANTENNA_COUNT == 4);
+    printf("[PASS] DIY C8T6 board config: PB6/PB7 100 kHz, 9.216 MHz\n");
+#endif
+}
+
+#if TEF_BOARD_FMDX
+static void test_fmdx_board(void)
+{
+    mock_gpio_reset();
+    boot_sim_chip(2U, 5U);
+    assert(stm32_antenna_count() == (uint8_t)TEF_ANTENNA_COUNT);
+    assert(g_sim_ref_clk_writes >= 1U);
+    assert(g_sim_ref_clk_hz == 55466670UL);
+    assert(g_mock_pb6_init_count >= 1U);
+    assert(g_mock_pb6_level == false);
+    assert(stm32_antenna_current() == 0U);
+
+    cdc_feed_and_run("@CAP\n");
+    assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=") != NULL);
+    assert(strstr(g_tx_buf, ",feat=cw_narrow,board_id=fmdx,antennas=") != NULL);
+    assert(strlen(g_tx_buf) < 512U);
+
+    cdc_feed_and_run("@DIAG\n");
+    assert(strstr(g_tx_buf, "@DIAG,board=fmdx,") != NULL);
+    assert(strstr(g_tx_buf, ",i2c_clk=400000,") != NULL);
+    assert(strstr(g_tx_buf, ",i2c_pins=PB8/PB9,") != NULL);
+    assert(strstr(g_tx_buf, ",ref=55466670,ant=0,cnt=") != NULL);
+    assert(strlen(g_tx_buf) < 512U);
+
+#if TEF_ANTENNA_COUNT > 1
+    cdc_feed_and_run("@MODE,wfm\n");
+    uint32_t rds0 = g_sim_rds_reset_count;
+    uint32_t writes0 = g_mock_pb6_write_count;
+    g_last_delay_ms = 0;
+    cdc_feed_and_run("Z1\n");
+    assert(strcmp(g_tx_buf, "Z1\n") == 0);
+    assert(g_mock_pb6_level == true);
+    assert(stm32_antenna_current() == 1U);
+    assert(g_last_delay_ms == 50UL);
+    assert(g_mock_pb6_write_count == writes0 + 1U);
+    assert(g_sim_rds_reset_count == rds0 + 1U);
+
+    /* x handshake reports current Z1 */
+    cdc_feed_and_run("x\n");
+    assert(strstr(g_tx_buf, "\nOK\nT") != NULL);
+    assert(strstr(g_tx_buf, "Z1\n") != NULL);
+
+    /* Z0 switches back low and clears RDS again */
+    rds0 = g_sim_rds_reset_count;
+    cdc_feed_and_run("Z0\n");
+    assert(strcmp(g_tx_buf, "Z0\n") == 0);
+    assert(g_mock_pb6_level == false);
+    assert(stm32_antenna_current() == 0U);
+    assert(g_sim_rds_reset_count == rds0 + 1U);
+    cdc_feed_and_run("x\n");
+    assert(strstr(g_tx_buf, "Z0\n") != NULL);
+
+    /* Z>=2 and malformed Z rejected without touching PB6/state/RDS */
+    cdc_feed_and_run("Z1\n");
+    writes0 = g_mock_pb6_write_count;
+    rds0 = g_sim_rds_reset_count;
+    cdc_feed_and_run("Z2\n");
+    assert(g_tx_buf[0] == '\0');
+    assert(g_mock_pb6_level == true);
+    assert(stm32_antenna_current() == 1U);
+    assert(g_mock_pb6_write_count == writes0);
+    assert(g_sim_rds_reset_count == rds0);
+    cdc_feed_and_run("Z10\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("Z-1\n");
+    assert(g_tx_buf[0] == '\0');
+    cdc_feed_and_run("Z\n");
+    assert(g_tx_buf[0] == '\0');
+    assert(g_mock_pb6_level == true);
+    assert(stm32_antenna_current() == 1U);
+
+    /* Sz1 sweep temporarily switches to ant 1 and restores ant 0 at end */
+    cdc_feed_and_run("Z0\n");
+    cdc_feed_and_run("Sa95000\n");
+    cdc_feed_and_run("Sb97000\n");
+    cdc_feed_and_run("Sc1000\n");
+    cdc_feed_and_run("Sz1\n");
+    assert(stm32_antenna_current() == 0U);
+    assert(g_mock_pb6_level == false);
+    cdc_feed_and_run("S\n");
+    assert(g_tx_buf[0] == 'U');
+    assert(g_mock_pb6_level == true);
+    int guard = 0;
+    while (g_mock_pb6_level && guard < 20) {
+        g_now_ms += 100UL;
+        cdc_feed_and_run("");
+        guard++;
+    }
+    assert(!g_mock_pb6_level);
+    assert(stm32_antenna_current() == 0U);
+
+    /* Blank-line cancel during scan also restores original antenna */
+    cdc_feed_and_run("S\n");
+    assert(g_mock_pb6_level == true);
+    cdc_feed_and_run("\n");
+    assert(g_tx_buf[0] == '\0');
+    assert(!g_mock_pb6_level);
+    assert(stm32_antenna_current() == 0U);
+
+    /* Scan started while ant 1 is active with Sz0 restores ant 1 afterwards */
+    cdc_feed_and_run("Z1\n");
+    assert(g_mock_pb6_level == true);
+    cdc_feed_and_run("Sz0\n");
+    cdc_feed_and_run("S\n");
+    assert(!g_mock_pb6_level);
+    guard = 0;
+    while (!g_mock_pb6_level && guard < 20) {
+        g_now_ms += 100UL;
+        cdc_feed_and_run("");
+        guard++;
+    }
+    assert(g_mock_pb6_level == true);
+    assert(stm32_antenna_current() == 1U);
+    printf("[PASS] FMDX dual-antenna PB6 Z0/Z1 switch, RDS clear, Z2 reject, x Z echo, Sz restore\n");
+#else
+    /* TEF_ANTENNA_COUNT=1: single-antenna Lite behavior, PB6 untouched by Z */
+    g_last_delay_ms = 0;
+    cdc_feed_and_run("Z0\n");
+    assert(strcmp(g_tx_buf, "Z0\n") == 0);
+    assert(g_mock_pb6_level == false);
+    assert(stm32_antenna_current() == 0U);
+    assert(g_mock_pb6_write_count == 0U);
+    assert(g_last_delay_ms == 0UL);
+    cdc_feed_and_run("Z1\n");
+    assert(g_tx_buf[0] == '\0');
+    assert(g_mock_pb6_level == false);
+    assert(g_mock_pb6_write_count == 0U);
+    cdc_feed_and_run("x\n");
+    assert(strstr(g_tx_buf, "\nOK\nT") != NULL);
+    assert(strstr(g_tx_buf, "Z0\n") != NULL);
+    cdc_feed_and_run("@DIAG\n");
+    assert(strstr(g_tx_buf, ",ref=55466670,ant=0,cnt=1,") != NULL);
+    cdc_feed_and_run("Sa95000\n");
+    cdc_feed_and_run("Sb97000\n");
+    cdc_feed_and_run("Sc1000\n");
+    cdc_feed_and_run("Sz1\n");
+    cdc_feed_and_run("Sz0\n");
+    cdc_feed_and_run("S\n");
+    assert(g_tx_buf[0] == 'U');
+    assert(g_mock_pb6_level == false);
+    assert(g_mock_pb6_write_count == 0U);
+    cdc_feed_and_run("\n");
+    assert(stm32_antenna_current() == 0U);
+    printf("[PASS] FMDX single-antenna (TEF_ANTENNA_COUNT=1) Z0 echo, Z1 reject, no GPIO writes\n");
+#endif
+}
+#endif
+
 int main(void)
 {
     /* Guard Bug #1 fix: TEF6686 SW sideband split is 2.3 MHz, not 10 MHz. */
@@ -1138,8 +1362,12 @@ int main(void)
     printf("[PASS] V102 explicitly rejects unsupported stereo/zero-IF IQ modes\n");
 #endif
 
+    test_board_config();
     test_audio_gain_clamp();
     test_chip_resolution();
     test_protocol_auto_iq_and_rollback();
+#if TEF_BOARD_FMDX
+    test_fmdx_board();
+#endif
     return 0;
 }

@@ -15,6 +15,7 @@
 
 #include "Config.h"
 #include "src/stm32_platform.h"
+#include "src/stm32_antenna.h"
 #include "src/stm32_usb_cdc.h"
 #include "src/stm32_i2s.h"
 #include "src/tef6686_dsp.h"
@@ -23,6 +24,8 @@
 void setup()
 {
     stm32_platform_setup();
+    stm32_led_init();
+    stm32_antenna_init();
     tef_setup();
     xdr_proto_init();
 }
