@@ -906,9 +906,12 @@ int main(void)
 
     // 元数据/ISO 辅助。
     CHECK(strcmp(lf_time_station_name(LF_TIME_STATION_BPC), "bpc") == 0, "站名映射");
-    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_DCF77) == 77500U, "DCF 频率");
-    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_JJY40) == 40000U, "JJY40 频率");
-    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_JJY60) == 60000U, "JJY60 频率");
+    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_BPC) == 68500U, "BPC 标称频率");
+    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_DCF77) == 77500U, "DCF 标称频率");
+    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_WWVB) == 60000U, "WWVB 标称频率");
+    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_MSF) == 60000U, "MSF 标称频率");
+    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_JJY40) == 40000U, "JJY40 标称频率");
+    CHECK(lf_time_station_freq_hz(LF_TIME_STATION_JJY60) == 60000U, "JJY60 标称频率");
     lf_time_station_t st = LF_TIME_STATION_OFF;
     CHECK(lf_time_station_from_name("msf", &st) && st == LF_TIME_STATION_MSF,
           "站名解析");

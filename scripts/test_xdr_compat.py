@@ -885,10 +885,14 @@ def static_checks(checker):
     enter_start = tef_src.find("esp_err_t tef6686_lf_time_enter(")
     enter_end = tef_src.find("esp_err_t tef6686_lf_time_read(", enter_start)
     enter_src = tef_src[enter_start:enter_end] if enter_start >= 0 and enter_end > enter_start else ""
-    checker.check("tef6686_tune_hz(freq_hz, TEF_DEMOD_USB" in enter_src
+    checker.check("freq_hz - 700U" in enter_src
+                  and "tune_hz < TEF_FREQ_AM_MIN_HZ" in enter_src
+                  and "#define TEF_FREQ_AM_MIN_HZ" in tef_src
+                  and "5000UL" in tef_src
+                  and "tef6686_tune_hz(tune_hz, TEF_DEMOD_USB" in enter_src
                   and "TEF_DEMOD_AM" not in enter_src
-                  and "tef6686_set_tone_step(0)" in enter_src,
-                  "tef6686: LF time enter uses USB SetFreqFine path, never plain AM for non-integer kHz")
+                  and "tef6686_set_tone_step(700)" in enter_src,
+                  "tef6686: LF time enter uses USB SetFreqFine at freq_hz-700Hz with tone_step=700 and 5 kHz floor")
     checker.check('strcasecmp(cmd, "@DISC")' not in core
                   and 'strcasecmp(cmd, "@FILTER")' not in core
                   and 'strcasecmp(cmd, "@DBG")' not in core,

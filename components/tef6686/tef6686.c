@@ -2423,10 +2423,16 @@ esp_err_t tef6686_lf_time_enter(uint32_t freq_hz)
     }
     // 授时频点不是整 kHz：必须走 SSB/USB 的 SetFreqFine 10 Hz 精调路径，
     // 绝不能在纯 AM 模式下直接调用 1 kHz 对齐的 Tune_To。
-    esp_err_t err = tef6686_tune_hz(freq_hz, TEF_DEMOD_USB, 0, false, 0);
+    // USB 通带在 0 Hz 附近有高通滚降：调谐到载波下方 700 Hz，让目标载波
+    // 落在音频通带最平坦的 700 Hz 中心（与 PE5PVB cw.cpp 黄金工作点一致）。
+    uint32_t tune_hz = freq_hz > 700U ? freq_hz - 700U : TEF_FREQ_AM_MIN_HZ;
+    if (tune_hz < TEF_FREQ_AM_MIN_HZ) {
+        tune_hz = TEF_FREQ_AM_MIN_HZ;
+    }
+    esp_err_t err = tef6686_tune_hz(tune_hz, TEF_DEMOD_USB, 0, false, 0);
     if (err == ESP_OK) {
-        // 步进设为 0，把约 200 Hz 窄带滤波器中心对准载波。
-        err = tef6686_set_tone_step(0);
+        // tone_step=700 Hz 把约 200 Hz 窄带滤波器对准 700 Hz 音频中心。
+        err = tef6686_set_tone_step(700);
     }
     if (err == ESP_OK) {
         err = tef6686_set_cw_narrow(false);

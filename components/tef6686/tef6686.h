@@ -218,8 +218,9 @@ esp_err_t tef6686_set_cw_narrow(bool on);
 // Returns the tone filter I/Q cell: X[17C3] on V205, X[07FE] on V102.
 esp_err_t tef6686_get_tone_cell(uint16_t *addr);
 
-// 长波授时采集：用 SSB 补丁按 10 Hz 精度调谐到 VLF 频点，并把窄带音调滤波器
-// 中心对准载波。仅运行期有效，调用方退出时负责恢复原调谐与补丁状态。
+// 长波授时采集：用 SSB 补丁按 10 Hz 精度调谐到载波下方 700 Hz（USB 音频通带
+// 中心，安全下限 >=5 kHz），并把 tone_step 设为 700 Hz，使标称台频载波落入
+// toneCell() 窄带 I/Q 最灵敏的 700 Hz 中心。仅运行期有效，退出由调用方恢复。
 esp_err_t tef6686_lf_time_enter(uint32_t freq_hz);
 // 读取一次供长波解码器使用的包络样本：优先使用窄带音调滤波器 I/Q 幅值，
 // 不可用时回退到 AM 检测器瞬时幅度单元（V102 0x051A / V205 0x0533），
