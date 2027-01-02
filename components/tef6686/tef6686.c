@@ -2421,8 +2421,9 @@ esp_err_t tef6686_lf_time_enter(uint32_t freq_hz)
         tef_state_unlock();
         return ESP_ERR_INVALID_STATE;
     }
-    // 复用 SetFreqFine（10 Hz 精度）加载 SSB 补丁以启用音调滤波器。
-    esp_err_t err = tef_tune_hz_locked(freq_hz, TEF_DEMOD_USB, 0, false, 0, false);
+    // 授时频点不是整 kHz：必须走 SSB/USB 的 SetFreqFine 10 Hz 精调路径，
+    // 绝不能在纯 AM 模式下直接调用 1 kHz 对齐的 Tune_To。
+    esp_err_t err = tef6686_tune_hz(freq_hz, TEF_DEMOD_USB, 0, false, 0);
     if (err == ESP_OK) {
         // 步进设为 0，把约 200 Hz 窄带滤波器中心对准载波。
         err = tef6686_set_tone_step(0);

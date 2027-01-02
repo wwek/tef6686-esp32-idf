@@ -882,6 +882,13 @@ def static_checks(checker):
                   and 'tef_dsp_ring_iq_prepare_locked' in tef_src
                   and 'tef_dsp_ring_iq_poll_locked' in tef_src,
                   "tef6686: stream prepare/poll helpers share single capture engine with rollback")
+    enter_start = tef_src.find("esp_err_t tef6686_lf_time_enter(")
+    enter_end = tef_src.find("esp_err_t tef6686_lf_time_read(", enter_start)
+    enter_src = tef_src[enter_start:enter_end] if enter_start >= 0 and enter_end > enter_start else ""
+    checker.check("tef6686_tune_hz(freq_hz, TEF_DEMOD_USB" in enter_src
+                  and "TEF_DEMOD_AM" not in enter_src
+                  and "tef6686_set_tone_step(0)" in enter_src,
+                  "tef6686: LF time enter uses USB SetFreqFine path, never plain AM for non-integer kHz")
     checker.check('strcasecmp(cmd, "@DISC")' not in core
                   and 'strcasecmp(cmd, "@FILTER")' not in core
                   and 'strcasecmp(cmd, "@DBG")' not in core,
