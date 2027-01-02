@@ -241,7 +241,11 @@ static uint16_t s_am_slot_width[2] = {0, 0};
 static uint8_t s_am_slot_last = 0;
 static uint8_t s_volume_pct = 100;
 static bool s_muted = false;
+static uint8_t s_attenuation_db = 0U;
+static uint32_t s_last_fm_hz = 0UL;
+static uint32_t s_last_am_hz = 0UL;
 static uint32_t s_last_sam_ms = 0;
+static void tef_reset_attenuation_after_tune(void);
 #if TEF_ENABLE_IQ
 static uint32_t s_last_iq_ptr_ms = 0;
 #endif
@@ -674,6 +678,7 @@ static bool tef_load_image(tef_patch_variant_t variant, tef_iq_mode_t iq_mode, b
     s_fm_khz_valid = false;
     s_tuned_am = 0;
     s_last_fine_tuned = 0;
+    s_attenuation_db = 0U;
     s_st.patch_variant = variant;
     s_st.patch_shared = (variant != TEF_PATCH_NORMAL && variant != TEF_PATCH_IQ);
 
@@ -723,6 +728,9 @@ void tef_setup(void)
     s_st.demod = TEF_DEMOD_WFM;
     s_st.freq_hz = 87500000UL;
     s_st.am_filter_choice = 2U; /* 4.0 kHz default */
+    s_attenuation_db = 0U;
+    s_last_fm_hz = 0UL;
+    s_last_am_hz = 0UL;
     stm32_i2c_init(TEF_I2C_CLOCK_HZ);
 }
 
@@ -983,6 +991,8 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
         s_tuned_am = 0;
         s_st.demod = TEF_DEMOD_WFM;
         s_st.freq_hz = f_khz * 1000UL;
+        s_last_fm_hz = s_st.freq_hz;
+        tef_reset_attenuation_after_tune();
         return true;
     }
 
@@ -1000,6 +1010,7 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
             }
             s_st.demod = demod;
             s_st.freq_hz = freq_hz;
+            tef_reset_attenuation_after_tune();
         }
         return ok;
     }
@@ -1021,6 +1032,8 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
         }
         s_st.demod = TEF_DEMOD_AM;
         s_st.freq_hz = (freq_hz / 1000UL) * 1000UL;
+        s_last_am_hz = s_st.freq_hz;
+        tef_reset_attenuation_after_tune();
         return true;
     }
 
@@ -1032,6 +1045,7 @@ bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
     }
     s_st.demod = demod;
     s_st.freq_hz = freq_hz;
+    tef_reset_attenuation_after_tune();
     return true;
 }
 
@@ -1070,8 +1084,14 @@ bool tef_set_demod(tef_demod_t demod)
     }
     uint32_t f = s_st.freq_hz;
     if (demod == TEF_DEMOD_WFM) {
-        if (f < 46000000UL || f > 327100000UL) {
-            f = 87500000UL;
+        if (f < 64000000UL || f > 108000000UL) {
+            f = (s_last_fm_hz >= 64000000UL && s_last_fm_hz <= 108000000UL)
+                ? s_last_fm_hz : 87500000UL;
+        }
+    } else if (demod == TEF_DEMOD_AM) {
+        if (f < 5000UL || f > 32766000UL) {
+            f = (s_last_am_hz >= 5000UL && s_last_am_hz <= 32766000UL)
+                ? s_last_am_hz : 7050000UL;
         }
     } else {
         bool in_am = (f >= 5000UL && f <= 32766000UL);
@@ -1224,10 +1244,26 @@ bool tef_set_attenuation(uint8_t db)
 {
     db = (uint8_t)(((db + 3U) / 6U) * 6U);
     if (db > 36U) db = 36U;
-    if (s_st.demod == TEF_DEMOD_WFM) {
-        return cmd2(MOD_FM, CMD_SET_ANTENNA, (uint16_t)(db * 10U), 420U);
+    bool ok = (s_st.demod == TEF_DEMOD_WFM)
+        ? cmd2(MOD_FM, CMD_SET_ANTENNA, (uint16_t)(db * 10U), 420U)
+        : cmd1(MOD_AM, CMD_SET_ANTENNA, (uint16_t)(db * 10U));
+    if (ok) {
+        s_attenuation_db = db;
     }
-    return cmd1(MOD_AM, CMD_SET_ANTENNA, (uint16_t)(db * 10U));
+    return ok;
+}
+
+/* 上游 setFrequency 语义：每次 T/波段调谐后把 V 衰减归零。 */
+static void tef_reset_attenuation_after_tune(void)
+{
+    if (s_attenuation_db != 0U) {
+        s_attenuation_db = 0U;
+        if (s_st.demod == TEF_DEMOD_WFM) {
+            (void)cmd2(MOD_FM, CMD_SET_ANTENNA, 0U, 420U);
+        } else {
+            (void)cmd1(MOD_AM, CMD_SET_ANTENNA, 0U);
+        }
+    }
 }
 
 bool tef_set_volume(uint8_t pct)

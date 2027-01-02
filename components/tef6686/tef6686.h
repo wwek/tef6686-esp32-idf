@@ -294,6 +294,10 @@ esp_err_t tef6686_set_deemphasis(uint16_t timeconstant);
 esp_err_t tef6686_set_agc(uint8_t agc);
 esp_err_t tef6686_set_softmute_fm(bool on);
 esp_err_t tef6686_set_mono(bool mono);
+// V<0..100> RF attenuation：按上游 ((v+3)/6)*6 对齐 6 dB 档位，上限 36 dB；WFM 走 FM 接口，其余走 AM 接口。
+esp_err_t tef6686_set_attenuation(uint8_t db);
+// 读取 FM 立体声导频指示（SIG_STATUS bit15，B1 强制单声道时仍有效）。
+esp_err_t tef6686_get_stereo_pilot(bool *pilot);
 esp_err_t tef6686_set_offset(int8_t offset);
 esp_err_t tef6686_set_fm_noise_blanker(uint16_t start);
 esp_err_t tef6686_set_high_cut_level(uint16_t limit);

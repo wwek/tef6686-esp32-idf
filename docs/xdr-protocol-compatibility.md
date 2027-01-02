@@ -43,8 +43,8 @@
 | `D<0\|1\|2>` | `0`=50us、`1`=75us、`2`=off | 回 `D<v>` |
 | `W<hz\|khz>` | 标准带宽入口（`0`=自适应） | 供 `Standard XDR` 客户端使用 |
 | `Y<0..100>` | 音量（`0`=静音，非 `0`=解静音并设音量） | 回 `Y<v>` |
-| `Q<val>` | 静噪（`0`/`-1`=关且解静音，`>0`=门限） | 回 `Q<v>` |
-| `V<0..100>` | RF 电平对齐偏移（按 6 dB 步进对齐 `0..36`） | 严格数字解析，回 `V<aligned>` |
+| `Q<val>` | 静噪（`<0`=立体声静噪：无导频延迟 250 ms 强制单声道、导频恢复立即还原立体声，不触发整机静音；`0`=关；`>0`=电平门限，250 ms 延迟关门） | 严格数字解析 `-120..1000`，回 `Q<v>` |
+| `V<0..100>` | RF 衰减硬件下发（按上游 `((v+3)/6)*6` 对齐 6 dB 档 `0..36`，FM/AM 分别调用 `FM/AM_Set_Antenna`） | 严格数字解析，仅硬件成功后回 `V<aligned>`；`T`/`M`/`@TUNE`/`@BAND` 调谐后归零并回 `V0` |
 | `Z<0..3>` | 天线索引（单 SMA 硬件做占位回显） | 回 `Z<0..3>` |
 | `S` / `Sm` / `Sa` / `Sb` / `Sc` / `Sw` / `Sz` | 频谱扫描（单次 / 重复 / 起点 / 终点 / 步进 / 带宽 / 天线） | 输出 `U<freq>=<level>` 流；结束补换行 |
 
@@ -53,23 +53,23 @@
 | 命令 | 说明 | 约束 |
 | --- | --- | --- |
 | `G<eq><ims>` | `G00`/`G01`/`G10`/`G11` 开关 `cEQ/iMS` | 严格 2 位二进制，拒 `GDFU`、3 位数字与 `G?` |
-| `C1` / `C2` / `C0` | seek 上/下搜台与完成通知 | 复用为 seek（注：原 `xdr-gtk` 为 rotator） |
+| `C0` / `C1` / `C2` | 天线旋转器停止 / 顺时针 / 逆时针（上游 FMDX / `fm-dx-webserver` 语义） | 无旋转器硬件时原样回显 `C0`/`C1`/`C2`，**绝不触发 seek 或调走当前频率**；本机 Web seek 走 HTTP `/api/seek` |
 | `F<idx>` | FM 滤波器索引 | 仅 Layer A 兼容入口 |
-| `H[0\|1]` | 自动静噪（无参 toggle） | 严格数字或空参 |
+| `H[0\|1]` | 自动静噪（无参 toggle；FM USN<300/WAM<230/\|offset\|<100 且 1 s 延迟关门，AM USN<300/\|offset\|<2 且 50 ms 延迟关门） | 严格数字或空参，回 `H0`/`H1` |
 | `I<31..1000>` | 状态推送间隔（ms） | **只保留推送间隔语义，砍掉 `I<1..30>` 双语义** |
 | `J[0\|1]` | DX 扫描标志（无参 toggle） | 严格数字或空参 |
 | `K<0..30>` | 扫描保持时间 | 严格数字 |
 | `Sf<code>` | 扫描滤波器代码 | 仅 Layer A 兼容入口 |
 
-> **STM32F072 差异说明（64 KB Flash）**：STM32F072 完整实现了 `G00..G11`、`F<idx>` 与 `I<31..1000>`；其余依赖异步搜台任务/额外扫描状态机的 `C1/C2/C0`、`H`、`J`、`K`、`Sf` 因 64 KB Flash 资源约束有意裁剪省略（不静默产生误动作）。
+> **STM32F072 差异说明（64 KB Flash）**：STM32F072 完整实现了 `G00..G11`、`F<idx>`、`H` 与 `I<31..1000>`；其余依赖异步搜台任务/额外扫描状态机的 `C1/C2/C0`、`J`、`K`、`Sf` 因 64 KB Flash 资源约束有意裁剪省略（不静默产生误动作）。两端 `H`/`Q<0` 判据与去抖语义一致，STM32 另实现切波段记忆上次频率、`T` 后 `V0` 重置与 RDS `err_a==3` 过滤。
 
 ### 3.3 状态推送帧
 
 | 帧 | 格式 | 说明 |
 | --- | --- | --- |
-| `S` | `S<s\|m\|M><level>,<wam>,<usn>,<bw>\n` | `s`=立体声、`m`=单声道、`M`=强制单声道；客户端需兼容 `v3.0.0` 末尾双换行 `\n\n` |
-| `P` | `P<4-hex>\n` | **严禁追加 `?` 等错误后缀**（确保 `TEFDeck` 与第三方解析器兼容） |
-| `R` | `R<BBBB><CCCC><DDDD><EE>\n` | 14-hex RDS B/C/D 块与错误位 |
+| `S` | `S<s\|m\|S\|M><level>,<wam>,<usn>,<bw>\n` | B0：`s`=立体声、`m`=单声道；B1 强制单声道：有导频 `S`、无导频 `M`（兼容 `fm-dx-webserver` 导频灯）；B2 MPX：`M`；AM：`m`；客户端需兼容 `v3.0.0` 末尾双换行 `\n\n` |
+| `P` | `P<4-hex>\n` | **严禁追加 `?` 等错误后缀**；ESP32 每组有效 `R` 前均伴发对应 `P`（不再对相同 PI 去重），Block A `err_a==3` 时整组过滤 |
+| `R` | `R<BBBB><CCCC><DDDD><EE>\n` | 14-hex RDS B/C/D 块与错误位；与 `P` 成对下发以兼容 `fm-dx-webserver` legacy 解析 |
 | `U` | `U<freq>=<level>...` | 扫频结果流 |
 
 ---
@@ -251,6 +251,6 @@
 
 | 端 | `@CAP` 形态 | `@OPT` 支持范围 | `@SYS` / `@DIAG` | Layer A §3.2 | 特殊说明 |
 | --- | --- | --- | --- | --- | --- |
-| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_ws`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空；`audio_http` 已退休不再输出） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz，`@SIG,iq,mem` 回显携带 `tap=i2s_mem`；三路传输复用 `xdr_line_framer_t` 并透传空行取消；`@IQ,read[,<pairs>]` / `@IQ,stream[,<blocks>]` 走 L15 引擎控制面带内 I2C 直读 DSP RAM 原始 IQ 快照/连续多块流（`tap=dsp_ring`，非 WFM/非 raw 模式） |
-| **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`；兼容保留空 `audio_http=` 键） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控（含 `@DIAG,mem,...` / `@DIAG,memq` 本地诊断子命令）；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`I<31..1000>`；`C/H/J/K/Sf` 因 64 KB Flash 裁剪 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`@SIG,iq,mem` 已接线且回显 `tap=i2s_mem` 与 `draft=1`；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断 |
+| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_ws`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空；`audio_http` 已退休不再输出） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`）；`V` 真实硬件衰减、`Q<0` 立体声静噪、`H` 三因子自动静噪、`C0/C1/C2` 旋转器兼容回显、`B1` `SS/SM` | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz，`@SIG,iq,mem` 回显携带 `tap=i2s_mem`；三路传输复用 `xdr_line_framer_t` 并透传空行取消；`@IQ,read[,<pairs>]` / `@IQ,stream[,<blocks>]` 走 L15 引擎控制面带内 I2C 直读 DSP RAM 原始 IQ 快照/连续多块流（`tap=dsp_ring`，非 WFM/非 raw 模式）；UAC2 设备类型为 Line-In (`0x0603`) |
+| **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`；兼容保留空 `audio_http=` 键） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控（含 `@DIAG,mem,...` / `@DIAG,memq` 本地诊断子命令）；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`H`、`I<31..1000>`、`Q<0` 与 `B1` `SS/SM`；`C/J/K/Sf` 因 64 KB Flash 裁剪；RDS `err_a==3` 过滤、切波段记忆上次频率、`T` 后 `V0` 重置 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`@SIG,iq,mem` 已接线且回显 `tap=i2s_mem` 与 `draft=1`；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断；UAC2 设备类型为 Line-In (`0x0603`) |
 | **TEFDeck**（`core/` + `app/` + `android/`） | `x` + `400 ms` `@CAP` 自动协商（`Extended` vs `Standard XDR`） | 按 `@CAP` 门控发送；保留 `@OPT,decoder_text` 含逗号文本 | 替换 `V?`/`VQ` 为 `@DIAG`；日志脱敏 `@SYS,tcp,pass,` 与 `@SYS,wifi,sta,` | 严格兼容 `PE5PVB v3.0.0` | 接收 `U` 扫频行需支持完整单轮长行 |

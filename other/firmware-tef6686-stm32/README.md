@@ -57,12 +57,12 @@ Measured with `arduino-cli` + `STMicroelectronics:stm32 2.12.0` + `xpack-arm-non
 
 | Profile | Chip | Features | `text` | `data` | `bss` | Flash (`text+data` / 65,536 B) | RAM (`data+bss` / 16,384 B) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **`auto-full` (default)** | **AUTO (V102 + V205)** | Single universal firmware: auto-detects V102/V205 via `Get_Identification`, CDC + UAC2 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 AM filters + Auto-IQ (V102 `real_if` / V205 `complex_iq` draft with safe `lowif12` fallback) + continuous `@SIG,iq,mem` draft + `S*` scan + `@DIAG` | 57,188 | 60 | 6,500 | **57,248 B (87.35%)**, free 8,288 B | **6,560 B (40.04%)**, free 9,824 B |
-| **`auto-slim`** | **AUTO (V102 + V205)** | Same as `auto-full` minus AIR & `@DIAG` counters (`TEF_SLIM_BUILD=1`) | 54,188 | 52 | 6,476 | **54,240 B (82.76%)**, free 11,296 B | **6,528 B (39.84%)**, free 9,856 B |
-| **`v205-full`** | V205 (F8605) | Single-chip V205 full feature set (for minimal Flash footprint) | 45,916 | 56 | 6,504 | **45,972 B (70.15%)**, free 19,564 B | **6,560 B (40.04%)**, free 9,824 B |
-| **`v102-full`** | V102 (F8602) | Single-chip V102 full feature set (for minimal Flash footprint) | 45,940 | 60 | 6,508 | **46,000 B (70.19%)**, free 19,536 B | **6,568 B (40.09%)**, free 9,816 B |
+| **`auto-full` (default)** | **AUTO (V102 + V205)** | Single universal firmware: auto-detects V102/V205 via `Get_Identification`, CDC + UAC2 Line-In 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 AM filters + Auto-IQ (V102 `real_if` / V205 `complex_iq` draft with safe `lowif12` fallback) + continuous `@SIG,iq,mem` draft + `S*` scan + `@DIAG` | 58,236 | 64 | 6,536 | **58,300 B (88.96%)**, free 7,236 B | **6,600 B (40.28%)**, free 9,784 B |
+| **`auto-slim`** | **AUTO (V102 + V205)** | Same as `auto-full` minus AIR & `@DIAG` counters (`TEF_SLIM_BUILD=1`) | 55,460 | 56 | 6,512 | **55,516 B (84.71%)**, free 10,020 B | **6,568 B (40.09%)**, free 9,816 B |
+| **`v205-full`** | V205 (F8605) | Single-chip V205 full feature set (for minimal Flash footprint) | 46,828 | 64 | 6,536 | **46,892 B (71.55%)**, free 18,644 B | **6,600 B (40.28%)**, free 9,784 B |
+| **`v102-full`** | V102 (F8602) | Single-chip V102 full feature set (for minimal Flash footprint) | 47,068 | 56 | 6,536 | **47,124 B (71.91%)**, free 18,412 B | **6,592 B (40.23%)**, free 9,792 B |
 
-> Direct inclusion of raw V102 + V205 payloads from `components/tef6686/`, a <= 49 B stack streaming block merger (`tef6686_patch_stream.c`), bare-metal I2C1, and LTO + HAL trimming fit **both** TEF6686 chip patches and the complete v3.0.0 SSB/CW/SAM/NFM/AIR/IQ DSP stack into 57,248 B of the 64 KB Flash (8,288 B free). Single-chip `v102-full` / `v205-full` profiles remain available via `build.sh`.
+> Direct inclusion of raw V102 + V205 payloads from `components/tef6686/`, a <= 49 B stack streaming block merger (`tef6686_patch_stream.c`), bare-metal I2C1, and LTO + HAL trimming fit **both** TEF6686 chip patches and the complete v3.0.0 SSB/CW/SAM/NFM/AIR/IQ DSP stack plus FMDX compatibility fixes (RDS `err_a==3` filter, band frequency memory, T→V0 reset, `H` autosquelch + mute refcount, `Q<0` stereo squelch, `B1` `SS/SM`) into 58,300 B of the 64 KB Flash (7,236 B free). Single-chip `v102-full` / `v205-full` profiles remain available via `build.sh`.
 
 ---
 
@@ -91,7 +91,7 @@ cc -Wall -Wextra -Werror -O2 -DTEF_HOST_TEST=1 -DTEF_PATCH_AUTO=1 \
 dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/auto-full/tef6686-stm32-ssb.ino.bin -d 0483:df11
 ```
 
-> **Windows UAC2 cache note**: This firmware exposes USB VID:PID `1209:6687` with a pure **Capture (Microphone)** 48 kHz 16-bit stereo IN endpoint (`0x81`, interface string `"TEF6686 Audio"`). If the same board previously ran `FM-DX-Tuner`, Windows may still display the cached name `"TEF668X Audio"` under Recording / Microphone devices until the device is uninstalled/re-enumerated.
+> **Windows UAC2 cache note**: This firmware exposes USB VID:PID `1209:6687` with a **Capture (Line-In, terminal type `0x0603`, IO Box function)** 48 kHz 16-bit stereo IN endpoint (`0x81`, interface string `"TEF6686 Audio"`), avoiding host microphone AGC/noise-suppression processing. If the same board previously ran an older firmware, Windows may still cache the old device class/name until the device is uninstalled/re-enumerated.
 
 ---
 
@@ -101,9 +101,9 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/auto-full/tef6
 
 - Session: `x` (start & initialize TEF6686 -> `OK`, `T<khz>,<step>`, `B<0..2>`), `X` (standby/shutdown), blank line (silently cancel active scan and restore state)
 - Tuning & mode: `M0` (WFM), `M1` (AM), `T<khz>` (auto-exits `@SIG` and emits `@SIG,off,...` if `@` was used; auto-selects WFM / AM / Airband)
-- RF & Audio: `D<0..2>` (50us / 75us / off), `A<0..3>` (RF AGC), `V<0..100>` (RF level alignment, 6 dB step `0..36`), `W<hz|khz>` (bandwidth; `0`=auto, `<1000`=kHz, `>=1000`=Hz), `Y<0..100>` (volume), `Q<val>` (squelch; `0`/`-1` disables and unmutes), `B<0..2>` (stereo / mono / MPX)
+- RF & Audio: `D<0..2>` (50us / 75us / off), `A<0..3>` (RF AGC), `V<0..100>` (RF attenuation applied to TEF6686 `FM/AM_Set_Antenna`, 6 dB step `0..36`; reset to `V0` after `T`), `W<hz|khz>` (bandwidth; `0`=auto, `<1000`=kHz, `>=1000`=Hz), `Y<0..100>` (volume), `Q<val>` (squelch; `<0` stereo squelch forces mono without pilot and restores stereo with pilot, `0`=off, `>0`=level squelch with 250 ms close debounce), `B<0..2>` (stereo / mono / MPX; `B1` reports `SS` with pilot / `SM` without)
 - **Standard spectrum scan (`S*`)**: `Sa<start_khz>`, `Sb<end_khz>`, `Sc<step_khz>`, `Sw<bw_hz>`, `Sz<ant>` (placeholder), `S` (single sweep), `Sm` (continuous sweep) outputting standard XDR single-line `U<f1>=<dbf1>,<f2>=<dbf2>,...\n` (`+10.875 dB`, 1 decimal place); any incoming command or blank line cleanly aborts the sweep and restores previous frequency/bandwidth/mute state.
-- **`fm-dx-webserver` defaults**: `G<eq><ims>` (strict 2-bit `G00..G11` cEQ & iMS control), `F<-1..15>` (FM filter index), `I<31..1000>` (status push interval in ms), `Z<0..3>` (single-SMA antenna placeholder echo). Note: `C1/C2/C0`, `H`, `J`, `K`, and `Sf` are intentionally omitted on 64 KB Flash.
+- **`fm-dx-webserver` defaults**: `G<eq><ims>` (strict 2-bit `G00..G11` cEQ & iMS control), `F<-1..15>` (FM filter index), `H[0|1]` (autosquelch: FM USN<300/WAM<230/|offset|<100 with 1 s close, AM USN<300/|offset|<2 with 50 ms close; mute refcount avoids Q/H conflicts), `I<31..1000>` (status push interval in ms), `Z<0..3>` (single-SMA antenna placeholder echo). RDS frames filter Block A `err_a==3`; switching band remembers the last FM/AM frequency. Note: `C1/C2/C0`, `J`, `K`, and `Sf` are intentionally omitted on 64 KB Flash (and never move the tuning frequency).
 
 ### Extended `@` Commands (Aligned with [docs/xdr-protocol-compatibility.md](../../docs/xdr-protocol-compatibility.md))
 

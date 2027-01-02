@@ -200,6 +200,7 @@ static tef_am_nr_state_t s_am_nr_state;
 static int64_t s_am_nr_last_us;
 static bool s_am_agc_valid;
 static uint8_t s_am_agc_value;
+static uint8_t s_attenuation_db;
 static bool s_am_offset_valid;
 static int8_t s_am_offset_value;
 static bool s_softmute_am_valid;
@@ -312,6 +313,7 @@ static esp_err_t tef_load_init_tab(void);
 static esp_err_t tef_patch_load_raw(tef_patch_variant_t variant, bool fast);
 static esp_err_t tef_use_patch(tef_patch_variant_t variant, bool fm);
 static esp_err_t tef_apply_tune_mute(bool fm);
+static esp_err_t tef_send_antenna_attenuation_locked(uint8_t db);
 
 const char *tef_band_name(tef_band_t band)
 {
@@ -1147,6 +1149,7 @@ esp_err_t tef6686_init(const tef_config_t *config)
     s_am_nr_last_us = 0;
     s_am_agc_valid = false;
     s_am_agc_value = 0;
+    s_attenuation_db = 0;
     s_am_offset_valid = false;
     s_am_offset_value = 0;
     s_softmute_am_valid = false;
@@ -1399,6 +1402,12 @@ static void tef_restore_audio_after_reload(void)
             err = tef_send_cmd(MOD_AM, RADIO_SET_SOFTMUTE, 2, s_softmute_am_value ? 1 : 0, 250);
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "Restore AM softmute failed: %s", esp_err_to_name(err));
+            }
+        }
+        if (s_attenuation_db != 0U) {
+            err = tef_send_antenna_attenuation_locked(s_attenuation_db);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Restore RF attenuation failed: %s", esp_err_to_name(err));
             }
         }
     }
@@ -4357,6 +4366,34 @@ esp_err_t tef6686_set_mono(bool mono)
     return tef_send_cmd(MOD_FM, RADIO_SET_ST_MIN, 1, mono ? 2 : 0);
 }
 
+static esp_err_t tef_send_antenna_attenuation_locked(uint8_t db)
+{
+    if (s_demod == TEF_DEMOD_WFM) {
+        return tef_send_cmd(MOD_FM, RADIO_SET_ANTENNA, 2, (int)db * 10, 420);
+    }
+    return tef_send_cmd(MOD_AM, RADIO_SET_ANTENNA, 1, (int)db * 10);
+}
+
+esp_err_t tef6686_set_attenuation(uint8_t db)
+{
+    uint8_t aligned = (uint8_t)(((unsigned)db + 3U) / 6U * 6U);
+    if (aligned > 36U) {
+        aligned = 36U;
+    }
+    tef_state_lock();
+    esp_err_t err;
+    if (!s_initialized || s_iq_active || s_disc_active) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        err = tef_send_antenna_attenuation_locked(aligned);
+        if (err == ESP_OK) {
+            s_attenuation_db = aligned;
+        }
+    }
+    tef_state_unlock();
+    return err;
+}
+
 esp_err_t tef6686_set_offset(int8_t offset)
 {
     return tef_send_cmd(MOD_FM, RADIO_SET_LEVEL_OFF, 1, (int)(offset * 10));
@@ -4832,6 +4869,16 @@ esp_err_t tef6686_get_quality_am(tef_quality_t *quality)
     quality->snr = (int8_t)(0.46222375f * (float)quality->level / 10.0f
                           - 0.082495118f * (float)(quality->usn / 50) / 10.0f + 10.0f);
 
+    return ESP_OK;
+}
+
+esp_err_t tef6686_get_stereo_pilot(bool *pilot)
+{
+    if (!pilot) return ESP_ERR_INVALID_ARG;
+    uint16_t data[1] = {0};
+    esp_err_t err = tef_read_cmd(MOD_FM, RADIO_GET_SIG_STATUS, data, 1);
+    if (err != ESP_OK) return err;
+    *pilot = (data[0] & 0x8000U) != 0;
     return ESP_OK;
 }
 

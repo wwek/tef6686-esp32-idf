@@ -283,3 +283,17 @@ bool tuner_rule_polar_allowed(bool polar_supported,
     }
     return true;
 }
+
+bool tuner_rule_autosquelch_open(bool is_fm, uint16_t usn, uint16_t wam,
+                                 int16_t offset)
+{
+    if (is_fm) {
+        return usn < 300U && wam < 230U && offset > -100 && offset < 100;
+    }
+    return usn < 300U && offset > -2 && offset < 2;
+}
+
+bool tuner_rule_deadline_reached(uint32_t now_ms, uint32_t deadline_ms)
+{
+    return (int32_t)(now_ms - deadline_ms) >= 0;
+}

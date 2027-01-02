@@ -116,6 +116,17 @@ static bool s_effective_muted;
 static bool s_effective_mute_known;
 static bool s_auto_squelch_enabled;
 static int16_t s_manual_squelch_threshold_db = -1;
+#define SQUELCH_DEBOUNCE_MS 250U
+static bool s_auto_squelch_muted;
+static bool s_auto_squelch_pending;
+static uint32_t s_auto_squelch_deadline_ms;
+static bool s_manual_squelch_muted;
+static bool s_manual_squelch_pending;
+static uint32_t s_manual_squelch_deadline_ms;
+static bool s_stereo_squelch_enabled;
+static bool s_stereo_squelch_force_mono;
+static bool s_stereo_squelch_pending;
+static uint32_t s_stereo_squelch_deadline_ms;
 static quality_history_t s_quality_history;
 static bool s_quality_history_band_valid;
 static tef_band_t s_quality_history_band;
@@ -245,25 +256,6 @@ static uint8_t map_xdr_agc_index(uint8_t index, uint8_t min_value, uint8_t max_v
     return (uint8_t)((scaled + (XDR_AGC_INDEX_MAX / 2U)) / XDR_AGC_INDEX_MAX);
 }
 
-static int16_t squelch_close_threshold_for_band_state(tef_band_t band, bool auto_squelch_enabled, int16_t manual_squelch_threshold_db)
-{
-    if (auto_squelch_enabled) {
-        return band_is_fm(band) ? 120 : 60;
-    }
-
-    if (manual_squelch_threshold_db >= 0) {
-        return (int16_t)(manual_squelch_threshold_db * 10);
-    }
-
-    return 0;
-}
-
-static int16_t squelch_open_threshold_for_band_state(tef_band_t band, bool auto_squelch_enabled, int16_t manual_squelch_threshold_db)
-{
-    return (int16_t)(squelch_close_threshold_for_band_state(band, auto_squelch_enabled, manual_squelch_threshold_db)
-                     + (band_is_fm(band) ? 30 : 20));
-}
-
 static esp_err_t apply_effective_mute_locked(void)
 {
     if (raw_mode_active()) {
@@ -296,45 +288,156 @@ static bool pi_squelch_matches_locked(void)
     return strcasecmp(s_rds_decoder.state.pi, s_pi_squelch_target) == 0;
 }
 
+static esp_err_t apply_output_mode_hw_locked(void)
+{
+    esp_err_t err;
+    if (s_xdr_settings.audio_mode == TUNER_XDR_AUDIO_MODE_MPX) {
+        err = tef6686_set_mono(true);
+        if (err == ESP_OK) {
+            err = tef6686_set_specials(1);
+        }
+        return err;
+    }
+    err = tef6686_set_specials(0);
+    if (err != ESP_OK) {
+        return err;
+    }
+    bool mono = (s_xdr_settings.audio_mode == TUNER_XDR_AUDIO_MODE_FORCED_MONO) ||
+                s_stereo_squelch_force_mono;
+    return tef6686_set_mono(mono);
+}
+
+static uint32_t tuner_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000LL);
+}
+
 // Fix #6: squelch during seek is unconditional, not gated by squelch_enabled()
 static void update_squelch_state(tef_band_t band, bool tuned, const tef_quality_t *quality)
 {
+    bool stereo_squelch;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    stereo_squelch = s_stereo_squelch_enabled && band_is_fm(band);
+    xSemaphoreGive(s_state_mutex);
+
+    bool pilot = false;
+    if (stereo_squelch && tuned) {
+        (void)tef6686_get_stereo_pilot(&pilot);
+    }
+
     bool squelched = false;
     bool auto_squelch_enabled;
+    bool pi_squelch_enabled;
     bool seeking;
-    bool currently_squelched;
     int16_t manual_squelch_threshold_db;
+    uint32_t now_ms = tuner_now_ms();
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     if (raw_mode_active()) {
         s_squelch_muted = false;
+        s_auto_squelch_pending = false;
+        s_manual_squelch_pending = false;
+        s_stereo_squelch_pending = false;
         xSemaphoreGive(s_state_mutex);
         return;
     }
     auto_squelch_enabled = s_auto_squelch_enabled;
+    pi_squelch_enabled = s_pi_squelch_enabled;
     manual_squelch_threshold_db = s_manual_squelch_threshold_db;
     seeking = s_seeking;
-    currently_squelched = s_squelch_muted;
-    bool enabled = squelch_enabled_state(auto_squelch_enabled, manual_squelch_threshold_db);
 
     if (seeking) {
         squelched = true;
     } else {
-        if (enabled && quality != NULL) {
-            const int16_t close_threshold = squelch_close_threshold_for_band_state(band, auto_squelch_enabled, manual_squelch_threshold_db);
-            const int16_t open_threshold = squelch_open_threshold_for_band_state(band, auto_squelch_enabled, manual_squelch_threshold_db);
-
-            if (!tuned) {
-                squelched = true;
-            } else if (currently_squelched) {
-                squelched = quality->level < open_threshold;
-            } else {
-                squelched = quality->level < close_threshold;
+        bool is_fm = band_is_fm(band);
+        // H 自动静噪：上游 FM USN/WAM/Offset 三因子判据，FM 1 s / AM 50 ms 延迟关门。
+        if (auto_squelch_enabled) {
+            bool open = false;
+            if (tuned && quality != NULL) {
+                open = tuner_rule_autosquelch_open(is_fm, quality->usn,
+                                                   quality->wam, quality->offset);
             }
+            if (open) {
+                s_auto_squelch_muted = false;
+                s_auto_squelch_pending = false;
+            } else if (!s_auto_squelch_muted) {
+                if (!s_auto_squelch_pending) {
+                    s_auto_squelch_pending = true;
+                    s_auto_squelch_deadline_ms = now_ms + (is_fm ? 1000U : 50U);
+                } else if (tuner_rule_deadline_reached(now_ms, s_auto_squelch_deadline_ms)) {
+                    s_auto_squelch_muted = true;
+                    s_auto_squelch_pending = false;
+                }
+            }
+            squelched = s_auto_squelch_muted;
+        } else {
+            s_auto_squelch_muted = false;
+            s_auto_squelch_pending = false;
         }
-        if (!squelched && s_pi_squelch_enabled && band_is_fm(band)) {
+
+        // Q>0 信号静噪：保持原有回差，关门延迟 250 ms 去抖。
+        if (manual_squelch_threshold_db >= 0) {
+            bool want_close;
+            if (!tuned) {
+                want_close = true;
+            } else if (quality == NULL) {
+                want_close = s_manual_squelch_muted;
+            } else {
+                int16_t close_threshold = (int16_t)(manual_squelch_threshold_db * 10);
+                int16_t open_threshold = (int16_t)(close_threshold + (is_fm ? 30 : 20));
+                want_close = s_manual_squelch_muted
+                    ? (quality->level < open_threshold)
+                    : (quality->level < close_threshold);
+            }
+            if (!want_close) {
+                s_manual_squelch_muted = false;
+                s_manual_squelch_pending = false;
+            } else if (!s_manual_squelch_muted) {
+                if (!s_manual_squelch_pending) {
+                    s_manual_squelch_pending = true;
+                    s_manual_squelch_deadline_ms = now_ms + SQUELCH_DEBOUNCE_MS;
+                } else if (tuner_rule_deadline_reached(now_ms, s_manual_squelch_deadline_ms)) {
+                    s_manual_squelch_muted = true;
+                    s_manual_squelch_pending = false;
+                }
+            }
+            if (s_manual_squelch_muted) {
+                squelched = true;
+            }
+        } else {
+            s_manual_squelch_muted = false;
+            s_manual_squelch_pending = false;
+        }
+
+        if (!squelched && pi_squelch_enabled && is_fm) {
             if (!pi_squelch_matches_locked()) {
                 squelched = true;
+            }
+        }
+
+        // Q<0 立体声静噪：无导频时延迟 250 ms 强制单声道，导频恢复立即还原，不触发整机静音。
+        bool old_force = s_stereo_squelch_force_mono;
+        if (s_stereo_squelch_enabled && is_fm) {
+            if (tuned && pilot) {
+                s_stereo_squelch_force_mono = false;
+                s_stereo_squelch_pending = false;
+            } else if (!s_stereo_squelch_force_mono) {
+                if (!s_stereo_squelch_pending) {
+                    s_stereo_squelch_pending = true;
+                    s_stereo_squelch_deadline_ms = now_ms + SQUELCH_DEBOUNCE_MS;
+                } else if (tuner_rule_deadline_reached(now_ms, s_stereo_squelch_deadline_ms)) {
+                    s_stereo_squelch_force_mono = true;
+                    s_stereo_squelch_pending = false;
+                }
+            }
+        } else {
+            s_stereo_squelch_force_mono = false;
+            s_stereo_squelch_pending = false;
+        }
+        if (s_stereo_squelch_force_mono != old_force) {
+            esp_err_t merr = apply_output_mode_hw_locked();
+            if (merr != ESP_OK) {
+                ESP_LOGW(TAG, "Stereo squelch mono apply failed: %s", esp_err_to_name(merr));
             }
         }
     }
@@ -351,12 +454,23 @@ static esp_err_t refresh_squelch_state_now(void)
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     bool enabled = squelch_enabled_state(s_auto_squelch_enabled, s_manual_squelch_threshold_db) ||
-                   (s_pi_squelch_enabled && band_is_fm(s_active_band));
+                   (s_pi_squelch_enabled && band_is_fm(s_active_band)) ||
+                   s_stereo_squelch_enabled;
     xSemaphoreGive(s_state_mutex);
 
     if (!enabled) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_squelch_muted = false;
+        s_auto_squelch_muted = false;
+        s_auto_squelch_pending = false;
+        s_manual_squelch_muted = false;
+        s_manual_squelch_pending = false;
+        s_stereo_squelch_pending = false;
+        bool old_force = s_stereo_squelch_force_mono;
+        s_stereo_squelch_force_mono = false;
+        if (old_force) {
+            (void)apply_output_mode_hw_locked();
+        }
         err = apply_effective_mute_locked();
         xSemaphoreGive(s_state_mutex);
         return err;
@@ -2191,40 +2305,20 @@ esp_err_t tuner_controller_set_xdr_audio_mode(tuner_xdr_audio_mode_t mode)
     if (raw_mode_active()) {
         return ESP_ERR_INVALID_STATE;
     }
-    esp_err_t err;
-
-    switch (mode) {
-    case TUNER_XDR_AUDIO_MODE_STEREO_AUTO:
-        err = tef6686_set_specials(0);
-        if (err != ESP_OK) {
-            return err;
-        }
-        err = tef6686_set_mono(false);
-        break;
-    case TUNER_XDR_AUDIO_MODE_FORCED_MONO:
-        err = tef6686_set_specials(0);
-        if (err != ESP_OK) {
-            return err;
-        }
-        err = tef6686_set_mono(true);
-        break;
-    case TUNER_XDR_AUDIO_MODE_MPX:
-        err = tef6686_set_mono(true);
-        if (err != ESP_OK) {
-            return err;
-        }
-        err = tef6686_set_specials(1);
-        break;
-    default:
+    if (mode != TUNER_XDR_AUDIO_MODE_STEREO_AUTO &&
+        mode != TUNER_XDR_AUDIO_MODE_FORCED_MONO &&
+        mode != TUNER_XDR_AUDIO_MODE_MPX) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (err == ESP_OK) {
-        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        s_xdr_settings.audio_mode = mode;
-        xSemaphoreGive(s_state_mutex);
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    tuner_xdr_audio_mode_t previous = s_xdr_settings.audio_mode;
+    s_xdr_settings.audio_mode = mode;
+    esp_err_t err = apply_output_mode_hw_locked();
+    if (err != ESP_OK) {
+        s_xdr_settings.audio_mode = previous;
     }
-
+    xSemaphoreGive(s_state_mutex);
     return err;
 }
 
@@ -2272,6 +2366,7 @@ esp_err_t tuner_controller_set_auto_squelch(bool on)
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_auto_squelch_enabled = on;
+    s_auto_squelch_pending = false;
     xSemaphoreGive(s_state_mutex);
     esp_err_t err = refresh_squelch_state_now();
     if (err != ESP_OK) {
@@ -2289,11 +2384,30 @@ esp_err_t tuner_controller_set_squelch(int16_t threshold_db)
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_manual_squelch_threshold_db = threshold_db;
+    s_manual_squelch_pending = false;
     xSemaphoreGive(s_state_mutex);
     esp_err_t err = refresh_squelch_state_now();
     if (err != ESP_OK) {
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_manual_squelch_threshold_db = previous;
+        xSemaphoreGive(s_state_mutex);
+        (void)refresh_squelch_state_now();
+    }
+    return err;
+}
+
+esp_err_t tuner_controller_set_stereo_squelch(bool enabled)
+{
+    const bool previous = s_stereo_squelch_enabled;
+
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_stereo_squelch_enabled = enabled;
+    s_stereo_squelch_pending = false;
+    xSemaphoreGive(s_state_mutex);
+    esp_err_t err = refresh_squelch_state_now();
+    if (err != ESP_OK) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_stereo_squelch_enabled = previous;
         xSemaphoreGive(s_state_mutex);
         (void)refresh_squelch_state_now();
     }

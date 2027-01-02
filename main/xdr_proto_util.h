@@ -216,3 +216,25 @@ void xdr_auth_backoff_record_success(xdr_auth_backoff_t *b, uint32_t peer_ipv4);
 // Truthful status reason string for XDR-TCP runtime state.
 const char *xdr_tcp_status_reason(bool tcp_enabled, bool password_set,
                                   bool wifi_ready, bool listening);
+
+// ---- FMDX 协议兼容辅助（纯 C，供固件与主机回归共用）-----------------
+
+// V 衰减对齐：按上游 ((v+3)/6)*6 对齐到 6 dB 档位，上限 36 dB（与 FM-DX-Tuner / STM32 一致）。
+uint8_t xdr_align_attenuation_db(int32_t requested);
+
+// RDS Block A 错误等级（dec_error 高 2 bit）为 3 表示不可纠正错误。
+bool xdr_rds_block_a_valid(uint16_t dec_error);
+uint8_t xdr_rds_pack_error_bits(uint16_t dec_error);
+bool xdr_rds_group_changed(uint16_t block_b, uint16_t block_c, uint16_t block_d,
+                           uint8_t packed_error,
+                           uint16_t last_b, uint16_t last_c, uint16_t last_d,
+                           uint8_t last_error);
+
+// 格式化 P<PI> 与 R<BBBB><CCCC><DDDD><EE> 推送行。
+size_t xdr_rds_format_pi_line(uint16_t block_a, char *out, size_t out_size);
+size_t xdr_rds_format_group_line(uint16_t block_b, uint16_t block_c,
+                                 uint16_t block_d, uint8_t packed_error,
+                                 char *out, size_t out_size);
+
+// B1 强制单声道仍区分立体声导频：B0= s/m，B1= S/M，B2 MPX= M。
+char xdr_stereo_flag_char(bool is_am, bool forced_mono, bool mpx, bool pilot);

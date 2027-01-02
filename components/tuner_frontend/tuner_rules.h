@@ -115,3 +115,11 @@ bool tuner_rule_polar_allowed(bool polar_supported,
                               int band,
                               int demod,
                               uint32_t freq_hz);
+
+// H 自动静噪三因子判据（对齐 FM-DX-Tuner 1a147f4）：
+// FM: USN < 300、WAM < 230、|offset| < 100；AM: USN < 300、|offset| < 2。
+bool tuner_rule_autosquelch_open(bool is_fm, uint16_t usn, uint16_t wam,
+                                 int16_t offset);
+
+// 32-bit 毫秒截止时间比较（有符号模差，tick 回绕安全）。
+bool tuner_rule_deadline_reached(uint32_t now_ms, uint32_t deadline_ms);

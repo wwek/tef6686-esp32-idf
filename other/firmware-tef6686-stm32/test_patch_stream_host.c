@@ -313,6 +313,26 @@ static uint16_t g_mem[0x2000];
 static uint16_t g_mem_read_addr = 0U;
 static bool g_mem_read_pending = false;
 static bool g_sim_v205 = false;
+static bool g_sim_qual_valid = false;
+static uint16_t g_sim_qual_raw[7];
+static bool g_sim_signal_valid = false;
+static uint16_t g_sim_signal_raw = 0U;
+static bool g_sim_rds_valid = false;
+static uint16_t g_sim_rds_raw[6];
+static uint16_t g_sim_antenna_last = 0xFFFFU;
+static uint16_t g_sim_st_min_last = 0xFFFFU;
+
+static void sim_reset_telemetry(void)
+{
+    g_sim_qual_valid = false;
+    memset(g_sim_qual_raw, 0, sizeof(g_sim_qual_raw));
+    g_sim_signal_valid = false;
+    g_sim_signal_raw = 0U;
+    g_sim_rds_valid = false;
+    memset(g_sim_rds_raw, 0, sizeof(g_sim_rds_raw));
+    g_sim_antenna_last = 0xFFFFU;
+    g_sim_st_min_last = 0xFFFFU;
+}
 
 static void sim_seed_memory(uint8_t hw, uint8_t sw)
 {
@@ -359,6 +379,7 @@ static void sim_tef_set_chip(uint8_t type, uint8_t var, uint8_t hw, uint8_t sw)
     g_sim_fail_mem_addr = 0U;
     g_sim_fail_mem_once = false;
     g_sim_in_patch_download = false;
+    sim_reset_telemetry();
     sim_seed_memory(hw, sw);
 }
 
@@ -428,6 +449,12 @@ bool stm32_i2c_write(uint8_t addr7, const uint8_t *data, uint16_t len)
     if (len >= 3U) {
         g_sim_last_cmd_mod = data[0];
         g_sim_last_cmd_id = data[1];
+        if ((data[0] == 32U || data[0] == 33U) && data[1] == 12U) {
+            g_sim_antenna_last = (uint16_t)(((uint16_t)data[3] << 8U) | data[4]);
+        }
+        if (data[0] == 32U && data[1] == 66U) {
+            g_sim_st_min_last = (uint16_t)(((uint16_t)data[3] << 8U) | data[4]);
+        }
     }
     return true;
 }
@@ -462,10 +489,33 @@ bool stm32_i2c_read(uint8_t addr7, uint8_t *data, uint16_t len)
         return true;
     }
     if ((g_sim_last_cmd_mod == 32U || g_sim_last_cmd_mod == 33U) &&
-        g_sim_last_cmd_id == 128U && len >= 2U) {
-        /* Keep periodic xdr_proto_loop() quality push quiet while testing @ replies. */
-        data[0] = 0xFFU;
-        data[1] = 0xFAU;
+        g_sim_last_cmd_id == 128U && len >= 14U) {
+        if (g_sim_qual_valid) {
+            for (uint8_t i = 0; i < 7U; i++) {
+                data[i * 2U] = (uint8_t)(g_sim_qual_raw[i] >> 8U);
+                data[i * 2U + 1U] = (uint8_t)(g_sim_qual_raw[i] & 0xFFU);
+            }
+        } else {
+            /* Keep periodic xdr_proto_loop() quality push quiet while testing @ replies. */
+            data[0] = 0xFFU;
+            data[1] = 0xFAU;
+        }
+        return true;
+    }
+    if (g_sim_last_cmd_mod == 32U && g_sim_last_cmd_id == 133U && len == 2U) {
+        if (g_sim_signal_valid) {
+            data[0] = (uint8_t)(g_sim_signal_raw >> 8U);
+            data[1] = (uint8_t)(g_sim_signal_raw & 0xFFU);
+        }
+        return true;
+    }
+    if (g_sim_last_cmd_mod == 32U && g_sim_last_cmd_id == 131U && len == 12U) {
+        if (g_sim_rds_valid) {
+            for (uint8_t i = 0; i < 6U; i++) {
+                data[i * 2U] = (uint8_t)(g_sim_rds_raw[i] >> 8U);
+                data[i * 2U + 1U] = (uint8_t)(g_sim_rds_raw[i] & 0xFFU);
+            }
+        }
         return true;
     }
     return true;
@@ -756,10 +806,12 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(tef_get_state()->bw_hz == 4000UL);
     cdc_feed_and_run("Q100000\n");
     assert(g_tx_buf[0] == '\0');
-    cdc_feed_and_run("Q-101\n");
+    cdc_feed_and_run("Q-121\n");
     assert(g_tx_buf[0] == '\0');
-    cdc_feed_and_run("Q-1\n");
-    assert(strcmp(g_tx_buf, "Q-1\n") == 0);
+    cdc_feed_and_run("Q-120\n");
+    assert(strcmp(g_tx_buf, "Q-120\n") == 0);
+    cdc_feed_and_run("Q0\n");
+    assert(strcmp(g_tx_buf, "Q0\n") == 0);
     assert(!tef_is_muted());
 
     /* Invalid Layer A T and F/W during active @SIG must not exit/corrupt @SIG */
@@ -1087,6 +1139,196 @@ static void test_protocol_auto_iq_and_rollback(void)
 #endif
 }
 
+static void sim_set_quality(bool stereo, int16_t level, uint16_t noise,
+                            uint16_t wam, int16_t offset)
+{
+    g_sim_qual_valid = true;
+    g_sim_qual_raw[0] = 0x0001U;
+    g_sim_qual_raw[1] = (uint16_t)level;
+    g_sim_qual_raw[2] = noise;
+    g_sim_qual_raw[3] = wam;
+    g_sim_qual_raw[4] = (uint16_t)offset;
+    g_sim_qual_raw[5] = 2360U;
+    g_sim_qual_raw[6] = 0U;
+    g_sim_signal_valid = true;
+    g_sim_signal_raw = stereo ? 0x8000U : 0x0000U;
+}
+
+static void loop_push_after(uint32_t delta_ms)
+{
+    g_now_ms += delta_ms;
+    g_now_us += delta_ms * 1000UL;
+    cdc_reset();
+    xdr_proto_loop();
+}
+
+static void boot_test_chip(void)
+{
+#if TEF_CHIP_V102
+    boot_sim_chip(1U, 2U);
+#else
+    boot_sim_chip(2U, 5U);
+#endif
+}
+
+static void test_fmdx_compat_fixes(void)
+{
+    /* 1) RDS: err_a==3 过滤；同 PI 连续多组均输出 P+R */
+    boot_test_chip();
+    cdc_feed_and_run("T87500\n");
+    assert(tef_get_state()->demod == TEF_DEMOD_WFM);
+    g_sim_rds_valid = true;
+    g_sim_rds_raw[0] = 0x8000U;
+    g_sim_rds_raw[1] = 0x1234U;
+    g_sim_rds_raw[2] = 0x0101U;
+    g_sim_rds_raw[3] = 0x2222U;
+    g_sim_rds_raw[4] = 0x3333U;
+    g_sim_rds_raw[5] = 0xC000U; /* err_a == 3，不可纠正 */
+    loop_push_after(50);
+    assert(strstr(g_tx_buf, "P1234") == NULL);
+    assert(strstr(g_tx_buf, "R0101") == NULL);
+    g_sim_rds_raw[5] = 0x0000U;
+    loop_push_after(50);
+    assert(strstr(g_tx_buf, "P1234\nR01012222333300\n") != NULL);
+    g_sim_rds_raw[2] = 0x0102U;
+    loop_push_after(50);
+    assert(strstr(g_tx_buf, "P1234\nR01022222333300\n") != NULL);
+    g_sim_rds_valid = false;
+
+    /* 2) 切波段记忆上次 FM/AM 频率；T 调谐后 V0 重置硬件衰减 */
+    boot_test_chip();
+    xdr_proto_init();
+    cdc_feed_and_run("T98500\n");
+    assert(tef_get_state()->demod == TEF_DEMOD_WFM);
+    assert(strstr(g_tx_buf, "T98500,10\n") != NULL);
+    cdc_feed_and_run("T144\n");
+    assert(tef_get_state()->demod == TEF_DEMOD_AM);
+    assert(strstr(g_tx_buf, "M1\nT144,1\nV0\n") != NULL);
+    cdc_feed_and_run("M0\n");
+    assert(strstr(g_tx_buf, "T98500,10\n") != NULL);
+    cdc_feed_and_run("M1\n");
+    assert(strstr(g_tx_buf, "T144,1\n") != NULL);
+    cdc_feed_and_run("V18\n");
+    assert(strcmp(g_tx_buf, "V18\n") == 0);
+    assert(g_sim_antenna_last == 180U);
+    assert(g_sim_last_cmd_mod == 33U); /* AM 模块 */
+    cdc_feed_and_run("T999\n");
+    assert(strstr(g_tx_buf, "T999,1\nV0\n") != NULL);
+    assert(g_sim_antenna_last == 0U);
+    cdc_feed_and_run("M0\n");
+    cdc_feed_and_run("V24\n");
+    assert(g_sim_antenna_last == 240U);
+    assert(g_sim_last_cmd_mod == 32U); /* FM 模块 */
+    cdc_feed_and_run("T98000\n");
+    assert(strstr(g_tx_buf, "T98000,10\nV0\n") != NULL);
+    assert(g_sim_antenna_last == 0U);
+
+    /* 3) B1 强制单声道：有导频 SS / 无导频 SM；B0 保持 Ss/Sm */
+    boot_test_chip();
+    xdr_proto_init();
+    cdc_feed_and_run("T98500\n");
+    sim_set_quality(true, 500, 50, 50, 0);
+    cdc_feed_and_run("B0\n");
+    assert(strncmp(g_tx_buf, "B0\n", 3) == 0);
+    loop_push_after(70);
+    assert(g_tx_buf[0] == 'S' && g_tx_buf[1] == 's');
+    cdc_feed_and_run("B1\n");
+    assert(strncmp(g_tx_buf, "B1\n", 3) == 0);
+    loop_push_after(70);
+    assert(g_tx_buf[0] == 'S' && g_tx_buf[1] == 'S');
+    g_sim_signal_raw = 0U;
+    loop_push_after(70);
+    assert(g_tx_buf[0] == 'S' && g_tx_buf[1] == 'M');
+    g_sim_signal_raw = 0x8000U;
+    cdc_feed_and_run("B0\n");
+    loop_push_after(70);
+    assert(g_tx_buf[0] == 'S' && g_tx_buf[1] == 's');
+    g_sim_signal_raw = 0U;
+    loop_push_after(70);
+    assert(g_tx_buf[0] == 'S' && g_tx_buf[1] == 'm');
+
+    /* 4) Q<0 立体声静噪：无导频延迟强制单声道、不整机静音；导频恢复立即还原 */
+    boot_test_chip();
+    xdr_proto_init();
+    cdc_feed_and_run("T98500\n");
+    sim_set_quality(false, 500, 50, 50, 0);
+    cdc_feed_and_run("Q-1\n");
+    assert(strncmp(g_tx_buf, "Q-1\n", 4) == 0);
+    loop_push_after(100);
+    assert(g_sim_st_min_last == 0U);
+    assert(!tef_is_muted());
+    loop_push_after(300);
+    assert(g_sim_st_min_last == 2U);
+    assert(!tef_is_muted());
+    g_sim_signal_raw = 0x8000U;
+    loop_push_after(70);
+    assert(g_sim_st_min_last == 0U);
+    g_sim_signal_raw = 0U;
+    loop_push_after(70);
+    loop_push_after(300);
+    assert(g_sim_st_min_last == 2U);
+    cdc_feed_and_run("Q0\n");
+    assert(strncmp(g_tx_buf, "Q0\n", 3) == 0);
+    assert(g_sim_st_min_last == 0U);
+
+    /* 5) Q>0 信号静噪 250 ms 去抖 + H 自动静噪与静音源计数 */
+    boot_test_chip();
+    xdr_proto_init();
+    cdc_feed_and_run("T98500\n");
+    sim_set_quality(true, -100, 500, 500, 150);
+    cdc_feed_and_run("Q10\n");
+    assert(strncmp(g_tx_buf, "Q10\n", 4) == 0);
+    loop_push_after(100);
+    assert(!tef_is_muted());
+    loop_push_after(300);
+    assert(tef_is_muted());
+    sim_set_quality(true, 500, 50, 50, 0);
+    loop_push_after(70);
+    assert(!tef_is_muted());
+    cdc_feed_and_run("Q0\n");
+    assert(strncmp(g_tx_buf, "Q0\n", 3) == 0);
+
+    sim_set_quality(true, -100, 500, 500, 150);
+    cdc_feed_and_run("Q10\n");
+    cdc_feed_and_run("H1\n");
+    assert(strncmp(g_tx_buf, "H1\n", 3) == 0);
+    loop_push_after(70);   /* 启动 Q/H 关门计时 */
+    loop_push_after(300);  /* Q 250 ms 到点 */
+    assert(tef_is_muted());
+    loop_push_after(1100); /* H 1000 ms 到点 */
+    assert(tef_is_muted());
+    cdc_feed_and_run("Q0\n");
+    assert(tef_is_muted()); /* H 仍持有静音，引用计数防冲突 */
+    cdc_feed_and_run("H0\n");
+    assert(!tef_is_muted());
+    cdc_feed_and_run("H\n");
+    assert(strncmp(g_tx_buf, "H1\n", 3) == 0);
+    cdc_feed_and_run("H\n");
+    assert(strncmp(g_tx_buf, "H0\n", 3) == 0);
+    cdc_feed_and_run("H2\n");
+    assert(strstr(g_tx_buf, "H2") == NULL);
+
+    /* AM H 自动静噪：50 ms 短去抖 */
+    boot_test_chip();
+    xdr_proto_init();
+    cdc_feed_and_run("T7050\n");
+    sim_set_quality(false, 500, 50, 50, 0);
+    cdc_feed_and_run("H1\n");
+    assert(!tef_is_muted());
+    g_sim_qual_raw[2] = 500U;
+    g_sim_qual_raw[4] = 50U;
+    loop_push_after(70);
+    assert(!tef_is_muted());
+    loop_push_after(70);
+    assert(tef_is_muted());
+    g_sim_qual_raw[2] = 50U;
+    g_sim_qual_raw[4] = 0U;
+    loop_push_after(70);
+    assert(!tef_is_muted());
+
+    printf("[PASS] FMDX P0/P1: RDS err_a filter + P/R pairing, band memory, T->V0, SS/SM, Q<0/Q>0 debounce, H refcount\n");
+}
+
 int main(void)
 {
     /* Guard Bug #1 fix: TEF6686 SW sideband split is 2.3 MHz, not 10 MHz. */
@@ -1141,5 +1383,6 @@ int main(void)
     test_audio_gain_clamp();
     test_chip_resolution();
     test_protocol_auto_iq_and_rollback();
+    test_fmdx_compat_fixes();
     return 0;
 }

@@ -21,6 +21,7 @@ typedef struct xdr_client {
     uint16_t last_rds_c;
     uint16_t last_rds_d;
     uint8_t  last_rds_err;
+    bool     rds_group_seen;
     bool     last_seeking;
     bool     ext_enabled;
     bool     ext_decoder_stream;

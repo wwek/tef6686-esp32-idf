@@ -108,6 +108,20 @@ static xdr_runtime_t s_xdr_runtime = {
 
 static xdr_scan_state_t s_scan_state;
 static uint32_t s_next_session_id = 1;
+
+static bool xdr_reset_alignment_on_tune(void)
+{
+    if (s_xdr_runtime.alignment_db == 0U) {
+        return true;
+    }
+    esp_err_t err = tef6686_set_attenuation(0);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Reset RF attenuation on tune failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    s_xdr_runtime.alignment_db = 0U;
+    return true;
+}
 static tef_band_t s_last_am_band = TEF_BAND_MW;
 static uint32_t s_ext_decoder_owner_session;
 
@@ -172,15 +186,6 @@ bool xdr_client_tx_str_drop(xdr_client_t *c, const char *str)
 static bool band_mode_is_am(tef_band_t band)
 {
     return band == TEF_BAND_LW || band == TEF_BAND_MW || band == TEF_BAND_SW;
-}
-
-static uint8_t pack_rds_error_bits(uint16_t dec_error)
-{
-    uint8_t packed = 0;
-    packed |= (uint8_t)(((dec_error >> 8) & 0x30U) >> 4);
-    packed |= (uint8_t)((dec_error >> 8) & 0x0CU);
-    packed |= (uint8_t)(((dec_error >> 8) & 0x03U) << 4);
-    return packed;
 }
 
 static int16_t xdr_level_tenth_dbf(int16_t tef_level)
@@ -1055,6 +1060,7 @@ static void ext_handle_band(xdr_ext_ctx_t *e, const char *arg)
         ext_send_esp_error(e, err);
         return;
     }
+    (void)xdr_reset_alignment_on_tune();
     tuner_state_t state = tuner_controller_get_state();
     if (band_mode_is_am(state.active_band)) {
         s_last_am_band = state.active_band;
@@ -1081,6 +1087,7 @@ static void ext_handle_tune(xdr_ext_ctx_t *e, const char *arg)
         }
         return;
     }
+    (void)xdr_reset_alignment_on_tune();
     tuner_state_t state = tuner_controller_get_state();
     if (band_mode_is_am(state.active_band)) {
         s_last_am_band = state.active_band;
@@ -2175,6 +2182,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         if (band_mode_is_am(after.active_band)) {
             s_last_am_band = after.active_band;
         }
+        c->rds_group_seen = false;
 
         char resp[32];
         int len;
@@ -2187,7 +2195,7 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             // Mirror the band-class change to other attached clients.
             broadcast_to_others(c, resp, (size_t)len);
         }
-        s_xdr_runtime.alignment_db = 0;
+        bool v_reset_ok = xdr_reset_alignment_on_tune();
         len = snprintf(resp, sizeof(resp), "T%" PRIu32 ",%" PRIu32 "\n",
                        after.status.frequency,
                        xdr_step_for_band(after.active_band));
@@ -2195,7 +2203,9 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         // Mirror the tuned frequency to other attached clients. V0 (alignment
         // marker) is sender-local, so it is not broadcast.
         broadcast_to_others(c, resp, (size_t)len);
-        (void)xdr_client_tx_str(c, "V0\n");
+        if (v_reset_ok) {
+            (void)xdr_client_tx_str(c, "V0\n");
+        }
         break;
     }
     case 'M': {
@@ -2214,6 +2224,8 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
             if (was_raw && !xdr_raw_mode_active()) {
                 broadcast_sig_off_ext(NULL);
             }
+            (void)xdr_reset_alignment_on_tune();
+            c->rds_group_seen = false;
             char resp[32];
             tuner_state_t state = tuner_controller_get_state();
             int len = snprintf(resp, sizeof(resp), "M%" PRId32 "\nT%" PRIu32 ",%" PRIu32 "\n",
@@ -2295,9 +2307,14 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         int32_t requested = 0;
         if (!xdr_parse_strict_i32(arg, false, 0, 100, &requested)) break;
         if (!abort_scan_for_command(c)) break;
-        requested = ((requested + 3) / 6) * 6;
-        if (requested > 36) requested = 36;
-        s_xdr_runtime.alignment_db = (uint8_t)requested;
+        uint8_t aligned = xdr_align_attenuation_db(requested);
+        esp_err_t verr = tef6686_set_attenuation(aligned);
+        if (verr != ESP_OK) {
+            ESP_LOGW(TAG, "Apply V%u RF attenuation failed: %s",
+                     (unsigned)aligned, esp_err_to_name(verr));
+            break;
+        }
+        s_xdr_runtime.alignment_db = aligned;
 
         char resp[8];
         int len = snprintf(resp, sizeof(resp), "V%u\n",
@@ -2402,20 +2419,29 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
     }
     case 'Q': {
         int32_t value = 0;
-        if (!xdr_parse_strict_i32(arg, true, -100, 1000, &value)) break;
+        if (!xdr_parse_strict_i32(arg, true, -120, 1000, &value)) break;
         if (!abort_scan_for_command(c)) break;
-        int16_t applied_squelch = (value <= 0) ? -1 : (int16_t)value;
-        if (app_settings_set_squelch(applied_squelch) == ESP_OK) {
+        esp_err_t qerr;
+        if (value < 0) {
+            // Q<0: 立体声静噪（无导频强制单声道），关闭普通信号静噪。
+            qerr = app_settings_set_squelch(-1);
+            if (qerr == ESP_OK) {
+                qerr = tuner_controller_set_stereo_squelch(true);
+            }
+        } else {
+            qerr = tuner_controller_set_stereo_squelch(false);
+            if (qerr == ESP_OK) {
+                int16_t applied_squelch = (value == 0) ? -1 : (int16_t)value;
+                qerr = app_settings_set_squelch(applied_squelch);
+            }
+        }
+        if (qerr == ESP_OK) {
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
             s_xdr_runtime.squelch = (int16_t)value;
             xSemaphoreGive(s_state_mutex);
-            if (value == -1) {
-                (void)xdr_client_tx_str(c, "Q-1\n");
-            } else {
-                char resp[16];
-                int len = snprintf(resp, sizeof(resp), "Q%" PRId32 "\n", value);
-                (void)xdr_client_tx(c, resp, (size_t)len);
-            }
+            char resp[16];
+            int len = snprintf(resp, sizeof(resp), "Q%" PRId32 "\n", value);
+            (void)xdr_client_tx(c, resp, (size_t)len);
         }
         break;
     }
@@ -2545,26 +2571,13 @@ static void handle_xdr_command(xdr_client_t *c, const char *line)
         break;
     }
     case 'C': {
-        int32_t dir = 0;
-        if (!xdr_parse_strict_i32(arg, false, 1, 2, &dir)) break;
-        if (!abort_scan_for_command(c)) break;
-        if (xdr_raw_mode_active()) {
-            (void)xdr_client_tx_str(c, "E_BUSY\n");
-            break;
-        }
-        bool am_mode = band_mode_is_am(tuner_controller_get_state().active_band);
-        tuner_controller_abort_seek();
-        if (dir == 1) {
-            if (app_settings_start_seek(false, am_mode) == ESP_OK) {
-                c->last_seeking = true;
-                (void)xdr_client_tx_str(c, "C1\n");
-            }
-        } else if (dir == 2) {
-            if (app_settings_start_seek(true, am_mode) == ESP_OK) {
-                c->last_seeking = true;
-                (void)xdr_client_tx_str(c, "C2\n");
-            }
-        }
+        // XDR-GTK 原生 C0/C1/C2 为天线旋转器停止/顺时针/逆时针；本机无旋转器引脚，
+        // 仅按上游语义接受并回显，绝不触发 seek 或调走当前频率。
+        int32_t rotator = 0;
+        if (!xdr_parse_strict_i32(arg, false, 0, 2, &rotator)) break;
+        char resp[8];
+        int len = snprintf(resp, sizeof(resp), "C%" PRId32 "\n", rotator);
+        (void)xdr_client_tx(c, resp, (size_t)len);
         break;
     }
     case 'x': {
@@ -2602,14 +2615,15 @@ static void push_status(xdr_client_t *c)
 
     tuner_controller_get_xdr_settings(&settings);
 
-    char stereo_ch = 'm';
-    if (band_mode_is_am(state.active_band)) {
+    bool is_am = band_mode_is_am(state.active_band);
+    if (is_am) {
         s_last_am_band = state.active_band;
-    } else if (settings.audio_mode != TUNER_XDR_AUDIO_MODE_STEREO_AUTO) {
-        stereo_ch = 'M';
-    } else {
-        stereo_ch = state.status.stereo ? 's' : 'm';
     }
+    char stereo_ch = xdr_stereo_flag_char(
+        is_am,
+        settings.audio_mode == TUNER_XDR_AUDIO_MODE_FORCED_MONO,
+        settings.audio_mode == TUNER_XDR_AUDIO_MODE_MPX,
+        state.status.stereo);
 
     format_signal_level(level_buf, sizeof(level_buf), xdr_level_tenth_dbf(state.quality.level));
     int len = snprintf(buf, sizeof(buf), "S%c%s,%u,%u,%u\n",
@@ -2622,35 +2636,35 @@ static void push_status(xdr_client_t *c)
         (void)xdr_client_tx_drop(c, buf, (size_t)len);
     }
 
-    if (c->last_seeking && !state.seeking) {
-        (void)xdr_client_tx_str_drop(c, "C0\n");
-        c->last_seeking = false;
-    }
-
     if ((state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT)
         && tuner_controller_get_rds_data(&raw) == ESP_OK
         && (raw.status & 0x8000U) != 0
         && (raw.status & 0x2000U) == 0) {
-        uint8_t packed_error = pack_rds_error_bits(raw.dec_error);
-
-        if (((raw.dec_error >> 14) & 0x03U) < 3U && raw.block_a != c->last_pi) {
-            c->last_pi = raw.block_a;
-            len = snprintf(buf, sizeof(buf), "P%04X\n", raw.block_a);
-            (void)xdr_client_tx_drop(c, buf, (size_t)len);
-        }
-
-        if (raw.block_b != c->last_rds_b
-            || raw.block_c != c->last_rds_c
-            || raw.block_d != c->last_rds_d
-            || packed_error != c->last_rds_err) {
-            c->last_rds_b = raw.block_b;
-            c->last_rds_c = raw.block_c;
-            c->last_rds_d = raw.block_d;
-            c->last_rds_err = packed_error;
-            len = snprintf(buf, sizeof(buf), "R%04X%04X%04X%02X\n",
-                           raw.block_b, raw.block_c, raw.block_d,
-                           packed_error);
-            (void)xdr_client_tx_drop(c, buf, (size_t)len);
+        uint8_t packed_error = xdr_rds_pack_error_bits(raw.dec_error);
+        if (xdr_rds_block_a_valid(raw.dec_error)
+            && (!c->rds_group_seen
+                || raw.block_a != c->last_pi
+                || xdr_rds_group_changed(raw.block_b, raw.block_c, raw.block_d,
+                                         packed_error,
+                                         c->last_rds_b, c->last_rds_c,
+                                         c->last_rds_d, c->last_rds_err))) {
+            char p_line[8];
+            char r_line[20];
+            size_t p_len = xdr_rds_format_pi_line(raw.block_a, p_line, sizeof(p_line));
+            size_t r_len = xdr_rds_format_group_line(raw.block_b, raw.block_c,
+                                                     raw.block_d, packed_error,
+                                                     r_line, sizeof(r_line));
+            if (p_len > 0U && r_len > 0U) {
+                c->last_pi = raw.block_a;
+                c->last_rds_b = raw.block_b;
+                c->last_rds_c = raw.block_c;
+                c->last_rds_d = raw.block_d;
+                c->last_rds_err = packed_error;
+                c->rds_group_seen = true;
+                // 每组 R 前都伴发对应 P，满足 fm-dx-webserver 的 legacy R/P 配对缓存。
+                (void)xdr_client_tx_drop(c, p_line, p_len);
+                (void)xdr_client_tx_drop(c, r_line, r_len);
+            }
         }
     }
 }
@@ -2781,6 +2795,7 @@ void xdr_core_on_detach(xdr_client_t *c)
     c->last_rds_c = 0;
     c->last_rds_d = 0;
     c->last_rds_err = 0;
+    c->rds_group_seen = false;
     c->last_seeking = false;
     c->ext_enabled = false;
     c->ext_decoder_stream = false;

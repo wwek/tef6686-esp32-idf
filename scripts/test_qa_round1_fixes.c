@@ -323,6 +323,28 @@ static void test_p2_e_polar_allowed(void)
                                     TUNER_RULE_BAND_MW, TUNER_RULE_DEMOD_WFM, 999000U));
 }
 
+// FMDX P1: H 自动静噪三因子判据与 32-bit 毫秒截止时间回绕安全
+static void test_fmdx_autosquelch_and_deadline(void)
+{
+    CHECK(tuner_rule_autosquelch_open(true, 299U, 229U, -99));
+    CHECK(tuner_rule_autosquelch_open(true, 0U, 0U, 0));
+    CHECK(!tuner_rule_autosquelch_open(true, 300U, 100U, 0));
+    CHECK(!tuner_rule_autosquelch_open(true, 100U, 230U, 0));
+    CHECK(!tuner_rule_autosquelch_open(true, 100U, 100U, -100));
+    CHECK(!tuner_rule_autosquelch_open(true, 100U, 100U, 100));
+
+    CHECK(tuner_rule_autosquelch_open(false, 299U, 999U, -1));
+    CHECK(!tuner_rule_autosquelch_open(false, 300U, 0U, 0));
+    CHECK(!tuner_rule_autosquelch_open(false, 100U, 0U, -2));
+    CHECK(!tuner_rule_autosquelch_open(false, 100U, 0U, 2));
+
+    CHECK(tuner_rule_deadline_reached(1250U, 1250U));
+    CHECK(tuner_rule_deadline_reached(1251U, 1250U));
+    CHECK(!tuner_rule_deadline_reached(1249U, 1250U));
+    CHECK(tuner_rule_deadline_reached(0U, 0xFFFFFF00U));
+    CHECK(!tuner_rule_deadline_reached(0xFFFFFEFFU, 0U));
+}
+
 int main(void)
 {
     test_p0_1_xdr_line_framer();
@@ -332,6 +354,7 @@ int main(void)
     test_p1_3_fm_auto_bw_restore();
     test_p1_4_strict_bounds();
     test_p2_e_polar_allowed();
+    test_fmdx_autosquelch_and_deadline();
 
     printf("test_qa_round1_fixes: %d passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;
