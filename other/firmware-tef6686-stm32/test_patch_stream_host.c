@@ -184,7 +184,7 @@ static size_t g_rx_fifo_pos = 0;
 static uint8_t g_rx_ring[128];
 static uint8_t g_rx_ring_head = 0;
 static uint8_t g_rx_ring_tail = 0;
-static char g_tx_buf[1024];
+static char g_tx_buf[8192];
 static size_t g_tx_len = 0;
 
 static void rx_ring_pump(void)
@@ -255,6 +255,8 @@ void usb_cdc_rx_pump(void)
     rx_ring_pump();
 }
 
+uint16_t usb_cdc_tx_available(void) { return 0U; }
+
 void usb_cdc_putc(char c)
 {
     assert(g_tx_len + 1U < sizeof(g_tx_buf));
@@ -315,6 +317,12 @@ static bool g_sim_in_patch_download = false;
 static uint16_t g_mem[0x2000];
 static uint16_t g_mem_read_addr = 0U;
 static bool g_mem_read_pending = false;
+static bool g_mem_read_burst = false;
+static bool g_ring_left_active = false;
+static bool g_sim_ring_hook = false;
+static bool g_sim_ring_snapshot = false;
+static uint16_t g_ring_left_total = 0U;
+static uint32_t g_ring_left_start_us = 0U;
 static bool g_sim_v205 = false;
 static bool g_sim_qual_valid = false;
 static uint16_t g_sim_qual_raw[7];
@@ -341,6 +349,11 @@ static void sim_seed_memory(uint8_t hw, uint8_t sw)
 {
     memset(g_mem, 0, sizeof(g_mem));
     g_mem_read_pending = false;
+    g_mem_read_burst = false;
+    g_ring_left_active = false;
+    g_sim_ring_hook = false;
+    g_ring_left_total = 0U;
+    g_ring_left_start_us = 0U;
     g_sim_v205 = (hw == 2U && sw == 5U);
     if (hw == 1U && sw == 2U) {
         g_mem[0x0BF8] = 0x4839U;
@@ -458,14 +471,39 @@ bool stm32_i2c_write(uint8_t addr7, const uint8_t *data, uint16_t len)
             }
             return false;
         }
+        uint16_t mem_val = (uint16_t)(((uint16_t)data[7] << 8U) | data[8]);
         if (mem_addr < 0x2000U) {
-            g_mem[mem_addr] = (uint16_t)(((uint16_t)data[7] << 8U) | data[8]);
+            g_mem[mem_addr] = mem_val;
+        }
+        if (mem_addr == 0x0EC4U || mem_addr == 0x0ED1U) {
+            g_sim_ring_hook = (mem_val == 0x4215U || mem_val == 0x824BU);
+        }
+        if (mem_addr == 0x1EE4U && g_sim_ring_hook && g_sim_ring_snapshot) {
+            if (mem_val == 0U) {
+                g_ring_left_active = false;
+            } else {
+                g_ring_left_active = true;
+                g_ring_left_total = mem_val;
+                g_ring_left_start_us = g_now_us;
+                g_mem[0x1EE2U] = 0x1EF2U;
+                uint16_t fill = (mem_val >= 128U) ? 256U : (uint16_t)(mem_val * 2U);
+                for (uint16_t i = 0U; i < fill; i++) {
+                    g_mem[0x1EF0U + i] = (uint16_t)(0x1100U + i * 37U + (i & 3U));
+                }
+            }
         }
         return true;
     }
     if (len == 7U && data[0] == 0xFAU && data[1] == 0x82U) {
         g_mem_read_addr = (uint16_t)(((uint16_t)data[5] << 8U) | data[6]);
         g_mem_read_pending = true;
+        g_mem_read_burst = false;
+        return true;
+    }
+    if (len == 7U && data[0] == 0xFAU && data[1] == 0x81U) {
+        g_mem_read_addr = (uint16_t)(((uint16_t)data[5] << 8U) | data[6]);
+        g_mem_read_pending = true;
+        g_mem_read_burst = true;
         return true;
     }
     if (len == 9U && data[0] == 64U && data[1] == 4U && data[2] == 1U) {
@@ -513,11 +551,36 @@ bool stm32_i2c_read(uint8_t addr7, uint8_t *data, uint16_t len)
         return false;
     }
     memset(data, 0, len);
+    if (g_mem_read_pending && g_mem_read_burst) {
+        for (uint16_t i = 0U; i < (uint16_t)(len / 2U); i++) {
+            uint16_t addr = (uint16_t)(g_mem_read_addr + i);
+            uint16_t v = (addr < 0x2000U) ? g_mem[addr] : 0U;
+            data[i * 2U] = (uint8_t)(v >> 8U);
+            data[i * 2U + 1U] = (uint8_t)(v & 0xFFU);
+        }
+        g_mem_read_pending = false;
+        g_mem_read_burst = false;
+        return true;
+    }
     if (g_mem_read_pending && len == 2U) {
         uint16_t v = (g_mem_read_addr < 0x2000U) ? g_mem[g_mem_read_addr] : 0U;
-        if (g_sim_v205 && (g_mem_read_addr == 0x0566U || g_mem_read_addr == 0x056EU)) {
+        if (g_mem_read_addr == 0x1EE4U && g_ring_left_active && g_sim_ring_hook &&
+            g_sim_ring_snapshot) {
+            uint16_t speed = g_sim_v205 ? g_mem[0x0CA6U] : 0x4839U;
+            uint32_t ticks = (speed == 0x4B00U) ? 27UL : 26UL;
+            uint32_t elapsed = g_now_us - g_ring_left_start_us;
+            uint32_t consumed = (elapsed * ticks) / 640UL;
+            v = (consumed < g_ring_left_total)
+                    ? (uint16_t)(g_ring_left_total - consumed) : 0U;
+            if (v == 0U) {
+                g_ring_left_active = false;
+                if (g_mem_read_addr < 0x2000U) {
+                    g_mem[g_mem_read_addr] = 0U;
+                }
+            }
+        } else if (g_sim_v205 && (g_mem_read_addr == 0x0566U || g_mem_read_addr == 0x056EU)) {
             uint16_t base = (g_mem_read_addr == 0x0566U) ? 0x2230U : 0x22B0U;
-            v = (uint16_t)(base | ((g_now_us * 26UL / 640UL) % 16UL));
+            v = (uint16_t)(base | ((g_now_us * 26UL / 640UL) % 16U));
         }
         g_mem_read_pending = false;
         data[0] = (uint8_t)(v >> 8U);
@@ -653,6 +716,7 @@ static void test_protocol_auto_iq_and_rollback(void)
     cdc_feed_and_run("@CAP\n");
     assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=auto,rtc=none\n") != NULL);
     assert(strstr(g_tx_buf, "@CAP,rx,bands=fm|oirt|lw|mw|sw") != NULL);
+    assert(strstr(g_tx_buf, "|dsp_ring_iq") != NULL);
     assert(strstr(g_tx_buf, "@CAP,sig,i2s=1,fs=48000,paths=af|if|iq,disc=,iq_modes=mem|zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1\n") != NULL);
     assert(strstr(g_tx_buf, "@CAP,net,http_port=0,") != NULL);
     assert(strstr(g_tx_buf, "@CAP,END\n") != NULL);
@@ -691,7 +755,7 @@ static void test_protocol_auto_iq_and_rollback(void)
     cdc_feed_and_run("G?s\n");
     assert(g_tx_buf[0] == '\0');
     cdc_feed_and_run("@IQ,off\n");
-    assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
+    assert(strcmp(g_tx_buf, "@ERR,arg,usage=@IQ,<read|stream|stop>[,<pairs|blocks>]\n") == 0);
     cdc_feed_and_run("@FILTER,am:1\n");
     assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
     cdc_feed_and_run("@CW_NARROW,1\n");
@@ -1016,7 +1080,7 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "@ERR,state\n") == 0);
     /* Unknown/retired commands still return @ERR,unknown during @SIG */
     cdc_feed_and_run("@IQ,off\n");
-    assert(strcmp(g_tx_buf, "@ERR,unknown\n") == 0);
+    assert(strcmp(g_tx_buf, "@ERR,arg,usage=@IQ,<read|stream|stop>[,<pairs|blocks>]\n") == 0);
     /* Active @SIG bandwidth remains intact in @INFO */
     cdc_feed_and_run("@INFO\n");
     assert(strstr(g_tx_buf, ",bw=17000,sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
@@ -1229,7 +1293,7 @@ static void test_fmdx_board(void)
 
     cdc_feed_and_run("@CAP\n");
     assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=") != NULL);
-    assert(strstr(g_tx_buf, ",feat=cw_narrow,board_id=fmdx,antennas=") != NULL);
+    assert(strstr(g_tx_buf, ",feat=cw_narrow|dsp_ring_iq,board_id=fmdx,antennas=") != NULL);
     assert(strlen(g_tx_buf) < 512U);
 
     cdc_feed_and_run("@DIAG\n");
@@ -1392,6 +1456,199 @@ static void boot_test_chip(void)
     boot_sim_chip(1U, 2U);
 #else
     boot_sim_chip(2U, 5U);
+#endif
+}
+
+static size_t count_substr(const char *hay, const char *needle)
+{
+    size_t n = 0;
+    const char *p = hay;
+    size_t len = strlen(needle);
+    while ((p = strstr(p, needle)) != NULL) {
+        n++;
+        p += len;
+    }
+    return n;
+}
+
+static void test_ring_iq_for_chip(uint8_t hw, uint8_t sw)
+{
+    boot_sim_chip(hw, sw);
+    g_sim_ring_snapshot = true;
+    cdc_feed_and_run("@CAP\n");
+    assert(strstr(g_tx_buf, ",feat=cw_narrow|dsp_ring_iq,") != NULL);
+    assert(tef_get_state()->demod == TEF_DEMOD_AM);
+    assert(tef_get_state()->freq_hz == 7050000UL);
+
+    /* 参数与错误契约（与 ESP32 对齐） */
+    cdc_feed_and_run("@IQ\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg,usage=@IQ,<read|stream|stop>[,<pairs|blocks>]\n") == 0);
+    cdc_feed_and_run("@IQ,read,0\n");
+    assert(strcmp(g_tx_buf, "@ERR,range\n") == 0);
+    cdc_feed_and_run("@IQ,read,129\n");
+    assert(strcmp(g_tx_buf, "@ERR,range\n") == 0);
+    cdc_feed_and_run("@IQ,stream,65\n");
+    assert(strcmp(g_tx_buf, "@ERR,range\n") == 0);
+    cdc_feed_and_run("@IQ,stream,abc\n");
+    assert(strcmp(g_tx_buf, "@ERR,range\n") == 0);
+    cdc_feed_and_run("@IQ,read,1,2\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@IQ,stop,1\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+
+    /* WFM/FM 拒绝 */
+    cdc_feed_and_run("@MODE,wfm\n");
+    assert(strcmp(g_tx_buf, "@MODE,wfm\n") == 0);
+    cdc_feed_and_run("@IQ,read\n");
+    assert(strcmp(g_tx_buf, "@ERR,state,dsp_ring_iq_requires_non_wfm\n") == 0);
+    cdc_feed_and_run("@IQ,stream,1\n");
+    assert(strcmp(g_tx_buf, "@ERR,state,dsp_ring_iq_requires_non_wfm\n") == 0);
+    cdc_feed_and_run("@MODE,am\n");
+    cdc_feed_and_run("@TUNE,7050000\n");
+    assert(tef_get_state()->freq_hz == 7050000UL);
+
+    /* @SIG 互斥 */
+    cdc_feed_and_run("@SIG,iq,mem\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1\n") == 0);
+    cdc_feed_and_run("@IQ,read\n");
+    assert(strcmp(g_tx_buf, "@ERR,state,dsp_ring_iq_raw_active\n") == 0);
+    cdc_feed_and_run("@IQ,stream,1\n");
+    assert(strcmp(g_tx_buf, "@ERR,state,dsp_ring_iq_raw_active\n") == 0);
+    cdc_feed_and_run("@IQ,stop\n");
+    assert(strcmp(g_tx_buf, "@ERR,state,dsp_ring_iq_raw_active\n") == 0);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+    assert(!g_i2s_iq_mem_gain);
+
+    /* 快照 @IQ,read,3：meta + 1 行 data（3 对）+ END，seq=1 */
+    cdc_feed_and_run("@IQ,read,3\n");
+    assert(strncmp(g_tx_buf,
+        "@IQ,meta,seq=1,tap=dsp_ring,mode=snapshot,pairs=3,fs=40625,center=7050000,inverted=1\n"
+        "@IQ,data,1,0,", 98) == 0);
+    assert(strstr(g_tx_buf, "@IQ,END,1\n") != NULL);
+    assert(count_substr(g_tx_buf, "@IQ,data,") == 1U);
+    {
+        const char *data = strstr(g_tx_buf, "@IQ,data,1,0,");
+        assert(data != NULL);
+        data += strlen("@IQ,data,1,0,");
+        const char *nl = strchr(data, '\n');
+        assert(nl != NULL && (size_t)(nl - data) == 24U);
+    }
+    assert(tef_get_state()->iq_active == false);
+    assert((tef_get_state()->patch_variant & TEF_PATCH_LIVE) != 0);
+    assert(tef_dsp_ring_iq_active());
+    assert(!g_i2s_iq_mem_gain);
+#if TEF_CHIP_V205
+    if (hw == 2U && sw == 5U) {
+        assert(g_mem[0x1923U] == 0x63A7U);
+        assert(g_mem[0x18FCU] != 0x1EF0U && g_mem[0x18FDU] != 0x1EF1U);
+        cdc_feed_and_run("@DIAG,memq\n");
+        assert(strstr(g_tx_buf, "mode=off,armed=1,slot=0ED1\n") != NULL);
+    }
+#endif
+#if TEF_CHIP_V102
+    if (hw == 1U && sw == 2U) {
+        assert(g_mem[0x0751U] != 0x1EF0U && g_mem[0x0752U] != 0x1EF1U);
+        cdc_feed_and_run("@DIAG,memq\n");
+        assert(strstr(g_tx_buf, "mode=off,armed=1,slot=0EC4\n") != NULL);
+    }
+#endif
+
+    /* 完整 128 对快照：8 行 data chunk 0..7，seq 递增 */
+    cdc_feed_and_run("@IQ,read\n");
+    assert(strstr(g_tx_buf, "@IQ,meta,seq=2,tap=dsp_ring,mode=snapshot,pairs=128,fs=40625,center=7050000,inverted=1\n") != NULL);
+    assert(count_substr(g_tx_buf, "@IQ,data,2,") == 8U);
+    assert(strstr(g_tx_buf, "@IQ,data,2,7,") != NULL);
+    assert(strstr(g_tx_buf, "@IQ,END,2\n") != NULL);
+    {
+        const char *last = strstr(g_tx_buf, "@IQ,END,2\n") + strlen("@IQ,END,2\n");
+        assert(*last == '\0');
+    }
+
+    /* 流式 2 块 + stream,end 汇总 */
+    cdc_feed_and_run("@IQ,stream,2\n");
+    assert(strstr(g_tx_buf, "@IQ,stream,end,ok=2,failed=0,") != NULL);
+    assert(strstr(g_tx_buf, ",blocks=2\n") != NULL);
+    assert(count_substr(g_tx_buf, "@IQ,meta,seq=") == 2U);
+    assert(count_substr(g_tx_buf, ",tap=dsp_ring,mode=stream,block=0,blocks=2,t_ms=") == 1U);
+    assert(count_substr(g_tx_buf, ",tap=dsp_ring,mode=stream,block=1,blocks=2,t_ms=") == 1U);
+    assert(count_substr(g_tx_buf, "@IQ,data,") == 16U);
+    assert(count_substr(g_tx_buf, "@IQ,END,") == 2U);
+    assert(count_substr(g_tx_buf, ",pairs=128,fs=40625,center=7050000,inverted=1\n") == 2U);
+
+    /* @IQ,stop 恢复普通监听补丁与状态 */
+    cdc_feed_and_run("@IQ,stop\n");
+    assert(strcmp(g_tx_buf, "@IQ,stop\n") == 0);
+    assert(!tef_dsp_ring_iq_active());
+    assert((tef_get_state()->patch_variant & TEF_PATCH_LIVE) == 0);
+    assert(tef_get_state()->freq_hz == 7050000UL);
+    assert(tef_get_state()->demod == TEF_DEMOD_AM);
+    assert(!g_i2s_iq_mem_gain);
+#if TEF_CHIP_V205
+    if (hw == 2U && sw == 5U) {
+        assert(g_mem[0x1923U] == 0x0000U);
+    }
+#endif
+    cdc_feed_and_run("@DIAG,memq\n");
+    assert(strstr(g_tx_buf, "armed=0,") != NULL);
+
+    /* 流式进行中收到 @IQ,stop：立即中止并恢复 */
+    cdc_feed_and_run("@IQ,stream,4\n@IQ,stop\n");
+    assert(strstr(g_tx_buf, "@IQ,stream,end,ok=0,failed=0,") != NULL);
+    assert(strstr(g_tx_buf, ",blocks=4\n") != NULL);
+    assert(strstr(g_tx_buf, "@IQ,stop\n") != NULL);
+    assert(!tef_dsp_ring_iq_active());
+    assert((tef_get_state()->patch_variant & TEF_PATCH_LIVE) == 0);
+
+    /* 切波段/调谐命令自动退出 LIVE 补丁 */
+    cdc_feed_and_run("@IQ,stream,1\n");
+    assert(tef_dsp_ring_iq_active());
+    cdc_feed_and_run("T7100\n");
+    assert(!tef_dsp_ring_iq_active());
+    assert((tef_get_state()->patch_variant & TEF_PATCH_LIVE) == 0);
+    assert(tef_get_state()->freq_hz == 7100000UL);
+
+    /* 切 @SIG 自动退出 LIVE 补丁，退出后音频增益/模式干净 */
+    cdc_feed_and_run("@IQ,read,2\n");
+    assert(tef_dsp_ring_iq_active());
+    cdc_feed_and_run("@SIG,if,12\n");
+    assert(strcmp(g_tx_buf, "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0\n") == 0);
+    assert(!tef_dsp_ring_iq_active());
+    assert(tef_get_state()->iq_active);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+    assert(!tef_get_state()->iq_active);
+    assert(tef_get_state()->freq_hz == 7100000UL);
+    assert(!g_i2s_iq_mem_gain);
+
+    /* 切 WFM 自动退出 LIVE 补丁 */
+    cdc_feed_and_run("@IQ,read,2\n");
+    assert(tef_dsp_ring_iq_active());
+    cdc_feed_and_run("@MODE,wfm\n");
+    assert(strcmp(g_tx_buf, "@MODE,wfm\n") == 0);
+    assert(!tef_dsp_ring_iq_active());
+    assert((tef_get_state()->patch_variant & TEF_PATCH_LIVE) == 0);
+    assert(tef_get_state()->demod == TEF_DEMOD_WFM);
+    cdc_feed_and_run("@MODE,am\n");
+    cdc_feed_and_run("@TUNE,7050000\n");
+
+    /* 零回归：@SIG,iq,mem 仍可进入并回显 tap=i2s_mem */
+    cdc_feed_and_run("@SIG,iq,mem\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1\n") == 0);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+    assert(!g_i2s_iq_mem_gain);
+    printf("[PASS] DSP Ring IQ @IQ read/stream/stop, WFM reject, @SIG mutual exclusion, @CAP feat (hw=%u sw=%u)\n",
+           (unsigned)hw, (unsigned)sw);
+}
+
+static void test_dsp_ring_iq(void)
+{
+#if TEF_CHIP_V102
+    test_ring_iq_for_chip(1U, 2U);
+#endif
+#if TEF_CHIP_V205
+    test_ring_iq_for_chip(2U, 5U);
 #endif
 }
 
@@ -1608,6 +1865,7 @@ int main(void)
     test_audio_gain_clamp();
     test_chip_resolution();
     test_protocol_auto_iq_and_rollback();
+    test_dsp_ring_iq();
 #if TEF_BOARD_FMDX
     test_fmdx_board();
 #endif

@@ -12,8 +12,8 @@
 
 > **验证状态声明（Early Preview / 实验阶段）**
 > - **已实机验证（DIY STM32F072C8T6 + TEF6686 V102 前序基线）**：USB CDC + UAC2（`1209:6687`）复合设备枚举、100 kHz I2C1（`PB6/PB7`）通信、TEF6686 冷启动初始化（`x -> OK`、`det=V102`、`tef_state=0003`）、`@CAP`/`@INFO`/`@DIAG` 及实时 FM 场强/立体声回传。
-> - **已交叉编译与主机单测验证**：`./build.sh all` 的 `auto-full`（V102+V205 双芯片 64 KB 单固件）、`auto-slim`、`v205-full`、`v102-full`（F072C8 64 KB）与 `fmdx`（F072CBTx 128 KB）全部 0 错误 0 告警；补丁载荷与 `components/tef6686/` 100% 逐字节一致；真实 `xdr_proto.c` 的 `@CAP`/`@INFO`/`@DIAG`、FMDX `PB8/PB9` + 55.46667 MHz + LED 配置、`PB6` Z0/Z1 切换（50 ms 延时、清 RDS、Z2 拒绝）、`x` 回显当前 Z、`Sz` 扫频临时切天线并恢复、`TEF_ANTENNA_COUNT=1` 单天线主机单测全部通过。
-> - **待实机复测**：FMDX 真板尚未实刷验证——`PB8/PB9` 400 kHz I2C 真板通信、55.46667 MHz 晶振初始化、`PA15`/`PA8` LED、`PB6` 驱动 F2972NEGK RF1/RF2 切换与 RDS 重启、单天线 Lite 板 PB6 悬空表现均仅完成交叉编译与主机单测。DIY 硬件侧仍待复测：`auto-full` 在 V102/V205 真机冷启动自动识别、I2S WS 对齐加固在重启/恢复下的声道相关性、`TEF_RF_SPLIT_HZ=2300000L` 短波 SSB 边带复核、UAC2 音频播放、V205 立体声 IQ（`draft=1`）真机校准，以及 `@SIG,iq,mem` 左右声道是否分别为 I/Q。
+> - **已交叉编译与主机单测验证**：`./build.sh all` 的 `auto-full`（V102+V205 双芯片 64 KB 单固件）、`auto-slim`、`v205-full`、`v102-full`（F072C8 64 KB）与 `fmdx`（F072CBTx 128 KB）全部 0 错误 0 告警；补丁载荷（含 `TEF_PATCH_LIVE` 复用 `liveAudio*` 表 + 2 字快照差异表）与 `components/tef6686/` 100% 逐字节一致；真实 `xdr_proto.c` 的 `@CAP`/`@INFO`/`@DIAG`/`@IQ`、FMDX `PB8/PB9` + 55.46667 MHz + LED 配置、`PB6` Z0/Z1 切换（50 ms 延时、清 RDS、Z2 拒绝）、`x` 回显当前 Z、`Sz` 扫频临时切天线并恢复、`TEF_ANTENNA_COUNT=1` 单天线主机单测全部通过。
+> - **待实机复测**：FMDX 真板尚未实刷验证——`PB8/PB9` 400 kHz I2C 真板通信、55.46667 MHz 晶振初始化、`PA15`/`PA8` LED、`PB6` 驱动 F2972NEGK RF1/RF2 切换与 RDS 重启、单天线 Lite 板 PB6 悬空表现均仅完成交叉编译与主机单测。DIY 硬件侧仍待复测：`auto-full` 在 V102/V205 真机冷启动自动识别、I2S WS 对齐加固在重启/恢复下的声道相关性、`TEF_RF_SPLIT_HZ=2300000L` 短波 SSB 边带复核、UAC2 音频播放、V205 立体声 IQ（`draft=1`）真机校准、`@SIG,iq,mem` 左右声道是否分别为 I/Q，以及 `@IQ` 机内直采在真硅片上的 V102 固定环 / V205 动态探测、100 kHz 与 400 kHz I2C 单块/流式耗时和边听 UAC2 音频时 `i2s_ovr` 无溢出验证。
 
 ---
 
@@ -78,13 +78,13 @@ other/firmware-tef6686-stm32/
 
 | 变体 | 板型 / 芯片 | 功能集 | `text` | `data` | `bss` | Flash（`text+data`） | RAM（`data+bss` / 16,384 B） |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **`auto-full`（默认）** | **AUTO（V102 + V205）** | 一份通用固件通吃双芯片：开机 I2C 自动识别 V102/V205 并无缝加载补丁，含 CDC + UAC2 Line-In 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 档 AM 滤波 + 全自动极限 IQ（V102 `real_if` / V205 `complex_iq` draft 且支持安全回退 `lowif12`）+ 连续 `@SIG,iq,mem` draft + `S*` 扫频 + `@DIAG` | 58436 | 60 | 6548 | **58496 B / 65,536 B（89.26%）**，余 7,040 B | **6,608 B（40.33%）**，余 9,776 B |
-| **`auto-slim`** | **AUTO（V102 + V205）** | 双芯片精简版（`TEF_SLIM_BUILD=1`）：关闭 AIR 与 `@DIAG` 计数器 | 55384 | 52 | 6516 | **55436 B / 65,536 B（84.59%）**，余 10,100 B | **6,568 B（40.09%）**，余 9,816 B |
-| **`v205-full`** | V205（F8605） | 单芯片 V205 完整版（极小体积需求保留） | 47276 | 60 | 6548 | **47336 B / 65,536 B（72.23%）**，余 18,200 B | **6,608 B（40.33%）**，余 9,776 B |
-| **`v102-full`** | V102（F8602） | 单芯片 V102 完整版（极小体积需求保留） | 47256 | 60 | 6548 | **47316 B / 65,536 B（72.20%）**，余 18,220 B | **6,608 B（40.33%）**，余 9,776 B |
-| **`fmdx`** | `fmdx` / F072CB | 双芯片 AUTO 全功能（含 `@SIG,iq,mem`），`PB8/PB9` 400 kHz，55.46667 MHz，`PA15/PA8` LED，`PB6` F2972NEGK 双天线硬切换 | 59160 | 60 | 6556 | **59220 B / 131,072 B（45.18%）**，余 71,852 B | **6,616 B（40.38%）**，余 9,768 B |
+| **`auto-full`（默认）** | **AUTO（V102 + V205）** | 一份通用固件通吃双芯片：开机 I2C 自动识别 V102/V205 并无缝加载补丁，含 CDC + UAC2 Line-In 48k I2S + WFM/AM/SSB/CW/SAM/NFM + AIR + 14 档 AM 滤波 + 全自动极限 IQ（V102 `real_if` / V205 `complex_iq` draft 且支持安全回退 `lowif12`）+ 连续 `@SIG,iq,mem` draft + `@IQ` DSP Ring IQ 机内直采（V102 固定环 / V205 动态探测）+ `S*` 扫频 + `@DIAG` | 62300 | 60 | 7100 | **62360 B / 65,536 B（95.15%）**，余 3,176 B | **7,160 B（43.70%）**，余 9,224 B |
+| **`auto-slim`** | **AUTO（V102 + V205）** | 双芯片精简版（`TEF_SLIM_BUILD=1`）：关闭 AIR 与 `@DIAG` 计数器 | 59324 | 56 | 7072 | **59380 B / 65,536 B（90.61%）**，余 6,156 B | **7,128 B（43.51%）**，余 9,256 B |
+| **`v205-full`** | V205（F8605） | 单芯片 V205 完整版（极小体积需求保留） | 50952 | 60 | 7100 | **51012 B / 65,536 B（77.84%）**，余 14,524 B | **7,160 B（43.70%）**，余 9,224 B |
+| **`v102-full`** | V102（F8602） | 单芯片 V102 完整版（极小体积需求保留） | 50744 | 60 | 7100 | **50804 B / 65,536 B（77.52%）**，余 14,732 B | **7,160 B（43.70%）**，余 9,224 B |
+| **`fmdx`** | `fmdx` / F072CB | 双芯片 AUTO 全功能（含 `@SIG,iq,mem`、`@IQ` DSP Ring IQ），`PB8/PB9` 400 kHz，55.46667 MHz，`PA15/PA8` LED，`PB6` F2972NEGK 双天线硬切换 | 62756 | 60 | 7108 | **62816 B / 131,072 B（47.92%）**，余 68,256 B | **7,168 B（43.75%）**，余 9,216 B |
 
-> 通过直引 `components/tef6686/` V102 + V205 双裸补丁、<= 49 B 栈缓冲流式分块合并发送器、裸寄存器 I2C1、`stm32_antenna.c` 双天线切换以及 `-Os -flto` + `hal_conf_extra.h` 裁剪，单份 `auto-full` / `fmdx` 固件即可同时装入 V102 与 V205 两套完整 v3.0.0 DSP 补丁及 FMDX 兼容修复（UAC2 Line-In `0x0603`、RDS `err_a==3` 过滤、切波段记忆、`T`→`V0` 重置、`H` 自动静噪与静音引用计数、`Q<0` 立体声静噪、`B1` `SS/SM`），全部 C8T6 变体严格小于 65,536 B，FMDX F072CB 变体严格小于 131,072 B。`v205-slim` / `v102-slim` 仍保留为可选单芯片目标。
+> 通过直引 `components/tef6686/` V102 + V205 双裸补丁、<= 49 B 栈缓冲流式分块合并发送器、`TEF_PATCH_LIVE` 复用 `liveAudio*` 表仅追加 2 字差异表实现 `@IQ`、裸寄存器 I2C1、`stm32_antenna.c` 双天线切换以及 `-Os -flto` + `hal_conf_extra.h` 裁剪，单份 `auto-full` / `fmdx` 固件即可同时装入 V102 与 V205 两套完整 v3.0.0 DSP 补丁及 FMDX 兼容修复（UAC2 Line-In `0x0603`、RDS `err_a==3` 过滤、切波段记忆、`T`→`V0` 重置、`H` 自动静噪与静音引用计数、`Q<0` 立体声静噪、`B1` `SS/SM`），全部 C8T6 变体严格小于 65,536 B，FMDX F072CB 变体严格小于 131,072 B。`v205-slim` / `v102-slim` 仍保留为可选单芯片目标。
 
 ---
 
@@ -150,12 +150,13 @@ dfu-util -a 0 -s 0x08000000 -D other/firmware-tef6686-stm32/build/fmdx/tef6686-s
 
 | 命令 | 示例 | 返回与说明 |
 | --- | --- | --- |
-| `@CAP` | `@CAP` | 5 行 `proto=1` 分段帧（`|` 分隔列表）+ `@CAP,END`（`http_port=0`、`rtp_fmt=none`、`feat=cw_narrow`、动态 `paths`/`iq_modes`/`sig_bw`/`iq_draft`；第 2 行补充 `board_id=diy-c8t6\|fmdx,antennas=<n>`）。USB TX 缓冲为 512 B，完整突发不会截断。 |
+| `@CAP` | `@CAP` | 5 行 `proto=1` 分段帧（`|` 分隔列表）+ `@CAP,END`（`http_port=0`、`rtp_fmt=none`、`feat=cw_narrow\|dsp_ring_iq`、动态 `paths`/`iq_modes`/`sig_bw`/`iq_draft`；第 2 行补充 `board_id=diy-c8t6\|fmdx,antennas=<n>`）。USB TX 缓冲为 512 B，完整突发不会截断。 |
 | `@INFO` | `@INFO` | 动态运行态快照：`@INFO,band=<BAND>,mode=<demod>,freq=<hz>,bw=<hz>,sig=<off\|if\|iq>,fmt=<off\|real_if\|complex_iq>,draft=<0\|1>,stage=<n>` |
 | `@DIAG` | `@DIAG` | 受 `TEF_ENABLE_DIAG` 门控（关闭时回 `@ERR,unsupported`）：输出 `board=diy-c8t6\|fmdx`、I2C 时钟、`i2c_pins=PB6/PB7\|PB8/PB9` 及对应 `scl`/`sda` 电平、错误码/ISR、总线扫描、`ref=<hz>`、`ant=<当前>,cnt=<数量>`、TEF 状态与原始 ID、`det=V102\|V205`、`exp=AUTO`（或单芯片 `V102`/`V205`），以及 I2S/UAC2 实时音频统计。STM32 诊断子命令：`@DIAG,mem,<addr>` 读 DSP X 内存（addr 十六进制），回 `@DIAG,mem=<AAAA>:<WWWW>`；`@DIAG,mem,<addr>,<value>` 写单元（value 十进制，`0x` 前缀为十六进制），随后回显写入后读回值（同格式）；`@DIAG,memq` 单行输出连续 IQ 快照 `@DIAG,memq,1EE2=…,1EE4=…,1EF0=…,1EF1=…,mode=<off\|lowif12\|offset\|iq0\|mem>,armed=<0\|1>,slot=<AAAA>`。地址范围为 `tef_read_mem`/`tef_write_mem` 接受的 16 位 X 内存空间。 |
 | `@BAND,<band>` | `@BAND,AIR`、`@BAND,FM`、`@BAND,SW`、`@BAND,MW` | 支持 `FM`（`64..108 MHz`）、`OIRT`（`65..74 MHz`）、`LW`、`MW`（兼容 `AM` 别名）、`SW`、`AIR`，返回 `@BAND,<NAME>,<freq_hz>`（`@SIG` 激活态回 `@ERR,state`）。 |
 | `@MODE,<demod>` | `@MODE,usb`、`@MODE,lsb`、`@MODE,cw`、`@MODE,sam`、`@MODE,nfm`、`@MODE,wfm`、`@MODE,am` | 切换解调模式并按需重载 v3.0.0 DSP 补丁，返回 `@MODE,<demod>`（`@SIG` 激活时先安全退出；拒 `iq`/`disc`）。 |
-| `@SIG,<mode>` | `@SIG,if`、`@SIG,if,12`、`@SIG,iq,offset8,12`、`@SIG,iq,mem`、`@SIG,off` | 唯一基带直出入口（48 kHz UAC2）。探测器式 `if`/`iq` 支持 AM 全范围（`5,000..32,766,000 Hz`，否则 `@ERR,band,iq_am_band_only`）。`@SIG,iq,mem` 为 V102/V205 连续内存 IQ，回显带 `tap=i2s_mem`、`bw=40000`、`draft=1`，无带宽参数；WFM/FM 回 `@ERR,band,iq_memory_not_fm`。`@SIG,disc` 与 `TEF_ENABLE_IQ=0` 统一回 `@ERR,unsupported`。退出或失败回滚恢复进入前解调/频率/带宽。 |
+| `@SIG,<mode>` | `@SIG,if`、`@SIG,if,12`、`@SIG,iq,offset8,12`、`@SIG,iq,mem`、`@SIG,off` | 唯一基带直出入口（48 kHz UAC2）。探测器式 `if`/`iq` 支持 AM 全范围（`5,000..32,766,000 Hz`，否则 `@ERR,band,iq_am_band_only`）。`@SIG,iq,mem` 为 V102/V205 连续内存 IQ，回显带 `tap=i2s_mem`、`bw=40000`、`draft=1`，无带宽参数；WFM/FM 回 `@ERR,band,iq_memory_not_fm`。`@SIG,disc` 与 `TEF_ENABLE_IQ=0` 统一回 `@ERR,unsupported`。退出或失败回滚恢复进入前解调/频率/带宽。激活态与 `@IQ` 互斥（`@IQ` 回 `@ERR,state,dsp_ring_iq_raw_active`）。 |
+| `@IQ,<read\|stream\|stop>` | `@IQ,read,3`、`@IQ,read`、`@IQ,stream,2`、`@IQ,stream`、`@IQ,stop` | DSP Ring IQ 机内直采（`tap=dsp_ring`，`@CAP` `feat=dsp_ring_iq`）：非 WFM/FM/OIRT 且未处于 `@SIG` 时加载 `TEF_PATCH_LIVE` 快照补丁，不修改音频输出指针/增益/静音，支持边听广播边采 40 kHz 复数 IQ。`read` 可选 `pairs`（缺省 128，1..128）回 `@IQ,meta,seq=…,tap=dsp_ring,mode=snapshot,pairs=…,fs=<40625\|42187>,center=…,inverted=…` + `@IQ,data,<seq>,<chunk>,<hex>`（每行 16 对，小端 I/Q）+ `@IQ,END,<seq>`；`stream` 可选 `blocks`（缺省 8，1..64）每块 `@IQ,meta,…mode=stream,block=…,blocks=…,t_ms=…,pairs=128,…` 并汇总 `@IQ,stream,end,ok=…,failed=…,elapsed_ms=…,avg_block_ms=…,blocks=…`，块间轮询串口输入，收到 `@IQ,stop` 或任意新调谐命令立即中止；`@IQ,stop` 立即退出 LIVE 补丁并恢复原解调/频点，回显 `@IQ,stop`。WFM/FM/OIRT 回 `@ERR,state,dsp_ring_iq_requires_non_wfm`；切波段/切模式/切 `@SIG` 自动退出并恢复。 |
 | `@TUNE,<hz>` | `@TUNE,7074000`、`@TUNE,118100000` | 全范围 Hz 精调（AM `5k..32.766M`、FM/VHF/UHF `46M..327.1M`、AIR `108M..327.1M`），返回 `@TUNE,<effective_hz>`（`@SIG` 激活态回 `@ERR,state`）。 |
 | `@BW,<hz>` | `@BW,500`、`@BW,2400`、`@BW,114000` | 唯一带宽/滤波入口：`0`=auto，CW `<1000 Hz` 映射 `500 Hz` 窄带，WFM 匹配最近档位，AM 就近匹配 14 档自定义 FIR 滤波器 -> `@BW,<effective_hz>`（`@SIG` 激活态回 `@ERR,state`）。 |
 | `@OPT,<key>,<val>` | `@OPT,ssb_agc,fast`、`@OPT,sam_side,usb` | 支持 `ssb_agc`（`slow\|fast`）与 `sam_side`（`both\|usb\|lsb`）；不支持的 key 返回 `@ERR,unsupported,<key>`。 |

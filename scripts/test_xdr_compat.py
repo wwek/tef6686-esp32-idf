@@ -922,6 +922,84 @@ def static_checks(checker):
                   and "AUDIO_FUNC_MICROPHONE" not in stm32_usb_desc
                   and "AUDIO_TERM_TYPE_IN_GENERIC_MIC" not in stm32_usb_desc,
                   "stm32 tusb_config: UAC2 declares IO Box + Line-In (0x0603)")
+
+    # ---- STM32 @IQ DSP Ring IQ contract (tap=dsp_ring) ----
+    stm32_src = REPO_ROOT / "other" / "firmware-tef6686-stm32" / "tef6686-stm32-ssb" / "src"
+    stm32_proto = (stm32_src / "xdr_proto.c").read_text(encoding="utf-8")
+    stm32_dsp = (stm32_src / "tef6686_dsp.c").read_text(encoding="utf-8")
+    stm32_dsp_h = (stm32_src / "tef6686_dsp.h").read_text(encoding="utf-8")
+    stm32_stream = (stm32_src / "tef6686_patch_stream.c").read_text(encoding="utf-8")
+    stm32_stream_h = (stm32_src / "tef6686_patch_stream.h").read_text(encoding="utf-8")
+    stm32_verify = (REPO_ROOT / "other" / "firmware-tef6686-stm32" / "verify_patches.py").read_text(encoding="utf-8")
+    stm32_host = (REPO_ROOT / "other" / "firmware-tef6686-stm32" / "test_patch_stream_host.c").read_text(encoding="utf-8")
+    checker.check('str_ieq(tok[0], "@IQ")' in stm32_proto
+                  and "handle_ext_iq" in stm32_proto
+                  and "handle_ext_iq_stream" in stm32_proto
+                  and 'usage=@IQ,<read|stream|stop>[,<pairs|blocks>]' in stm32_proto,
+                  "stm32 xdr_proto: @IQ read/stream/stop registered with usage contract")
+    checker.check('iq_emit_meta_snapshot' in stm32_proto
+                  and 'iq_emit_meta_stream' in stm32_proto
+                  and '"@IQ,meta,seq="' in stm32_proto
+                  and ',tap=dsp_ring,mode=' in stm32_proto
+                  and 'usb_cdc_puts("@IQ,data,")' in stm32_proto
+                  and 'usb_cdc_puts("@IQ,END,")' in stm32_proto
+                  and 'usb_cdc_puts("@IQ,stream,end,ok=")' in stm32_proto
+                  and ',avg_block_ms=' in stm32_proto
+                  and ',blocks=' in stm32_proto
+                  and 'usb_cdc_puts("@IQ,stop' in stm32_proto,
+                  "stm32 xdr_proto: @IQ meta/data/END/stream,end/stop frame formats match ESP32")
+    checker.check('pairs=%' not in stm32_proto
+                  and "IQ_MAX_PAIRS       128U" in stm32_proto
+                  and "IQ_PAIRS_PER_LINE  16U" in stm32_proto
+                  and "IQ_STREAM_DEFAULT_BLOCKS 8U" in stm32_proto
+                  and "IQ_STREAM_MAX_BLOCKS     64U" in stm32_proto
+                  and 'dsp_ring_iq_requires_non_wfm' in stm32_proto
+                  and 'dsp_ring_iq_raw_active' in stm32_proto
+                  and 'ext_err("busy")' in stm32_proto
+                  and 'ext_err2("unsupported", "chip")' in stm32_proto,
+                  "stm32 xdr_proto: @IQ ranges, WFM rejection, @SIG mutex, busy and chip errors")
+    checker.check('feat=cw_narrow' in stm32_proto
+                  and 'usb_cdc_puts("|dsp_ring_iq")' in stm32_proto
+                  and 'poll_line(&empty)' in stm32_proto
+                  and 'handle_xdr_line(s_line, false)' in stm32_proto
+                  and 'usb_cdc_tx_available() > 256U' in stm32_proto,
+                  "stm32 xdr_proto: @CAP feat=dsp_ring_iq + stream input polling/abort + CDC TX chunk pacing")
+    checker.check('TEF_PATCH_LIVE   = 32' in stm32_stream_h
+                  and 'liveSnapDelta205' in stm32_stream
+                  and 'liveSnapDeltaSsb205' in stm32_stream
+                  and 'liveSnapDeltaAm102' in stm32_stream
+                  and 'liveSnapDeltaNfm102' in stm32_stream
+                  and 'live_snapshot_delta' in stm32_verify
+                  and 'liveSnapDelta205' in stm32_verify
+                  and 'liveSnapDeltaAm102' in stm32_verify,
+                  "stm32 patches: TEF_PATCH_LIVE reuses liveAudio tables + verified 2-word snapshot deltas")
+    checker.check('tef_dsp_ring_iq_prepare' in stm32_dsp
+                  and 'tef_dsp_ring_iq_capture' in stm32_dsp
+                  and 'tef_dsp_ring_iq_stop' in stm32_dsp
+                  and 'tef_mem_read_burst' in stm32_dsp
+                  and '0xFAU, 0x81U' in stm32_dsp
+                  and 'TEF_RING_READER205_VEC 0x63A7U' in stm32_dsp
+                  and 'TEF_MEM_GUARD_L    0x2E61U' in stm32_dsp
+                  and 'TEF_MEM_GUARD_R    0x52B3U' in stm32_dsp
+                  and 'TEF_DSP_RING_IQ_PAIRS 128U' in stm32_dsp_h,
+                  "stm32 dsp: DSP Ring IQ engine with 4-word 0xFA81 bursts, V205 probe and ring guards")
+    ring_start = stm32_dsp.find("bool tef_dsp_ring_iq_prepare(void)")
+    ring_end = stm32_dsp.find("bool tef_dsp_ring_iq_active(void)")
+    ring_body = stm32_dsp[ring_start:ring_end] if 0 <= ring_start < ring_end else ""
+    checker.check(bool(ring_body)
+                  and "tef_disable_postprocessing_raw" not in ring_body
+                  and "tef_set_audio_ptrs" not in ring_body
+                  and "stm32_i2s_set_iq_mem_gain" not in ring_body
+                  and "tef_mem_arm(is_nfm, is_ssb)" in ring_body
+                  and "TEF_PATCH_LIVE" in ring_body,
+                  "stm32 dsp: @IQ TEF_PATCH_LIVE leaves audio pointers/mute/gain untouched")
+    checker.check('test_dsp_ring_iq' in stm32_host
+                  and 'test_ring_iq_for_chip' in stm32_host
+                  and '@IQ,read,3' in stm32_host
+                  and '@IQ,stream,2' in stm32_host
+                  and 'dsp_ring_iq_requires_non_wfm' in stm32_host
+                  and 'dsp_ring_iq_raw_active' in stm32_host,
+                  "stm32 host test: DSP Ring IQ read/stream/stop, WFM/@SIG rejection and @CAP feat coverage")
     checker.check("volatile uint8_t diff" in proto_util_src
                   and '#include "net_audio_guard.h"' in proto_util_src,
                   "xdr_proto_util: volatile constant-time SHA-1 guard & shared net_audio_guard.h")

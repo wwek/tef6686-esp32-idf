@@ -248,6 +248,9 @@ static uint32_t s_last_sam_ms = 0;
 static void tef_reset_attenuation_after_tune(void);
 #if TEF_ENABLE_IQ
 static uint32_t s_last_iq_ptr_ms = 0;
+static bool s_ring_internal = false;
+static void tef_live_reset(void);
+static bool tef_ring_pending(void);
 #endif
 
 static const tef_chip_cells_t *chip_cells(void)
@@ -705,6 +708,14 @@ static bool tef_load_image(tef_patch_variant_t variant, tef_iq_mode_t iq_mode, b
 
 static bool tef_use_patch(tef_patch_variant_t variant, bool fm)
 {
+#if TEF_ENABLE_IQ
+    /* 内部重调谐（加载 LIVE 补丁后的频点恢复）保留补丁镜像中的 LIVE 位。 */
+    if (s_ring_internal) {
+        variant = (tef_patch_variant_t)((unsigned)variant |
+                   ((unsigned)s_st.patch_variant &
+                    (unsigned)(TEF_PATCH_LIVE | TEF_PATCH_LIVE_AUDIO)));
+    }
+#endif
     if (s_st.patch_variant == variant && !(fm && s_st.patch_shared)) {
         return true;
     }
@@ -724,6 +735,9 @@ static bool tef_use_patch(tef_patch_variant_t variant, bool fm)
 
 void tef_setup(void)
 {
+#if TEF_ENABLE_IQ
+    tef_live_reset();
+#endif
     memset(&s_st, 0, sizeof(s_st));
     s_st.demod = TEF_DEMOD_WFM;
     s_st.freq_hz = 87500000UL;
@@ -962,6 +976,11 @@ static bool tef_tune_fine(uint32_t freq_hz, tef_demod_t demod, bool air)
 
 bool tef_tune_hz(uint32_t freq_hz, tef_demod_t demod)
 {
+#if TEF_ENABLE_IQ
+    if (!s_ring_internal && tef_ring_pending()) {
+        tef_dsp_ring_iq_stop();
+    }
+#endif
     if (!s_st.initialized || s_st.iq_active) {
         return false;
     }
@@ -1521,8 +1540,57 @@ static void tef_iq_restore_saved(void)
 static bool s_mem_armed = false;
 static uint16_t s_mem_slot = 0;
 static uint16_t s_mem_inactive = 0;
+static uint16_t s_mem_tap = 0;
+static uint16_t s_mem_clock_cell = 0;
+static uint16_t s_mem_speed = 0;
+static uint32_t s_mem_pointers = 0;
 static bool s_mem_gain_saved = false;
 static uint16_t s_mem_old_gain = 0;
+static bool s_mem_vector_saved = false;
+static uint16_t s_mem_old_vector = 0;
+
+#define TEF_RING_VECTOR205     0x1923U
+#define TEF_RING_READER205_VEC 0x63A7U
+
+static bool s_ring_active = false;
+static bool s_ring_saved_valid = false;
+static bool s_ring_verify_next = false;
+static bool s_ring_nfm = false;
+static bool s_ring_ssb = false;
+static uint32_t s_ring_poll_count = 0;
+static uint32_t s_ring_saved_freq = 0UL;
+static tef_demod_t s_ring_saved_demod = TEF_DEMOD_AM;
+static uint32_t s_ring_saved_bw = 0UL;
+static bool s_ring_saved_cw = false;
+
+static bool tef_ring_pending(void)
+{
+    return s_ring_active || s_ring_saved_valid;
+}
+
+static void tef_live_reset(void)
+{
+    s_mem_armed = false;
+    s_mem_slot = 0;
+    s_mem_inactive = 0;
+    s_mem_tap = 0;
+    s_mem_clock_cell = 0;
+    s_mem_speed = 0;
+    s_mem_pointers = 0;
+    s_mem_gain_saved = false;
+    s_mem_old_gain = 0;
+    s_mem_vector_saved = false;
+    s_mem_old_vector = 0;
+    s_ring_active = false;
+    s_ring_saved_valid = false;
+    s_ring_internal = false;
+    s_ring_verify_next = false;
+    s_ring_poll_count = 0;
+    s_ring_saved_freq = 0UL;
+    s_ring_saved_demod = TEF_DEMOD_AM;
+    s_ring_saved_bw = 0UL;
+    s_ring_saved_cw = false;
+}
 
 static bool tef_mem_match(uint16_t addr, uint16_t expected)
 {
@@ -1549,11 +1617,18 @@ static void tef_mem_disarm(void)
     if (s_mem_gain_saved) {
         (void)tef_mem_restore(TEF_MEM_GAIN205, s_mem_old_gain);
     }
+    if (s_mem_vector_saved) {
+        (void)tef_mem_restore(TEF_RING_VECTOR205, s_mem_old_vector);
+    }
     s_mem_armed = false;
     s_mem_gain_saved = false;
+    s_mem_vector_saved = false;
     s_mem_slot = 0;
     s_mem_inactive = 0;
+    s_mem_tap = 0;
     s_mem_old_gain = 0;
+    s_mem_old_vector = 0;
+    s_mem_pointers = 0;
 }
 
 static bool tef_mem_ring_table(uint16_t p, uint16_t *out_base)
@@ -1656,8 +1731,99 @@ static bool tef_mem_locate_v205(uint16_t *out_i, uint16_t *out_q)
     return true;
 }
 
-/* Arm the continuous hook. STM32 has only single-word 0xFA 0x82 reads, so the
- * V205 four-word burst check is replaced by four verified single-word writes. */
+/* 4-word 0xFA 0x81 burst read (8 bytes); V102 uses sub-command 0x10. */
+static bool tef_mem_read_burst(uint16_t addr, int16_t *out)
+{
+    uint8_t cmd[7] = {
+        0xFAU, 0x81U, 0x01U, 0x00U, chip_is_v205() ? 0x00U : 0x10U,
+        (uint8_t)(addr >> 8U), (uint8_t)(addr & 0xFFU),
+    };
+    uint8_t rx[8];
+    if (!tef_write_raw(cmd, sizeof(cmd)) ||
+        !stm32_i2c_read(TEF_I2C_ADDR7, rx, sizeof(rx))) {
+        return false;
+    }
+    for (uint8_t i = 0; i < 4U; i++) {
+        out[i] = (int16_t)(((uint16_t)rx[i * 2U] << 8U) | rx[i * 2U + 1U]);
+    }
+    return true;
+}
+
+/* V205 0xFA 0x81 需要先把向量字指向 4-word 块读例程，并实测一次回读。 */
+static bool tef_mem_check_burst_v205(void)
+{
+    uint16_t vec = 0;
+    if (!tef_read_mem(TEF_RING_VECTOR205, &vec)) {
+        return false;
+    }
+    if (vec != TEF_RING_READER205_VEC) {
+        s_mem_old_vector = vec;
+        s_mem_vector_saved = true;
+        if (!tef_mem_put(TEF_RING_VECTOR205, TEF_RING_READER205_VEC)) {
+            return false;
+        }
+    }
+    static const uint16_t pattern[4] = { 0x2AA5U, 0xE315U, 0x649CU, 0x89BEU };
+    for (uint16_t i = 0; i < 4U; i++) {
+        if (!tef_write_mem((uint16_t)(TEF_MEM_FIRST + i), pattern[i], true)) {
+            return false;
+        }
+    }
+    int16_t actual[4] = {0};
+    if (!tef_mem_read_burst(TEF_MEM_FIRST, actual)) {
+        return false;
+    }
+    for (uint8_t i = 0; i < 4U; i++) {
+        if ((uint16_t)actual[i] != pattern[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool tef_ring_capture_complete(void)
+{
+    return tef_mem_match(TEF_MEM_LEFT, 0U) &&
+           tef_mem_match(TEF_MEM_PTR, (uint16_t)(TEF_MEM_FIRST + 2U)) &&
+           tef_mem_match((uint16_t)(TEF_MEM_FIRST - 1U), TEF_MEM_GUARD_L) &&
+           tef_mem_match((uint16_t)(TEF_MEM_FIRST + 256U), TEF_MEM_GUARD_R);
+}
+
+static bool tef_ring_wait_complete(uint32_t initial_ms)
+{
+    delay(initial_ms);
+    for (uint8_t tries = 0; tries < 8U; tries++) {
+        uint16_t left = 0;
+        if (!tef_read_mem(TEF_MEM_LEFT, &left)) {
+            return false;
+        }
+        if (left == 0U) {
+            return tef_ring_capture_complete();
+        }
+        delay(1);
+    }
+    return tef_ring_capture_complete();
+}
+
+static bool tef_ring_wait_poll(void)
+{
+    const uint32_t start = micros();
+    for (;;) {
+        uint16_t left = 0;
+        if (!tef_read_mem(TEF_MEM_LEFT, &left)) {
+            return false;
+        }
+        if (left == 0U) {
+            return true;
+        }
+        if ((uint32_t)(micros() - start) >= 6000UL) {
+            return false;
+        }
+        delayMicroseconds(250U);
+    }
+}
+
+/* 共享 arm：mem audio 连续挂钩与 @IQ 快照共用同一套槽位/环探测与 V205 burst 校验。 */
 static bool tef_mem_arm(bool nfm, bool ssb_patch)
 {
     const bool v205 = chip_is_v205();
@@ -1674,6 +1840,11 @@ static bool tef_mem_arm(bool nfm, bool ssb_patch)
     if (!tef_mem_match(slot, inactive)) {
         return false;
     }
+    s_mem_slot = slot;
+    s_mem_inactive = inactive;
+    s_mem_tap = tap;
+    s_mem_clock_cell = clock_cell;
+    s_mem_speed = speed;
 
     uint16_t a = 0, b = 0;
     if (v205) {
@@ -1686,14 +1857,12 @@ static bool tef_mem_arm(bool nfm, bool ssb_patch)
                 return false;
             }
         }
+        s_mem_pointers = ((uint32_t)a << 16U) | (uint32_t)b;
         if (!tef_mem_put(TEF_MEM_ICELL205, a) || !tef_mem_put(TEF_MEM_QCELL205, b)) {
             return false;
         }
-        static const uint16_t pattern[4] = { 0x2AA5U, 0xE315U, 0x649CU, 0x89BEU };
-        for (uint16_t i = 0; i < 4U; i++) {
-            if (!tef_mem_put((uint16_t)(TEF_MEM_FIRST + i), pattern[i])) {
-                return false;
-            }
+        if (!tef_mem_check_burst_v205()) {
+            return false;
         }
     } else if (!tef_read_mem(0x0566U, &a) || (a & 0xFFF0U) != 0x2230U ||
                !tef_read_mem(0x056EU, &b) || (b & 0xFFF0U) != 0x22B0U) {
@@ -1721,14 +1890,212 @@ static bool tef_mem_arm(bool nfm, bool ssb_patch)
         }
     }
 
-    s_mem_slot = slot;
-    s_mem_inactive = inactive;
     s_mem_armed = true;
     if (!tef_mem_put(slot, tap)) {
         tef_mem_disarm();
         return false;
     }
     return true;
+}
+
+static int32_t tef_ring_center_hz(void)
+{
+    const uint32_t freq_hz = s_st.freq_hz;
+    if (s_st.demod == TEF_DEMOD_AM) {
+        return (int32_t)freq_hz;
+    }
+    const int32_t base = s_last_fine_tuned ? s_last_fine_tuned : (int32_t)freq_hz;
+    if (freq_hz >= 108000000UL) {
+        return base;
+    }
+    return base + 500L;
+}
+
+/* 退出 LIVE 补丁并恢复原解调/频点/带宽，供 stop、故障回滚与调谐切换共用。 */
+static void tef_ring_restore_patch_and_tune(void)
+{
+    tef_mem_disarm();
+    s_ring_active = false;
+    const tef_patch_variant_t live_bits =
+        (tef_patch_variant_t)(TEF_PATCH_LIVE | TEF_PATCH_LIVE_AUDIO);
+    const tef_patch_variant_t target =
+        (tef_patch_variant_t)((unsigned)s_st.patch_variant & ~(unsigned)live_bits);
+    if (((unsigned)s_st.patch_variant & (unsigned)live_bits) != 0U) {
+        s_ring_internal = true;
+        if (!tef_load_image(target, TEF_IQ_OFF, true)) {
+            (void)tef_load_image(target, TEF_IQ_OFF, false);
+        }
+        s_ring_internal = false;
+    }
+    if (s_ring_saved_valid) {
+        s_ring_internal = true;
+        (void)tef_tune_hz(s_ring_saved_freq, s_ring_saved_demod);
+        s_ring_internal = false;
+        if (s_ring_saved_bw > 0UL) {
+            (void)tef_set_bandwidth_hz(s_ring_saved_bw);
+        }
+        if (s_ring_saved_demod == TEF_DEMOD_CW || s_ring_saved_cw) {
+            (void)tef_set_cw_narrow(s_ring_saved_cw);
+        }
+    }
+    s_ring_saved_valid = false;
+}
+
+bool tef_dsp_ring_iq_prepare(void)
+{
+    if (!s_st.initialized || s_st.iq_active || s_st.demod == TEF_DEMOD_WFM) {
+        return false;
+    }
+    const bool is_air = (s_st.freq_hz >= 108000000UL);
+    const bool is_nfm = (s_st.demod == TEF_DEMOD_NFM);
+    const bool is_ssb = (s_st.demod != TEF_DEMOD_AM && s_st.demod != TEF_DEMOD_NFM);
+    if (s_ring_active && s_mem_armed && s_ring_nfm == is_nfm && s_ring_ssb == is_ssb) {
+        return true;
+    }
+    if (!s_ring_saved_valid) {
+        s_ring_saved_freq = s_st.freq_hz;
+        s_ring_saved_demod = s_st.demod;
+        s_ring_saved_bw = s_st.bw_hz;
+        s_ring_saved_cw = s_st.cw_narrow;
+        s_ring_saved_valid = true;
+    }
+    if (s_ring_active || s_mem_armed) {
+        tef_mem_disarm();
+        s_ring_active = false;
+    }
+    const tef_patch_variant_t want = (tef_patch_variant_t)(
+        (is_air ? (unsigned)TEF_PATCH_AIR : (unsigned)TEF_PATCH_NORMAL) |
+        (is_nfm ? (unsigned)TEF_PATCH_NFM : (is_ssb ? (unsigned)TEF_PATCH_SSB : 0U)) |
+        (unsigned)TEF_PATCH_LIVE);
+    if (s_st.patch_variant != want) {
+        s_ring_internal = true;
+        bool ok = tef_load_image(want, TEF_IQ_OFF, true);
+        if (!ok) {
+            ok = tef_load_image(want, TEF_IQ_OFF, false);
+        }
+        if (ok) {
+            ok = tef_tune_hz(s_ring_saved_freq, s_ring_saved_demod);
+        }
+        s_ring_internal = false;
+        if (!ok) {
+            goto fail;
+        }
+        if (s_ring_saved_bw > 0UL) {
+            (void)tef_set_bandwidth_hz(s_ring_saved_bw);
+        }
+        if (s_ring_saved_demod == TEF_DEMOD_CW || s_ring_saved_cw) {
+            (void)tef_set_cw_narrow(s_ring_saved_cw);
+        }
+        delay(15);
+    }
+    s_ring_nfm = is_nfm;
+    s_ring_ssb = is_ssb;
+    if (!tef_mem_arm(is_nfm, is_ssb)) {
+        goto fail;
+    }
+    /* 2 对试采必须在 0x1EF4 哨兵不被破坏的前提下归零。 */
+    if (!tef_write_mem(TEF_MEM_LEFT, 2U, true) ||
+        !tef_ring_wait_complete(2U) ||
+        !tef_mem_match((uint16_t)(TEF_MEM_FIRST + 4U), 0x0321U)) {
+        goto fail;
+    }
+    if (chip_is_v205() && !tef_ring_capture_complete()) {
+        goto fail;
+    }
+    s_ring_poll_count = 0;
+    s_ring_verify_next = false;
+    s_ring_active = true;
+    return true;
+fail:
+    tef_ring_restore_patch_and_tune();
+    return false;
+}
+
+int tef_dsp_ring_iq_capture(tef_dsp_ring_iq_raw_t *out)
+{
+    if (!out || !s_ring_active || !s_mem_armed || s_st.demod == TEF_DEMOD_WFM) {
+        return 2;
+    }
+    const bool v205 = chip_is_v205();
+    const bool verify_due = (s_ring_poll_count == 0U) || s_ring_verify_next ||
+                            ((s_ring_poll_count % 16U) == 0U);
+    s_ring_verify_next = false;
+    s_ring_poll_count++;
+    uint16_t speed = s_mem_speed;
+    if (verify_due) {
+        uint16_t got = 0;
+        if (!tef_read_mem(s_mem_clock_cell, &got) ||
+            (got != 0x4839U && got != 0x4B00U)) {
+            goto fail;
+        }
+        speed = got;
+        s_mem_speed = got;
+        if (!tef_mem_match(s_mem_slot, s_mem_tap)) {
+            goto fail;
+        }
+        if (v205 &&
+            (!tef_mem_match(TEF_MEM_ICELL205, (uint16_t)(s_mem_pointers >> 16U)) ||
+             !tef_mem_match(TEF_MEM_QCELL205, (uint16_t)(s_mem_pointers & 0xFFFFU)) ||
+             !tef_mem_match(TEF_RING_VECTOR205, TEF_RING_READER205_VEC))) {
+            goto fail;
+        }
+    } else if (speed != 0x4839U && speed != 0x4B00U) {
+        goto fail;
+    }
+    if (!tef_mem_match(TEF_MEM_LEFT, 0U) ||
+        !tef_write_mem(TEF_MEM_PTR, 0U, true) ||
+        !tef_write_mem(TEF_MEM_LEFT, TEF_DSP_RING_IQ_PAIRS, true)) {
+        goto fail;
+    }
+    if (!tef_ring_wait_poll()) {
+        goto fail;
+    }
+    if (verify_due && !tef_ring_capture_complete()) {
+        goto fail;
+    }
+    bool varied = false;
+    for (uint8_t g = 0; g < 64U; g++) {
+        int16_t b[4] = {0};
+        const uint16_t addr = (uint16_t)(TEF_MEM_FIRST + (uint16_t)g * 4U);
+        if (!tef_mem_read_burst(addr, b)) {
+            goto fail;
+        }
+        const uint16_t idx = (uint16_t)(4U * (63U - g));
+        out->iq[idx]      = b[2];
+        out->iq[idx + 1U] = b[3];
+        out->iq[idx + 2U] = b[0];
+        out->iq[idx + 3U] = b[1];
+        if (b[0] != b[2] || b[1] != b[3]) {
+            varied = true;
+        }
+    }
+    if (!varied) {
+        s_ring_verify_next = true;
+        return 1;
+    }
+    const int32_t center_hz = tef_ring_center_hz();
+    out->center_hz = center_hz;
+    out->twice_rate = (speed == 0x4B00U) ? 84375U : 81250U;
+    out->inverted = (center_hz >= 2300000L);
+    return 0;
+fail:
+    tef_ring_restore_patch_and_tune();
+    return 2;
+}
+
+void tef_dsp_ring_iq_stop(void)
+{
+    if (!s_ring_active && !s_ring_saved_valid &&
+        ((unsigned)s_st.patch_variant &
+         (unsigned)(TEF_PATCH_LIVE | TEF_PATCH_LIVE_AUDIO)) == 0U) {
+        return;
+    }
+    tef_ring_restore_patch_and_tune();
+}
+
+bool tef_dsp_ring_iq_active(void)
+{
+    return s_ring_active;
 }
 
 #if TEF_ENABLE_DIAG
@@ -1835,6 +2202,9 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
 {
     if (!s_st.initialized) {
         return false;
+    }
+    if (tef_ring_pending()) {
+        tef_dsp_ring_iq_stop();
     }
     if (mode == TEF_IQ_MEMORY) {
         return tef_iq_memory_enter();

@@ -20,6 +20,7 @@ typedef enum {
     TEF_PATCH_SSB    = 2,
     TEF_PATCH_NFM    = 4,
     TEF_PATCH_IQ     = 16,
+    TEF_PATCH_LIVE   = 32,
     TEF_PATCH_LIVE_AUDIO = 64,
 } tef_patch_variant_t;
 
