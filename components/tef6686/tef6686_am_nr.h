@@ -61,6 +61,16 @@ bool tef_am_nr_step_am(tef_am_nr_state_t *st,
                        float *out_carrier,
                        float *out_cut_db);
 
+// Same as tef_am_nr_step_am but with an explicit maximum noise cut in dB
+// (upstream AM uses 12 dB by default and 20 dB when NR is enabled).
+bool tef_am_nr_step_am_limit(tef_am_nr_state_t *st,
+                             const uint16_t *phases,
+                             size_t count,
+                             bool nr_enabled,
+                             float max_cut_db,
+                             float *out_carrier,
+                             float *out_cut_db);
+
 // Step SSB/CW/RTTY/PSK dynamic NR gate + noise floor tracker (100 ms cadence).
 // Returns true if the integer dB volume attenuation changed.
 bool tef_am_nr_step_ssb(tef_am_nr_state_t *st,

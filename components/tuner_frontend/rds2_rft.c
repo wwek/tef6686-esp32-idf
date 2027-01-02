@@ -82,6 +82,9 @@ void rds2_rft_reset(rds2_rft_ctx_t *ctx)
     memset(&ctx->status, 0, sizeof(ctx->status));
     ctx->status.logo_pipe = -1;
     ctx->crc_mode = 1U;
+    ctx->upstream_fmt = false;
+    ctx->toggle_known = false;
+    ctx->toggle = 0U;
 }
 
 static void rft_begin_file(rds2_rft_ctx_t *ctx, uint32_t file_size,
@@ -180,6 +183,23 @@ static void rft_check_complete(rds2_rft_ctx_t *ctx)
     }
 }
 
+static void rft_store_segment(rds2_rft_ctx_t *ctx, uint16_t seg, const uint8_t bytes[5])
+{
+    if (seg >= ctx->status.segments_total || bm_get(ctx->seg_got, seg)) {
+        return;
+    }
+    uint32_t base = (uint32_t)seg * 5U;
+    for (uint32_t k = 0U; k < 5U && (base + k) < ctx->status.file_size; k++) {
+        ctx->payload[base + k] = bytes[k];
+    }
+    bm_set(ctx->seg_got, seg, true);
+    ctx->status.segments_have++;
+
+    uint16_t span = (uint16_t)(16U << (ctx->crc_mode - 1U));
+    rft_check_chunk(ctx, (uint16_t)(seg / span));
+    rft_check_complete(ctx);
+}
+
 void rds2_rft_process_group(rds2_rft_ctx_t *ctx, const uint16_t blocks[4], uint8_t stream)
 {
     if (ctx == NULL || blocks == NULL || stream > 3U) {
@@ -187,15 +207,73 @@ void rds2_rft_process_group(rds2_rft_ctx_t *ctx, const uint16_t blocks[4], uint8
     }
     ctx->status.stream_groups[stream]++;
 
-    // Type-C tunneling header (IEC 62106-2): MSB of block A indicates Function Header
-    // Assignment group (fn = 0x00, AID in block D = 0xFF7F) binds pipe & file metadata.
+    // PE5PVB v3.0.0 / IEC 62106-2 Type-C assignment group:
+    // block A top bits == 2, block B carries the AID (0xFF7F).
+    if ((blocks[0] >> 14) == 2U && blocks[1] == RDS2_RFT_AID_LOGO) {
+        int8_t pipe = (int8_t)(blocks[0] & 0x0FU);
+        uint8_t variant = (uint8_t)((blocks[2] >> 12) & 0x0FU);
+        ctx->status.logo_pipe = pipe;
+        ctx->upstream_fmt = true;
+        if (variant == 0U) {
+            bool crc_on = (blocks[2] & 0x800U) != 0U;
+            uint8_t ver = (uint8_t)((blocks[2] >> 8) & 0x07U);
+            uint8_t fid = (uint8_t)((blocks[2] >> 2) & 0x3FU);
+            uint32_t fsize = (((uint32_t)(blocks[2] & 0x03U)) << 16) | (uint32_t)blocks[3];
+            if (fsize != ctx->status.file_size || ver != ctx->status.version ||
+                fid != ctx->status.file_id || ctx->payload == NULL) {
+                rft_begin_file(ctx, fsize, ver, fid, crc_on);
+                ctx->toggle_known = false;
+            }
+        } else if (variant == 1U && ctx->status.segments_total > 0U) {
+            uint8_t m = (uint8_t)((blocks[2] >> 9) & 0x07U);
+            uint16_t chunk = (uint16_t)(blocks[2] & 0x1FFU);
+            if (m == ctx->crc_mode && chunk < ctx->chunk_count) {
+                ctx->chunk_crcs[chunk] = blocks[3];
+                bm_set(ctx->crc_known, chunk, true);
+                rft_check_chunk(ctx, chunk);
+                rft_check_complete(ctx);
+            }
+        }
+        return;
+    }
+
+    if (ctx->upstream_fmt) {
+        if ((blocks[0] >> 12) != 2U || ctx->status.logo_pipe < 0 ||
+            ((blocks[0] >> 8) & 0x0FU) != (uint8_t)ctx->status.logo_pipe ||
+            ctx->payload == NULL) {
+            return;
+        }
+        uint8_t t = (uint8_t)((blocks[0] >> 7) & 1U);
+        if (ctx->toggle_known && t != ctx->toggle) {
+            rft_begin_file(ctx, 0U, 0U, 0U, false);
+        }
+        ctx->toggle = t;
+        ctx->toggle_known = true;
+        if (ctx->status.segments_total == 0U || ctx->status.complete) {
+            return;
+        }
+        uint16_t seg = (uint16_t)((((uint16_t)(blocks[0] & 0x7FU)) << 8) |
+                                  (blocks[1] >> 8));
+        const uint8_t bytes[5] = {
+            (uint8_t)(blocks[1] & 0xFFU),
+            (uint8_t)(blocks[2] >> 8),
+            (uint8_t)(blocks[2] & 0xFFU),
+            (uint8_t)(blocks[3] >> 8),
+            (uint8_t)(blocks[3] & 0xFFU),
+        };
+        rft_store_segment(ctx, seg, bytes);
+        return;
+    }
+
+    // Legacy Type-C tunneling header layout kept for existing host tests / callers:
+    // fn = 0x00, AID in block D binds pipe and file metadata.
     uint8_t fn = (uint8_t)((blocks[0] >> 8) & 0xFFU);
     if (fn == 0x00U && blocks[3] == RDS2_RFT_AID_LOGO) {
         int8_t pipe = (int8_t)(blocks[0] & 0x0FU);
         uint8_t variant = (uint8_t)((blocks[1] >> 12) & 0x0FU);
         ctx->status.logo_pipe = pipe;
+        ctx->upstream_fmt = false;
         if (variant == 0U) {
-            // Variant 0 carries file metadata: crc(1b), version(3b), file_id(6b), size(18b)
             bool crc_on = ((blocks[1] >> 11) & 0x01U) != 0U;
             uint8_t ver = (uint8_t)((blocks[1] >> 8) & 0x07U);
             uint8_t fid = (uint8_t)((blocks[1] >> 2) & 0x3FU);
@@ -208,7 +286,6 @@ void rds2_rft_process_group(rds2_rft_ctx_t *ctx, const uint16_t blocks[4], uint8
         return;
     }
 
-    // RFT pipe data / CRC group: fn == (0x40 | pipe)
     if (ctx->status.logo_pipe < 0 || ctx->payload == NULL || ctx->status.complete) {
         return;
     }
@@ -218,7 +295,6 @@ void rds2_rft_process_group(rds2_rft_ctx_t *ctx, const uint16_t blocks[4], uint8
 
     bool is_crc_group = ((blocks[0] & 0x80U) != 0U);
     if (is_crc_group) {
-        // CRC chunk group: chunk index in blocks[1], CRC-16 in blocks[2]
         uint16_t chunk = (uint16_t)(blocks[1] & 0x03FFU);
         if (chunk < ctx->chunk_count) {
             ctx->chunk_crcs[chunk] = blocks[2];
@@ -229,30 +305,15 @@ void rds2_rft_process_group(rds2_rft_ctx_t *ctx, const uint16_t blocks[4], uint8
         return;
     }
 
-    // 5-byte data segment: 15-bit segment index across blocks[0] low bits + blocks[1] high bits
     uint16_t seg = (uint16_t)((((uint16_t)(blocks[0] & 0x7FU)) << 8) | (blocks[1] >> 8));
-    if (seg >= ctx->status.segments_total) {
-        return;
-    }
-    if (!bm_get(ctx->seg_got, seg)) {
-        uint8_t bytes[5] = {
-            (uint8_t)(blocks[1] & 0xFFU),
-            (uint8_t)(blocks[2] >> 8),
-            (uint8_t)(blocks[2] & 0xFFU),
-            (uint8_t)(blocks[3] >> 8),
-            (uint8_t)(blocks[3] & 0xFFU),
-        };
-        uint32_t base = (uint32_t)seg * 5U;
-        for (uint32_t k = 0U; k < 5U && (base + k) < ctx->status.file_size; k++) {
-            ctx->payload[base + k] = bytes[k];
-        }
-        bm_set(ctx->seg_got, seg, true);
-        ctx->status.segments_have++;
-
-        uint16_t span = (uint16_t)(16U << (ctx->crc_mode - 1U));
-        rft_check_chunk(ctx, (uint16_t)(seg / span));
-        rft_check_complete(ctx);
-    }
+    const uint8_t bytes[5] = {
+        (uint8_t)(blocks[1] & 0xFFU),
+        (uint8_t)(blocks[2] >> 8),
+        (uint8_t)(blocks[2] & 0xFFU),
+        (uint8_t)(blocks[3] >> 8),
+        (uint8_t)(blocks[3] & 0xFFU),
+    };
+    rft_store_segment(ctx, seg, bytes);
 }
 
 void rds2_rft_get_status(const rds2_rft_ctx_t *ctx, rds2_rft_status_t *out)

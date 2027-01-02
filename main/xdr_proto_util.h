@@ -35,6 +35,7 @@ typedef struct {
     bool has_ssb;
     bool has_sam;
     bool has_nfm;
+    bool has_rds2;
     bool has_polar;
     bool has_fmsi;
     bool fmsi_unlocked;

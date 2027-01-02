@@ -829,6 +829,7 @@ void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out)
     out->has_sam = caps.supports_sam;
     out->has_nfm = caps.supports_nfm;
     out->has_polar = caps.supports_polar_stereo;
+    out->has_rds2 = caps.supports_rds2;
     out->has_fmsi = caps.supports_fmsi;
     out->fmsi_unlocked = caps.fmsi_unlocked;
     out->has_mpx_spectrum = caps.supports_mpx_spectrum;
@@ -889,7 +890,7 @@ static uint32_t ext_effective_bw_hz(const tuner_ext_state_t *ext,
         return (uint32_t)xdr->fm_bandwidth_khz * 1000U;
     }
     if (ext->settings.demod == TEF_DEMOD_CW && ext->cw_narrow) {
-        return 500U;
+        return 200U;
     }
     if (ext->settings.am_filter >= 1U && ext->settings.am_filter <= TEF6686_AM_FILTER_COUNT) {
         return (uint32_t)tef6686_get_am_filter_width(ext->settings.am_filter) * 100U;
@@ -1131,9 +1132,9 @@ static void ext_handle_bw(xdr_ext_ctx_t *e, const char *arg)
             }
             effective_hz = (uint32_t)best_khz * 1000U;
         }
-    } else if (demod == TEF_DEMOD_CW && hz > 0U && hz < 1000U) {
+    } else if (demod == TEF_DEMOD_CW && hz > 0U && hz <= 300U) {
         err = tuner_controller_set_cw_narrow(true);
-        effective_hz = 500U;
+        effective_hz = 200U;
     } else {
         if (demod == TEF_DEMOD_CW && ext_state.cw_narrow) {
             err = tuner_controller_set_cw_narrow(false);
@@ -1240,6 +1241,56 @@ static void ext_handle_decoder(xdr_ext_ctx_t *e, char **tokens, int count)
     ext_decode_set_stream_state(e, mode);
     ext_printf(e, "@OPT,decoder,%s,%" PRIu32 ",%" PRIu32 ",%" PRIu32 "\n",
                tuner_decoder_mode_name(mode), rtty_mode, reverse, pitch_hz);
+}
+
+static bool ext_opt_parse_bool(const char *val, bool *out)
+{
+    if (!val || !out) {
+        return false;
+    }
+    if (strcmp(val, "0") == 0) {
+        *out = false;
+        return true;
+    }
+    if (strcmp(val, "1") == 0) {
+        *out = true;
+        return true;
+    }
+    return false;
+}
+
+static bool ext_opt_parse_i32(const char *text, int32_t lo, int32_t hi, int32_t *out)
+{
+    if (!text || !text[0] || !out) {
+        return false;
+    }
+    bool neg = false;
+    const char *p = text;
+    if (*p == '-') {
+        neg = true;
+        p++;
+        if (!*p) {
+            return false;
+        }
+    }
+    int64_t value = 0;
+    for (; *p; p++) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        value = value * 10 + (*p - '0');
+        if (value > 2147483647LL) {
+            return false;
+        }
+    }
+    if (neg) {
+        value = -value;
+    }
+    if (value < (int64_t)lo || value > (int64_t)hi) {
+        return false;
+    }
+    *out = (int32_t)value;
+    return true;
 }
 
 static void ext_handle_opt(xdr_ext_ctx_t *e, char **tokens, int count)
@@ -1395,6 +1446,367 @@ static void ext_handle_opt(xdr_ext_ctx_t *e, char **tokens, int count)
             return;
         }
         ext_printf(e, "@OPT,fmsi,%d\n", enabled ? 1 : 0);
+    } else if (strcasecmp(key, "cw_narrow") == 0) {
+        if (!val) {
+            ext_printf(e, "@OPT,cw_narrow,%d\n", tuner_controller_get_cw_narrow() ? 1 : 0);
+            return;
+        }
+        bool on;
+        if (!ext_opt_parse_bool(val, &on)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_cw_narrow(on);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,cw_narrow,%d\n", on ? 1 : 0);
+    } else if (strcasecmp(key, "am_nr") == 0) {
+        if (!val) {
+            ext_printf(e, "@OPT,am_nr,%d\n", app_settings_get_am_nr() ? 1 : 0);
+            return;
+        }
+        bool on;
+        if (!ext_opt_parse_bool(val, &on)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_am_nr(on);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,am_nr,%d\n", on ? 1 : 0);
+    } else if (strcasecmp(key, "am_nb") == 0) {
+        if (!val) {
+            ext_printf(e, "@OPT,am_nb,%u\n", (unsigned)app_settings_get_am_nb());
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 150, &v) || (v != 0 && (v < 50 || v > 150))) {
+            ext_send_error(e, "range");
+            return;
+        }
+        esp_err_t err = app_settings_set_am_nb((uint16_t)v);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,am_nb,%d\n", (int)v);
+    } else if (strcasecmp(key, "am_cochannel") == 0) {
+        if (!val) {
+            ext_printf(e, "@OPT,am_cochannel,%u\n", (unsigned)app_settings_get_am_cochannel());
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 150, &v) || (v != 0 && (v < 50 || v > 150))) {
+            ext_send_error(e, "range");
+            return;
+        }
+        esp_err_t err = app_settings_set_am_cochannel((uint16_t)v);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,am_cochannel,%d\n", (int)v);
+    } else if (strcasecmp(key, "rds_raw") == 0) {
+        if (!val) {
+            ext_printf(e, "@OPT,rds_raw,%d\n",
+                       app_settings_get_rds_mode() == TUNER_RDS_MODE_RAW_DX ? 1 : 0);
+            return;
+        }
+        bool on;
+        if (!ext_opt_parse_bool(val, &on)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_rds_mode(on ? TUNER_RDS_MODE_RAW_DX
+                                                     : TUNER_RDS_MODE_STANDARD);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,rds_raw,%d\n", on ? 1 : 0);
+    } else if (strcasecmp(key, "pi_squelch") == 0) {
+        if (!val) {
+            ext_printf(e, "@OPT,pi_squelch,%d\n", app_settings_get_pi_squelch() ? 1 : 0);
+            return;
+        }
+        bool on;
+        if (!ext_opt_parse_bool(val, &on)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_pi_squelch(on);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,pi_squelch,%d\n", on ? 1 : 0);
+    } else if (strcasecmp(key, "eon_ta") == 0) {
+        if (!val) {
+            ext_printf(e, "@OPT,eon_ta,%d\n", app_settings_get_eon_ta_enabled() ? 1 : 0);
+            return;
+        }
+        bool on;
+        if (!ext_opt_parse_bool(val, &on)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        esp_err_t err = app_settings_set_eon_ta_enabled(on);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,eon_ta,%d\n", on ? 1 : 0);
+    } else if (strcasecmp(key, "fm_nb") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,fm_nb,%u\n", (unsigned)dsp.fm_nb);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 150, &v) || (v != 0 && (v < 50 || v > 150))) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.fm_nb = (uint16_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,fm_nb,%d\n", (int)v);
+    } else if (strcasecmp(key, "highcut_level") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,highcut_level,%u\n", (unsigned)dsp.highcut_level);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 255, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.highcut_level = (uint8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,highcut_level,%d\n", (int)v);
+    } else if (strcasecmp(key, "highcut_offset") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,highcut_offset,%u\n", (unsigned)dsp.highcut_offset);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 255, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.highcut_offset = (uint8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,highcut_offset,%d\n", (int)v);
+    } else if (strcasecmp(key, "lowcut_on") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,lowcut_on,%d\n", dsp.lowcut_on ? 1 : 0);
+            return;
+        }
+        bool on;
+        if (!ext_opt_parse_bool(val, &on)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        dsp.lowcut_on = on;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,lowcut_on,%d\n", on ? 1 : 0);
+    } else if (strcasecmp(key, "lowcut_max") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,lowcut_max,%u\n", (unsigned)dsp.lowcut_max);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 255, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.lowcut_max = (uint8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,lowcut_max,%d\n", (int)v);
+    } else if (strcasecmp(key, "lowcut_min") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,lowcut_min,%u\n", (unsigned)dsp.lowcut_min);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 255, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.lowcut_min = (uint8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,lowcut_min,%d\n", (int)v);
+    } else if (strcasecmp(key, "stereo_level") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,stereo_level,%u\n", (unsigned)dsp.stereo_level);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 255, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.stereo_level = (uint8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,stereo_level,%d\n", (int)v);
+    } else if (strcasecmp(key, "st_hiblend_level") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,st_hiblend_level,%u\n", (unsigned)dsp.st_hiblend_level);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 255, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.st_hiblend_level = (uint8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,st_hiblend_level,%d\n", (int)v);
+    } else if (strcasecmp(key, "st_hiblend_offset") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,st_hiblend_offset,%u\n", (unsigned)dsp.st_hiblend_offset);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 255, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.st_hiblend_offset = (uint8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,st_hiblend_offset,%d\n", (int)v);
+    } else if (strcasecmp(key, "am_attenuation") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,am_attenuation,%u\n", (unsigned)dsp.am_attenuation);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, 0, 255, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.am_attenuation = (uint8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,am_attenuation,%d\n", (int)v);
+    } else if (strcasecmp(key, "fm_level_offset") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,fm_level_offset,%d\n", (int)dsp.fm_level_offset);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, -128, 127, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.fm_level_offset = (int8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,fm_level_offset,%d\n", (int)v);
+    } else if (strcasecmp(key, "am_level_offset") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,am_level_offset,%d\n", (int)dsp.am_level_offset);
+            return;
+        }
+        int32_t v = 0;
+        if (!ext_opt_parse_i32(val, -128, 127, &v)) {
+            ext_send_error(e, "range");
+            return;
+        }
+        dsp.am_level_offset = (int8_t)v;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,am_level_offset,%d\n", (int)v);
+    } else if (strcasecmp(key, "fm_extend_bw") == 0) {
+        tuner_dsp_settings_t dsp;
+        app_settings_get_dsp_settings(&dsp);
+        if (!val) {
+            ext_printf(e, "@OPT,fm_extend_bw,%d\n", dsp.fm_extend_bw ? 1 : 0);
+            return;
+        }
+        bool on;
+        if (!ext_opt_parse_bool(val, &on)) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        dsp.fm_extend_bw = on;
+        esp_err_t err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) {
+            ext_send_esp_error(e, err);
+            return;
+        }
+        ext_printf(e, "@OPT,fm_extend_bw,%d\n", on ? 1 : 0);
     } else {
         ext_send_error_detail(e, "unsupported", key);
     }

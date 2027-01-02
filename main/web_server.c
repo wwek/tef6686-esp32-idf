@@ -2639,6 +2639,28 @@ static void add_tuner_ext_state_for(cJSON *root, const tuner_state_t *tuner_stat
     cJSON_AddBoolToObject(root, "decoder_reverse", ext.decoder_reverse);
     cJSON_AddNumberToObject(root, "decoder_pitch_hz", ext.decoder_pitch_hz);
     cJSON_AddStringToObject(root, "decoder_text", decoder_text);
+    cJSON_AddBoolToObject(root, "cw_narrow", ext.cw_narrow);
+    cJSON_AddBoolToObject(root, "am_nr", ext.am_nr);
+    cJSON_AddNumberToObject(root, "am_nb", ext.am_nb);
+    cJSON_AddNumberToObject(root, "am_cochannel", ext.am_cochannel);
+    cJSON_AddNumberToObject(root, "am_nr_cut_db10", ext.am_nr_cut_db10);
+    cJSON_AddBoolToObject(root, "rds_raw", ext.rds_mode == TUNER_RDS_MODE_RAW_DX);
+    cJSON_AddBoolToObject(root, "pi_squelch", ext.pi_squelch_enabled);
+    cJSON_AddStringToObject(root, "pi_squelch_target", ext.pi_squelch_target);
+    cJSON_AddBoolToObject(root, "eon_ta", ext.eon_ta_enabled);
+    cJSON_AddNumberToObject(root, "fm_nb", ext.dsp.fm_nb);
+    cJSON_AddNumberToObject(root, "highcut_level", ext.dsp.highcut_level);
+    cJSON_AddNumberToObject(root, "highcut_offset", ext.dsp.highcut_offset);
+    cJSON_AddBoolToObject(root, "lowcut_on", ext.dsp.lowcut_on);
+    cJSON_AddNumberToObject(root, "lowcut_max", ext.dsp.lowcut_max);
+    cJSON_AddNumberToObject(root, "lowcut_min", ext.dsp.lowcut_min);
+    cJSON_AddNumberToObject(root, "stereo_level", ext.dsp.stereo_level);
+    cJSON_AddNumberToObject(root, "st_hiblend_level", ext.dsp.st_hiblend_level);
+    cJSON_AddNumberToObject(root, "st_hiblend_offset", ext.dsp.st_hiblend_offset);
+    cJSON_AddNumberToObject(root, "am_attenuation", ext.dsp.am_attenuation);
+    cJSON_AddNumberToObject(root, "fm_level_offset", ext.dsp.fm_level_offset);
+    cJSON_AddNumberToObject(root, "am_level_offset", ext.dsp.am_level_offset);
+    cJSON_AddBoolToObject(root, "fm_extend_bw", ext.dsp.fm_extend_bw);
     add_iq_state(root, &ext);
     add_ext_capabilities(root);
 }
@@ -2650,6 +2672,89 @@ static void add_tuner_ext_state(cJSON *root)
     }
     tuner_state_t tuner_state = tuner_controller_get_state();
     add_tuner_ext_state_for(root, &tuner_state);
+}
+
+static esp_err_t h_get_rds2(httpd_req_t *req)
+{
+    tuner_rds2_state_t st;
+    tuner_controller_get_rds2_status(&st);
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_json_response(req, NULL);
+    }
+    cJSON_AddBoolToObject(root, "ok", true);
+    cJSON_AddBoolToObject(root, "running", st.running);
+    cJSON_AddBoolToObject(root, "streaming", st.streaming);
+    cJSON_AddNumberToObject(root, "stream", st.stream);
+    cJSON_AddBoolToObject(root, "synced", st.synced);
+    cJSON_AddNumberToObject(root, "words", (double)st.words);
+    cJSON_AddNumberToObject(root, "bits", (double)st.bits);
+    cJSON_AddNumberToObject(root, "groups", (double)st.groups);
+    cJSON_AddNumberToObject(root, "errors", (double)st.errors);
+    cJSON_AddNumberToObject(root, "phase_idx", st.phase_idx);
+    cJSON_AddNumberToObject(root, "offset_hz", st.offset_hz);
+    cJSON_AddNumberToObject(root, "level", st.level);
+    cJSON_AddNumberToObject(root, "stream0_groups", (double)st.stream_groups[0]);
+    cJSON_AddNumberToObject(root, "stream1_groups", (double)st.stream_groups[1]);
+    cJSON_AddNumberToObject(root, "stream2_groups", (double)st.stream_groups[2]);
+    cJSON_AddNumberToObject(root, "stream3_groups", (double)st.stream_groups[3]);
+    cJSON *sg_arr = cJSON_CreateArray();
+    if (sg_arr != NULL) {
+        for (int i = 0; i < 4; i++) {
+            cJSON_AddItemToArray(sg_arr, cJSON_CreateNumber((double)st.stream_groups[i]));
+        }
+        cJSON_AddItemToObject(root, "stream_groups", sg_arr);
+    }
+    cJSON_AddNumberToObject(root, "file_size", (double)st.file_size);
+    cJSON_AddNumberToObject(root, "segments_total", st.segments_total);
+    cJSON_AddNumberToObject(root, "segments_have", st.segments_have);
+    cJSON_AddNumberToObject(root, "chunks_ok", st.chunks_ok);
+    cJSON_AddNumberToObject(root, "chunks_bad", st.chunks_bad);
+    cJSON_AddNumberToObject(root, "file_id", st.file_id);
+    cJSON_AddNumberToObject(root, "version", st.version);
+    cJSON_AddNumberToObject(root, "logo_pipe", st.logo_pipe);
+    cJSON_AddBoolToObject(root, "crc_enabled", st.crc_enabled);
+    cJSON_AddBoolToObject(root, "logo_complete", st.logo_complete);
+    cJSON_AddStringToObject(root, "logo_ext", st.logo_ext[0] ? st.logo_ext : "");
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_get_rds2_logo(httpd_req_t *req)
+{
+    tuner_rds2_state_t st;
+    tuner_controller_get_rds2_status(&st);
+    if (!st.logo_complete || st.file_size == 0U ||
+        st.file_size > RDS2_RFT_MAX_FILE_SIZE) {
+        return send_json_error(req, "404 Not Found", "logo_not_ready");
+    }
+    uint8_t *buf = (uint8_t *)heap_caps_malloc(st.file_size,
+                                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (buf == NULL) {
+        buf = (uint8_t *)malloc(st.file_size);
+    }
+    if (buf == NULL) {
+        return send_json_error(req, "500 Internal Server Error", "nomem");
+    }
+    size_t out_len = 0U;
+    char ext[8] = {0};
+    bool ok = tuner_controller_rds2_read_logo(buf, st.file_size, &out_len,
+                                              ext, sizeof(ext));
+    if (!ok || out_len == 0U) {
+        free(buf);
+        return send_json_error(req, "404 Not Found", "logo_not_ready");
+    }
+    const char *content_type = "application/octet-stream";
+    if (strcmp(ext, "png") == 0) content_type = "image/png";
+    else if (strcmp(ext, "jpg") == 0) content_type = "image/jpeg";
+    esp_err_t err = set_common_response_headers(req);
+    if (err == ESP_OK) err = httpd_resp_set_type(req, content_type);
+    if (err == ESP_OK) {
+        err = httpd_resp_send(req, (const char *)buf, (ssize_t)out_len);
+    }
+    free(buf);
+    return err;
 }
 
 static esp_err_t h_get_tuner_ext(httpd_req_t *req)
@@ -2753,6 +2858,18 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
     int iq_bw = 12;
     bool has_iq_offset = false;
     int iq_offset = 12000;
+    bool has_cw_narrow = false, cw_narrow = false;
+    bool has_am_nr = false, am_nr = false;
+    bool has_am_nb = false;
+    int am_nb = 0;
+    bool has_am_cochannel = false;
+    int am_cochannel = 0;
+    bool has_rds_raw = false, rds_raw = false;
+    bool has_pi_squelch = false, pi_squelch = false;
+    bool has_eon_ta = false, eon_ta = false;
+    bool has_dsp = false;
+    tuner_dsp_settings_t dsp;
+    tuner_controller_get_dsp_settings(&dsp);
 
     const char *str_value = NULL;
     bool present = false;
@@ -3024,6 +3141,86 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         iq_offset = int_value;
         has_iq_offset = true;
     }
+    err = json_read_bool(body, "cw_narrow", &bool_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { cw_narrow = bool_value; has_cw_narrow = true; }
+    err = json_read_bool(body, "am_nr", &bool_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { am_nr = bool_value; has_am_nr = true; }
+    err = json_read_int(body, "am_nb", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) {
+        if (int_value < 0 || int_value > 150) goto post_bad_arg;
+        am_nb = int_value;
+        has_am_nb = true;
+    }
+    err = json_read_int(body, "am_cochannel", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) {
+        if (int_value < 0 || int_value > 150) goto post_bad_arg;
+        am_cochannel = int_value;
+        has_am_cochannel = true;
+    }
+    err = json_read_bool(body, "rds_raw", &bool_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { rds_raw = bool_value; has_rds_raw = true; }
+    err = json_read_bool(body, "pi_squelch", &bool_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { pi_squelch = bool_value; has_pi_squelch = true; }
+    err = json_read_bool(body, "eon_ta", &bool_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { eon_ta = bool_value; has_eon_ta = true; }
+    err = json_read_int(body, "fm_nb", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.fm_nb = (uint16_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_int(body, "highcut_level", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.highcut_level = (uint8_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_int(body, "highcut_offset", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.highcut_offset = (uint8_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_bool(body, "lowcut_on", &bool_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.lowcut_on = bool_value; has_dsp = true; }
+    err = json_read_int(body, "lowcut_max", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.lowcut_max = (uint8_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_int(body, "lowcut_min", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.lowcut_min = (uint8_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_int(body, "stereo_level", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.stereo_level = (uint8_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_int(body, "st_hiblend_level", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.st_hiblend_level = (uint8_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_int(body, "st_hiblend_offset", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.st_hiblend_offset = (uint8_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_int(body, "am_attenuation", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.am_attenuation = (uint8_t)(int_value < 0 ? 0 : int_value); has_dsp = true; }
+    err = json_read_int(body, "fm_level_offset", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) {
+        if (int_value < -128 || int_value > 127) goto post_bad_arg;
+        dsp.fm_level_offset = (int8_t)int_value;
+        has_dsp = true;
+    }
+    err = json_read_int(body, "am_level_offset", &int_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) {
+        if (int_value < -128 || int_value > 127) goto post_bad_arg;
+        dsp.am_level_offset = (int8_t)int_value;
+        has_dsp = true;
+    }
+    err = json_read_bool(body, "fm_extend_bw", &bool_value, &present);
+    if (err != ESP_OK) goto post_bad_arg;
+    if (present) { dsp.fm_extend_bw = bool_value; has_dsp = true; }
+    if (has_dsp && !tuner_dsp_settings_valid(&dsp)) {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_arg");
+    }
     cJSON_Delete(body);
 
     // Exiting raw mode must happen before applying normal tuner fields, which
@@ -3145,6 +3342,39 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
             if (err != ESP_OK) goto apply_failed;
         }
     }
+    if (has_cw_narrow) {
+        err = app_settings_set_cw_narrow(cw_narrow);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_am_nr) {
+        err = app_settings_set_am_nr(am_nr);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_am_nb) {
+        err = app_settings_set_am_nb((uint16_t)am_nb);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_am_cochannel) {
+        err = app_settings_set_am_cochannel((uint16_t)am_cochannel);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_rds_raw) {
+        err = app_settings_set_rds_mode(rds_raw ? TUNER_RDS_MODE_RAW_DX
+                                                : TUNER_RDS_MODE_STANDARD);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_pi_squelch) {
+        err = app_settings_set_pi_squelch(pi_squelch);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_eon_ta) {
+        err = app_settings_set_eon_ta_enabled(eon_ta);
+        if (err != ESP_OK) goto apply_failed;
+    }
+    if (has_dsp) {
+        err = app_settings_set_dsp_settings(&dsp);
+        if (err != ESP_OK) goto apply_failed;
+    }
     if (seek_cmd == 1 || seek_cmd == 2) {
         tuner_state_t state = tuner_controller_get_state();
         if (state.active_band != TEF_BAND_FM && state.active_band != TEF_BAND_LW &&
@@ -3210,6 +3440,10 @@ static esp_err_t h_post_tuner_ext(httpd_req_t *req)
         cJSON_Delete(root);
         return err;
     }
+
+post_bad_arg:
+    cJSON_Delete(body);
+    return send_json_error(req, "400 Bad Request", "invalid_arg");
 
 apply_failed:
     if (err == ESP_ERR_INVALID_ARG) {
@@ -4911,6 +5145,8 @@ static const uri_entry_t s_uris[] = {
     { "/api/state",     HTTP_GET,  h_get_state     , false },
     { "/api/tuner-ext", HTTP_GET,  h_get_tuner_ext , false },
     { "/api/tuner-ext", HTTP_POST, h_post_tuner_ext , false },
+    { "/api/rds2",      HTTP_GET,  h_get_rds2      , false },
+    { "/api/rds2/logo", HTTP_GET,  h_get_rds2_logo , false },
     { "/api/tuner-settings",  HTTP_GET,  h_get_tuner_settings  , false },
     { "/api/tuner-settings",  HTTP_POST, h_post_tuner_settings , false },
     { "/api/device-settings", HTTP_GET,  h_get_device_settings  , false },

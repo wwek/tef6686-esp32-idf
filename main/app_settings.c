@@ -34,6 +34,9 @@
 #define TUNER_EXT_SETTINGS_NVS_KEY_RTRAW "rt_raw"
 #define TUNER_EXT_SETTINGS_NVS_KEY_EONTA "eon_ta"
 #define TUNER_EXT_SETTINGS_NVS_KEY_LOGUDP "log_udp"
+#define TUNER_DSP_SETTINGS_VERSION 1U
+#define TUNER_DSP_SETTINGS_NVS_KEY_BLOB "dsp"
+#define TUNER_DSP_SETTINGS_NVS_KEY_CRC "dsp_crc"
 
 // Coalesce high-frequency tuning/slider updates into one flash commit.
 #define APP_SETTINGS_PERSIST_DEBOUNCE_US (2500 * 1000)
@@ -60,6 +63,11 @@ typedef struct {
     uint16_t version;
     tuner_ext_settings_t settings;
 } tuner_ext_settings_blob_t;
+
+typedef struct {
+    uint16_t version;
+    tuner_dsp_settings_t settings;
+} tuner_dsp_settings_blob_t;
 
 // Legacy v1 blob layout (version + app_tuner_settings_t) is frozen.
 _Static_assert(sizeof(tuner_settings_blob_t) == 48,
@@ -128,6 +136,11 @@ static bool s_logbook_udp_enabled;
 static bool s_logbook_udp_dirty;
 static bool s_logbook_udp_persisted;
 static bool s_logbook_udp_persisted_valid;
+static tuner_dsp_settings_t s_dsp_settings;
+static bool s_dsp_dirty;
+static tuner_dsp_settings_blob_t s_dsp_persisted;
+static bool s_dsp_persisted_valid;
+static const char *s_dsp_reason;
 static const char *s_tuner_reason;
 static const char *s_ext_reason;
 static tuner_settings_blob_t s_tuner_persisted;
@@ -557,6 +570,52 @@ static esp_err_t write_tuner_ext_if_changed_locked(const char *reason)
     return ESP_OK;
 }
 
+static void fill_tuner_dsp_settings_blob(tuner_dsp_settings_blob_t *blob,
+                                         const tuner_dsp_settings_t *settings)
+{
+    memset(blob, 0, sizeof(*blob));
+    blob->version = TUNER_DSP_SETTINGS_VERSION;
+    blob->settings = *settings;
+}
+
+static esp_err_t write_tuner_dsp_if_changed_locked(const char *reason)
+{
+    tuner_dsp_settings_blob_t blob;
+    fill_tuner_dsp_settings_blob(&blob, &s_dsp_settings);
+    if (s_dsp_persisted_valid &&
+        memcmp(&blob, &s_dsp_persisted, sizeof(blob)) == 0) {
+        s_skipped_unchanged_count++;
+        ESP_LOGD(TAG, "DSP settings unchanged for %s; skipping NVS write", reason);
+        return ESP_OK;
+    }
+    uint32_t crc = app_settings_crc32_le(&blob, sizeof(blob));
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open DSP NVS for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    err = nvs_set_blob(handle, TUNER_DSP_SETTINGS_NVS_KEY_BLOB, &blob, sizeof(blob));
+    if (err == ESP_OK) {
+        err = nvs_set_u32(handle, TUNER_DSP_SETTINGS_NVS_KEY_CRC, crc);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "persist DSP settings for %s failed: %s", reason, esp_err_to_name(err));
+        s_last_persist_error = err;
+        return err;
+    }
+    s_dsp_persisted = blob;
+    s_dsp_persisted_valid = true;
+    s_commit_count++;
+    s_last_persist_error = ESP_OK;
+    return ESP_OK;
+}
+
 static esp_err_t write_fmsi_if_changed_locked(const char *reason)
 {
     if (s_fmsi_persisted_valid && s_fmsi_persisted == s_fmsi_enabled) {
@@ -854,6 +913,14 @@ static esp_err_t flush_pending_locked(const char *reason)
             &s_logbook_udp_persisted,
             &s_logbook_udp_persisted_valid,
             reason != NULL ? reason : "set_logbook_udp");
+        if (first_err == ESP_OK && err != ESP_OK) {
+            first_err = err;
+        }
+    }
+    if (s_dsp_dirty) {
+        const char *why = s_dsp_reason != NULL ? s_dsp_reason : reason;
+        s_dsp_dirty = false;
+        esp_err_t err = write_tuner_dsp_if_changed_locked(why);
         if (first_err == ESP_OK && err != ESP_OK) {
             first_err = err;
         }
@@ -1212,6 +1279,10 @@ esp_err_t app_settings_init(void)
     bool eon_ta_cache_valid = false;
     bool loaded_logbook_udp = false;
     bool logbook_udp_cache_valid = false;
+    tuner_dsp_settings_blob_t loaded_dsp_blob = {0};
+    tuner_dsp_settings_t loaded_dsp;
+    bool dsp_cache_valid = false;
+    tuner_dsp_settings_default(&loaded_dsp);
     s_tuner_ext_loaded = false;
     err = nvs_open(TUNER_EXT_SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
@@ -1296,6 +1367,19 @@ esp_err_t app_settings_init(void)
             stored_flag <= 1U) {
             loaded_logbook_udp = stored_flag != 0;
             logbook_udp_cache_valid = true;
+        }
+        tuner_dsp_settings_blob_t dsp_blob = {0};
+        size_t dsp_len = sizeof(dsp_blob);
+        uint32_t dsp_crc = 0;
+        if (nvs_get_blob(handle, TUNER_DSP_SETTINGS_NVS_KEY_BLOB, &dsp_blob, &dsp_len) == ESP_OK &&
+            dsp_len == sizeof(dsp_blob) &&
+            dsp_blob.version == TUNER_DSP_SETTINGS_VERSION &&
+            nvs_get_u32(handle, TUNER_DSP_SETTINGS_NVS_KEY_CRC, &dsp_crc) == ESP_OK &&
+            app_settings_crc32_le(&dsp_blob, sizeof(dsp_blob)) == dsp_crc &&
+            tuner_dsp_settings_valid(&dsp_blob.settings)) {
+            loaded_dsp = dsp_blob.settings;
+            loaded_dsp_blob = dsp_blob;
+            dsp_cache_valid = true;
         }
         err = nvs_get_blob(handle, TUNER_EXT_SETTINGS_NVS_KEY_BLOB, &ext_blob, &ext_len);
         if (err == ESP_OK && ext_len == sizeof(ext_blob) &&
@@ -1402,6 +1486,11 @@ esp_err_t app_settings_init(void)
     s_logbook_udp_enabled = loaded_logbook_udp;
     s_logbook_udp_persisted = loaded_logbook_udp;
     s_logbook_udp_persisted_valid = logbook_udp_cache_valid;
+    s_dsp_settings = loaded_dsp;
+    s_dsp_persisted = loaded_dsp_blob;
+    s_dsp_persisted_valid = dsp_cache_valid;
+    s_dsp_dirty = false;
+    s_dsp_reason = NULL;
     s_tuner_dirty = false;
     s_ext_dirty = false;
     s_fmsi_dirty = false;
@@ -1562,6 +1651,12 @@ esp_err_t app_settings_apply(void)
     }
     (void)tuner_controller_set_pi_squelch(app_settings_get_pi_squelch(), "");
     (void)tuner_controller_set_eon_ta_enabled(app_settings_get_eon_ta_enabled());
+    tuner_dsp_settings_t dsp;
+    app_settings_get_dsp_settings(&dsp);
+    esp_err_t dsp_err = tuner_controller_set_dsp_settings(&dsp);
+    if (dsp_err != ESP_OK) {
+        ESP_LOGW(TAG, "apply DSP tuning settings returned: %s", esp_err_to_name(dsp_err));
+    }
     return apply_device_settings(device_settings(&settings));
 }
 
@@ -1602,7 +1697,7 @@ esp_err_t app_settings_get_nvs_health(app_nvs_health_t *out)
                  s_cw_narrow_dirty || s_fixed_squelch_dirty ||
                  s_am_nr_dirty || s_am_nb_dirty || s_am_cc_dirty || s_rds_mode_dirty ||
                  s_pi_squelch_dirty || s_long_ps_mode_dirty || s_raw_rt_dirty || s_eon_ta_dirty ||
-                 s_logbook_udp_dirty;
+                 s_logbook_udp_dirty || s_dsp_dirty;
 
     nvs_stats_t stats = {0};
     esp_err_t err = nvs_get_stats(NULL, &stats);
@@ -1721,6 +1816,11 @@ esp_err_t app_settings_reset_all(void)
     if (err == ESP_OK) {
         err = tuner_controller_set_eon_ta_enabled(false);
     }
+    tuner_dsp_settings_t dsp_defaults;
+    tuner_dsp_settings_default(&dsp_defaults);
+    if (err == ESP_OK) {
+        err = tuner_controller_set_dsp_settings(&dsp_defaults);
+    }
     if (err == ESP_OK) {
         err = apply_device_settings(&defaults.device);
     }
@@ -1749,6 +1849,7 @@ esp_err_t app_settings_reset_all(void)
     s_raw_rt_dirty = false;
     s_eon_ta_dirty = false;
     s_logbook_udp_dirty = false;
+    s_dsp_dirty = false;
     s_tuner_persisted_valid = false;
     s_device_persisted_valid = false;
     s_ext_persisted_valid = false;
@@ -1764,6 +1865,7 @@ esp_err_t app_settings_reset_all(void)
     s_raw_rt_persisted_valid = false;
     s_eon_ta_persisted_valid = false;
     s_logbook_udp_persisted_valid = false;
+    s_dsp_persisted_valid = false;
     s_settings = defaults;
     s_tuner_ext = ext_defaults;
     s_fmsi_enabled = true;
@@ -1778,6 +1880,7 @@ esp_err_t app_settings_reset_all(void)
     s_raw_rt_enabled = false;
     s_eon_ta_enabled = false;
     s_logbook_udp_enabled = false;
+    s_dsp_settings = dsp_defaults;
     s_tuner_ext_loaded = false;
 
     // Hold the settings mutex across all key erases so a concurrent setter
@@ -1827,6 +1930,12 @@ esp_err_t app_settings_reset_all(void)
     }
     if (err == ESP_OK) {
         err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_EXT_SETTINGS_NVS_KEY_LOGUDP);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_DSP_SETTINGS_NVS_KEY_BLOB);
+    }
+    if (err == ESP_OK) {
+        err = erase_settings_key(TUNER_EXT_SETTINGS_NVS_NAMESPACE, TUNER_DSP_SETTINGS_NVS_KEY_CRC);
     }
     xSemaphoreGive(s_settings_mutex);
     return err;
@@ -3156,6 +3265,49 @@ esp_err_t app_settings_set_logbook_udp(bool enabled)
             &s_logbook_udp_persisted,
             &s_logbook_udp_persisted_valid,
             "set_logbook_udp");
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+void app_settings_get_dsp_settings(tuner_dsp_settings_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    if (!s_initialized || s_settings_mutex == NULL) {
+        tuner_dsp_settings_default(out);
+        return;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    *out = s_dsp_settings;
+    xSemaphoreGive(s_settings_mutex);
+}
+
+esp_err_t app_settings_set_dsp_settings(const tuner_dsp_settings_t *settings)
+{
+    if (settings == NULL || !tuner_dsp_settings_valid(settings)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = app_settings_check_busy(APP_SETTINGS_BUSY_OWNER_NONE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tuner_controller_set_dsp_settings(settings);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (!app_settings_ready()) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_dsp_settings = *settings;
+    s_dsp_dirty = true;
+    s_dsp_reason = "set_dsp";
+    err = arm_persist_timer_locked();
+    if (err != ESP_OK) {
+        s_dsp_dirty = false;
+        err = write_tuner_dsp_if_changed_locked("set_dsp");
     }
     xSemaphoreGive(s_settings_mutex);
     return err;

@@ -30,6 +30,7 @@ idf_component_register(
         "net_audio.c"
         "rtsp_audio.c"
         "quality_history.c"
+        "rds2_decoder.c"
         "rds2_rft.c"
         "rds_decoder.c"
         "rds_raw.c"

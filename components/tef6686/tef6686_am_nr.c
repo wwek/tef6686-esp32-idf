@@ -88,21 +88,27 @@ float tef_am_nr_update_carrier(tef_am_nr_state_t *st,
     return sqrtf(st->real * st->real + st->imag * st->imag);
 }
 
-bool tef_am_nr_step_am(tef_am_nr_state_t *st,
-                       const uint16_t *phases,
-                       size_t count,
-                       bool nr_enabled,
-                       float *out_carrier,
-                       float *out_cut_db)
+bool tef_am_nr_step_am_limit(tef_am_nr_state_t *st,
+                             const uint16_t *phases,
+                             size_t count,
+                             bool nr_enabled,
+                             float max_cut_db,
+                             float *out_carrier,
+                             float *out_cut_db)
 {
     if (st == NULL) {
         return false;
+    }
+    if (max_cut_db < 0.0f) {
+        max_cut_db = 0.0f;
+    } else if (max_cut_db > TEF_AM_NR_MAX_CUT_DB) {
+        max_cut_db = TEF_AM_NR_MAX_CUT_DB;
     }
     float carrier = tef_am_nr_update_carrier(st, phases, count);
     if (out_carrier != NULL) {
         *out_carrier = carrier;
     }
-    if (!nr_enabled) {
+    if (!nr_enabled && max_cut_db <= 0.0f) {
         bool changed = tef_am_nr_clear_cut(st);
         if (out_cut_db != NULL) {
             *out_cut_db = st->noise_cut_db;
@@ -118,7 +124,7 @@ bool tef_am_nr_step_am(tef_am_nr_state_t *st,
 
     float target = (st->hold > 0U)
                        ? 0.0f
-                       : clampf((0.5f - carrier) / 0.25f, 0.0f, 1.0f) * TEF_AM_NR_MAX_CUT_DB;
+                       : clampf((0.5f - carrier) / 0.25f, 0.0f, 1.0f) * max_cut_db;
     float next = (target > st->noise_cut_db)
                      ? fminf(target, st->noise_cut_db + TEF_AM_NR_AM_ATTACK_DB)
                      : fmaxf(target, st->noise_cut_db - TEF_AM_NR_AM_RELEASE_DB);
@@ -127,6 +133,18 @@ bool tef_am_nr_step_am(tef_am_nr_state_t *st,
         *out_cut_db = st->noise_cut_db;
     }
     return changed;
+}
+
+bool tef_am_nr_step_am(tef_am_nr_state_t *st,
+                       const uint16_t *phases,
+                       size_t count,
+                       bool nr_enabled,
+                       float *out_carrier,
+                       float *out_cut_db)
+{
+    return tef_am_nr_step_am_limit(st, phases, count, nr_enabled,
+                                   nr_enabled ? TEF_AM_NR_MAX_CUT_DB : 0.0f,
+                                   out_carrier, out_cut_db);
 }
 
 bool tef_am_nr_step_ssb(tef_am_nr_state_t *st,
@@ -195,7 +213,7 @@ bool tef_am_nr_step_ssb(tef_am_nr_state_t *st,
     float floor = ((st->lowest_before == 0.0f)
                        ? st->lowest
                        : fminf(st->lowest, st->lowest_before)) * 5.0f;
-    if (st->lowest_before == 0.0f && floor >= st->floor_set && st->floor_set > 0.0f) {
+    if (st->lowest_before == 0.0f && floor >= st->floor_set) {
         return changed;
     }
     if (floor > 0.0f &&
