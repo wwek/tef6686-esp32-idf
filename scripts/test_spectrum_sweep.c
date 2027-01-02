@@ -15,14 +15,20 @@ typedef int esp_err_t;
 #define ESP_ERR_NO_MEM        0x101
 #define ESP_ERR_INVALID_ARG   0x102
 #define ESP_ERR_INVALID_STATE 0x103
+#define ESP_ERR_NOT_FOUND     0x105
 #define ESP_ERR_NOT_SUPPORTED 0x106
 #define ESP_ERR_TIMEOUT       0x107
+#define ESP_ERR_INVALID_RESPONSE 0x108
 #define MALLOC_CAP_SPIRAM     0
 #define MALLOC_CAP_8BIT       0
 #define portMAX_DELAY         0
 #define pdPASS                1
 #define pdTRUE                1
 #define pdMS_TO_TICKS(ms)     (ms)
+#define portMUX_TYPE          int
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(x) ((void)(x))
+#define portEXIT_CRITICAL(x)  ((void)(x))
 
 typedef void *SemaphoreHandle_t;
 typedef void *TaskHandle_t;
@@ -34,6 +40,7 @@ static inline int64_t esp_timer_get_time(void) { return 0; }
 static inline SemaphoreHandle_t xSemaphoreCreateMutex(void) { static int d; return &d; }
 static inline BaseType_t xSemaphoreTake(SemaphoreHandle_t s, uint32_t t) { (void)s; (void)t; return pdTRUE; }
 static inline void xSemaphoreGive(SemaphoreHandle_t s) { (void)s; }
+static inline void vSemaphoreDelete(SemaphoreHandle_t s) { (void)s; }
 static inline void vTaskDelay(uint32_t t) { (void)t; }
 static inline void vTaskDelete(TaskHandle_t t) { (void)t; }
 static inline BaseType_t xTaskCreatePinnedToCore(void (*fn)(void *), const char *name,
@@ -47,6 +54,11 @@ static inline BaseType_t xTaskCreatePinnedToCore(void (*fn)(void *), const char 
 
 // Minimal tef6686 / tuner_controller shims matching header definitions.
 #define TEF6686_MPX_SAMPLES 512U
+#define TEF6686_AM_FILTER_COUNT 14
+#define TEF_DSP_RING_IQ_WORDS 256U
+
+typedef int tef_patch_variant_t;
+typedef int tef_version_t;
 
 typedef enum {
     TEF_BAND_FM = 0,
@@ -60,7 +72,21 @@ typedef enum {
 typedef enum {
     TEF_DEMOD_WFM = 0,
     TEF_DEMOD_AM = 1,
+    TEF_DEMOD_USB = 2,
+    TEF_DEMOD_LSB = 3,
+    TEF_DEMOD_CW = 4,
+    TEF_DEMOD_RTTY = 5,
+    TEF_DEMOD_PSK = 6,
+    TEF_DEMOD_SAM = 7,
+    TEF_DEMOD_NFM = 8,
 } tef_demod_t;
+
+typedef struct {
+    int32_t center_hz;
+    uint32_t twice_rate;
+    bool inverted;
+    int16_t iq[256];
+} tef_dsp_ring_iq_raw_t;
 
 typedef struct {
     bool supports_air_band;
@@ -97,6 +123,7 @@ typedef struct {
     uint16_t decoder_pitch_hz;
     bool decoder_reverse;
     bool polar_active;
+    bool iq_active;
     tuner_ext_settings_t settings;
 } tuner_ext_state_t;
 
@@ -114,6 +141,19 @@ static bool tuner_controller_is_seeking(void) { return false; }
 static void tuner_controller_get_ext_state(tuner_ext_state_t *out) { memset(out, 0, sizeof(*out)); }
 static void tuner_controller_get_xdr_settings(tuner_xdr_settings_t *out) { memset(out, 0, sizeof(*out)); }
 static esp_err_t tuner_controller_set_scan_mute(bool m) { (void)m; return ESP_OK; }
+static void tuner_controller_reapply_active_params(void) {}
+static tef_version_t tef6686_get_patch_version(void) { return 0; }
+static tef_patch_variant_t tef6686_get_patch_variant(void) { return 0; }
+static uint16_t tef6686_get_am_filter_width(uint8_t choice) { (void)choice; return 0; }
+static int tef6686_dsp_ring_iq_last_error(void) { return 0; }
+static bool tef6686_dsp_ring_iq_is_experimental(void) { return false; }
+static esp_err_t tef6686_dsp_ring_iq_capture(bool force_now, tef_dsp_ring_iq_raw_t *out)
+{ (void)force_now; (void)out; return ESP_ERR_NOT_SUPPORTED; }
+static esp_err_t tef6686_dsp_ring_iq_stream_begin(void) { return ESP_ERR_NOT_SUPPORTED; }
+static esp_err_t tef6686_dsp_ring_iq_stream_next(tef_dsp_ring_iq_raw_t *out)
+{ (void)out; return ESP_ERR_NOT_SUPPORTED; }
+static esp_err_t tef6686_dsp_ring_iq_exit(bool *out_reloaded)
+{ if (out_reloaded) *out_reloaded = false; return ESP_OK; }
 static esp_err_t tef6686_tune_hz(uint32_t f, tef_demod_t d, int32_t p, bool r, int32_t s) { (void)f; (void)d; (void)p; (void)r; (void)s; return ESP_OK; }
 static esp_err_t tef6686_tune_fm(uint32_t f) { (void)f; return ESP_OK; }
 static esp_err_t tef6686_tune_am(uint32_t f) { (void)f; return ESP_OK; }

@@ -4,6 +4,7 @@
 #include "audio_fanout.h"
 #include "auth_manager.h"
 #include "ima_adpcm.h"
+#include "web_audio_kick_policy.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -100,6 +101,7 @@ static web_audio_slot_t s_slots[WEB_AUDIO_MAX_CLIENTS];
 static uint32_t s_total_clients_served;
 static uint32_t s_rejected_capacity;
 static uint32_t s_rejected_auth;
+static web_audio_kick_policy_t s_policy;
 
 static void *web_audio_alloc_psram(size_t size)
 {
@@ -119,12 +121,13 @@ static const char *codec_name(web_audio_codec_t codec)
 
 static bool parse_codec(const char *fmt, web_audio_codec_t *out)
 {
-    if (fmt == NULL || fmt[0] == '\0' || strcasecmp(fmt, "pcm") == 0) {
-        *out = WEB_AUDIO_CODEC_PCM;
+    // 缺省 fmt 默认走 ADPCM（~384 kbps）；无损需显式 ?fmt=pcm。
+    if (fmt == NULL || fmt[0] == '\0' || strcasecmp(fmt, "adpcm") == 0) {
+        *out = WEB_AUDIO_CODEC_ADPCM;
         return true;
     }
-    if (strcasecmp(fmt, "adpcm") == 0) {
-        *out = WEB_AUDIO_CODEC_ADPCM;
+    if (strcasecmp(fmt, "pcm") == 0) {
+        *out = WEB_AUDIO_CODEC_PCM;
         return true;
     }
     return false;
@@ -190,6 +193,9 @@ static void slot_cleanup(web_audio_slot_t *slot)
     if (bus != NULL && slot->consumer_id != WEB_AUDIO_UNUSED_CONSUMER) {
         (void)audio_fanout_unregister(bus, slot->consumer_id);
     }
+    if (slot->session_id != 0U) {
+        web_audio_kick_policy_release(&s_policy, slot->session_id);
+    }
     read_buf = slot->read_buf;
     packet_buf = slot->packet_buf;
     send_done = slot->send_done;
@@ -221,6 +227,7 @@ static void web_audio_session_free(void *arg)
         if (slot->session_ctx == ctx) {
             slot->session_ctx = NULL;
             __atomic_store_n(&slot->stop_requested, true, __ATOMIC_RELEASE);
+            web_audio_kick_policy_release(&s_policy, slot->session_id);
         }
         xSemaphoreGive(s_lock);
     }
@@ -487,6 +494,7 @@ esp_err_t web_audio_stream_init(void)
         s_total_clients_served = 0;
         s_rejected_capacity = 0;
         s_rejected_auth = 0;
+        web_audio_kick_policy_init(&s_policy);
         s_initialized = true;
     }
     s_stopping = false;
@@ -501,6 +509,9 @@ static void release_reserved_slot(web_audio_slot_t *slot, audio_fanout_t *bus)
     }
     if (bus != NULL && slot->consumer_id != WEB_AUDIO_UNUSED_CONSUMER) {
         (void)audio_fanout_unregister(bus, slot->consumer_id);
+    }
+    if (slot->session_id != 0U) {
+        web_audio_kick_policy_release(&s_policy, slot->session_id);
     }
     memset(slot, 0, sizeof(*slot));
     slot->consumer_id = WEB_AUDIO_UNUSED_CONSUMER;
@@ -526,6 +537,12 @@ static esp_err_t start_stream_client(httpd_req_t *req, web_audio_codec_t codec)
     const int fd = httpd_req_to_sockfd(req);
     const httpd_handle_t hd = req->handle;
     uint32_t session_id = 0;
+    // 记录需要踢旧的旧 WS 会话，解锁后统一在 httpd 任务上安全触发关闭。
+    httpd_handle_t kick_hd[WEB_AUDIO_MAX_CLIENTS] = {0};
+    int kick_fd[WEB_AUDIO_MAX_CLIENTS] = {-1, -1};
+    web_audio_session_ctx_t *kick_ctx[WEB_AUDIO_MAX_CLIENTS] = {0};
+    uint32_t kick_session_id[WEB_AUDIO_MAX_CLIENTS] = {0};
+    size_t kick_count = 0;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_stopping || !s_initialized) {
@@ -552,11 +569,32 @@ static esp_err_t start_stream_client(httpd_req_t *req, web_audio_codec_t codec)
         xSemaphoreGive(s_lock);
         return ESP_ERR_NO_MEM;
     }
-    memset(slot, 0, sizeof(*slot));
     session_id = ++s_next_session_id;
     if (session_id == 0) {
         session_id = ++s_next_session_id;
     }
+    // 严格单路活跃：由纯 C 踢旧策略登记新会话并返回旧活跃会话 ID。
+    uint32_t old_id = web_audio_kick_policy_accept(&s_policy, session_id);
+    if (old_id != 0U) {
+        for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
+            if (&s_slots[i] == slot || !s_slots[i].used) {
+                continue;
+            }
+            if (s_slots[i].session_id != old_id) {
+                continue;
+            }
+            bool already_stopping = __atomic_load_n(&s_slots[i].stop_requested, __ATOMIC_ACQUIRE);
+            __atomic_store_n(&s_slots[i].stop_requested, true, __ATOMIC_RELEASE);
+            if (!already_stopping && kick_count < WEB_AUDIO_MAX_CLIENTS) {
+                kick_hd[kick_count] = s_slots[i].hd;
+                kick_fd[kick_count] = s_slots[i].fd;
+                kick_ctx[kick_count] = s_slots[i].session_ctx;
+                kick_session_id[kick_count] = s_slots[i].session_id;
+                kick_count++;
+            }
+        }
+    }
+    memset(slot, 0, sizeof(*slot));
     slot->consumer_id = consumer_id;
     slot->codec = codec;
     slot->fd = fd;
@@ -568,6 +606,19 @@ static esp_err_t start_stream_client(httpd_req_t *req, web_audio_codec_t codec)
     slot->used = true;
     s_total_clients_served++;
     xSemaphoreGive(s_lock);
+
+    for (size_t i = 0; i < kick_count; i++) {
+        if (kick_fd[i] >= 0 && kick_hd[i] != NULL && kick_ctx[i] != NULL &&
+            httpd_sess_get_ctx(kick_hd[i], kick_fd[i]) == (void *)kick_ctx[i]) {
+            ESP_LOGI(TAG, "ws kick old session=%u fd=%d -> new session=%u fd=%d",
+                     (unsigned)kick_session_id[i], kick_fd[i],
+                     (unsigned)session_id, fd);
+            (void)httpd_sess_trigger_close(kick_hd[i], kick_fd[i]);
+        } else if (kick_session_id[i] != 0U) {
+            ESP_LOGI(TAG, "ws kick old session=%u -> new session=%u fd=%d (old already closing)",
+                     (unsigned)kick_session_id[i], (unsigned)session_id, fd);
+        }
+    }
 
     uint8_t *read_buf = (uint8_t *)web_audio_alloc_psram(WEB_AUDIO_CHUNK_BYTES);
     uint8_t *packet_buf = (uint8_t *)web_audio_alloc_psram(WEB_AUDIO_PACKET_BUF_BYTES);
@@ -751,7 +802,7 @@ esp_err_t web_audio_stream_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
-    web_audio_codec_t codec = WEB_AUDIO_CODEC_PCM;
+    web_audio_codec_t codec = WEB_AUDIO_CODEC_ADPCM;
     if (!parse_codec(fmt, &codec)) {
         ESP_LOGW(TAG, "ws audio rejected: invalid fmt=%s", fmt);
         if (is_ws) {
@@ -827,6 +878,7 @@ void web_audio_stream_get_diagnostics(web_audio_diag_t *out)
     out->total_clients_served = s_total_clients_served;
     out->rejected_capacity = s_rejected_capacity;
     out->rejected_auth = s_rejected_auth;
+    out->kicked_clients = s_policy.kicked_count;
     for (size_t i = 0; i < WEB_AUDIO_MAX_CLIENTS; i++) {
         web_audio_client_diag_t *diag = &out->clients[i];
         web_audio_slot_t *slot = &s_slots[i];
@@ -834,8 +886,10 @@ void web_audio_stream_get_diagnostics(web_audio_diag_t *out)
         if (!slot->used) {
             continue;
         }
-        diag->active = true;
-        out->active_count++;
+        diag->active = web_audio_kick_policy_is_active(&s_policy, slot->session_id);
+        if (diag->active) {
+            out->active_count++;
+        }
         snprintf(diag->codec, sizeof(diag->codec), "%s", codec_name(slot->codec));
         diag->seq = slot->seq;
         diag->frames_sent = slot->frames_sent;

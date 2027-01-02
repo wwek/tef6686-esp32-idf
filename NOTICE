@@ -58,7 +58,7 @@ and authors:
 5. DXChat team / L15 (Live I/Q Spectrum & Waterfall)
    - License: GNU General Public License v3.0
    - Ported Files / Tables:
-     * `components/tef6686/tef6686_live_iq.h` and `components/tef6686/tef6686_live_iq.c`
+     * `components/tef6686/tef6686_dsp_ring_iq.h` and `components/tef6686/tef6686_dsp_ring_iq.c`
        (ported from `LiveLocate.h` / `LiveRadio.cpp`)
      * `liveAm102`, `liveNfm102`, `live205`, `liveSsb205` patch tables in
        `components/tef6686/tef6686_patch.c` (ported from `LivePatch.h` / `LivePatch205.h`)
@@ -66,5 +66,5 @@ and authors:
    - Local Modifications:
      * ESP-IDF native port with injectable host-testable I2C ops, recursive
        driver state locking, patch reload/rollback recovery, authenticated REST
-       control (`POST /api/spectrum/live-iq`), read-only snapshot GET endpoint,
+       control (`POST /api/spectrum/dsp-ring-iq`), read-only snapshot GET endpoint,
        Web canvas coordinate fix, and explicit V205 experimental markers.

@@ -1505,7 +1505,7 @@ static void render_mpx_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
 
 // 16-color waterfall palettes matching components/tuner_frontend/iq_spectrum.c
 // (stored as unswapped RGB565 and byte-swapped via ui_gfx_swap565 for SPI DMA).
-static uint16_t live_iq_wf_color(uint8_t theme, uint8_t code)
+static uint16_t dsp_ring_iq_wf_color(uint8_t theme, uint8_t code)
 {
     static const uint16_t k_pal[3][16] = {
         { // 0: Classic / Paper-like blue-yellow-red
@@ -1526,9 +1526,9 @@ static uint16_t live_iq_wf_color(uint8_t theme, uint8_t code)
     return ui_gfx_swap565(k_pal[t][c]);
 }
 
-static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
+static void render_dsp_ring_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
 {
-    const ui_live_iq_vm_t *lq = &vm->live_iq;
+    const ui_dsp_ring_iq_vm_t *lq = &vm->dsp_ring_iq;
     ui_gfx_clear(g, UI_COL_BG);
 
     // ---- 1. Top Bar (28px, y: 0..27) — single crisp row, zero overlap ----
@@ -1607,18 +1607,18 @@ static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     // Spectrum plot (y: 28..92, h=65; inner x: 1..318, y: 29..91, h=63)
     const int16_t sp_x0 = 1;
     const int16_t sp_y0 = 29;
-    const int16_t sp_w = (int16_t)UI_LIVE_IQ_WIDTH;
+    const int16_t sp_w = (int16_t)UI_DSP_RING_IQ_WIDTH;
     const int16_t sp_h = 63;
     const int16_t sp_x_end = (int16_t)(sp_x0 + sp_w - 1);
-    uint16_t wf_bg = live_iq_wf_color(lq->theme, 0U);
+    uint16_t wf_bg = dsp_ring_iq_wf_color(lq->theme, 0U);
     uint16_t grid_col = UI_COL_BORDER;
 
     ui_gfx_fill_rect(g, 0, 28, UI_GFX_SCREEN_W, 65, wf_bg);
     ui_gfx_draw_rect(g, 0, 28, UI_GFX_SCREEN_W, 65, UI_COL_BORDER);
 
-    int32_t span_hz = (lq->span_hz > 0) ? lq->span_hz : (int32_t)ui_live_iq_span_hz(lq->zoom);
-    int16_t cur_px = (lq->cursor_px >= 0 && lq->cursor_px < (int16_t)UI_LIVE_IQ_WIDTH)
-                     ? lq->cursor_px : (int16_t)(UI_LIVE_IQ_WIDTH / 2U);
+    int32_t span_hz = (lq->span_hz > 0) ? lq->span_hz : (int32_t)ui_dsp_ring_iq_span_hz(lq->zoom);
+    int16_t cur_px = (lq->cursor_px >= 0 && lq->cursor_px < (int16_t)UI_DSP_RING_IQ_WIDTH)
+                     ? lq->cursor_px : (int16_t)(UI_DSP_RING_IQ_WIDTH / 2U);
     int16_t dial_x = (int16_t)(sp_x0 + cur_px);
     const int16_t tick_x[5] = {
         sp_x0,
@@ -1636,19 +1636,19 @@ static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
         draw_mpx_vline_dashed(g, tick_x[i], sp_y0, sp_h, grid_col);
     }
 
-    bool is_stale = (lq->status == UI_LIVE_IQ_LIVE && lq->valid &&
-                     ui_time_reached(now_ms, lq->last_frame_ms + UI_LIVE_IQ_STALE_MS));
+    bool is_stale = (lq->status == UI_DSP_RING_IQ_LIVE && lq->valid &&
+                     ui_time_reached(now_ms, lq->last_frame_ms + UI_DSP_RING_IQ_STALE_MS));
 
     if (lq->valid) {
         // Active IF passband shading (DXChat L15 style translucent blue band)
         int32_t fw_px = (lq->filter_hz > 0 && span_hz > 0)
-                        ? (lq->filter_hz * (int32_t)(UI_LIVE_IQ_WIDTH - 1U) + span_hz / 2) / span_hz
+                        ? (lq->filter_hz * (int32_t)(UI_DSP_RING_IQ_WIDTH - 1U) + span_hz / 2) / span_hz
                         : 0;
         if (fw_px > 0) {
             int32_t fx0 = (int32_t)cur_px - ((lq->sideband < 0) ? fw_px : ((lq->sideband > 0) ? 0 : fw_px / 2));
             int32_t fx1 = fx0 + fw_px;
             if (fx0 < 0) fx0 = 0;
-            if (fx1 > (int32_t)UI_LIVE_IQ_WIDTH) fx1 = (int32_t)UI_LIVE_IQ_WIDTH;
+            if (fx1 > (int32_t)UI_DSP_RING_IQ_WIDTH) fx1 = (int32_t)UI_DSP_RING_IQ_WIDTH;
             if (fx1 > fx0) {
                 ui_gfx_fill_rect(g, (int16_t)(sp_x0 + fx0), sp_y0, (int16_t)(fx1 - fx0), sp_h,
                                  UI_RGB565(20, 44, 92));
@@ -1690,16 +1690,16 @@ static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     } else {
         char msg[48];
         uint16_t msg_col = UI_COL_AMBER;
-        if (lq->status == UI_LIVE_IQ_REQUIRES_NON_WFM) {
+        if (lq->status == UI_DSP_RING_IQ_REQUIRES_NON_WFM) {
             snprintf(msg, sizeof(msg), "Requires AM/SSB/CW/SAM/NFM/AIR");
-        } else if (lq->status == UI_LIVE_IQ_UNSUPPORTED) {
+        } else if (lq->status == UI_DSP_RING_IQ_UNSUPPORTED) {
             snprintf(msg, sizeof(msg), "Unsupported chip/patch version");
             msg_col = UI_COL_RED;
-        } else if (lq->status == UI_LIVE_IQ_NO_MEM) {
-            snprintf(msg, sizeof(msg), "Insufficient RAM for Live IQ");
+        } else if (lq->status == UI_DSP_RING_IQ_NO_MEM) {
+            snprintf(msg, sizeof(msg), "Insufficient RAM for DSP Ring IQ");
             msg_col = UI_COL_RED;
-        } else if (lq->status == UI_LIVE_IQ_ERROR) {
-            snprintf(msg, sizeof(msg), "Live IQ error (code %ld)", (long)lq->error_code);
+        } else if (lq->status == UI_DSP_RING_IQ_ERROR) {
+            snprintf(msg, sizeof(msg), "DSP Ring IQ error (code %ld)", (long)lq->error_code);
             msg_col = UI_COL_RED;
         } else {
             snprintf(msg, sizeof(msg), "Waiting for 40kHz I/Q block...");
@@ -1713,11 +1713,11 @@ static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
     snprintf(span_tag, sizeof(span_tag), "%uK", (unsigned)(span_hz / 1000));
     ui_gfx_draw_text(g, 4, 32, span_tag, UI_COL_MUTED, 1);
 
-    const char *st_lbl = ui_live_iq_status_text(lq->status);
+    const char *st_lbl = ui_dsp_ring_iq_status_text(lq->status);
     uint16_t st_bg = UI_COL_CARD_ALT;
     uint16_t st_fg = UI_COL_MUTED;
     uint16_t st_bd = UI_COL_BORDER;
-    if (lq->status == UI_LIVE_IQ_LIVE && lq->valid) {
+    if (lq->status == UI_DSP_RING_IQ_LIVE && lq->valid) {
         if (is_stale) {
             st_lbl = "STALE";
             st_fg = UI_COL_AMBER;
@@ -1732,15 +1732,15 @@ static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
             st_fg = UI_COL_BG;
             st_bd = UI_COL_GREEN;
         }
-    } else if (lq->status == UI_LIVE_IQ_PENDING) {
+    } else if (lq->status == UI_DSP_RING_IQ_PENDING) {
         st_fg = UI_COL_ACCENT;
         st_bd = UI_COL_ACCENT;
-    } else if (lq->status == UI_LIVE_IQ_REQUIRES_NON_WFM) {
+    } else if (lq->status == UI_DSP_RING_IQ_REQUIRES_NON_WFM) {
         st_fg = UI_COL_AMBER;
         st_bd = UI_COL_AMBER;
-    } else if (lq->status == UI_LIVE_IQ_UNSUPPORTED ||
-               lq->status == UI_LIVE_IQ_ERROR ||
-               lq->status == UI_LIVE_IQ_NO_MEM) {
+    } else if (lq->status == UI_DSP_RING_IQ_UNSUPPORTED ||
+               lq->status == UI_DSP_RING_IQ_ERROR ||
+               lq->status == UI_DSP_RING_IQ_NO_MEM) {
         st_bg = UI_COL_RED;
         st_fg = UI_COL_TEXT;
         st_bd = UI_COL_RED;
@@ -1781,7 +1781,7 @@ static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
         ui_gfx_draw_text_clipped(g, 64, 147, 200, "Waterfall paused: low RAM",
                                  UI_COL_AMBER, 1);
     } else if (lq->wf_count > 0U && lq->wf_capacity > 0U && g->buf != NULL &&
-               g->width >= (int16_t)(sp_x0 + (int16_t)UI_LIVE_IQ_WIDTH)) {
+               g->width >= (int16_t)(sp_x0 + (int16_t)UI_DSP_RING_IQ_WIDTH)) {
         int16_t y_lo = wf_y0;
         int16_t y_hi = (int16_t)(wf_y0 + wf_h);
         if (y_lo < g->band_y) y_lo = g->band_y;
@@ -1794,14 +1794,14 @@ static void render_live_iq_view(ui_gfx_t *g, const ui_vm_t *vm, uint32_t now_ms)
                 break;
             }
             uint16_t *dst = g->buf + (size_t)(y - g->band_y) * (size_t)g->width + (size_t)sp_x0;
-            for (uint16_t x = 0U; x < UI_LIVE_IQ_WIDTH; x++) {
-                dst[x] = live_iq_wf_color(lq->theme, ui_live_iq_wf_code_at(vm, age, x));
+            for (uint16_t x = 0U; x < UI_DSP_RING_IQ_WIDTH; x++) {
+                dst[x] = dsp_ring_iq_wf_color(lq->theme, ui_dsp_ring_iq_wf_code_at(vm, age, x));
             }
             if ((y & 3) == 0 && dial_x >= sp_x0 && dial_x < (int16_t)(sp_x0 + sp_w)) {
                 g->buf[(size_t)(y - g->band_y) * (size_t)g->width + (size_t)dial_x] = UI_COL_RED;
             }
         }
-    } else if (lq->status == UI_LIVE_IQ_LIVE) {
+    } else if (lq->status == UI_DSP_RING_IQ_LIVE) {
         ui_gfx_draw_text_clipped(g, 92, 147, 160, "Collecting waterfall...", UI_COL_MUTED, 1);
     }
 
@@ -2652,8 +2652,8 @@ static void format_menu_item(const ui_vm_t *vm, ui_menu_item_t item, char *buf, 
     case UI_MENU_OPEN_MPX:
         snprintf(buf, len, "FM MPX Spectrum    : Open 0-73kHz   >");
         break;
-    case UI_MENU_OPEN_LIVE_IQ:
-        snprintf(buf, len, "Live IQ 40kHz      : Spec+Waterfall >");
+    case UI_MENU_OPEN_DSP_RING_IQ:
+        snprintf(buf, len, "DSP Ring IQ 40kHz  : Spec+Waterfall >");
         break;
     case UI_MENU_OPEN_RDS_STATS:
         snprintf(buf, len, "RDS Stats & Raw    : Groups / Hex   >");
@@ -3289,8 +3289,8 @@ void ui_layout_render_band(const ui_vm_t *vm, ui_gfx_t *g, uint32_t now_ms)
     case UI_VIEW_MPX:
         render_mpx_view(g, vm, now_ms);
         break;
-    case UI_VIEW_LIVE_IQ:
-        render_live_iq_view(g, vm, now_ms);
+    case UI_VIEW_DSP_RING_IQ:
+        render_dsp_ring_iq_view(g, vm, now_ms);
         break;
     case UI_VIEW_INFO_DETAIL:
         render_info_detail_view(g, vm, now_ms);

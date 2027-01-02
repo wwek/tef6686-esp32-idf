@@ -8,11 +8,23 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+
+// The low-level path uses the ESP32-S3 I2C LL command register layout only.
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && \
+    defined(CONFIG_TEF_I2C_FAST_PATH) && CONFIG_TEF_I2C_FAST_PATH
+#define TEF_I2C_FAST_PATH_ENABLED 1
+#include "esp_clk_tree.h"
+#include "hal/i2c_ll.h"
+#include "soc/i2c_struct.h"
+#else
+#define TEF_I2C_FAST_PATH_ENABLED 0
+#endif
 
 #include "tef6686_patch.h"
 
@@ -142,8 +154,8 @@ static tef_version_t s_patch_version = TEF_VERSION_AUTO;
 static tef_patch_variant_t s_patch_variant = TEF_PATCH_NORMAL;
 static bool s_patch_shared;
 static uint32_t s_patch_generation;
-static tef_live_iq_ctx_t s_live_iq;
-static volatile int s_live_iq_last_error;
+static tef_dsp_ring_iq_ctx_t s_dsp_ring_iq;
+static volatile int s_dsp_ring_iq_last_error;
 static bool s_mpx_mode;
 static bool s_initialized;
 static uint8_t s_xtal_type;
@@ -349,7 +361,7 @@ static void tef_state_unlock(void)
     }
 }
 
-static void tef_live_iq_stop_locked(void);
+static void tef_dsp_ring_iq_stop_locked(void);
 static esp_err_t tef_patch_load_locked(tef_patch_variant_t variant, bool fast);
 static esp_err_t tef_patch_mode_locked(tef_patch_variant_t variant);
 static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
@@ -554,6 +566,212 @@ static esp_err_t tef_read_cmd(uint8_t module, uint8_t cmd, uint16_t *data, int n
     }
     return ESP_OK;
 }
+
+// --- ESP32-S3 low-level I2C fast path for 4-word 0xFA 0x81 reads ---
+//
+// The new IDF i2c_master driver runs every transaction through its ISR,
+// command semaphore, task wakeup and per-transaction timing setup. For the
+// 64 back-to-back 4-word burst reads of an @IQ block that fixed overhead
+// dwarfs the bus time. Once tef_i2c_lock() is held the bus is exclusively
+// ours, so program the S3 I2C command registers and FIFO directly, poll the
+// raw interrupt bits with a timeout, and leave the IDF driver untouched.
+// Any failure latches the fast path off, resets the controller through the
+// public i2c_master_bus_reset() API and lets the caller retry with the
+// original i2c_master_transmit_receive() path.
+
+#if TEF_I2C_FAST_PATH_ENABLED
+
+#define TEF_I2C_FAST_XFER_TIMEOUT_US     10000U
+#define TEF_I2C_FAST_BUS_IDLE_TIMEOUT_US 1000U
+#define TEF_I2C_FAST_FAIL_LATCH_COUNT    3U
+#define TEF_I2C_FAST_WRITE_ADDR          (uint8_t)((TEF6686_I2C_ADDR << 1) | 0U)
+#define TEF_I2C_FAST_READ_ADDR       (uint8_t)((TEF6686_I2C_ADDR << 1) | 1U)
+
+typedef enum {
+    TEF_I2C_FAST_OK = 0,
+    TEF_I2C_FAST_SKIP,   // not initialized or already latched off
+    TEF_I2C_FAST_FAIL,   // hardware/bus error; caller must reset bus and fall back
+} tef_i2c_fast_result_t;
+
+typedef struct {
+    bool enabled;
+    bool disabled;
+    i2c_dev_t *hw;
+    i2c_hal_clk_config_t timing;
+    uint32_t ok_reads;
+    uint32_t fallbacks;
+    uint8_t fail_streak;
+} tef_i2c_fast_state_t;
+
+static tef_i2c_fast_state_t s_i2c_fast;
+
+// A previous transaction's STOP can take a few microseconds to release the
+// bus after its completion interrupt bit appears. Wait briefly instead of
+// treating that tail as a hardware fault.
+static bool tef_i2c_fast_wait_bus_idle(i2c_dev_t *hw)
+{
+    if (!i2c_ll_is_bus_busy(hw)) {
+        return true;
+    }
+    const uint32_t t0 = (uint32_t)esp_timer_get_time();
+    while (i2c_ll_is_bus_busy(hw)) {
+        if ((uint32_t)((uint32_t)esp_timer_get_time() - t0) >=
+            TEF_I2C_FAST_BUS_IDLE_TIMEOUT_US) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void tef_i2c_fast_init(const tef_config_t *config)
+{
+    memset(&s_i2c_fast, 0, sizeof(s_i2c_fast));
+    if (!config || config->i2c_port < 0 || config->i2c_port >= I2C_NUM_MAX) {
+        ESP_LOGW(TAG, "I2C fast path disabled: invalid port");
+        return;
+    }
+    if (config->i2c_freq_hz == 0U) {
+        ESP_LOGW(TAG, "I2C fast path disabled: zero SCL frequency");
+        return;
+    }
+    uint32_t clk_hz = 0;
+    esp_err_t err = esp_clk_tree_src_get_freq_hz(
+        (soc_module_clk_t)I2C_CLK_SRC_DEFAULT,
+        ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX, &clk_hz);
+    if (err != ESP_OK || clk_hz == 0U) {
+        ESP_LOGW(TAG, "I2C fast path disabled: clock query failed (%s)",
+                 esp_err_to_name(err));
+        return;
+    }
+    i2c_dev_t *hw = I2C_LL_GET_HW(config->i2c_port);
+    if (hw == NULL) {
+        ESP_LOGW(TAG, "I2C fast path disabled: no controller for port %d",
+                 (int)config->i2c_port);
+        return;
+    }
+    i2c_ll_master_cal_bus_clk(clk_hz, config->i2c_freq_hz, &s_i2c_fast.timing);
+    s_i2c_fast.hw = hw;
+    s_i2c_fast.enabled = true;
+    ESP_LOGI(TAG, "I2C fast path enabled: port=%d scl=%" PRIu32 " clk=%" PRIu32,
+             (int)config->i2c_port, config->i2c_freq_hz, clk_hz);
+}
+
+// Complete one 7-byte write + repeated START + 8-byte read on the port.
+// Caller holds tef_i2c_lock(); response bytes are left in rx[0..7].
+static tef_i2c_fast_result_t tef_i2c_fast_read8(uint8_t sub, uint16_t addr,
+                                                uint8_t rx[8])
+{
+    if (!s_i2c_fast.enabled || s_i2c_fast.disabled || s_i2c_fast.hw == NULL) {
+        return TEF_I2C_FAST_SKIP;
+    }
+    i2c_dev_t *hw = s_i2c_fast.hw;
+    if (!tef_i2c_fast_wait_bus_idle(hw)) {
+        s_i2c_fast.fallbacks++;
+        ESP_LOGW(TAG, "I2C fast path saw busy bus before read");
+        return TEF_I2C_FAST_FAIL;
+    }
+
+    // Keep the IDF driver ISR out of this transfer. It only runs while its
+    // own command mask is enabled, which is canceled once each synchronous
+    // call returns; restore the exact saved mask afterwards.
+    const uint32_t saved_int_ena = hw->int_ena.val;
+    hw->int_ena.val = 0U;
+    hw->int_clr.val = UINT32_MAX;
+
+    // Other devices (RTC, PCA9555) reprogram bus timing on their own IDF
+    // transactions, so re-apply the TEF timing before taking over.
+    i2c_ll_set_source_clk(hw, I2C_CLK_SRC_DEFAULT);
+    i2c_ll_master_set_bus_timing(hw, &s_i2c_fast.timing);
+    i2c_ll_master_set_fractional_divider(hw, 0, 0);
+    i2c_ll_update(hw);
+
+    // FIFO order: device write address + 7 command bytes, then read address.
+    const uint8_t tx[9] = {
+        TEF_I2C_FAST_WRITE_ADDR,
+        0xFA, 0x81, 0x01, 0x00, sub,
+        (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
+        TEF_I2C_FAST_READ_ADDR,
+    };
+    i2c_ll_txfifo_rst(hw);
+    i2c_ll_rxfifo_rst(hw);
+    i2c_ll_write_txfifo(hw, tx, (uint8_t)sizeof(tx));
+
+    const i2c_ll_hw_cmd_t cmds[8] = {
+        { .op_code = I2C_LL_CMD_RESTART },
+        { .op_code = I2C_LL_CMD_WRITE, .byte_num = 8, .ack_en = 1, .ack_exp = 0 },
+        { .op_code = I2C_LL_CMD_RESTART },
+        { .op_code = I2C_LL_CMD_WRITE, .byte_num = 1, .ack_en = 1, .ack_exp = 0 },
+        { .op_code = I2C_LL_CMD_READ, .byte_num = 7, .ack_val = 0 },
+        { .op_code = I2C_LL_CMD_READ, .byte_num = 1, .ack_val = 1 },
+        { .op_code = I2C_LL_CMD_STOP },
+        // Terminate the 8-entry list so no stale command can follow STOP.
+        { .op_code = I2C_LL_CMD_END },
+    };
+    for (int i = 0; i < 8; i++) {
+        i2c_ll_master_write_cmd_reg(hw, cmds[i], i);
+    }
+
+    i2c_ll_update(hw);
+    i2c_ll_master_trans_start(hw);
+
+    bool done = false;
+    bool failed = false;
+    uint32_t spins = 0;
+    const uint32_t t0 = (uint32_t)esp_timer_get_time();
+    for (;;) {
+        if (hw->int_raw.nack_int_raw || hw->int_raw.time_out_int_raw ||
+            hw->int_raw.arbitration_lost_int_raw) {
+            failed = true;
+            break;
+        }
+        if (hw->int_raw.trans_complete_int_raw || hw->int_raw.end_detect_int_raw) {
+            done = true;
+            break;
+        }
+        if ((++spins & 63U) == 0U &&
+            (uint32_t)(esp_timer_get_time() - (int64_t)t0) >=
+                TEF_I2C_FAST_XFER_TIMEOUT_US) {
+            failed = true;
+            break;
+        }
+    }
+
+    bool ok = false;
+    if (done && !failed && tef_i2c_fast_wait_bus_idle(hw)) {
+        if (hw->sr.rxfifo_cnt == 8U) {
+            i2c_ll_read_rxfifo(hw, rx, 8);
+            ok = true;
+        } else {
+            ESP_LOGW(TAG, "I2C fast path short RX FIFO: %" PRIu32,
+                     (uint32_t)hw->sr.rxfifo_cnt);
+        }
+    }
+
+    if (ok) {
+        s_i2c_fast.ok_reads++;
+        s_i2c_fast.fail_streak = 0U;
+    } else {
+        s_i2c_fast.fallbacks++;
+        ESP_LOGW(TAG, "I2C fast path transfer failed (%s)",
+                 failed ? "nack/timeout" : "incomplete");
+    }
+
+    hw->int_clr.val = UINT32_MAX;
+    i2c_ll_txfifo_rst(hw);
+    i2c_ll_rxfifo_rst(hw);
+    hw->int_ena.val = saved_int_ena;
+    return ok ? TEF_I2C_FAST_OK : TEF_I2C_FAST_FAIL;
+}
+
+#else
+
+typedef enum {
+    TEF_I2C_FAST_OK = 0,
+    TEF_I2C_FAST_SKIP,
+    TEF_I2C_FAST_FAIL,
+} tef_i2c_fast_result_t;
+
+#endif // TEF_I2C_FAST_PATH_ENABLED
 
 // --- Initialization helpers ---
 
@@ -880,6 +1098,9 @@ esp_err_t tef6686_init(const tef_config_t *config)
         ESP_LOGE(TAG, "I2C device add failed: %s", esp_err_to_name(err));
         return err;
     }
+#if TEF_I2C_FAST_PATH_ENABLED
+    tef_i2c_fast_init(config);
+#endif
 
     vTaskDelay(pdMS_TO_TICKS(50));
 
@@ -953,8 +1174,8 @@ esp_err_t tef6686_init(const tef_config_t *config)
     s_disc_fm_bw_khz = 0;
     s_disc_am_filter_choice = 0;
     s_patch_generation = 0;
-    s_live_iq_last_error = 0;
-    tef_live_iq_init(&s_live_iq);
+    s_dsp_ring_iq_last_error = 0;
+    tef_dsp_ring_iq_init(&s_dsp_ring_iq);
 
     err = tef_patch_load_raw(TEF_PATCH_NORMAL, false);
     if (err != ESP_OK) {
@@ -1078,7 +1299,7 @@ static esp_err_t tef_patch_load_raw(tef_patch_variant_t variant, bool fast)
     s_patch_variant = variant;
     s_patch_shared = (variant != TEF_PATCH_NORMAL && variant != TEF_PATCH_POLAR);
     s_patch_generation++;
-    tef_live_iq_init(&s_live_iq);
+    tef_dsp_ring_iq_init(&s_dsp_ring_iq);
     tef_own_filters_gone();
     tef_polar_reset_state();
     s_mpx_hook_armed = false;
@@ -1196,7 +1417,7 @@ static esp_err_t tef_patch_load_locked(tef_patch_variant_t variant, bool fast)
         return err;
     }
 
-    tef_live_iq_stop_locked();
+    tef_dsp_ring_iq_stop_locked();
 
     tef_i2c_lock();
     err = tef_send_cmd(MOD_AUDIO, AUDIO_SET_MUTE, 1, 1);
@@ -1291,7 +1512,7 @@ static esp_err_t tef_patch_mode_locked(tef_patch_variant_t variant)
     if ((s_patch_variant & TEF_PATCH_AIR) != (variant & TEF_PATCH_AIR)) {
         return ESP_ERR_INVALID_ARG;
     }
-    tef_live_iq_stop_locked();
+    tef_dsp_ring_iq_stop_locked();
 
     const bool v102 = (s_patch_version == TEF_VERSION_V102);
     const uint16_t off = v102 ? 0x3FFF : 0xDFFF;
@@ -1355,7 +1576,7 @@ static esp_err_t tef_use_patch(tef_patch_variant_t variant, bool fm)
     if (s_patch_variant == variant && !(fm && s_patch_shared)) {
         return ESP_OK;
     }
-    // Live IQ patch layers differ between AM/NFM (V102) and AM/SSB (V205), so
+    // DSP Ring IQ patch layers differ between AM/NFM (V102) and AM/SSB (V205), so
     // never fast-switch across those bits via tef6686_patch_mode().
     const tef_patch_variant_t live_bits =
         (tef_patch_variant_t)(TEF_PATCH_LIVE | TEF_PATCH_LIVE_AUDIO);
@@ -1506,9 +1727,9 @@ esp_err_t tef6686_get_op_status(uint8_t *bootstatus)
 
 static esp_err_t tef_set_fm_khz_internal(uint8_t khz, bool force);
 
-static bool tef_live_iq_armed_on_current_patch(void)
+static bool tef_dsp_ring_iq_armed_on_current_patch(void)
 {
-    return s_live_iq.armed && s_live_iq.generation == s_patch_generation;
+    return s_dsp_ring_iq.armed && s_dsp_ring_iq.generation == s_patch_generation;
 }
 
 esp_err_t tef6686_tune_fm(uint32_t freq_khz)
@@ -1711,7 +1932,7 @@ static esp_err_t tef_set_freq_fine(unsigned int frequency_khz, uint8_t hundredth
     const bool is_nfm = (demod == TEF_DEMOD_NFM);
     tef_patch_variant_t variant = (air ? TEF_PATCH_AIR : TEF_PATCH_NORMAL) |
                                   (is_nfm ? TEF_PATCH_NFM : TEF_PATCH_SSB);
-    if (preserve_live_patch || tef_live_iq_armed_on_current_patch()) {
+    if (preserve_live_patch || tef_dsp_ring_iq_armed_on_current_patch()) {
         const tef_patch_variant_t live_bits =
             (tef_patch_variant_t)(TEF_PATCH_LIVE | TEF_PATCH_LIVE_AUDIO);
         const tef_patch_variant_t current_live = s_patch_variant & live_bits;
@@ -1889,7 +2110,7 @@ static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
             tef_patch_variant_t air_var = TEF_PATCH_AIR;
             const tef_patch_variant_t live_bits =
                 (tef_patch_variant_t)(TEF_PATCH_LIVE | TEF_PATCH_LIVE_AUDIO);
-            if ((preserve_live_patch || tef_live_iq_armed_on_current_patch()) &&
+            if ((preserve_live_patch || tef_dsp_ring_iq_armed_on_current_patch()) &&
                 (s_patch_variant & ~live_bits) == TEF_PATCH_AIR &&
                 (s_patch_variant & live_bits) != 0) {
                 air_var |= s_patch_variant & live_bits;
@@ -1957,7 +2178,7 @@ static esp_err_t tef_tune_hz_locked(uint32_t freq_hz, tef_demod_t demod,
         tef_patch_variant_t am_var = TEF_PATCH_NORMAL;
         const tef_patch_variant_t live_bits =
             (tef_patch_variant_t)(TEF_PATCH_LIVE | TEF_PATCH_LIVE_AUDIO);
-        if ((preserve_live_patch || tef_live_iq_armed_on_current_patch()) &&
+        if ((preserve_live_patch || tef_dsp_ring_iq_armed_on_current_patch()) &&
             (s_patch_variant & ~live_bits) == TEF_PATCH_NORMAL &&
             (s_patch_variant & live_bits) != 0) {
             am_var |= s_patch_variant & live_bits;
@@ -2641,28 +2862,79 @@ static bool tef_live_op_write_mem_fast(void *ctx, uint16_t addr, uint16_t value)
     return tef_write_memory_now(addr, value) == ESP_OK;
 }
 
-static bool tef_live_op_read_four(void *ctx, uint16_t addr, int16_t out[4], bool v205)
+static bool tef_live_op_read_burst(void *ctx, uint16_t addr, int16_t *out,
+                                   uint16_t words, bool v205)
 {
     (void)ctx;
+    if (!out || (words != 4U && words != 8U && words != 16U)) {
+        return false;
+    }
     uint8_t cmd[7] = {
         0xFA, 0x81, 0x01, 0x00, v205 ? 0x00U : 0x10U,
         (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF),
     };
-    uint8_t rx[8] = {0};
+    uint8_t rx[32] = {0};
+    const uint16_t rx_len = (uint16_t)(words * 2U);
     tef_i2c_lock();
+#if TEF_I2C_FAST_PATH_ENABLED
+    if (words == 4U) {
+        const tef_i2c_fast_result_t fast =
+            tef_i2c_fast_read8(cmd[4], addr, rx);
+        if (fast == TEF_I2C_FAST_OK) {
+            tef_i2c_unlock();
+            for (uint16_t i = 0; i < words; i++) {
+                out[i] = (int16_t)((uint16_t)(((uint16_t)rx[i * 2] << 8) |
+                                              rx[i * 2 + 1]));
+            }
+            return true;
+        }
+        if (fast == TEF_I2C_FAST_FAIL) {
+            if (s_i2c_fast.fail_streak < TEF_I2C_FAST_FAIL_LATCH_COUNT) {
+                s_i2c_fast.fail_streak++;
+            }
+            if (s_i2c_fast.fail_streak >= TEF_I2C_FAST_FAIL_LATCH_COUNT) {
+                s_i2c_fast.disabled = true;
+            }
+            esp_err_t reset_err = i2c_master_bus_reset(s_bus);
+            if (reset_err != ESP_OK) {
+                ESP_LOGE(TAG, "I2C fast path bus reset failed: %s",
+                         esp_err_to_name(reset_err));
+            }
+            ESP_LOGW(TAG, "I2C fast path failed (%u/%u, %" PRIu32
+                     " reads); using IDF driver fallback",
+                     (unsigned)s_i2c_fast.fail_streak,
+                     (unsigned)TEF_I2C_FAST_FAIL_LATCH_COUNT,
+                     s_i2c_fast.ok_reads);
+        }
+    }
+#endif
     // ESP-IDF i2c_master timeout parameter is in milliseconds.
+    // TEF6686 reference drivers issue the command header and response as two
+    // separate I2C transactions (STOP then START), not a repeated-START read.
     esp_err_t err = i2c_master_transmit(s_dev, cmd, sizeof(cmd), 100);
     if (err == ESP_OK) {
-        err = i2c_master_receive(s_dev, rx, sizeof(rx), 100);
+        err = i2c_master_receive(s_dev, rx, rx_len, 100);
     }
     tef_i2c_unlock();
     if (err != ESP_OK) {
         return false;
     }
-    for (int i = 0; i < 4; i++) {
+    for (uint16_t i = 0; i < words; i++) {
         out[i] = (int16_t)((uint16_t)(((uint16_t)rx[i * 2] << 8) | rx[i * 2 + 1]));
     }
     return true;
+}
+
+static void tef_live_op_lock(void *ctx)
+{
+    (void)ctx;
+    tef_i2c_lock();
+}
+
+static void tef_live_op_unlock(void *ctx)
+{
+    (void)ctx;
+    tef_i2c_unlock();
 }
 
 static void tef_live_op_delay_ms(void *ctx, uint32_t ms)
@@ -2694,61 +2966,63 @@ static uint32_t tef_live_op_now_us(void *ctx)
     return (uint32_t)esp_timer_get_time();
 }
 
-static const tef_live_iq_ops_t s_live_iq_ops = {
+static const tef_dsp_ring_iq_ops_t s_dsp_ring_iq_ops = {
     .ctx = NULL,
     .read_mem = tef_live_op_read_mem,
     .write_mem = tef_live_op_write_mem,
     .write_mem_fast = tef_live_op_write_mem_fast,
-    .read_four = tef_live_op_read_four,
+    .read_burst = tef_live_op_read_burst,
     .delay_ms = tef_live_op_delay_ms,
     .delay_us = tef_live_op_delay_us,
     .now_ms = tef_live_op_now_ms,
     .now_us = tef_live_op_now_us,
+    .lock = tef_live_op_lock,
+    .unlock = tef_live_op_unlock,
 };
 
-bool tef6686_live_iq_is_supported(void)
+bool tef6686_dsp_ring_iq_is_supported(void)
 {
     return s_patch_version == TEF_VERSION_V102 || s_patch_version == TEF_VERSION_V205;
 }
 
-bool tef6686_live_iq_is_experimental(void)
+bool tef6686_dsp_ring_iq_is_experimental(void)
 {
     return s_patch_version == TEF_VERSION_V205;
 }
 
-int tef6686_live_iq_last_error(void)
+int tef6686_dsp_ring_iq_last_error(void)
 {
-    return s_live_iq_last_error;
+    return s_dsp_ring_iq_last_error;
 }
 
-static void tef_live_iq_stop_locked(void)
+static void tef_dsp_ring_iq_stop_locked(void)
 {
     if (!s_initialized) {
-        tef_live_iq_init(&s_live_iq);
+        tef_dsp_ring_iq_init(&s_dsp_ring_iq);
         return;
     }
-    if (s_live_iq.armed || s_live_iq.vector_saved || s_live_iq.gain_saved) {
-        tef_live_iq_end(&s_live_iq, &s_live_iq_ops, s_patch_generation);
-        if (s_live_iq.last_error != 0) {
-            s_live_iq_last_error = s_live_iq.last_error;
-            ESP_LOGW(TAG, "Live IQ disarm warning: code=%d", s_live_iq.last_error);
+    if (s_dsp_ring_iq.armed || s_dsp_ring_iq.vector_saved || s_dsp_ring_iq.gain_saved) {
+        tef_dsp_ring_iq_end(&s_dsp_ring_iq, &s_dsp_ring_iq_ops, s_patch_generation);
+        if (s_dsp_ring_iq.last_error != 0) {
+            s_dsp_ring_iq_last_error = s_dsp_ring_iq.last_error;
+            ESP_LOGW(TAG, "DSP Ring IQ disarm warning: code=%d", s_dsp_ring_iq.last_error);
         }
     }
 }
 
-void tef6686_live_iq_stop(void)
+void tef6686_dsp_ring_iq_stop(void)
 {
     tef_state_lock();
-    tef_live_iq_stop_locked();
+    tef_dsp_ring_iq_stop_locked();
     tef_state_unlock();
 }
 
-static esp_err_t tef_live_iq_restore_patch_locked(bool *out_reloaded)
+static esp_err_t tef_dsp_ring_iq_restore_patch_locked(bool *out_reloaded)
 {
     if (out_reloaded) {
         *out_reloaded = false;
     }
-    tef_live_iq_stop_locked();
+    tef_dsp_ring_iq_stop_locked();
     if (!s_initialized || s_iq_active || s_disc_active) {
         return ESP_OK;
     }
@@ -2765,12 +3039,12 @@ static esp_err_t tef_live_iq_restore_patch_locked(bool *out_reloaded)
 
     esp_err_t err = tef_patch_load_locked(target_var, true);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Live IQ exit fast restore failed (var=0x%X), retrying slow: %s",
+        ESP_LOGW(TAG, "DSP Ring IQ exit fast restore failed (var=0x%X), retrying slow: %s",
                  (unsigned)target_var, esp_err_to_name(err));
         err = tef_patch_load_locked(target_var, false);
     }
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Live IQ exit restore patch failed (var=0x%X): %s",
+        ESP_LOGE(TAG, "DSP Ring IQ exit restore patch failed (var=0x%X): %s",
                  (unsigned)target_var, esp_err_to_name(err));
         return err;
     }
@@ -2781,25 +3055,25 @@ static esp_err_t tef_live_iq_restore_patch_locked(bool *out_reloaded)
         esp_err_t terr = tef_tune_hz_locked(saved_freq_hz, saved_demod,
                                             saved_pitch, saved_rev, saved_shift, false);
         if (terr != ESP_OK) {
-            ESP_LOGW(TAG, "Live IQ exit re-tune failed (freq=%" PRIu32 " demod=%d): %s",
+            ESP_LOGW(TAG, "DSP Ring IQ exit re-tune failed (freq=%" PRIu32 " demod=%d): %s",
                      saved_freq_hz, (int)saved_demod, esp_err_to_name(terr));
             return terr;
         }
     }
-    ESP_LOGI(TAG, "Live IQ exited: restored patch var=0x%X chip=V%d",
+    ESP_LOGI(TAG, "DSP Ring IQ exited: restored patch var=0x%X chip=V%d",
              (unsigned)s_patch_variant, (int)s_patch_version);
     return ESP_OK;
 }
 
-esp_err_t tef6686_live_iq_exit(bool *out_reloaded)
+esp_err_t tef6686_dsp_ring_iq_exit(bool *out_reloaded)
 {
     tef_state_lock();
-    esp_err_t err = tef_live_iq_restore_patch_locked(out_reloaded);
+    esp_err_t err = tef_dsp_ring_iq_restore_patch_locked(out_reloaded);
     tef_state_unlock();
     return err;
 }
 
-static int32_t tef_live_iq_center_hz(void)
+static int32_t tef_dsp_ring_iq_center_hz(void)
 {
     const uint32_t freq_hz = s_current_freq_hz ? s_current_freq_hz : (s_current_freq * 1000U);
     if (s_current_band == TEF_BAND_AIR) {
@@ -2815,26 +3089,25 @@ static int32_t tef_live_iq_center_hz(void)
     return (int32_t)((s_last_fine_tuned ? s_last_fine_tuned : (long)freq_hz) + 500L);
 }
 
-esp_err_t tef6686_live_iq_capture(bool force_now, tef_live_iq_raw_t *out)
+static void tef_dsp_ring_iq_rollback_locked(bool reloaded_for_live, int saved_code)
 {
-    if (!out) {
-        return ESP_ERR_INVALID_ARG;
+    if (reloaded_for_live || (s_patch_variant & TEF_PATCH_LIVE) != 0) {
+        (void)tef_dsp_ring_iq_restore_patch_locked(NULL);
+        s_dsp_ring_iq_last_error = saved_code;
     }
-    memset(out, 0, sizeof(*out));
+}
 
-    tef_state_lock();
-    esp_err_t ret = ESP_OK;
-    if (!s_initialized || !tef6686_live_iq_is_supported()) {
-        ret = ESP_ERR_NOT_SUPPORTED;
-        goto out;
+static esp_err_t tef_dsp_ring_iq_prepare_locked(void)
+{
+    if (!s_initialized || !tef6686_dsp_ring_iq_is_supported()) {
+        return ESP_ERR_NOT_SUPPORTED;
     }
     if (tef_fm_demod_path() || s_polar_active || s_iq_active || s_disc_active) {
-        tef_live_iq_stop_locked();
+        tef_dsp_ring_iq_stop_locked();
         if ((s_patch_variant & TEF_PATCH_LIVE) != 0 && !s_iq_active && !s_disc_active) {
-            (void)tef_live_iq_restore_patch_locked(NULL);
+            (void)tef_dsp_ring_iq_restore_patch_locked(NULL);
         }
-        ret = ESP_ERR_INVALID_STATE;
-        goto out;
+        return ESP_ERR_INVALID_STATE;
     }
 
     const bool is_air = (s_current_band == TEF_BAND_AIR);
@@ -2854,82 +3127,147 @@ esp_err_t tef6686_live_iq_capture(bool force_now, tef_live_iq_raw_t *out)
     bool reloaded_for_live = false;
 
     if (s_patch_variant != want_var) {
-        tef_live_iq_stop_locked();
+        tef_dsp_ring_iq_stop_locked();
         esp_err_t err = tef_patch_load_locked(want_var, true);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "Live IQ fast patch load failed (var=0x%X), retrying slow: %s",
+            ESP_LOGW(TAG, "DSP Ring IQ fast patch load failed (var=0x%X), retrying slow: %s",
                      (unsigned)want_var, esp_err_to_name(err));
             err = tef_patch_load_locked(want_var, false);
         }
         if (err != ESP_OK) {
-            s_live_iq_last_error = 1;
-            ret = err;
-            goto rollback;
+            s_dsp_ring_iq_last_error = 1;
+            tef_dsp_ring_iq_rollback_locked(reloaded_for_live, 1);
+            return err;
         }
         reloaded_for_live = true;
         err = tef_tune_hz_locked(saved_freq_hz, saved_demod, saved_pitch, saved_rev, saved_shift, true);
         if (err != ESP_OK) {
-            s_live_iq_last_error = 1;
-            ret = err;
-            goto rollback;
+            s_dsp_ring_iq_last_error = 1;
+            tef_dsp_ring_iq_rollback_locked(reloaded_for_live, 1);
+            return err;
         }
         if (s_patch_variant != want_var) {
-            ESP_LOGE(TAG, "Live IQ patch invariant broken after tune: got=0x%X want=0x%X",
+            ESP_LOGE(TAG, "DSP Ring IQ patch invariant broken after tune: got=0x%X want=0x%X",
                      (unsigned)s_patch_variant, (unsigned)want_var);
-            s_live_iq_last_error = 1;
-            ret = ESP_ERR_INVALID_STATE;
-            goto rollback;
+            s_dsp_ring_iq_last_error = 1;
+            tef_dsp_ring_iq_rollback_locked(reloaded_for_live, 1);
+            return ESP_ERR_INVALID_STATE;
         }
         vTaskDelay(pdMS_TO_TICKS(15) + 1U);
     }
 
-    if (!s_live_iq.armed || s_live_iq.generation != s_patch_generation ||
-        s_live_iq.nfm != is_nfm || s_live_iq.ssb_patch != is_ssb) {
-        if (!tef_live_iq_begin(&s_live_iq, &s_live_iq_ops, (uint16_t)s_patch_version,
+    if (!s_dsp_ring_iq.armed || s_dsp_ring_iq.generation != s_patch_generation ||
+        s_dsp_ring_iq.nfm != is_nfm || s_dsp_ring_iq.ssb_patch != is_ssb) {
+        if (!tef_dsp_ring_iq_begin(&s_dsp_ring_iq, &s_dsp_ring_iq_ops, (uint16_t)s_patch_version,
                                s_patch_generation, is_nfm, is_ssb)) {
-            int code = s_live_iq.last_error;
-            s_live_iq_last_error = code;
-            ESP_LOGW(TAG, "Live IQ begin failed: code=%d chip=V%d var=0x%X%s",
+            int code = s_dsp_ring_iq.last_error;
+            s_dsp_ring_iq_last_error = code;
+            ESP_LOGW(TAG, "DSP Ring IQ begin failed: code=%d chip=V%d var=0x%X%s",
                      code, (int)s_patch_version, (unsigned)s_patch_variant,
                      is_v205 ? " [EXPERIMENTAL/UNVERIFIED_ON_V205_SILICON]" : "");
-            ret = ESP_ERR_INVALID_RESPONSE;
-            goto rollback;
+            tef_dsp_ring_iq_rollback_locked(reloaded_for_live, code);
+            return ESP_ERR_INVALID_RESPONSE;
         }
-        s_live_iq_last_error = 0;
-        ESP_LOGI(TAG, "Live IQ armed: chip=V%d var=0x%X nfm=%d ssb=%d%s",
+        s_dsp_ring_iq_last_error = 0;
+        ESP_LOGI(TAG, "DSP Ring IQ armed: chip=V%d var=0x%X nfm=%d ssb=%d%s",
                  (int)s_patch_version, (unsigned)s_patch_variant,
                  is_nfm ? 1 : 0, is_ssb ? 1 : 0,
                  is_v205 ? " [EXPERIMENTAL/UNVERIFIED_ON_V205_SILICON]" : "");
     }
+    return ESP_OK;
+}
 
-    const int32_t center_hz = tef_live_iq_center_hz();
-    if (!tef_live_iq_poll(&s_live_iq, &s_live_iq_ops, s_patch_generation,
+static esp_err_t tef_dsp_ring_iq_poll_locked(bool force_now, tef_dsp_ring_iq_raw_t *out)
+{
+    const bool is_v205 = (s_patch_version == TEF_VERSION_V205);
+    const int32_t center_hz = tef_dsp_ring_iq_center_hz();
+    if (!tef_dsp_ring_iq_poll(&s_dsp_ring_iq, &s_dsp_ring_iq_ops, s_patch_generation,
                           center_hz, force_now, out)) {
-        int code = s_live_iq.last_error;
-        s_live_iq_last_error = code;
-        if (s_live_iq.failed) {
-            ESP_LOGW(TAG, "Live IQ poll fault: code=%d%s",
+        int code = s_dsp_ring_iq.last_error;
+        s_dsp_ring_iq_last_error = code;
+        if (s_dsp_ring_iq.failed) {
+            ESP_LOGW(TAG, "DSP Ring IQ poll fault: code=%d%s",
                      code, is_v205 ? " [EXPERIMENTAL/UNVERIFIED_ON_V205_SILICON]" : "");
             if (code == 13 || (s_patch_variant & TEF_PATCH_LIVE) != 0) {
-                (void)tef_live_iq_restore_patch_locked(NULL);
-                s_live_iq_last_error = code;
+                (void)tef_dsp_ring_iq_restore_patch_locked(NULL);
+                s_dsp_ring_iq_last_error = code;
             }
-            ret = ESP_ERR_INVALID_RESPONSE;
-            goto out;
+            return ESP_ERR_INVALID_RESPONSE;
         }
-        ret = ESP_ERR_NOT_FOUND;
+        return ESP_ERR_NOT_FOUND;
+    }
+    s_dsp_ring_iq_last_error = 0;
+    return ESP_OK;
+}
+
+esp_err_t tef6686_dsp_ring_iq_capture(bool force_now, tef_dsp_ring_iq_raw_t *out)
+{
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+
+    tef_state_lock();
+    esp_err_t ret = tef_dsp_ring_iq_prepare_locked();
+    if (ret == ESP_OK) {
+        ret = tef_dsp_ring_iq_poll_locked(force_now, out);
+    }
+    tef_state_unlock();
+    return ret;
+}
+
+esp_err_t tef6686_dsp_ring_iq_stream_begin(void)
+{
+    tef_state_lock();
+    esp_err_t err = tef_dsp_ring_iq_prepare_locked();
+    tef_state_unlock();
+    return err;
+}
+
+esp_err_t tef6686_dsp_ring_iq_stream_next(tef_dsp_ring_iq_raw_t *out)
+{
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+
+    tef_state_lock();
+    esp_err_t ret = ESP_OK;
+    if (!s_initialized || !tef6686_dsp_ring_iq_is_supported()) {
+        ret = ESP_ERR_NOT_SUPPORTED;
         goto out;
     }
-    s_live_iq_last_error = 0;
-    ret = ESP_OK;
-    goto out;
-
-rollback:
-    if (reloaded_for_live || (s_patch_variant & TEF_PATCH_LIVE) != 0) {
-        int saved_code = s_live_iq_last_error;
-        (void)tef_live_iq_restore_patch_locked(NULL);
-        s_live_iq_last_error = saved_code;
+    if (tef_fm_demod_path() || s_polar_active || s_iq_active || s_disc_active) {
+        tef_dsp_ring_iq_stop_locked();
+        if ((s_patch_variant & TEF_PATCH_LIVE) != 0 && !s_iq_active && !s_disc_active) {
+            (void)tef_dsp_ring_iq_restore_patch_locked(NULL);
+        }
+        ret = ESP_ERR_INVALID_STATE;
+        goto out;
     }
+
+    // Keep per-block state safety checks if tuning/demod changed mid-stream.
+    const bool is_air = (s_current_band == TEF_BAND_AIR);
+    const bool is_nfm = (s_demod == TEF_DEMOD_NFM);
+    const bool is_ssb = (s_demod != TEF_DEMOD_AM && s_demod != TEF_DEMOD_NFM);
+    const tef_patch_variant_t want_var =
+        (is_air ? TEF_PATCH_AIR : TEF_PATCH_NORMAL) |
+        (is_nfm ? TEF_PATCH_NFM : (is_ssb ? TEF_PATCH_SSB : 0)) |
+        TEF_PATCH_LIVE;
+    if (s_patch_variant != want_var ||
+        !s_dsp_ring_iq.armed || s_dsp_ring_iq.generation != s_patch_generation ||
+        s_dsp_ring_iq.nfm != is_nfm || s_dsp_ring_iq.ssb_patch != is_ssb) {
+        tef_dsp_ring_iq_stop_locked();
+        if ((s_patch_variant & TEF_PATCH_LIVE) != 0) {
+            int saved_code = s_dsp_ring_iq_last_error;
+            (void)tef_dsp_ring_iq_restore_patch_locked(NULL);
+            s_dsp_ring_iq_last_error = saved_code;
+        }
+        ret = ESP_ERR_INVALID_STATE;
+        goto out;
+    }
+
+    ret = tef_dsp_ring_iq_poll_locked(true, out);
 out:
     tef_state_unlock();
     return ret;
@@ -2970,8 +3308,8 @@ esp_err_t tef6686_get_capabilities(tef_capabilities_t *out)
     out->supports_fmsi = s_fmsi_supported;
     out->fmsi_unlocked = s_fmsi_unlocked;
     out->supports_mpx_spectrum = valid;
-    out->supports_live_iq = valid;
-    out->live_iq_experimental = v205;
+    out->supports_dsp_ring_iq = valid;
+    out->dsp_ring_iq_experimental = v205;
     out->chip_model = s_original_device_id;
     out->active_device_id = s_active_device_id;
     out->am_filter_count = TEF6686_AM_FILTER_COUNT;
@@ -3204,7 +3542,7 @@ static esp_err_t tef_iq_patch_load_raw(tef_iq_mode_t mode, bool fast)
     s_patch_variant = TEF_PATCH_IQ;
     s_patch_shared = false;
     s_patch_generation++;
-    tef_live_iq_init(&s_live_iq);
+    tef_dsp_ring_iq_init(&s_dsp_ring_iq);
     tef_own_filters_gone();
     tef_polar_reset_state();
     s_mpx_hook_armed = false;
@@ -3406,7 +3744,7 @@ static esp_err_t tef_iq_memory_enter_locked(void)
     const int32_t saved_shift = s_last_rtty_shift_hz;
     bool reloaded = false;
 
-    tef_live_iq_stop_locked();
+    tef_dsp_ring_iq_stop_locked();
     if (s_patch_variant != want_var) {
         esp_err_t err = tef_patch_load_locked(want_var, true);
         if (err != ESP_OK) {
@@ -3430,13 +3768,13 @@ static esp_err_t tef_iq_memory_enter_locked(void)
         }
         vTaskDelay(pdMS_TO_TICKS(15) + 1U);
     }
-    if (!s_live_iq.armed || s_live_iq.generation != s_patch_generation ||
-        s_live_iq.nfm != is_nfm || s_live_iq.ssb_patch != is_ssb) {
-        if (!tef_live_iq_audio_begin(&s_live_iq, &s_live_iq_ops,
+    if (!s_dsp_ring_iq.armed || s_dsp_ring_iq.generation != s_patch_generation ||
+        s_dsp_ring_iq.nfm != is_nfm || s_dsp_ring_iq.ssb_patch != is_ssb) {
+        if (!tef_dsp_ring_iq_audio_begin(&s_dsp_ring_iq, &s_dsp_ring_iq_ops,
                                      (uint16_t)s_patch_version, s_patch_generation,
                                      is_nfm, is_ssb)) {
             ESP_LOGW(TAG, "Memory IQ arm failed: code=%d chip=V%d var=0x%X",
-                     s_live_iq.last_error, (int)s_patch_version, (unsigned)s_patch_variant);
+                     s_dsp_ring_iq.last_error, (int)s_patch_version, (unsigned)s_patch_variant);
             goto rollback;
         }
     }
@@ -3452,7 +3790,7 @@ static esp_err_t tef_iq_memory_enter_locked(void)
                                                 cells.memory_iq_q_cell);
         }
         if (err != ESP_OK) {
-            tef_live_iq_stop_locked();
+            tef_dsp_ring_iq_stop_locked();
             goto rollback;
         }
     }
@@ -3463,7 +3801,7 @@ static esp_err_t tef_iq_memory_enter_locked(void)
     return ESP_OK;
 
 rollback:
-    tef_live_iq_stop_locked();
+    tef_dsp_ring_iq_stop_locked();
     if (reloaded || (s_patch_variant & TEF_PATCH_LIVE_AUDIO) != 0) {
         (void)tef_iq_rollback_normal();
     }
@@ -3479,7 +3817,7 @@ static esp_err_t tef_iq_enter_locked(tef_iq_mode_t mode, int32_t offset_hz, uint
     if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
-    tef_live_iq_stop_locked();
+    tef_dsp_ring_iq_stop_locked();
     if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_MEMORY) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -3742,7 +4080,7 @@ static esp_err_t tef_disc_enter_locked(bool use_fm_28k_path, uint16_t am_bw_choi
     if (s_iq_active || s_disc_active) {
         return ESP_ERR_INVALID_STATE;
     }
-    tef_live_iq_stop_locked();
+    tef_dsp_ring_iq_stop_locked();
 
     const uint32_t freq_hz = s_current_freq_hz ? s_current_freq_hz
                                                : s_current_freq * 1000U;

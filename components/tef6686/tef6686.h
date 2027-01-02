@@ -3,7 +3,7 @@
 #include "esp_err.h"
 #include "tef6686_patch.h"
 #include "tef6686_iq_patch.h"
-#include "tef6686_live_iq.h"
+#include "tef6686_dsp_ring_iq.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -64,8 +64,8 @@ typedef struct {
     bool supports_fmsi;
     bool fmsi_unlocked;
     bool supports_mpx_spectrum;
-    bool supports_live_iq;
-    bool live_iq_experimental; // True for V205 dynamic probe (unverified on local silicon).
+    bool supports_dsp_ring_iq;
+    bool dsp_ring_iq_experimental; // True for V205 dynamic probe (unverified on local silicon).
     uint16_t chip_model;       // Original silicon ID before Tuner_Enable_All unlock.
     uint16_t active_device_id; // Active device ID reported after patch/unlock.
     uint8_t am_filter_count;
@@ -248,18 +248,26 @@ esp_err_t tef6686_mpx_capture(int8_t *samples, uint32_t *sample_rate_hz);
 // Returns ESP_ERR_INVALID_STATE in WFM/polar/IQ/DISC modes, ESP_ERR_NOT_FOUND
 // when throttled (force_now=false) or waiting for a varied frame, or
 // ESP_ERR_INVALID_RESPONSE when the DSP self-check rejects the hook.
-esp_err_t tef6686_live_iq_capture(bool force_now, tef_live_iq_raw_t *out);
-// Disarm the live I/Q DSP hook and restore saved DSP words (does not reload patch).
-void tef6686_live_iq_stop(void);
-// Disarm the live I/Q hook and, if a TEF_PATCH_LIVE image is currently loaded,
+esp_err_t tef6686_dsp_ring_iq_capture(bool force_now, tef_dsp_ring_iq_raw_t *out);
+
+// @IQ,stream: prepare the LIVE patch + L15 hook once, then trigger one
+// 128-pair capture per call without repeating patch reapply/begin work.
+// Each next() call revalidates mode/patch generation and keeps the per-block
+// engine clock/slot/ring/guard safety checks; failure restores the non-LIVE
+// patch exactly like a failed single capture.
+esp_err_t tef6686_dsp_ring_iq_stream_begin(void);
+esp_err_t tef6686_dsp_ring_iq_stream_next(tef_dsp_ring_iq_raw_t *out);
+// Disarm the DSP Ring IQ DSP hook and restore saved DSP words (does not reload patch).
+void tef6686_dsp_ring_iq_stop(void);
+// Disarm the DSP Ring IQ hook and, if a TEF_PATCH_LIVE image is currently loaded,
 // reload the matching non-LIVE patch and re-tune the active frequency/demod so
 // no stale LIVE/shared image can corrupt FM/AM/MPX/FMSI state.
 // Sets *out_reloaded (if non-NULL) to true when a patch reload occurred.
-esp_err_t tef6686_live_iq_exit(bool *out_reloaded);
-// Return the last diagnostic error code from tef_live_iq_begin/poll (0 = ok).
-int tef6686_live_iq_last_error(void);
-bool tef6686_live_iq_is_supported(void);
-bool tef6686_live_iq_is_experimental(void);
+esp_err_t tef6686_dsp_ring_iq_exit(bool *out_reloaded);
+// Return the last diagnostic error code from tef_dsp_ring_iq_begin/poll (0 = ok).
+int tef6686_dsp_ring_iq_last_error(void);
+bool tef6686_dsp_ring_iq_is_supported(void);
+bool tef6686_dsp_ring_iq_is_experimental(void);
 
 // --- Audio control ---
 

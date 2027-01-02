@@ -79,6 +79,9 @@ def test_html_css_structure():
           f"settings.html pairs 6 balanced cards in 3x2 grid (got {settings_cards})")
     check("settings_device_runtime" not in settings_html and "cardAudioDevice" not in settings_html,
           "Legacy mixed Device & USB Audio section dissolved")
+    ui_sources = index_html + settings_html + system_html + common_css + (HTML_DIR / "common.js").read_text(encoding="utf-8")
+    check("/audio" not in re.sub(r"/ws/audio|/api/audio-fanout|/api/audio-profile|/api/audio-enhancer", "", ui_sources),
+          "Web UI has no dead link to removed HTTP GET /audio")
     tuner_card_m = re.search(r'<section class="card form" id="cardTuner">(.*?)</section>', settings_html, re.S)
     check(tuner_card_m is not None and 'id="setAntenna"' in tuner_card_m.group(1),
           "Antenna 0/1 moved into Tuner & RF card")
@@ -96,41 +99,53 @@ def test_html_css_structure():
     check(not dupes, f"No duplicate DOM IDs in index.html (dupes={dupes})")
 
     required_ids = [
-        "conn", "conntext", "workModeBadge", "authState", "authLoginBtn", "authLogoutBtn",
-        "rawBanner", "rawBannerText", "rawBannerExit",
-        "bandBar", "bandOirtBtn", "bandAirBtn", "seekDownBtn", "tuneDownBtn",
-        "freq", "freqNum", "freqUnit", "freqInput", "tuneUpBtn", "seekUpBtn",
-        "stepRuler", "modeBar", "modeSep", "stereoPill", "bwPill", "seekPill", "tuneMsg",
-        "modeContextCard", "ctxTitle", "ctxCommonRow", "fmBwField", "fmCustomBw",
-        "fmsiBtn", "polarModeBtn", "amFilterField", "amFilter", "samSideBtn", "ssbAgcBtn",
-        "noMuteBtn", "polarState", "decoderPanel", "decoderToggleBtn", "decoderPitchBtn",
-        "decoderRttyBtn", "decoderReverseBtn", "decoderRunPill", "decoderMode",
-        "decoderCopyBtn", "decoderClearBtn", "decoderAutoScroll", "decoderText", "decoderMsg",
-        "discPanel", "discProfile", "exitDiscBtn", "discAnalogNote",
-        "iqPanel", "iqBw", "iqOffset", "exitIqBtn", "iqCapsHint", "iqAnalogHint",
-        "iqDraftHint", "iqGuideBaseline", "iqGuideExp", "v3Msg",
-        "audioCard", "audioBadge", "audioPlayBtn", "audioStopBtn", "audioMuteBtn",
-        "audioVol", "audioVolValue", "audioFmt", "audioRate", "audioBuf", "audioDrops",
-        "audioRawBadge", "audioReconnectBtn", "waveDrawer", "audioWave", "audioMsg",
-        "signalCard", "levelv", "levelfill", "snrv", "snrfill", "usn", "wam", "offset", "dev",
-        "rdsBox", "rdsps", "rdsrt", "rdspi", "rdspty", "rdsptyn", "rdsct", "rdstp", "rdsta",
-        "spectrumCard", "specTabMpx", "specTabSweep", "specBadge", "specMpxControls",
-        "specSweepControls", "specSweepBand", "specSweepAirOpt", "specSwBandField",
-        "specSwBand", "specSweepZoom", "specSweepBtn", "specSweepAutoBtn", "specSweepStopBtn",
-        "specSweepScaleBtn", "specSweepHoldBtn", "specCanvas", "specMpxMetrics",
-        "specHint", "specCursor", "specMsg",
+        "afList", "afRow", "agcSeg", "audioBadge", "audioBuf", "audioCard",
+        "audioDrops", "audioFmt", "audioMsg", "audioMuteBtn", "audioPlayBtn", "audioRate",
+        "audioRawBadge", "audioReconnectBtn", "audioTitleLbl", "audioVol", "audioVolValue", "authLoginBtn",
+        "authLogoutBtn", "authState", "bBw", "bOfs", "bSig", "bSnr",
+        "bUsn", "bWam", "bandMapBackdrop", "bandMapContent", "barBw", "barOfs",
+        "barSig", "barSnr", "barUsn", "barWam", "btnCopyFreq", "btnGoIq",
+        "btnGoSweep", "btnRawDisc", "btnRawExitInline", "btnRawIq", "bwChips", "closeBandMapBtn",
+        "conn", "decBar", "decClearBtn", "decLbl", "decLog", "decPitchBtn",
+        "decRevBtn", "decRttyBtn", "decSeg", "devAmLbl", "devCard", "devChip",
+        "devChipLbl", "devFmLbl", "devFw", "devFwLbl", "devHost", "devTitleLbl",
+        "devUpLbl", "dialCanvas", "dialTip", "discProfile", "dspRingIqEmptyState", "freqNum",
+        "freqUnit", "instExt", "iqBw", "iqOffset", "kvBler", "kvDev",
+        "kvMod", "kvPi", "kvPty", "kvTp", "langToggleBtn", "mBw",
+        "mOfs", "mSig", "mSnr", "mUsn", "mWam", "mainBandRow",
+        "modePills", "mpxDiffVal", "mpxPeakDev", "mpxPeakSub", "mpxPilotDb", "mpxPilotLabel",
+        "mpxPilotVal", "mpxPowerVal", "mpxRangeVal", "mpxRateVal", "mpxRdsDb", "mpxRdsVal",
+        "openBandMapBtn", "optCard", "optFmsi", "optNoMute", "optPolar", "optTitleLbl",
+        "presetCancelBtn", "presetDeleteBtn", "presetEditor", "presetLabelInput", "presetList", "presetMsg",
+        "presetSaveBtn", "presetSlotInput", "presetStarBtn", "presetsCard", "presetsCount", "presetsTitleLbl",
+        "quickScanBtn", "radioFreqBtn", "radioStage", "rawBanner", "rawBannerExit", "rawBannerText",
+        "rawCtlRow", "rdsCard", "rdsPs", "rdsRt", "rdsStatusLbl", "samSeg",
+        "scopeLabel", "seekDownBtn", "seekUpBtn", "specCanvas", "specCursor", "specLiveControls",
+        "specLiveTheme", "specLiveToggle", "specLiveWfClear", "specLiveZoom", "specMpxControls", "specMpxHold",
+        "specMpxMetrics", "specMpxReset", "specMpxSmooth", "specMpxToggle", "specMpxWaterfall", "specMpxWfClear",
+        "specMsg", "specStatusLine", "specSwBand", "specSweepAirOpt", "specSweepAutoBtn", "specSweepBand",
+        "specSweepBtn", "specSweepControls", "specSweepHoldBtn", "specSweepScaleBtn", "specSweepStopBtn", "specSweepZoom",
+        "specTabLive", "specTabMpx", "specTabRadio", "specTabSweep", "specTuneBar", "specView",
+        "specWfCanvas", "specWfCrosshair", "specWfReadout", "specWfWrap", "spectrumCard", "stageChip",
+        "stepSelect", "stereoBadge", "subBandRow", "tefWorkletSource", "tuneDownBtn", "tuneInput",
+        "tuneInputUnit", "tuneMsg", "tuneUpBtn", "uptime", "v3Msg", "v45Css",
+        "volWrap", "workModeBadge",
     ]
     missing_ids = [i for i in required_ids if i not in ids]
     check(not missing_ids, f"All {len(required_ids)} required DOM IDs preserved")
 
-    # Verify modeContextCard is seamlessly nested inside .card.hero.
-    hero_match = re.search(r'<section class="card hero">(.*?)</section>', index_html, re.S)
-    check(hero_match is not None, "Hero section found")
-    check('id="modeContextCard"' in hero_match.group(1),
-          "modeContextCard nested inside .card.hero")
+    # Verify v4.5 main stage structure: spectrumCard hosts the four tabs and shared views.
+    stage_match = re.search(r'<section class="stage" id="spectrumCard">(.*?)</section>', index_html, re.S)
+    check(stage_match is not None, "Spectrum stage section found")
+    stage_html = stage_match.group(1) if stage_match else ""
+    check(all(f'id="{tid}"' in stage_html for tid in ["specTabRadio", "specTabLive", "specTabSweep", "specTabMpx"]),
+          "Spectrum stage contains Radio/DSP Ring IQ/Sweep/MPX tabs")
+    check('id="radioStage"' in stage_html and 'id="specView"' in stage_html and 'id="specTuneBar"' in stage_html,
+          "Spectrum stage contains radioStage, shared specView, and unified tune strip")
+    check('id="stageChip"' in stage_html, "Spectrum stage status chip present inside stage")
 
     # Verify AIR option in sweep band select.
-    sel_match = re.search(r'<select id="specSweepBand">(.*?)</select>', index_html, re.S)
+    sel_match = re.search(r'<select[^>]*id="specSweepBand"[^>]*>(.*?)</select>', index_html, re.S)
     check(sel_match is not None, "specSweepBand select found")
     check('value="AIR"' in sel_match.group(1), "AIR option present in specSweepBand")
 
@@ -143,8 +158,9 @@ def test_html_css_structure():
     check('@media(max-width:959px)' in common_css, "Narrow/mobile media query < 960px present")
     check('grid-template-areas:"hero" "signal" "audio" "quickscan" "spectrum"' in common_css,
           "Mobile < 960px prioritizes hero -> signal/RDS -> audio -> quickscan -> spectrum")
-    check('id="quickScanCard"' in index_html and 'id="presetsBar"' in index_html and 'id="iqWfBox"' in index_html,
-          "Merged 64-slot presets bar, quickScanCard, and Web IQ waterfall box all present")
+    check('id="presetsCard"' in index_html and 'id="presetEditor"' in index_html and 'id="quickScanBtn"' in index_html
+          and 'id="dspRingIqEmptyState"' in index_html and 'id="specWfCanvas"' in index_html,
+          "v4.5 presets card/editor, quick scan button, DSP Ring IQ empty state, and waterfall canvas present")
     check('touch-action:manipulation' in common_css,
           "Mobile touch-action:manipulation prevents double-tap zoom")
     check('min-height:44px' in common_css,
@@ -153,21 +169,23 @@ def test_html_css_structure():
           "Mobile horizontal scrolling prevents chip/button wrap overflow")
     check('label.field.audio-vol-field,label.field.audio-fmt-field' in common_css,
           "PC audio inline label specificity overrides global label.field")
-    check('id="instBar"' in index_html and 'id="smeterSegs"' in index_html and 'id="snrSegs"' in index_html,
-          "Instrument status bar and 24-seg S-Meter / 10-seg SNR present")
-    check('id="rdsecc"' in index_html and 'id="rdslps"' in index_html and 'id="rdsaf"' in index_html,
-          "Extended RDS badges (Long PS / ECC / AF / M/S) present")
-    check('id="mpxMaxDev"' in index_html and 'id="mpxLprVal"' in index_html and 'id="mpxLmrVal"' in index_html and 'id="mpxScaVal"' in index_html,
-          "FM MPX baseband sub-band analyzer telemetry cards present")
-    check('id="mpxRdsDetail"' in index_html and 'id="mpxRdsBler"' in index_html and 'id="mpxRdsGroups"' in index_html and 'id="mpxRdsFrames"' in index_html and 'id="mpxRdsAf"' in index_html,
-          "FM MPX deep RDS decoder panel (PS/Long PS/AF/EON/BLER/groups/frames) present")
-    check('id="specWfCanvas"' in index_html and 'id="specMpxWaterfall"' in index_html and 'id="mpxAuditGrid"' in index_html and 'id="mpxPilotRulerTrack"' in index_html and 'id="mpxDevDistBar"' in index_html,
-          "Audiophile MPX waterfall canvas, BS.412/Crest/Pilot ruler audit cards present")
-    check('id="mpxRdsRtPlus"' in index_html and 'id="mpxRdsDi"' in index_html and 'id="mpxRdsOda"' in index_html and 'id="mpxRdsTmc"' in index_html,
-          "RDS application layer UI (RT+/DI/ODA/TMC) present")
-    check('id="specMpxSmooth"' in index_html and 'id="mpxHarmonicsVal"' in index_html and 'id="mpxSubSnrChips"' in index_html and 'id="mpxRdsGeo"' in index_html and 'id="mpxRdsFrameFilter"' in index_html,
-          "Extreme MPX harmonics/SNR/smooth and RDS PI+ECC geo + raw frame filter present")
-    check('0-15k L+R' in index_html and '23-53k L-R (38k)' in index_html and '57k RDS' in index_html and '>60k SCA/RDS2' in index_html,
+    check('id="radioFreqBtn"' in index_html and 'id="freqNum"' in index_html and 'id="dialCanvas"' in index_html
+          and 'id="mSig"' in index_html and 'id="mSnr"' in index_html and 'id="barSig"' in index_html and 'id="barSnr"' in index_html,
+          "v4.5 radio hero frequency readout, dial canvas, and SIG/SNR meters present")
+    check('id="rdsCard"' in index_html and 'id="rdsPs"' in index_html and 'id="rdsRt"' in index_html
+          and 'id="kvPi"' in index_html and 'id="kvPty"' in index_html and 'id="kvBler"' in index_html,
+          "v4.5 RDS card with PS/RT and PI/PTY/BLER key-value grid present")
+    check(all(f'id="{mid}"' in index_html for mid in [
+        "mpxPeakDev", "mpxPeakSub", "mpxPilotVal", "mpxPilotDb", "mpxRdsVal",
+        "mpxRdsDb", "mpxPowerVal", "mpxRangeVal", "mpxDiffVal", "mpxRateVal"]),
+          "v4.5 FM MPX compact telemetry metrics row present")
+    check('id="specWfCanvas"' in index_html and 'id="specMpxWaterfall"' in index_html and 'id="specMpxMetrics"' in index_html
+          and 'id="specLiveControls"' in index_html and 'id="specSweepControls"' in index_html and 'id="specMpxControls"' in index_html,
+          "v4.5 spectrum HUDs, MPX metrics row, and shared waterfall canvas present")
+    check('id="specMpxSmooth"' in index_html and 'id="specMpxToggle"' in index_html and 'id="specMpxReset"' in index_html,
+          "v4.5 MPX start/smooth/reset controls present")
+    check("lbl:'L+R'" in index_html and "lbl:'38k L-R'" in index_html and "lbl:'31.25k'" in index_html
+          and "lbl:'RDS'" in index_html and "'73k'" in index_html,
           "FM MPX canvas sub-band zone labels present")
 
 
@@ -271,15 +289,19 @@ for (const k of [
 }
 
 // 3. Test AIR sweep helper functions extracted from index.html.
-const helperStart = mainSrc.indexOf('const SW_METER_BANDS=');
-const helperEnd = mainSrc.indexOf('function specInkRgb(');
+const swStart = mainSrc.indexOf('const SW_METER_BANDS =');
+const swEnd = mainSrc.indexOf('];', swStart) + 2;
+assert(swStart > 0 && swEnd > swStart, 'SW_METER_BANDS block not found');
+const helperStart = mainSrc.indexOf('function specPopulateSwBands()');
+const helperEnd = mainSrc.indexOf('function specDrawSweep(');
 assert(helperStart > 0 && helperEnd > helperStart, 'Sweep helper block not found');
-const sweepSrc = mainSrc.slice(helperStart, helperEnd);
+const sweepSrc = mainSrc.slice(swStart, swEnd) + '\n' + mainSrc.slice(helperStart, helperEnd);
 
 const domValues = { specSweepBand: 'CUR', specSweepZoom: '0', specSwBand: 'WINDOW' };
 const s2 = {
   currentBand: 'AIR',
   currentFreqKhz: 121500,
+  $: (id) => (id in domValues ? { value: domValues[id], options: [] } : null),
   document: {
     getElementById: (id) => (id in domValues ? { value: domValues[id] } : null),
   },
@@ -315,98 +337,46 @@ p = s2.specComputeSweepParams();
 assert.deepStrictEqual({ ...p }, { band: 'AIR', start_khz: 118000, end_khz: 137000, step_khz: 50 });
 
 // Frequency formatting for AIR / FM / SW.
-assert.strictEqual(s2.specFormatFreq('AIR', 118000), '118.00 MHz');
-assert.strictEqual(s2.specFormatFreq('AIR', 118025), '118.025 MHz');
-assert.strictEqual(s2.specFormatFreq('FM', 97500), '97.50 MHz');
-assert.strictEqual(s2.specFormatFreq('SW', 9500), '9500 kHz');
+assert.strictEqual(s2.specFormatSweepFreq('AIR', 118000), '118.00 MHz');
+assert.strictEqual(s2.specFormatSweepFreq('AIR', 118025), '118.025 MHz');
+assert.strictEqual(s2.specFormatSweepFreq('FM', 97500), '97.50 MHz');
+assert.strictEqual(s2.specFormatSweepFreq('SW', 9500), '9500 kHz');
 
-// 4. Test mpxAnalyzeBins() sub-band energy & SCA detection logic.
+// 4. Verify v4.5 DSP Ring IQ API wiring and render helpers are present.
+assert(mainSrc.includes('/api/spectrum/dsp-ring-iq'), 'DSP Ring IQ API path missing');
+assert(!mainSrc.includes('/api/spectrum/live-iq'), 'legacy live-iq API path still referenced');
+assert(mainSrc.includes('capabilities.dsp_ring_iq'), 'DSP Ring IQ capability gate missing');
+assert(mainSrc.includes('function dspRingIqStateKind(') && mainSrc.includes('function specDrawLive(')
+       && mainSrc.includes('function specLiveWfPush('), 'DSP Ring IQ render helpers missing');
+
+// 5. Verify v4.5 FM MPX compact telemetry bin mapping (mpxBinToDb/updateMpxMetrics).
 const mpxStart = mainSrc.indexOf('function mpxBinToDb(');
-const mpxEnd = mainSrc.indexOf('function specDrawMpx(');
-assert(mpxStart > 0 && mpxEnd > mpxStart, 'mpxAnalyzeBins block not found');
-const mpxBox = {};
+const mpxEnd = mainSrc.indexOf('async function specMpxTick(');
+assert(mpxStart > 0 && mpxEnd > mpxStart, 'v4.5 MPX metrics block not found');
+const mpxText = {};
+const mpxBox = { text: (id, value) => { mpxText[id] = value; }, L: (zh, en) => en };
 vm.runInNewContext(mainSrc.slice(mpxStart, mpxEnd), mpxBox);
+assert(Math.abs(mpxBox.mpxBinToDb(181, 60) - (-6)) < 1e-6, 'mpxBinToDb L+R -6 dB');
+assert(Math.abs(mpxBox.mpxBinToDb(131, 60) - (-21)) < 1e-6, 'mpxBinToDb pilot -21 dB');
 const bins = new Array(292).fill(11); // ~ -57 dB noise floor at 60 dB range
 bins[4 * 1] = 181;   // 1 kHz L+R peak = -6 dB
 bins[4 * 19] = 131;  // 19 kHz pilot peak = -21 dB
 bins[4 * 38] = 141;  // 38 kHz L-R peak = -18 dB
 bins[4 * 57] = 101;  // 57 kHz RDS peak = -30 dB
-const a1 = mpxBox.mpxAnalyzeBins(bins, 60, false);
-assert(a1 && Math.abs(a1.lprPeakDb - (-6)) < 0.2, 'L+R peak mismatch');
-assert(Math.abs(a1.pilotPeakDb - (-21)) < 0.2, '19k pilot peak mismatch');
-assert(Math.abs(a1.c38PeakDb - (-18)) < 0.2, '38k L-R peak mismatch');
-assert(Math.abs(a1.rdsPeakDb - (-30)) < 0.2, '57k RDS peak mismatch');
-assert.strictEqual(a1.scaActive, false, 'SCA should be inactive at floor');
-bins[4 * 67] = 111;  // 67 kHz SCA carrier = -27 dB (+30 dB above floor)
-const a2 = mpxBox.mpxAnalyzeBins(bins, 60, false);
-assert.strictEqual(a2.scaActive, true, 'SCA should trigger active above floor');
-
-// 5. Test audiophile MPX analyzer (BS.412, Crest Factor, Pilot ruler, parabolic peaks, cutoff, SCA/RDS2, slope, OIRT).
-// Build realistic 15 kHz cutoff FM spectrum with 19 kHz pilot, 38 kHz L-R, 57 kHz RDS, 67 kHz SCA.
-const audBins = new Array(292).fill(11); // -57 dB floor
-for (let i = 2; i <= 58; i++) audBins[i] = 141; // 0.5..14.5 kHz audio = -18 dB
-for (let i = 59; i <= 60; i++) audBins[i] = 101; // 15 kHz roll-off
-// 19 kHz pilot with slight offset to 19.05 kHz
-audBins[75] = 121; audBins[76] = 145; audBins[77] = 127;
-// 38 kHz subcarrier
-audBins[151] = 111; audBins[152] = 135; audBins[153] = 111;
-// 57 kHz RDS
-audBins[227] = 85; audBins[228] = 108; audBins[229] = 85;
-// 67 kHz SCA spike (+30 dB above floor)
-audBins[267] = 75; audBins[268] = 111; audBins[269] = 75;
-
-const aud1 = mpxBox.mpxAnalyzeAudiophile({
-  bins: audBins, range_db: 60, rate_hz: 162500, polar: false, oirt: false,
-  peak_dev_khz10: 720, pilot_khz: 6.75, rds_khz: 2.1, mpx_power_dbr: 0.0,
-  hi_sub_khz: 67.0, hi_sub_db: -27.0, hi_sub_prom_db: 30.0, hi_max_khz: 74.6
-}, { wam: 8, usn: 5 }, null, false);
-assert(aud1 && aud1.polarScale === false, 'Standard FM mode');
-assert(Math.abs(aud1.pilotPct - 9.0) < 0.05 && aud1.pilotStatus === 'ok', '9% pilot must be in ITU 8-10% spec');
-assert(aud1.crestDb !== null && aud1.crestDb > 13 && aud1.crestDb < 16, 'Crest factor in expected range: ' + aud1.crestDb);
-assert(aud1.peaks.pilotKhz !== null && Math.abs(aud1.peaks.pilotKhz - 19.0) < 0.15, '19k parabolic peak');
-assert(aud1.peaks.c38Khz !== null && Math.abs(aud1.peaks.c38Khz - 38.0) < 0.15, '38k parabolic peak');
-assert(aud1.peaks.rdsKhz !== null && Math.abs(aud1.peaks.rdsKhz - 57.0) < 0.15, '57k parabolic peak');
-assert.strictEqual(aud1.cutoff, '15k', 'Expected ~15 kHz standard audio cutoff, got ' + aud1.cutoff);
-assert.strictEqual(aud1.hiddenSub.alert, true, 'Expected 67 kHz SCA alert');
-assert(Math.abs(aud1.hiddenSub.freqKhz - 67.0) < 0.2, '67 kHz SCA peak freq');
-assert.strictEqual(aud1.multipath, 'ok', 'Clean signal should report ok multipath');
-assert(aud1.harmonics && aud1.harmonics.c38Vs19Db !== null && aud1.harmonics.rdsVs19Db !== null, '19k harmonic ratios computed');
-assert(aud1.subSnr && aud1.subSnr.pilot > 20 && aud1.subSnr.rds > 15 && aud1.subSnr.sca > 20, 'Subcarrier SNR computed');
-
-// 6. Test IEC 62106 PI + ECC country & coverage area decoder.
-const gDe = mpxBox.rdsParsePiEcc('D310', 'E0');
-assert(gDe && gDe.country === 'Germany' && gDe.coverage === 'Supra-reg.' && gDe.progRef === '10', 'Germany PI+ECC');
-const gCn = mpxBox.rdsParsePiEcc('C201', 'F0');
-assert(gCn && gCn.country === 'China' && gCn.coverage === 'National' && gCn.progRef === '01', 'China PI+ECC');
-const gUs = mpxBox.rdsParsePiEcc('5123', 'A0');
-assert(gUs && gUs.country === 'USA/VI/PR' && gUs.coverage === 'International', 'USA PI+ECC');
-const gNoEcc = mpxBox.rdsParsePiEcc('8042', '');
-assert(gNoEcc && gNoEcc.country === '' && gNoEcc.coverage === 'Local' && gNoEcc.progRef === '42', 'PI coverage without ECC');
-
-// 12 kHz cutoff test
-const cut12Bins = new Array(292).fill(11);
-for (let i = 2; i <= 46; i++) cut12Bins[i] = 141; // 0.5..11.5 kHz active, >12 kHz at floor
-const aud12 = mpxBox.mpxAnalyzeAudiophile({
-  bins: cut12Bins, range_db: 60, rate_hz: 162500, polar: false, oirt: false,
-  peak_dev_khz10: 500, pilot_khz: 5.0, rds_khz: 0.0, mpx_power_dbr: -1.0
-}, { wam: 42, usn: 12 }, null, false);
-assert.strictEqual(aud12.cutoff, '12k', 'Expected 12k cutoff, got ' + aud12.cutoff);
-assert.strictEqual(aud12.pilotStatus, 'low', '5.0 kHz pilot (<8%) should be low');
-assert.strictEqual(aud12.multipath, 'high', 'WAM=42 should trigger high multipath');
-
-// OIRT band auto-switch to 31.25 kHz polar ruler + 76 kHz RDS2/DARC backend spike test
-const oirtBins = new Array(292).fill(11);
-oirtBins[124] = 115; oirtBins[125] = 145; oirtBins[126] = 115; // 31.25 kHz polar subcarrier
-const audOirt = mpxBox.mpxAnalyzeAudiophile({
-  bins: oirtBins, range_db: 60, rate_hz: 168750, polar: false, oirt: true,
-  peak_dev_khz10: 500, pilot_khz: 4.5, rds_khz: 0.0, mpx_power_dbr: -2.0,
-  hi_sub_khz: 76.0, hi_sub_db: -31.0, hi_sub_prom_db: 26.0, hi_max_khz: 76.0
-}, { wam: 5, usn: 5 }, null, false);
-assert.strictEqual(audOirt.polarScale, true, 'OIRT band must auto-switch to 31.25 kHz polar scale');
-assert(audOirt.peaks.pilotKhz !== null && Math.abs(audOirt.peaks.pilotKhz - 31.25) < 0.15, '31.25k polar peak');
-assert.strictEqual(audOirt.peaks.c38Khz, null, 'OIRT polar hides 38k subcarrier');
-assert.strictEqual(audOirt.hiddenSub.alert, true, '76 kHz RDS2/DARC spike should alert');
-assert.strictEqual(audOirt.hiddenSub.tag, '76k RDS2/DARC', '76 kHz spike should be labeled 76k RDS2/DARC');
+mpxBox.updateMpxMetrics({
+  range_db: 60, rate_hz: 162500, peak_dev_khz10: 540, pilot_khz: 6.75,
+  rds_khz: 2.1, mpx_power_dbr: 0.0, bins,
+});
+assert.strictEqual(mpxText.mpxPeakDev, '54.0 kHz');
+assert.strictEqual(mpxText.mpxPeakSub, '72% / 75k');
+assert.strictEqual(mpxText.mpxPilotVal, '6.75 kHz');
+assert.strictEqual(mpxText.mpxRdsVal, '2.10 kHz');
+assert.strictEqual(mpxText.mpxPilotDb, '-21.0 dB');
+assert.strictEqual(mpxText.mpxRdsDb, '-30.0 dB');
+assert.strictEqual(mpxText.mpxDiffVal, '-12.0 dB');
+assert.strictEqual(mpxText.mpxPowerVal, '+0.0 dBr');
+assert.strictEqual(mpxText.mpxRangeVal, '-60 dB');
+assert.strictEqual(mpxText.mpxRateVal, '162.5 kHz');
 
 // 7. Test settings.html interactive logic (dirty tracker, password toggle, TCP status badge, toast).
 const mkEl = (id, props = {}) => {
@@ -588,7 +558,7 @@ assert.strictEqual(sDom.setDigitalAudioGain.disabled, true, 'Digital gain disabl
 assert.strictEqual(sDom.saveDigitalGainBtn.disabled, true, 'Save gain button disabled when I2S off');
 assert.strictEqual(sDom.audioEnhancerToggle.disabled, true, 'DSP toggle disabled when I2S off');
 
-console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), settings UI interactions, I2S pin templates/scope, AIR sweep, and audiophile MPX analyzer verified');
+console.log('NODE_OK: syntax, i18n (' + htmlKeys.length + ' keys), settings UI interactions, I2S pin templates/scope, AIR sweep, DSP Ring IQ wiring, and v4.5 MPX metrics verified');
 """
     tmp_js = ROOT / "build" / "_tmp_main_inline.js"
     tmp_settings_js = ROOT / "build" / "_tmp_settings_inline.js"
@@ -644,7 +614,7 @@ def test_backend_air_sweep_wiring():
             "freertos/FreeRTOS.h", "freertos/semphr.h", "freertos/task.h",
         ]:
             (td_path / hdr).write_text("/* host stub */\n", encoding="utf-8")
-        for src in ["tuner_spectrum.h", "tuner_spectrum.c"]:
+        for src in ["tuner_spectrum.h", "iq_spectrum.h", "tuner_spectrum.c"]:
             (td_path / src).write_text(
                 (ROOT / "components" / "tuner_frontend" / src).read_text(encoding="utf-8"),
                 encoding="utf-8",

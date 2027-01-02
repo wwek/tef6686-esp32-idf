@@ -55,7 +55,6 @@ typedef struct {
 
     // Network companion audio capabilities
     uint16_t http_port;
-    const char *audio_http;
     const char *audio_ws;
     uint16_t rtsp_port;
     bool rtp_push;
@@ -80,6 +79,81 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
 
 // Map DISC profile name ("nfm12".."fm48") to effective baseband bandwidth in Hz.
 uint32_t xdr_disc_profile_bw_hz(const char *profile_name);
+
+// 格式化 @INFO 动态运行态快照行（末尾增量携带 snr=<int>，保持 key=value 向后兼容）。
+// 成功返回写入字节数（含 '\n'，不含 NUL），参数非法或缓冲不足返回 0。
+size_t xdr_info_format_line(const char *band, const char *mode,
+                            uint32_t freq_hz, uint32_t bw_hz,
+                            const char *sig, const char *fmt,
+                            bool draft, int snr,
+                            char *out, size_t out_size);
+
+// 格式化 @SIG,iq,<submode> 回显行：当 is_mem 为 true 时携带 tap=i2s_mem，
+// 与 @IQ,meta 的 tap=dsp_ring 成对对应，并与 STM32 端格式保持一致；
+// 其他子模式（zero_if/offset6/offset8/offset12）维持原格式不变。
+// 成功返回写入字节数（含 '\n'，不含 NUL），参数非法或缓冲不足返回 0。
+size_t xdr_sig_format_iq_echo(const char *sub_name, bool is_mem,
+                              uint32_t fs_hz, int32_t center_hz,
+                              uint32_t bw_hz, bool draft,
+                              char *out, size_t out_size);
+
+// ---- @IQ direct DSP RAM (tap=dsp_ring, mode=snapshot|stream) helpers ---
+
+#define XDR_IQ_MAX_PAIRS          128U
+#define XDR_IQ_PAIRS_PER_LINE     16U
+#define XDR_IQ_LINE_MAX           256U
+#define XDR_IQ_STREAM_DEFAULT_BLOCKS 8U
+#define XDR_IQ_STREAM_MAX_BLOCKS     64U
+// Worst-case contiguous @IQ block text (meta + data lines + END) including
+// room for the trailing NUL terminator.
+#define XDR_IQ_BLOCK_TX_MAX \
+    (XDR_IQ_LINE_MAX * (2U + (XDR_IQ_MAX_PAIRS / XDR_IQ_PAIRS_PER_LINE)))
+
+// Parse the optional @IQ,read[,<pairs>] argument. NULL selects the default
+// 128 pairs; otherwise the string must be strict base-10 digits in 1..128.
+bool xdr_iq_parse_pairs(const char *text, uint8_t *out_pairs);
+
+// Parse the optional @IQ,stream[,<blocks>] argument. NULL selects the default
+// 8 blocks; otherwise the string must be strict base-10 digits in 1..64.
+bool xdr_iq_parse_stream_blocks(const char *text, uint32_t *out_blocks);
+
+// Format the @IQ,meta and @IQ,END header/trailer lines. The meta line has a
+// fixed field order (tap=dsp_ring, mode=snapshot included). Returns the number
+// of bytes written including '\n' (excluding NUL), or 0 on error/short buffer.
+size_t xdr_iq_format_meta_line(uint32_t seq, uint32_t pairs, uint32_t fs_hz,
+                               int32_t center_hz, bool inverted,
+                               char *out, size_t out_size);
+
+// Format the @IQ,stream meta line (tap=dsp_ring, mode=stream, 0-based block,
+// requested block count, and block-start offset in ms from stream start).
+size_t xdr_iq_format_stream_meta_line(uint32_t seq, uint32_t block_idx,
+                                      uint32_t blocks, uint32_t t_ms,
+                                      uint32_t pairs, uint32_t fs_hz,
+                                      int32_t center_hz, bool inverted,
+                                      char *out, size_t out_size);
+
+// Format the fixed @IQ,stream,end summary line. avg_block_ms is emitted with
+// one decimal place over attempted blocks (ok + failed).
+size_t xdr_iq_format_stream_end_line(uint32_t ok, uint32_t failed,
+                                     uint32_t elapsed_ms, uint32_t blocks,
+                                     char *out, size_t out_size);
+size_t xdr_iq_format_end_line(uint32_t seq, char *out, size_t out_size);
+
+// Format one @IQ,data,<seq>,<chunk>,<hex> line with little-endian int16 I/Q
+// samples (I then Q interleaved). Returns bytes written including '\n', or 0.
+size_t xdr_iq_format_data_line(uint32_t seq, uint32_t chunk_idx,
+                               const int16_t *iq, uint32_t first_pair,
+                               uint32_t pairs, char *out, size_t out_size);
+
+// Format an entire @IQ,stream block (meta + data lines + END) into one
+// contiguous NUL-terminated buffer, producing exactly the same bytes as
+// concatenating the individual line formatters. Returns bytes written
+// including the final '\n' (excluding NUL), or 0 on error/short buffer.
+size_t xdr_iq_format_stream_block(uint32_t seq, uint32_t block_idx,
+                                  uint32_t blocks, uint32_t t_ms,
+                                  const int16_t *iq, uint32_t pairs,
+                                  uint32_t fs_hz, int32_t center_hz,
+                                  bool inverted, char *out, size_t out_size);
 
 // Constant-time ASCII case-insensitive comparison for 40-char SHA-1 hex digests.
 bool xdr_ct_hex_equal_40(const char *a, const char *b);

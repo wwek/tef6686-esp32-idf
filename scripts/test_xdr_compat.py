@@ -157,7 +157,6 @@ int main(void) {
     cap.iq_zero_if = true;
     cap.iq_draft_q = true;
     cap.http_port = 80U;
-    cap.audio_http = cap.has_i2s ? "/audio" : "";
     cap.audio_ws = cap.has_i2s ? "/ws/audio" : "";
     cap.rtsp_port = cap.has_i2s ? 8554U : 0U;
     cap.rtp_push = cap.has_i2s;
@@ -219,7 +218,8 @@ int main(void) {
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@SYS", true)) == 0U);
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@DIAG", false)) == 0U);
     MUST(xdr_ext_required_perm("@DBG", false) == 0U);
-    MUST(xdr_ext_required_perm("@IQ", true) == 0U);
+    MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@IQ", true)) == XDR_PERM_TUNER_WRITE);
+    MUST((XDR_PERM_GUEST & xdr_ext_required_perm("@IQ", true)) == 0U);
     MUST(xdr_ext_required_perm("@DISC", true) == 0U);
     MUST(xdr_ext_required_perm("@FILTER", true) == 0U);
     MUST((XDR_PERM_REMOTE_OWNER & xdr_ext_required_perm("@CAP", false)) == XDR_PERM_READ);
@@ -273,10 +273,180 @@ int main(void) {
     MUST(xdr_ipv4_dest_is_allowed(0xC0A80132U));  // 192.168.1.50
     MUST(xdr_ipv4_dest_is_allowed(0x0A00000AU));  // 10.0.0.10
 
-    // 6) DISC profile bandwidth mapping
+    // 6) DISC profile bandwidth mapping & @SIG,iq echo formatting
     MUST(xdr_disc_profile_bw_hz("nfm12") == 12000U);
     MUST(xdr_disc_profile_bw_hz("fm48") == 48000U);
     MUST(xdr_disc_profile_bw_hz("off") == 0U);
+
+    // 验证 @SIG,iq,mem 回显携带 tap=i2s_mem，其余子模式保持原格式
+    char sig_line[160];
+    size_t sig_len = xdr_sig_format_iq_echo("mem", true, 48000U, 0, 40000U, true,
+                                            sig_line, sizeof(sig_line));
+    MUST(sig_len > 0U &&
+         strcmp(sig_line, "@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1\n") == 0);
+    sig_len = xdr_sig_format_iq_echo("zero_if", false, 48000U, 0, 12000U, true,
+                                     sig_line, sizeof(sig_line));
+    MUST(sig_len > 0U &&
+         strcmp(sig_line, "@SIG,iq,zero_if,fmt=complex_iq,fs=48000,center=0,bw=12000,draft=1\n") == 0);
+    sig_len = xdr_sig_format_iq_echo("offset8", false, 48000U, 8000, 17000U, true,
+                                     sig_line, sizeof(sig_line));
+    MUST(sig_len > 0U &&
+         strcmp(sig_line, "@SIG,iq,offset8,fmt=complex_iq,fs=48000,center=8000,bw=17000,draft=1\n") == 0);
+    MUST(xdr_sig_format_iq_echo(NULL, true, 48000U, 0, 40000U, true,
+                                sig_line, sizeof(sig_line)) == 0U);
+    MUST(xdr_sig_format_iq_echo("", true, 48000U, 0, 40000U, true,
+                                sig_line, sizeof(sig_line)) == 0U);
+    MUST(xdr_sig_format_iq_echo("mem", true, 48000U, 0, 40000U, true,
+                                sig_line, 16U) == 0U);
+
+    // 6a2) @INFO 动态快照增量携带 snr=，保持 key=value 向后兼容
+    char info_line[192];
+    size_t info_len = xdr_info_format_line("FM", "wfm", 87500000U, 236000U,
+                                           "off", "off", false, 23,
+                                           info_line, sizeof(info_line));
+    MUST(info_len > 0U &&
+         strcmp(info_line,
+                "@INFO,band=FM,mode=wfm,freq=87500000,bw=236000,sig=off,fmt=off,draft=0,snr=23\n") == 0);
+    // 负值 SNR 与 draft=1 也按整数原样输出
+    info_len = xdr_info_format_line("MW", "am", 7050000U, 12000U,
+                                    "iq", "complex_iq", true, -3,
+                                    info_line, sizeof(info_line));
+    MUST(info_len > 0U &&
+         strcmp(info_line,
+                "@INFO,band=MW,mode=am,freq=7050000,bw=12000,sig=iq,fmt=complex_iq,draft=1,snr=-3\n") == 0);
+    // 非法参数与缓冲不足安全返回 0
+    MUST(xdr_info_format_line(NULL, "wfm", 87500000U, 0U, "off", "off", false, 1,
+                              info_line, sizeof(info_line)) == 0U);
+    MUST(xdr_info_format_line("FM", "", 87500000U, 0U, "off", "off", false, 1,
+                              info_line, sizeof(info_line)) == 0U);
+    MUST(xdr_info_format_line("FM", "wfm", 87500000U, 0U, "off", "off", false, 1,
+                              info_line, 16U) == 0U);
+
+    // 6b) @IQ direct DSP snapshot: pairs parsing, meta/data/END formatting
+    uint8_t iq_pairs = 0;
+    MUST(xdr_iq_parse_pairs(NULL, &iq_pairs) && iq_pairs == 128U);
+    MUST(xdr_iq_parse_pairs("1", &iq_pairs) && iq_pairs == 1U);
+    MUST(xdr_iq_parse_pairs("128", &iq_pairs) && iq_pairs == 128U);
+    MUST(!xdr_iq_parse_pairs("0", &iq_pairs));
+    MUST(!xdr_iq_parse_pairs("129", &iq_pairs));
+    MUST(!xdr_iq_parse_pairs("-1", &iq_pairs));
+    MUST(!xdr_iq_parse_pairs("abc", &iq_pairs));
+    MUST(!xdr_iq_parse_pairs("12x", &iq_pairs));
+    MUST(!xdr_iq_parse_pairs("", &iq_pairs));
+
+    char iq_line[192];
+    size_t iq_len = xdr_iq_format_meta_line(7U, 3U, 40625U, 7050000, false,
+                                            iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U &&
+         strcmp(iq_line, "@IQ,meta,seq=7,tap=dsp_ring,mode=snapshot,pairs=3,fs=40625,center=7050000,inverted=0\n") == 0);
+    iq_len = xdr_iq_format_meta_line(9U, 128U, 42187U, -12000, true,
+                                     iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U &&
+         strcmp(iq_line, "@IQ,meta,seq=9,tap=dsp_ring,mode=snapshot,pairs=128,fs=42187,center=-12000,inverted=1\n") == 0);
+    iq_len = xdr_iq_format_end_line(9U, iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U && strcmp(iq_line, "@IQ,END,9\n") == 0);
+
+    const int16_t iq_samples[4] = { 0x0102, -2, (int16_t)0x8000, 0x7FFF };
+    iq_len = xdr_iq_format_data_line(9U, 0U, iq_samples, 0U, 2U,
+                                     iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U &&
+         strcmp(iq_line, "@IQ,data,9,0,0201feff0080ff7f\n") == 0);
+    // Reject out-of-range pair spans and undersized output buffers.
+    MUST(xdr_iq_format_data_line(1U, 0U, iq_samples, 127U, 2U,
+                                 iq_line, sizeof(iq_line)) == 0U);
+    MUST(xdr_iq_format_data_line(1U, 0U, iq_samples, 0U, 1U,
+                                 iq_line, 8U) == 0U);
+    // Full 16-pair chunk stays well below the 256-byte XDR TX buffer cap.
+    int16_t iq_full[4 * 16];
+    for (int i = 0; i < 64; i++) {
+        iq_full[i] = (int16_t)(i * 257 - 8000);
+    }
+    iq_len = xdr_iq_format_data_line(4294967295U, 7U, iq_full, 0U, 16U,
+                                     iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U && iq_len < 200U && iq_line[iq_len - 1U] == '\n');
+
+    // 6c) @IQ,stream multi-block helpers: blocks parsing, stream meta/summary formatting
+    uint32_t iq_stream_blocks = 0;
+    MUST(xdr_iq_parse_stream_blocks(NULL, &iq_stream_blocks) && iq_stream_blocks == 8U);
+    MUST(xdr_iq_parse_stream_blocks("1", &iq_stream_blocks) && iq_stream_blocks == 1U);
+    MUST(xdr_iq_parse_stream_blocks("8", &iq_stream_blocks) && iq_stream_blocks == 8U);
+    MUST(xdr_iq_parse_stream_blocks("64", &iq_stream_blocks) && iq_stream_blocks == 64U);
+    MUST(!xdr_iq_parse_stream_blocks("0", &iq_stream_blocks));
+    MUST(!xdr_iq_parse_stream_blocks("65", &iq_stream_blocks));
+    MUST(!xdr_iq_parse_stream_blocks("-1", &iq_stream_blocks));
+    MUST(!xdr_iq_parse_stream_blocks("abc", &iq_stream_blocks));
+    MUST(!xdr_iq_parse_stream_blocks("8x", &iq_stream_blocks));
+    MUST(!xdr_iq_parse_stream_blocks("", &iq_stream_blocks));
+
+    iq_len = xdr_iq_format_stream_meta_line(10U, 0U, 8U, 0U, 128U, 40625U,
+                                            7050000, false, iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U &&
+         strcmp(iq_line, "@IQ,meta,seq=10,tap=dsp_ring,mode=stream,block=0,blocks=8,t_ms=0,pairs=128,fs=40625,center=7050000,inverted=0\n") == 0);
+    iq_len = xdr_iq_format_stream_meta_line(4294967295U, 63U, 64U, 4294967295U, 128U,
+                                            42187U, -12000, true,
+                                            iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U && iq_len < 256U &&
+         strcmp(iq_line, "@IQ,meta,seq=4294967295,tap=dsp_ring,mode=stream,block=63,blocks=64,t_ms=4294967295,pairs=128,fs=42187,center=-12000,inverted=1\n") == 0);
+    MUST(xdr_iq_format_stream_meta_line(1U, 8U, 8U, 0U, 128U, 40625U, 7050000, false,
+                                        iq_line, sizeof(iq_line)) == 0U);
+    MUST(xdr_iq_format_stream_meta_line(1U, 0U, 0U, 0U, 128U, 40625U, 7050000, false,
+                                        iq_line, sizeof(iq_line)) == 0U);
+    MUST(xdr_iq_format_stream_meta_line(1U, 0U, 65U, 0U, 128U, 40625U, 7050000, false,
+                                        iq_line, sizeof(iq_line)) == 0U);
+    MUST(xdr_iq_format_stream_meta_line(1U, 0U, 8U, 0U, 0U, 40625U, 7050000, false,
+                                        iq_line, sizeof(iq_line)) == 0U);
+    MUST(xdr_iq_format_stream_meta_line(1U, 0U, 8U, 0U, 128U, 40625U, 7050000, false,
+                                        iq_line, 16U) == 0U);
+
+    iq_len = xdr_iq_format_stream_end_line(8U, 0U, 48U, 8U, iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U &&
+         strcmp(iq_line, "@IQ,stream,end,ok=8,failed=0,elapsed_ms=48,avg_block_ms=6.0,blocks=8\n") == 0);
+    iq_len = xdr_iq_format_stream_end_line(3U, 1U, 25U, 4U, iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U &&
+         strcmp(iq_line, "@IQ,stream,end,ok=3,failed=1,elapsed_ms=25,avg_block_ms=6.3,blocks=4\n") == 0);
+    iq_len = xdr_iq_format_stream_end_line(0U, 0U, 0U, 8U, iq_line, sizeof(iq_line));
+    MUST(iq_len > 0U &&
+         strcmp(iq_line, "@IQ,stream,end,ok=0,failed=0,elapsed_ms=0,avg_block_ms=0.0,blocks=8\n") == 0);
+    MUST(xdr_iq_format_stream_end_line(0U, 0U, 0U, 0U, iq_line, sizeof(iq_line)) == 0U);
+    MUST(xdr_iq_format_stream_end_line(0U, 0U, 0U, 65U, iq_line, sizeof(iq_line)) == 0U);
+    MUST(xdr_iq_format_stream_end_line(64U, 1U, 10U, 8U, iq_line, sizeof(iq_line)) == 0U);
+    MUST(xdr_iq_format_stream_end_line(8U, 0U, 48U, 8U, iq_line, 16U) == 0U);
+
+    // 6d) Merged stream block must be byte-identical to the concatenated lines.
+    int16_t iq_block[256];
+    for (int i = 0; i < 256; i++) {
+        iq_block[i] = (int16_t)((uint16_t)(0x8000U + (uint16_t)i * 521U));
+    }
+    char iq_ref[XDR_IQ_BLOCK_TX_MAX];
+    size_t iq_ref_len = 0U;
+    iq_len = xdr_iq_format_stream_meta_line(42U, 3U, 8U, 123U, 128U, 40625U,
+                                            7050000, false, iq_ref, sizeof(iq_ref));
+    MUST(iq_len > 0U);
+    iq_ref_len += iq_len;
+    for (uint32_t c = 0U; c < 8U; c++) {
+        iq_len = xdr_iq_format_data_line(42U, c, iq_block, c * 16U, 16U,
+                                         iq_ref + iq_ref_len,
+                                         sizeof(iq_ref) - iq_ref_len);
+        MUST(iq_len > 0U);
+        iq_ref_len += iq_len;
+    }
+    iq_len = xdr_iq_format_end_line(42U, iq_ref + iq_ref_len,
+                                    sizeof(iq_ref) - iq_ref_len);
+    MUST(iq_len > 0U);
+    iq_ref_len += iq_len;
+    char iq_blk[XDR_IQ_BLOCK_TX_MAX];
+    size_t iq_blk_len = xdr_iq_format_stream_block(42U, 3U, 8U, 123U, iq_block,
+                                                   128U, 40625U, 7050000,
+                                                   false, iq_blk, sizeof(iq_blk));
+    MUST(iq_blk_len == iq_ref_len && iq_blk_len > 0U);
+    MUST(iq_blk_len + 1U <= XDR_IQ_BLOCK_TX_MAX && iq_blk_len < 1600U);
+    MUST(strlen(iq_blk) == iq_blk_len && iq_blk[iq_blk_len] == '\0');
+    MUST(memcmp(iq_blk, iq_ref, iq_blk_len + 1U) == 0);
+    MUST(xdr_iq_format_stream_block(42U, 3U, 8U, 123U, NULL, 128U, 40625U,
+                                    7050000, false, iq_blk, sizeof(iq_blk)) == 0U);
+    MUST(xdr_iq_format_stream_block(42U, 8U, 8U, 123U, iq_block, 128U, 40625U,
+                                    7050000, false, iq_blk, sizeof(iq_blk)) == 0U);
+
     // 1d) Verify http_port=0 and rtp_fmt=none are preserved faithfully (P1-7 / P2-4)
     xdr_cap_snapshot_t cap_no_net = cap;
     cap_no_net.http_port = 0U;
@@ -351,15 +521,15 @@ int main(void) {
 }
 '''
     targets = [
-        ("headless_esp32s3", ["-DCONFIG_TEF_BOARD_HEADLESS_ESP32S3=1"], "1", "/audio", "/ws/audio", "8554", "1"),
-        ("display_esp32s3", ["-DCONFIG_TEF_BOARD_DISPLAY_ESP32S3=1", "-DCONFIG_TEF_UI_ENABLED=1"], "1", "/audio", "/ws/audio", "8554", "1"),
-        ("dp666", ["-DCONFIG_TEF_BOARD_DP666=1"], "0", "", "", "0", "0"),
-        ("pe5pvb_esp32_ili9341", ["-DCONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341=1"], "0", "", "", "0", "0"),
+        ("headless_esp32s3", ["-DCONFIG_TEF_BOARD_HEADLESS_ESP32S3=1"], "1", "/ws/audio", "8554", "1"),
+        ("display_esp32s3", ["-DCONFIG_TEF_BOARD_DISPLAY_ESP32S3=1", "-DCONFIG_TEF_UI_ENABLED=1"], "1", "/ws/audio", "8554", "1"),
+        ("dp666", ["-DCONFIG_TEF_BOARD_DP666=1"], "0", "", "0", "0"),
+        ("pe5pvb_esp32_ili9341", ["-DCONFIG_TEF_BOARD_PE5PVB_ESP32_ILI9341=1"], "0", "", "0", "0"),
     ]
     with tempfile.TemporaryDirectory() as tmpdir:
         src_path = Path(tmpdir) / "proto_v1_check.c"
         src_path.write_text(harness, encoding="utf-8")
-        for board_name, defines, want_i2s, want_http, want_ws, want_rtsp, want_rtp in targets:
+        for board_name, defines, want_i2s, want_ws, want_rtsp, want_rtp in targets:
             bin_path = Path(tmpdir) / f"proto_v1_{board_name}"
             compile_cmd = [
                 cc, "-Wall", "-Wextra", "-Werror", "-O2",
@@ -390,12 +560,13 @@ int main(void) {
                 and "paths=af|disc|if|iq," in out_lines[2]
                 and "iq_modes=zero_if|offset6|offset8|offset12," in out_lines[2]
                 and "sig_bw=12|17,iq_draft=1" in out_lines[2]
-                and f"audio_http={want_http},audio_ws={want_ws},rtsp_port={want_rtsp},rtp_push={want_rtp}," in out_lines[3]
+                and f"audio_ws={want_ws},rtsp_port={want_rtsp},rtp_push={want_rtp}," in out_lines[3]
+                and "audio_http=" not in out_lines[3]
                 and out_lines[4] == "@CAP,END"
             )
             checker.check(
                 ok,
-                f"@CAP proto=1 + RBAC + strict-int + guard ({board_name}): i2s={want_i2s}, audio_http={want_http!r}",
+                f"@CAP proto=1 + RBAC + strict-int + guard ({board_name}): i2s={want_i2s}, audio_ws={want_ws!r}",
                 f"rc={run_res.returncode} stderr={run_res.stderr.strip()!r} lines={out_lines!r}",
             )
 
@@ -632,22 +803,54 @@ def static_checks(checker):
                   and 'strcasecmp(cmd, "@DIAG") == 0' in core
                   and 'xdr_sys_handle_line' in core,
                   "xdr_core: @SIG / @INFO / @DIAG / @SYS dispatch registered")
-    checker.check('strcasecmp(cmd, "@IQ")' not in core
-                  and 'strcasecmp(cmd, "@DISC")' not in core
+    checker.check('strcasecmp(cmd, "@IQ") == 0' in core
+                  and 'ext_handle_iq' in core
+                  and 'tuner_spectrum_capture_dsp_ring_iq_raw' in core
+                  and 'xdr_iq_format_meta_line' in core
+                  and 'xdr_iq_format_data_line' in core
+                  and 'strcasecmp(cmd, "@IQ") == 0 ||' in core,
+                  "xdr_core: @IQ,read direct DSP snapshot registered and raw-mode exempt")
+    spectrum_src = (REPO_ROOT / "components" / "tuner_frontend" / "tuner_spectrum.c").read_text(
+        encoding="utf-8"
+    )
+    checker.check('strcasecmp(tokens[1], "stream") == 0' in core
+                  and 'ext_handle_iq_stream' in core
+                  and 'tuner_spectrum_stream_dsp_ring_iq_raw' in core
+                  and 'xdr_iq_parse_stream_blocks' in core
+                  and 'xdr_iq_format_stream_meta_line' in core
+                  and 'xdr_iq_format_stream_end_line' in core
+                  and 'usage=@IQ,<read|stream|stop>' in core,
+                  "xdr_core: @IQ,stream multi-block stream registered with summary/error path")
+    checker.check('tuner_spectrum_stream_dsp_ring_iq_raw' in spectrum_src
+                  and 'tef6686_dsp_ring_iq_stream_begin' in spectrum_src
+                  and 'tef6686_dsp_ring_iq_stream_next' in spectrum_src
+                  and 'ext_iq_stream_on_block' in core,
+                  "tuner_spectrum: @IQ,stream prepares once then triggers blocks in a loop")
+    tef_src = (REPO_ROOT / "components" / "tef6686" / "tef6686.c").read_text(encoding="utf-8")
+    checker.check('tef6686_dsp_ring_iq_stream_begin' in tef_src
+                  and 'tef6686_dsp_ring_iq_stream_next' in tef_src
+                  and 'tef_dsp_ring_iq_prepare_locked' in tef_src
+                  and 'tef_dsp_ring_iq_poll_locked' in tef_src,
+                  "tef6686: stream prepare/poll helpers share single capture engine with rollback")
+    checker.check('strcasecmp(cmd, "@DISC")' not in core
                   and 'strcasecmp(cmd, "@FILTER")' not in core
                   and 'strcasecmp(cmd, "@DBG")' not in core,
-                  "xdr_core: retired @IQ / @DISC / @FILTER / @DBG commands removed")
+                  "xdr_core: retired @DISC / @FILTER / @DBG commands removed")
     checker.check("offset=" not in core and "experimental=" not in core,
                   "xdr_core: duplicate echo keys offset= and experimental= removed")
     checker.check("xdr_ext_required_perm" in core and 'ext_send_error(e, "denied")' in core,
                   "xdr_core: centralized RBAC enforced on @ extensions")
-    checker.check('"@INFO,band=%s,mode=%s,freq=%" PRIu32 ",bw=%" PRIu32 ",sig=%s,fmt=%s,draft=%d\\n"' in core,
-                  "xdr_core: @INFO emits dynamic runtime snapshot only")
+    checker.check("xdr_info_format_line" in core
+                  and '"@INFO,band=%s,mode=%s,freq=%" PRIu32 ",bw=%" PRIu32' in proto_util_src
+                  and '",sig=%s,fmt=%s,draft=%d,snr=%d\\n"' in proto_util_src,
+                  "xdr_core/xdr_proto_util: @INFO emits dynamic runtime snapshot with trailing snr=")
     checker.check('"@SIG,disc,%s,fmt=real_disc' in core
                   and '"@SIG,if,fmt=real_if' in core
-                  and '"@SIG,iq,%s,fmt=complex_iq' in core
+                  and 'xdr_sig_format_iq_echo(sub_name, mode == TEF_IQ_MEMORY,' in core
+                  and '"@SIG,iq,%s,tap=i2s_mem,fmt=complex_iq' in proto_util_src
+                  and '"@SIG,iq,%s,fmt=complex_iq' in proto_util_src
                   and '"@SIG,off,fmt=off' in core,
-                  "xdr_core: flat @SIG echo formats with matching @SIG prefix")
+                  "xdr_core/xdr_proto_util: flat @SIG echo formats with matching @SIG prefix and tap=i2s_mem on mem")
     checker.check("wifi_manager_is_enabled()" in core,
                   "xdr_core: @CAP,net gates network audio endpoints by wifi_manager_is_enabled()")
     checker.check("arg[0] != '\\0' && !xdr_parse_strict_i32(arg, false, 0, 2, &value)" in handle_block
@@ -687,14 +890,40 @@ def static_checks(checker):
                   and '"has_i2s_audio"' in web
                   and 'cJSON_AddBoolToObject(caps_obj, "i2s"' in web,
                   "web_server: /api/state capabilities shares xdr_cap_collect_snapshot & /api/system exposes has_i2s_audio")
-    checker.check('"/audio"' in web and "h_get_http_audio" in web
-                  and '"501 Not Implemented"' in web
-                  and "httpd_queue_work" in web
-                  and "http_audio_session_free" in web
-                  and "http_audio_on_fd_closed" in web
-                  and "httpd_sess_trigger_close" in web
-                  and "httpd_req_async_handler_begin" not in web,
-                  "web_server: GET /audio serialized via httpd_queue_work + session_ctx + close_cb (no cross-task httpd_resp_send_chunk)")
+    checker.check('"/audio"' not in web
+                  and "h_get_http_audio" not in web
+                  and "http_audio_session_free" not in web
+                  and "http_audio_on_fd_closed" not in web
+                  and "diag_audio_http_" not in web
+                  and "web_audio_stream_handler" in web,
+                  "web_server: legacy GET /audio endpoint and its session/task/diagnostics fully removed")
+    checker.check("diag_audio_ws_active" in web
+                  and "diag_audio_ws_kicked_sessions" in web
+                  and "config.lru_purge_enable  = true" in web
+                  and "config.max_open_sockets = 8" in web,
+                  "web_server: single /ws/audio diagnostics and socket/LRU headroom configured")
+    ws_src = (REPO_ROOT / "main" / "web_audio_stream.c").read_text(encoding="utf-8")
+    checker.check("web_audio_kick_policy_accept" in ws_src
+                  and "web_audio_kick_policy_release" in ws_src
+                  and "web_audio_kick_policy_is_active" in ws_src
+                  and "ws kick old session=" in ws_src
+                  and "httpd_sess_trigger_close(kick_hd[i], kick_fd[i])" in ws_src
+                  and "s_policy.kicked_count" in ws_src,
+                  "web_audio_stream: /ws/audio single-active kick-old via shared pure-C policy + diagnostics")
+    checker.check('fmt == NULL || fmt[0] == \'\\0\' || strcasecmp(fmt, "adpcm") == 0' in ws_src
+                  and '*out = WEB_AUDIO_CODEC_ADPCM;' in ws_src
+                  and 'strcasecmp(fmt, "pcm") == 0' in ws_src
+                  and 'web_audio_codec_t codec = WEB_AUDIO_CODEC_ADPCM;' in ws_src,
+                  "web_audio_stream: omitted /ws/audio fmt defaults to ADPCM, explicit fmt=pcm stays lossless")
+    index_html = (REPO_ROOT / "main" / "html" / "index.html").read_text(encoding="utf-8")
+    checker.check('<option value="adpcm" selected>ADPCM</option>' in index_html
+                  and "($('audioFmt') || {}).value || 'adpcm'" in index_html,
+                  "web_ui: audio format select defaults to ADPCM with `?fmt=pcm` opt-in lossless")
+    kick_test = (REPO_ROOT / "scripts" / "test_web_audio_kick_policy.c")
+    policy_src = (REPO_ROOT / "main" / "web_audio_kick_policy.c")
+    checker.check(kick_test.exists() and policy_src.exists()
+                  and "web_audio_kick_policy_accept" in policy_src.read_text(encoding="utf-8"),
+                  "web_audio_kick_policy: pure-C kick policy + host unit test present")
     checker.check('"raw_mode"' in web and '"disc_profile"' in web
                   and '"iq_bw_khz"' in web,
                   "web_server: /api/state raw_mode/disc_profile/iq_bw_khz appended")
@@ -977,14 +1206,29 @@ def protocol_stream_checks(checker):
         "@CAP,proto=1,fw=0.1.0-alpha.1,board=headless_esp32s3,chip=TEF6686,patch=205,rtc=none",
         "@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,am_flt=14,fm_flt=5,feat=fmsi_locked|mpx|sweep|polar|dec",
         "@CAP,sig,i2s=1,fs=48000,paths=af|disc|if|iq,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1",
-        "@CAP,net,http_port=80,audio_http=/audio,audio_ws=/ws/audio,rtsp_port=8554,rtp_push=1,rtp_port=5004,rtp_fmt=l16_48k_2ch",
+        "@CAP,net,http_port=80,audio_ws=/ws/audio,rtsp_port=8554,rtp_push=1,rtp_port=5004,rtp_fmt=l16_48k_2ch",
         "@CAP,END",
         "@INFO,band=FM,mode=wfm,freq=87500000,bw=0,sig=off,fmt=off,draft=0",
+        "@INFO,band=FM,mode=wfm,freq=87500000,bw=236000,sig=off,fmt=off,draft=0,snr=23",
         "@DIAG,op=0002,id=0008/0205/0205,q=0000,0000,0000,0000,0000,0000,0000",
         "@SYS,wifi,mode=APSTA,connected=1",
         "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=12000,draft=0",
+        "@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1",
         "@SIG,iq,zero_if,fmt=complex_iq,fs=48000,center=0,bw=12000,draft=1",
         "@SIG,disc,fm28,fmt=real_disc,fs=48000,center=0,bw=28000,draft=0",
+        "@IQ,meta,seq=1,tap=dsp_ring,mode=snapshot,pairs=128,fs=40625,center=7050000,inverted=0",
+        "@IQ,data,1,0,0201feff0080ff7f",
+        "@IQ,END,1",
+        "@IQ,meta,seq=3,tap=dsp_ring,mode=stream,block=0,blocks=2,t_ms=0,pairs=128,fs=40625,center=7050000,inverted=0",
+        "@IQ,data,3,0,0201feff0080ff7f",
+        "@IQ,END,3",
+        "@IQ,meta,seq=4,tap=dsp_ring,mode=stream,block=1,blocks=2,t_ms=7,pairs=128,fs=40625,center=7050000,inverted=0",
+        "@IQ,data,4,0,0201feff0080ff7f",
+        "@IQ,END,4",
+        "@IQ,stream,end,ok=2,failed=0,elapsed_ms=13,avg_block_ms=6.5,blocks=2",
+        "@IQ,stream,end,ok=1,failed=1,elapsed_ms=8,avg_block_ms=4.0,blocks=2",
+        "@IQ,stop",
+        "@ERR,state,dsp_ring_iq_requires_non_wfm",
         "@ERR,denied,local_admin_only",
         "@OPT,decoder_text,CW,CQ DE TEF",
         "@OPT,decoder_text,RTTY,HELLO WORLD",
@@ -1035,8 +1279,20 @@ def protocol_stream_checks(checker):
                 mixed.append("@SIG,disc,nfm17")
             if i % 5 == 0:
                 mixed.append("@SIG,if,17")
+                mixed.append("@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1")
             if i % 5 == 1:
                 mixed.append("@BW,4000")
+            if i % 4 == 1:
+                mixed.append("@IQ,meta,seq=2,tap=dsp_ring,mode=snapshot,pairs=2,fs=40625,center=7050000,inverted=0")
+                mixed.append(f"@IQ,data,2,0,0201feff{i:04x}")
+                mixed.append("@IQ,END,2")
+                mixed.append(f"@IQ,meta,seq={100 + i},tap=dsp_ring,mode=stream,block=0,blocks=2,t_ms=0,pairs=128,fs=40625,center=7050000,inverted=0")
+                mixed.append(f"@IQ,data,{100 + i},0,0201feff{i:04x}")
+                mixed.append(f"@IQ,END,{100 + i}")
+                mixed.append(f"@IQ,meta,seq={101 + i},tap=dsp_ring,mode=stream,block=1,blocks=2,t_ms=7,pairs=128,fs=40625,center=7050000,inverted=0")
+                mixed.append(f"@IQ,data,{101 + i},0,0201feff{i:04x}")
+                mixed.append(f"@IQ,END,{101 + i}")
+                mixed.append("@IQ,stream,end,ok=2,failed=0,elapsed_ms=13,avg_block_ms=6.5,blocks=2")
 
     sink, calls, raw = make_sink()
     parser = ReferenceXdrParser(sink)

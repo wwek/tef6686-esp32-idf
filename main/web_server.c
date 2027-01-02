@@ -304,16 +304,6 @@ static const char *get_preferred_wifi_ip(char *buf, size_t buf_len, wifi_mgr_mod
     return NULL;
 }
 
-static void http_audio_on_fd_closed(int sockfd);
-
-// Called by httpd when ANY session closes.
-static void http_session_close_cb(httpd_handle_t hd, int sockfd)
-{
-    (void)hd;
-    http_audio_on_fd_closed(sockfd);
-    close(sockfd);
-}
-
 // --- Helpers ---
 
 static esp_err_t set_common_response_headers(httpd_req_t *req)
@@ -1485,7 +1475,11 @@ static void add_system_state(cJSON *root)
     cJSON_AddNumberToObject(root, "wifi_protocol_bitmap", wifi_link.protocol_bitmap);
     cJSON_AddNumberToObject(root, "wifi_bandwidth", wifi_link.bandwidth);
     cJSON_AddNumberToObject(root, "wifi_disconnect_count", wifi_link.disconnect_count);
+    web_audio_diag_t web_audio_diag;
+    web_audio_stream_get_diagnostics(&web_audio_diag);
     cJSON_AddNumberToObject(root, "diag_http_client_count", http_client_count);
+    cJSON_AddNumberToObject(root, "diag_audio_ws_active", web_audio_diag.active_count);
+    cJSON_AddNumberToObject(root, "diag_audio_ws_kicked_sessions", web_audio_diag.kicked_clients);
     cJSON_AddNumberToObject(root, "diag_audio_task_core", audio_diag.configured_core);
     cJSON_AddBoolToObject(root, "diag_audio_running", audio_diag.running);
     cJSON_AddNumberToObject(root, "diag_audio_loop_count", audio_diag.loop_count);
@@ -2552,8 +2546,8 @@ static void add_ext_capabilities(cJSON *root)
     cJSON_AddBoolToObject(caps_obj, "fmsi", cap.has_fmsi);
     cJSON_AddBoolToObject(caps_obj, "fmsi_unlocked", cap.fmsi_unlocked);
     cJSON_AddBoolToObject(caps_obj, "mpx_spectrum", cap.has_mpx_spectrum);
-    cJSON_AddBoolToObject(caps_obj, "live_iq", tef6686_live_iq_is_supported());
-    cJSON_AddBoolToObject(caps_obj, "live_iq_experimental", tef6686_live_iq_is_experimental());
+    cJSON_AddBoolToObject(caps_obj, "dsp_ring_iq", tef6686_dsp_ring_iq_is_supported());
+    cJSON_AddBoolToObject(caps_obj, "dsp_ring_iq_experimental", tef6686_dsp_ring_iq_is_experimental());
     cJSON_AddBoolToObject(caps_obj, "band_sweep", cap.has_band_sweep);
     cJSON_AddBoolToObject(caps_obj, "deviation", cap.has_mpx_spectrum);
     cJSON_AddBoolToObject(caps_obj, "oirt", cap.has_oirt);
@@ -2573,7 +2567,6 @@ static void add_ext_capabilities(cJSON *root)
     cJSON_AddBoolToObject(caps_obj, "iq_draft_q", cap.iq_draft_q);
     cJSON_AddBoolToObject(caps_obj, "i2s", cap.has_i2s);
     cJSON_AddNumberToObject(caps_obj, "sample_rate", (double)cap.sample_rate_hz);
-    cJSON_AddStringToObject(caps_obj, "audio_http", cap.audio_http ? cap.audio_http : "");
     cJSON_AddStringToObject(caps_obj, "audio_ws", cap.audio_ws ? cap.audio_ws : "");
     cJSON_AddNumberToObject(caps_obj, "rtsp_port", (double)cap.rtsp_port);
     cJSON_AddBoolToObject(caps_obj, "rtp_push", cap.rtp_push);
@@ -3549,6 +3542,7 @@ static esp_err_t h_get_audio_fanout(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "total_clients_served", diag.total_clients_served);
     cJSON_AddNumberToObject(root, "rejected_capacity", diag.rejected_capacity);
     cJSON_AddNumberToObject(root, "rejected_auth", diag.rejected_auth);
+    cJSON_AddNumberToObject(root, "kicked_clients", diag.kicked_clients);
 
     cJSON *consumers = cJSON_CreateArray();
     cJSON *clients = cJSON_CreateArray();
@@ -3713,8 +3707,8 @@ static esp_err_t h_get_spectrum_mpx(httpd_req_t *req)
     return err;
 }
 
-static esp_err_t send_live_iq_snapshot_json(httpd_req_t *req,
-                                            const tuner_live_iq_snapshot_t *snap)
+static esp_err_t send_dsp_ring_iq_snapshot_json(httpd_req_t *req,
+                                            const tuner_dsp_ring_iq_snapshot_t *snap)
 {
     const size_t buf_cap = 3584U;
     char *buf = (char *)heap_caps_malloc(buf_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -3745,22 +3739,22 @@ static esp_err_t send_live_iq_snapshot_json(httpd_req_t *req,
         (int)snap->sideband,
         snap->filter_hz,
         (unsigned)snap->zoom);
-    if (pos <= 0 || (size_t)pos + TUNER_LIVE_IQ_POINTS + 16U >= buf_cap) {
+    if (pos <= 0 || (size_t)pos + TUNER_DSP_RING_IQ_POINTS + 16U >= buf_cap) {
         free(buf);
-        return send_json_error(req, "500 Internal Server Error", "live_iq_buffer_overflow");
+        return send_json_error(req, "500 Internal Server Error", "dsp_ring_iq_buffer_overflow");
     }
-    for (uint32_t i = 0; i < TUNER_LIVE_IQ_POINTS; i++) {
+    for (uint32_t i = 0; i < TUNER_DSP_RING_IQ_POINTS; i++) {
         buf[pos++] = k_hex[snap->wf_row[i] & 0x0FU];
     }
     int added = snprintf(buf + pos, buf_cap - (size_t)pos, "\",\"profile\":[");
     if (added <= 0 || (size_t)pos + (size_t)added >= buf_cap) {
         free(buf);
-        return send_json_error(req, "500 Internal Server Error", "live_iq_buffer_overflow");
+        return send_json_error(req, "500 Internal Server Error", "dsp_ring_iq_buffer_overflow");
     }
     pos += added;
 
     uint32_t count = 0;
-    for (; count < TUNER_LIVE_IQ_POINTS && (size_t)pos + 8U < buf_cap; count++) {
+    for (; count < TUNER_DSP_RING_IQ_POINTS && (size_t)pos + 8U < buf_cap; count++) {
         added = snprintf(buf + pos, buf_cap - (size_t)pos, "%s%u",
                          count ? "," : "", (unsigned)snap->profile[count]);
         if (added <= 0 || (size_t)pos + (size_t)added >= buf_cap) {
@@ -3768,9 +3762,9 @@ static esp_err_t send_live_iq_snapshot_json(httpd_req_t *req,
         }
         pos += added;
     }
-    if (count != TUNER_LIVE_IQ_POINTS || (size_t)pos + 3U >= buf_cap) {
+    if (count != TUNER_DSP_RING_IQ_POINTS || (size_t)pos + 3U >= buf_cap) {
         free(buf);
-        return send_json_error(req, "500 Internal Server Error", "live_iq_buffer_overflow");
+        return send_json_error(req, "500 Internal Server Error", "dsp_ring_iq_buffer_overflow");
     }
     buf[pos++] = ']';
     buf[pos++] = '}';
@@ -3789,27 +3783,27 @@ static esp_err_t send_live_iq_snapshot_json(httpd_req_t *req,
 
 // Read-only GET handler: never reloads DSP patches, arms/disarms hooks, or
 // mutates shared state. Control (start/poll/stop/reset) requires authenticated POST.
-static esp_err_t h_get_spectrum_live_iq(httpd_req_t *req)
+static esp_err_t h_get_spectrum_dsp_ring_iq(httpd_req_t *req)
 {
     char query[96] = {0};
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         char val[16] = {0};
         if (httpd_query_key_value(query, "stop", val, sizeof(val)) == ESP_OK ||
             httpd_query_key_value(query, "reset", val, sizeof(val)) == ESP_OK) {
-            return send_json_error(req, "405 Method Not Allowed", "use_post_for_live_iq_control");
+            return send_json_error(req, "405 Method Not Allowed", "use_post_for_dsp_ring_iq_control");
         }
     }
 
-    tuner_live_iq_snapshot_t *snap = (tuner_live_iq_snapshot_t *)heap_caps_calloc(
-        1, sizeof(tuner_live_iq_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    tuner_dsp_ring_iq_snapshot_t *snap = (tuner_dsp_ring_iq_snapshot_t *)heap_caps_calloc(
+        1, sizeof(tuner_dsp_ring_iq_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!snap) {
-        snap = (tuner_live_iq_snapshot_t *)calloc(1, sizeof(tuner_live_iq_snapshot_t));
+        snap = (tuner_dsp_ring_iq_snapshot_t *)calloc(1, sizeof(tuner_dsp_ring_iq_snapshot_t));
     }
     if (!snap) {
         return send_json_error(req, "500 Internal Server Error", "out_of_memory");
     }
 
-    if (!tuner_spectrum_get_live_iq(snap)) {
+    if (!tuner_spectrum_get_dsp_ring_iq(snap)) {
         bool exp_flag = snap->experimental;
         int err_code = (int)snap->error_code;
         free(snap);
@@ -3823,12 +3817,12 @@ static esp_err_t h_get_spectrum_live_iq(httpd_req_t *req)
         return err;
     }
 
-    esp_err_t err = send_live_iq_snapshot_json(req, snap);
+    esp_err_t err = send_dsp_ring_iq_snapshot_json(req, snap);
     free(snap);
     return err;
 }
 
-static esp_err_t h_post_spectrum_live_iq(httpd_req_t *req)
+static esp_err_t h_post_spectrum_dsp_ring_iq(httpd_req_t *req)
 {
     esp_err_t err = require_auth(req);
     if (err != ESP_OK) {
@@ -3847,7 +3841,7 @@ static esp_err_t h_post_spectrum_live_iq(httpd_req_t *req)
                              : "poll";
     if (strcasecmp(action, "stop") == 0) {
         cJSON_Delete(body);
-        tuner_spectrum_stop_live_iq();
+        tuner_spectrum_stop_dsp_ring_iq();
         err = set_short_response_headers(req);
         if (err == ESP_OK) {
             err = httpd_resp_set_type(req, "application/json");
@@ -3885,16 +3879,16 @@ static esp_err_t h_post_spectrum_live_iq(httpd_req_t *req)
     }
     cJSON_Delete(body);
 
-    tuner_live_iq_snapshot_t *snap = (tuner_live_iq_snapshot_t *)heap_caps_calloc(
-        1, sizeof(tuner_live_iq_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    tuner_dsp_ring_iq_snapshot_t *snap = (tuner_dsp_ring_iq_snapshot_t *)heap_caps_calloc(
+        1, sizeof(tuner_dsp_ring_iq_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!snap) {
-        snap = (tuner_live_iq_snapshot_t *)calloc(1, sizeof(tuner_live_iq_snapshot_t));
+        snap = (tuner_dsp_ring_iq_snapshot_t *)calloc(1, sizeof(tuner_dsp_ring_iq_snapshot_t));
     }
     if (!snap) {
         return send_json_error(req, "500 Internal Server Error", "out_of_memory");
     }
 
-    esp_err_t cap_err = tuner_spectrum_capture_live_iq(reset, zoom, theme, snap);
+    esp_err_t cap_err = tuner_spectrum_capture_dsp_ring_iq(reset, zoom, theme, snap);
     if (cap_err == ESP_ERR_NOT_FOUND) {
         bool exp_flag = snap->experimental;
         int err_code = (int)snap->error_code;
@@ -3912,18 +3906,18 @@ static esp_err_t h_post_spectrum_live_iq(httpd_req_t *req)
         int err_code = (int)snap->error_code;
         free(snap);
         if (cap_err == ESP_ERR_INVALID_STATE) {
-            return send_json_error(req, "409 Conflict", "live_iq_requires_non_wfm");
+            return send_json_error(req, "409 Conflict", "dsp_ring_iq_requires_non_wfm");
         }
         if (cap_err == ESP_ERR_NOT_SUPPORTED) {
-            return send_json_error(req, "501 Not Implemented", "live_iq_unsupported");
+            return send_json_error(req, "501 Not Implemented", "dsp_ring_iq_unsupported");
         }
         if (cap_err == ESP_ERR_TIMEOUT) {
-            return send_json_error(req, "503 Service Unavailable", "live_iq_timeout");
+            return send_json_error(req, "503 Service Unavailable", "dsp_ring_iq_timeout");
         }
         if (cap_err == ESP_ERR_INVALID_RESPONSE) {
             char msg[96];
             int n = snprintf(msg, sizeof(msg),
-                             "{\"ok\":false,\"error\":\"live_iq_selfcheck_failed\",\"error_code\":%d}",
+                             "{\"ok\":false,\"error\":\"dsp_ring_iq_selfcheck_failed\",\"error_code\":%d}",
                              err_code);
             err = set_short_response_headers(req);
             if (err == ESP_OK) err = httpd_resp_set_status(req, "503 Service Unavailable");
@@ -3934,7 +3928,7 @@ static esp_err_t h_post_spectrum_live_iq(httpd_req_t *req)
         return send_json_error(req, "500 Internal Server Error", esp_err_to_name(cap_err));
     }
 
-    err = send_live_iq_snapshot_json(req, snap);
+    err = send_dsp_ring_iq_snapshot_json(req, snap);
     free(snap);
     return err;
 }
@@ -4094,578 +4088,6 @@ static esp_err_t h_post_spectrum_sweep(httpd_req_t *req)
     cJSON_Delete(root);
     return err;
 }
-
-// --- Read-only HTTP/1.1 chunked WAV companion audio stream (GET /audio) ---
-//
-// Security boundary:
-// - Intended for trusted LAN / VPN companion audio (e.g. TEFDeck NetAudioReceiver).
-// - Strictly read-only PCM stream (no tuner/NVS mutations).
-// - If a client supplies an Authorization Bearer header or ?token= query param,
-//   it is validated against auth_manager; otherwise LAN read-only access is
-//   allowed with a hard 2-client cap and 1 s SO_SNDTIMEO to prevent slot DoS.
-//
-// Thread-safety model (ESP-IDF v5.3.1 esp_http_server):
-// - Mirrors main/web_audio_stream.c: ALL socket writes, LRU updates, and
-//   httpd_sess_trigger_close() calls are serialized onto the httpd task via
-//   httpd_queue_work() and guarded by a per-session context + generation ID so
-//   a closed/reused FD can never receive stale audio bytes or be closed twice.
-
-#if BOARD_HAS_I2S_AUDIO
-#define HTTP_AUDIO_MAX_CLIENTS      2U
-#define HTTP_AUDIO_CHUNK_FRAMES     480U
-#define HTTP_AUDIO_CHUNK_BYTES      (HTTP_AUDIO_CHUNK_FRAMES * AUDIO_FANOUT_FRAME_BYTES)
-#define HTTP_AUDIO_WIRE_BUF_BYTES   (16U + HTTP_AUDIO_CHUNK_BYTES + 4U)
-#define HTTP_AUDIO_TASK_STACK       4096
-#define HTTP_AUDIO_TASK_PRIO        2
-#define HTTP_AUDIO_SEND_TIMEOUT_S   1
-#define HTTP_AUDIO_SEND_WAIT_MS     3000
-#define HTTP_AUDIO_UNUSED_CONSUMER  (-1)
-
-typedef struct http_audio_slot http_audio_slot_t;
-
-typedef struct {
-    http_audio_slot_t *slot;
-    uint32_t session_id;
-} http_audio_session_ctx_t;
-
-typedef enum {
-    HTTP_AUDIO_WORK_SEND = 0,
-    HTTP_AUDIO_WORK_FINISH = 1,
-} http_audio_work_kind_t;
-
-struct http_audio_slot {
-    bool used;
-    int consumer_id;
-    int fd;
-    httpd_handle_t hd;
-    TaskHandle_t task;
-    SemaphoreHandle_t work_done;
-    http_audio_session_ctx_t *session_ctx;
-    uint32_t session_id;
-    uint8_t *pcm_buf;
-    char *wire_buf;
-    size_t work_len;
-    http_audio_work_kind_t work_kind;
-    esp_err_t work_err;
-    bool send_failed;
-    bool work_inflight;
-    bool cleanup_deferred;
-    volatile bool start_gate;
-    volatile bool stop_requested;
-};
-
-static StaticSemaphore_t s_http_audio_mutex_buf;
-static SemaphoreHandle_t s_http_audio_mutex;
-static http_audio_slot_t s_http_audio_slots[HTTP_AUDIO_MAX_CLIENTS];
-static uint32_t s_http_audio_next_session_id;
-static volatile bool s_http_audio_stopping;
-
-static void *http_audio_alloc_buf(size_t size)
-{
-    void *ptr = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (ptr == NULL) {
-        ptr = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    }
-    return ptr;
-}
-
-static void http_audio_stream_init(void)
-{
-    if (s_http_audio_mutex == NULL) {
-        s_http_audio_mutex = xSemaphoreCreateMutexStatic(&s_http_audio_mutex_buf);
-    }
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    for (size_t i = 0; i < HTTP_AUDIO_MAX_CLIENTS; i++) {
-        if (!s_http_audio_slots[i].used) {
-            memset(&s_http_audio_slots[i], 0, sizeof(s_http_audio_slots[i]));
-            s_http_audio_slots[i].consumer_id = HTTP_AUDIO_UNUSED_CONSUMER;
-            s_http_audio_slots[i].fd = -1;
-        }
-    }
-    s_http_audio_stopping = false;
-    xSemaphoreGive(s_http_audio_mutex);
-}
-
-static void http_audio_on_fd_closed(int sockfd)
-{
-    if (s_http_audio_mutex == NULL || sockfd < 0) {
-        return;
-    }
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    for (size_t i = 0; i < HTTP_AUDIO_MAX_CLIENTS; i++) {
-        if (s_http_audio_slots[i].used && s_http_audio_slots[i].fd == sockfd) {
-            s_http_audio_slots[i].fd = -1;
-            s_http_audio_slots[i].session_ctx = NULL;
-            __atomic_store_n(&s_http_audio_slots[i].stop_requested, true, __ATOMIC_RELEASE);
-        }
-    }
-    xSemaphoreGive(s_http_audio_mutex);
-}
-
-static void http_audio_session_free(void *arg)
-{
-    http_audio_session_ctx_t *ctx = (http_audio_session_ctx_t *)arg;
-    if (ctx == NULL) {
-        return;
-    }
-    http_audio_slot_t *slot = ctx->slot;
-    if (s_http_audio_mutex != NULL && slot != NULL) {
-        xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-        if (slot->session_ctx == ctx) {
-            slot->session_ctx = NULL;
-            slot->fd = -1;
-            __atomic_store_n(&slot->stop_requested, true, __ATOMIC_RELEASE);
-        }
-        xSemaphoreGive(s_http_audio_mutex);
-    }
-    free(ctx);
-}
-
-static void http_audio_slot_cleanup(http_audio_slot_t *slot)
-{
-    uint8_t *pcm_buf = NULL;
-    char *wire_buf = NULL;
-    SemaphoreHandle_t work_done = NULL;
-    int consumer_id = HTTP_AUDIO_UNUSED_CONSUMER;
-    audio_fanout_t *bus = audio_fanout_get_bus();
-
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    consumer_id = slot->consumer_id;
-    pcm_buf = slot->pcm_buf;
-    wire_buf = slot->wire_buf;
-    work_done = slot->work_done;
-    memset(slot, 0, sizeof(*slot));
-    slot->consumer_id = HTTP_AUDIO_UNUSED_CONSUMER;
-    slot->fd = -1;
-    xSemaphoreGive(s_http_audio_mutex);
-
-    if (bus != NULL && consumer_id != HTTP_AUDIO_UNUSED_CONSUMER) {
-        (void)audio_fanout_unregister(bus, consumer_id);
-    }
-    if (work_done != NULL) {
-        vSemaphoreDelete(work_done);
-    }
-    if (pcm_buf != NULL) {
-        heap_caps_free(pcm_buf);
-    }
-    if (wire_buf != NULL) {
-        heap_caps_free(wire_buf);
-    }
-}
-
-static void http_audio_stream_stop_all(void)
-{
-    if (s_http_audio_mutex == NULL) {
-        return;
-    }
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    s_http_audio_stopping = true;
-    for (size_t i = 0; i < HTTP_AUDIO_MAX_CLIENTS; i++) {
-        if (s_http_audio_slots[i].used) {
-            __atomic_store_n(&s_http_audio_slots[i].stop_requested, true, __ATOMIC_RELEASE);
-        }
-    }
-    xSemaphoreGive(s_http_audio_mutex);
-
-    for (int wait = 0; wait < 150; wait++) {
-        bool any_active = false;
-        xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-        for (size_t i = 0; i < HTTP_AUDIO_MAX_CLIENTS; i++) {
-            if (s_http_audio_slots[i].used) {
-                any_active = true;
-                break;
-            }
-        }
-        xSemaphoreGive(s_http_audio_mutex);
-        if (!any_active) {
-            break;
-        }
-        vTaskDelay(pdMS_TO_TICKS(20));
-    }
-}
-
-static void build_streaming_wav_header(uint8_t hdr[44], uint32_t sample_rate)
-{
-    const uint16_t channels = 2U;
-    const uint16_t bits = 16U;
-    const uint16_t block_align = (uint16_t)(channels * (bits / 8U));
-    const uint32_t byte_rate = sample_rate * (uint32_t)block_align;
-
-    memcpy(hdr + 0, "RIFF", 4);
-    hdr[4] = 0xFFU; hdr[5] = 0xFFU; hdr[6] = 0xFFU; hdr[7] = 0xFFU;
-    memcpy(hdr + 8, "WAVEfmt ", 8);
-    hdr[16] = 16U; hdr[17] = 0U; hdr[18] = 0U; hdr[19] = 0U;
-    hdr[20] = 1U;  hdr[21] = 0U; // PCM
-    hdr[22] = (uint8_t)(channels & 0xFFU);
-    hdr[23] = (uint8_t)(channels >> 8);
-    hdr[24] = (uint8_t)(sample_rate & 0xFFU);
-    hdr[25] = (uint8_t)((sample_rate >> 8) & 0xFFU);
-    hdr[26] = (uint8_t)((sample_rate >> 16) & 0xFFU);
-    hdr[27] = (uint8_t)((sample_rate >> 24) & 0xFFU);
-    hdr[28] = (uint8_t)(byte_rate & 0xFFU);
-    hdr[29] = (uint8_t)((byte_rate >> 8) & 0xFFU);
-    hdr[30] = (uint8_t)((byte_rate >> 16) & 0xFFU);
-    hdr[31] = (uint8_t)((byte_rate >> 24) & 0xFFU);
-    hdr[32] = (uint8_t)(block_align & 0xFFU);
-    hdr[33] = (uint8_t)(block_align >> 8);
-    hdr[34] = (uint8_t)(bits & 0xFFU);
-    hdr[35] = (uint8_t)(bits >> 8);
-    memcpy(hdr + 36, "data", 4);
-    hdr[40] = 0xFFU; hdr[41] = 0xFFU; hdr[42] = 0xFFU; hdr[43] = 0xFFU;
-}
-
-// Executed ONLY on the httpd task. Loops over short writes and fails fast on error/timeout.
-static esp_err_t http_audio_raw_send_on_httpd(httpd_handle_t hd, int fd,
-                                              const char *buf, size_t len)
-{
-    size_t sent = 0U;
-    while (sent < len) {
-        int n = httpd_socket_send(hd, fd, buf + sent, len - sent, 0);
-        if (n <= 0) {
-            return ESP_FAIL;
-        }
-        sent += (size_t)n;
-    }
-    return ESP_OK;
-}
-
-// Executed ONLY on the httpd task via httpd_queue_work(). Serialized with
-// httpd_sess_delete() and http_audio_session_free() so FD reuse can never
-// corrupt another HTTP connection.
-static void http_audio_send_work(void *arg)
-{
-    http_audio_slot_t *slot = (http_audio_slot_t *)arg;
-    SemaphoreHandle_t work_done = NULL;
-    http_audio_session_ctx_t *ctx = NULL;
-    httpd_handle_t hd = NULL;
-    int fd = -1;
-    uint32_t session_id = 0U;
-    http_audio_work_kind_t kind = HTTP_AUDIO_WORK_SEND;
-    const char *wire_buf = NULL;
-    size_t work_len = 0U;
-    bool send_failed = false;
-
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    work_done = slot->work_done;
-    ctx = slot->session_ctx;
-    hd = slot->hd;
-    fd = slot->fd;
-    session_id = slot->session_id;
-    kind = slot->work_kind;
-    wire_buf = slot->wire_buf;
-    work_len = slot->work_len;
-    send_failed = slot->send_failed;
-    xSemaphoreGive(s_http_audio_mutex);
-
-    bool ctx_matches = (ctx != NULL && ctx->slot == slot &&
-                        ctx->session_id == session_id &&
-                        hd != NULL && fd >= 0 &&
-                        httpd_sess_get_ctx(hd, fd) == (void *)ctx);
-
-    esp_err_t err = ESP_ERR_INVALID_STATE;
-    if (ctx_matches) {
-        if (kind == HTTP_AUDIO_WORK_SEND &&
-            !__atomic_load_n(&slot->stop_requested, __ATOMIC_ACQUIRE) &&
-            !s_http_audio_stopping) {
-            err = http_audio_raw_send_on_httpd(hd, fd, wire_buf, work_len);
-            if (err == ESP_OK) {
-                (void)httpd_sess_update_lru_counter(hd, fd);
-            } else {
-                slot->send_failed = true;
-                __atomic_store_n(&slot->stop_requested, true, __ATOMIC_RELEASE);
-                (void)httpd_sess_trigger_close(hd, fd);
-            }
-        } else {
-            if (kind == HTTP_AUDIO_WORK_FINISH && !send_failed) {
-                (void)http_audio_raw_send_on_httpd(hd, fd, "0\r\n\r\n", 5U);
-            }
-            (void)httpd_sess_trigger_close(hd, fd);
-            err = ESP_OK;
-        }
-    }
-
-    bool deferred_cleanup = false;
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    slot->work_err = err;
-    slot->work_inflight = false;
-    deferred_cleanup = slot->cleanup_deferred;
-    if (deferred_cleanup) {
-        slot->cleanup_deferred = false;
-    }
-    xSemaphoreGive(s_http_audio_mutex);
-
-    if (work_done != NULL) {
-        xSemaphoreGive(work_done);
-    }
-    if (deferred_cleanup) {
-        http_audio_slot_cleanup(slot);
-    }
-}
-
-static esp_err_t http_audio_queue_work_sync(http_audio_slot_t *slot,
-                                            http_audio_work_kind_t kind,
-                                            size_t len)
-{
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    slot->work_kind = kind;
-    slot->work_len = len;
-    slot->work_err = ESP_FAIL;
-    slot->work_inflight = true;
-    httpd_handle_t hd = slot->hd;
-    SemaphoreHandle_t work_done = slot->work_done;
-    xSemaphoreGive(s_http_audio_mutex);
-
-    esp_err_t err = httpd_queue_work(hd, http_audio_send_work, slot);
-    if (err != ESP_OK) {
-        xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-        slot->work_inflight = false;
-        xSemaphoreGive(s_http_audio_mutex);
-        return err;
-    }
-    if (xSemaphoreTake(work_done, pdMS_TO_TICKS(HTTP_AUDIO_SEND_WAIT_MS)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
-    }
-    return slot->work_err;
-}
-
-static void http_audio_stream_task(void *arg)
-{
-    http_audio_slot_t *slot = (http_audio_slot_t *)arg;
-    while (!__atomic_load_n(&slot->start_gate, __ATOMIC_ACQUIRE)) {
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
-
-    audio_fanout_t *bus = audio_fanout_get_bus();
-    while (!__atomic_load_n(&slot->stop_requested, __ATOMIC_ACQUIRE) &&
-           !s_http_audio_stopping &&
-           bus != NULL) {
-        bool is_raw = false;
-        size_t n = audio_fanout_read(bus, slot->consumer_id,
-                                     slot->pcm_buf, HTTP_AUDIO_CHUNK_BYTES, &is_raw);
-        if (n == 0U) {
-            vTaskDelay(pdMS_TO_TICKS(6));
-            continue;
-        }
-        int hlen = snprintf(slot->wire_buf, 16U, "%x\r\n", (unsigned)n);
-        if (hlen <= 0 || (size_t)hlen + n + 2U > HTTP_AUDIO_WIRE_BUF_BYTES) {
-            break;
-        }
-        memcpy(slot->wire_buf + (size_t)hlen, slot->pcm_buf, n);
-        slot->wire_buf[(size_t)hlen + n] = '\r';
-        slot->wire_buf[(size_t)hlen + n + 1U] = '\n';
-
-        esp_err_t err = http_audio_queue_work_sync(slot, HTTP_AUDIO_WORK_SEND,
-                                                   (size_t)hlen + n + 2U);
-        if (err != ESP_OK) {
-            if (err == ESP_ERR_TIMEOUT) {
-                __atomic_store_n(&slot->stop_requested, true, __ATOMIC_RELEASE);
-            }
-            break;
-        }
-    }
-
-    // If our session context is still live (e.g. server stopping cleanly), ask
-    // the httpd task to send the terminating 0-chunk and close our own FD.
-    bool still_open = false;
-    bool work_inflight = false;
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    still_open = (slot->session_ctx != NULL && slot->fd >= 0 && !slot->send_failed);
-    work_inflight = slot->work_inflight;
-    xSemaphoreGive(s_http_audio_mutex);
-    if (still_open && !work_inflight) {
-        (void)http_audio_queue_work_sync(slot, HTTP_AUDIO_WORK_FINISH, 0U);
-    }
-
-    bool deferred_cleanup = false;
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    if (slot->work_inflight) {
-        slot->cleanup_deferred = true;
-        slot->task = NULL;
-        deferred_cleanup = true;
-    }
-    xSemaphoreGive(s_http_audio_mutex);
-
-    if (!deferred_cleanup) {
-        http_audio_slot_cleanup(slot);
-    }
-    vTaskDelete(NULL);
-}
-
-static bool http_audio_check_optional_auth(httpd_req_t *req)
-{
-    // If explicit credentials are supplied (Authorization header or ?token=),
-    // verify them strictly; otherwise allow read-only LAN companion access.
-    char hdr[96] = {0};
-    if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof(hdr)) == ESP_OK) {
-        return request_has_valid_auth(req);
-    }
-    char query[128] = {0};
-    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
-        char token[96] = {0};
-        if (httpd_query_key_value(query, "token", token, sizeof(token)) == ESP_OK) {
-            return auth_manager_verify_token(token);
-        }
-    }
-    return true;
-}
-
-static esp_err_t h_get_http_audio(httpd_req_t *req)
-{
-    if (!http_audio_check_optional_auth(req)) {
-        return send_json_error(req, "401 Unauthorized", "invalid_token");
-    }
-    if (s_http_audio_mutex == NULL) {
-        http_audio_stream_init();
-    }
-    audio_fanout_t *bus = audio_fanout_get_bus();
-    if (bus == NULL) {
-        return send_json_error(req, "503 Service Unavailable", "audio_bus_unavailable");
-    }
-
-    uint8_t *pcm_buf = (uint8_t *)http_audio_alloc_buf(HTTP_AUDIO_CHUNK_BYTES);
-    char *wire_buf = (char *)http_audio_alloc_buf(HTTP_AUDIO_WIRE_BUF_BYTES);
-    SemaphoreHandle_t work_done = xSemaphoreCreateBinary();
-    http_audio_session_ctx_t *ctx = (http_audio_session_ctx_t *)calloc(1, sizeof(*ctx));
-    if (pcm_buf == NULL || wire_buf == NULL || work_done == NULL || ctx == NULL) {
-        if (pcm_buf) heap_caps_free(pcm_buf);
-        if (wire_buf) heap_caps_free(wire_buf);
-        if (work_done) vSemaphoreDelete(work_done);
-        if (ctx) free(ctx);
-        return send_json_error(req, "503 Service Unavailable", "audio_stream_oom");
-    }
-
-    const int fd = httpd_req_to_sockfd(req);
-    const httpd_handle_t hd = req->handle;
-    http_audio_slot_t *slot = NULL;
-    int consumer_id = HTTP_AUDIO_UNUSED_CONSUMER;
-
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    if (!s_http_audio_stopping && fd >= 0 && hd != NULL) {
-        for (size_t i = 0; i < HTTP_AUDIO_MAX_CLIENTS; i++) {
-            if (!s_http_audio_slots[i].used) {
-                slot = &s_http_audio_slots[i];
-                break;
-            }
-        }
-    }
-    if (slot != NULL) {
-        char cname[AUDIO_FANOUT_NAME_MAX];
-        snprintf(cname, sizeof(cname), "http%u-wav",
-                 (unsigned)(slot - s_http_audio_slots) + 1U);
-        consumer_id = audio_fanout_register(bus, cname);
-        if (consumer_id < 0) {
-            slot = NULL;
-        }
-    }
-    if (slot == NULL) {
-        xSemaphoreGive(s_http_audio_mutex);
-        heap_caps_free(pcm_buf);
-        heap_caps_free(wire_buf);
-        vSemaphoreDelete(work_done);
-        free(ctx);
-        return send_json_error(req, "503 Service Unavailable", "audio_stream_busy");
-    }
-
-    uint32_t session_id = ++s_http_audio_next_session_id;
-    if (session_id == 0U) {
-        session_id = ++s_http_audio_next_session_id;
-    }
-    memset(slot, 0, sizeof(*slot));
-    slot->used = true;
-    slot->consumer_id = consumer_id;
-    slot->fd = fd;
-    slot->hd = hd;
-    slot->work_done = work_done;
-    slot->session_ctx = ctx;
-    slot->session_id = session_id;
-    slot->pcm_buf = pcm_buf;
-    slot->wire_buf = wire_buf;
-    slot->start_gate = false;
-    slot->stop_requested = false;
-    ctx->slot = slot;
-    ctx->session_id = session_id;
-    xSemaphoreGive(s_http_audio_mutex);
-
-    struct timeval send_timeout = {
-        .tv_sec = HTTP_AUDIO_SEND_TIMEOUT_S,
-        .tv_usec = 0,
-    };
-    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout));
-
-    // Send HTTP/1.1 chunked headers + initial 44-byte streaming WAV header directly
-    // on the httpd task before spawning the feeder task.
-    const audio_profile_config_t *prof = audio_profile_get_active();
-    uint32_t sample_rate = (prof && prof->sample_rate > 0U) ? prof->sample_rate : 48000U;
-    uint8_t wav_hdr[44];
-    build_streaming_wav_header(wav_hdr, sample_rate);
-
-    char preamble[320];
-    int plen = snprintf(preamble, sizeof(preamble),
-                        "HTTP/1.1 200 OK\r\n"
-                        "Content-Type: audio/wav\r\n"
-                        "Transfer-Encoding: chunked\r\n"
-                        "Cache-Control: no-store\r\n"
-                        "Connection: close\r\n"
-                        "X-Audio-Sample-Rate: %" PRIu32 "\r\n"
-                        "X-Audio-Channels: 2\r\n"
-                        "X-Audio-Bits: 16\r\n"
-                        "\r\n"
-                        "2c\r\n",
-                        sample_rate);
-    if (plen <= 0 || (size_t)plen + sizeof(wav_hdr) + 2U > sizeof(preamble)) {
-        free(ctx);
-        http_audio_slot_cleanup(slot);
-        return send_json_error(req, "500 Internal Server Error", "audio_hdr_format");
-    }
-    memcpy(preamble + (size_t)plen, wav_hdr, sizeof(wav_hdr));
-    preamble[(size_t)plen + sizeof(wav_hdr)] = '\r';
-    preamble[(size_t)plen + sizeof(wav_hdr) + 1U] = '\n';
-
-    if (http_audio_raw_send_on_httpd(hd, fd, preamble, (size_t)plen + sizeof(wav_hdr) + 2U) != ESP_OK) {
-        free(ctx);
-        http_audio_slot_cleanup(slot);
-        (void)httpd_sess_trigger_close(hd, fd);
-        return ESP_OK;
-    }
-
-    // Bind session context to BOTH httpd sock_db and req so httpd_req_cleanup()
-    // preserves it and invokes http_audio_session_free() upon disconnect.
-    httpd_sess_set_ctx(hd, fd, ctx, http_audio_session_free);
-    req->sess_ctx = ctx;
-    req->free_ctx = http_audio_session_free;
-
-    TaskHandle_t task = NULL;
-    if (xTaskCreatePinnedToCore(http_audio_stream_task, "http_audio",
-                                HTTP_AUDIO_TASK_STACK, slot,
-                                HTTP_AUDIO_TASK_PRIO, &task, 0) != pdPASS) {
-        req->sess_ctx = NULL;
-        req->free_ctx = NULL;
-        httpd_sess_set_ctx(hd, fd, NULL, NULL);
-        http_audio_slot_cleanup(slot);
-        (void)httpd_sess_trigger_close(hd, fd);
-        return ESP_OK;
-    }
-
-    xSemaphoreTake(s_http_audio_mutex, portMAX_DELAY);
-    slot->task = task;
-    if (s_http_audio_stopping) {
-        __atomic_store_n(&slot->stop_requested, true, __ATOMIC_RELEASE);
-    }
-    __atomic_store_n(&slot->start_gate, true, __ATOMIC_RELEASE);
-    xSemaphoreGive(s_http_audio_mutex);
-
-    return ESP_OK;
-}
-#else
-static void http_audio_stream_init(void) {}
-static void http_audio_on_fd_closed(int sockfd) { (void)sockfd; }
-static void http_audio_stream_stop_all(void) {}
-
-static esp_err_t h_get_http_audio(httpd_req_t *req)
-{
-    return send_json_error(req, "501 Not Implemented", "i2s_audio_not_supported");
-}
-#endif // BOARD_HAS_I2S_AUDIO
 
 // --- DX Logbook, EiBi Schedule & Static IPv4 Endpoints ---
 
@@ -5291,7 +4713,6 @@ static const uri_entry_t s_uris[] = {
     { "/settings",      HTTP_GET,  h_settings_page , false },
     { "/system",        HTTP_GET,  h_system_page   , false },
     { "/logbook",       HTTP_GET,  h_logbook_page  , false },
-    { "/audio",         HTTP_GET,  h_get_http_audio, false },
     { "/api/wifi",      HTTP_GET,  h_get_wifi      , false },
     { "/api/wifi",      HTTP_POST, h_post_wifi     , false },
     { "/api/wifi/static-ip", HTTP_GET, h_get_wifi_static_ip, false },
@@ -5329,8 +4750,8 @@ static const uri_entry_t s_uris[] = {
     { "/api/nvs-health",  HTTP_GET, h_get_nvs_health  , false },
     { "/api/audio-fanout", HTTP_GET, h_get_audio_fanout , false },
     { "/api/spectrum/mpx", HTTP_GET, h_get_spectrum_mpx , false },
-    { "/api/spectrum/live-iq", HTTP_GET, h_get_spectrum_live_iq , false },
-    { "/api/spectrum/live-iq", HTTP_POST, h_post_spectrum_live_iq , false },
+    { "/api/spectrum/dsp-ring-iq", HTTP_GET, h_get_spectrum_dsp_ring_iq , false },
+    { "/api/spectrum/dsp-ring-iq", HTTP_POST, h_post_spectrum_dsp_ring_iq , false },
     { "/api/spectrum/sweep", HTTP_GET, h_get_spectrum_sweep , false },
     { "/api/spectrum/sweep", HTTP_POST, h_post_spectrum_sweep , false },
     { "/api/ota",       HTTP_POST, h_post_ota      , false },
@@ -5350,14 +4771,15 @@ esp_err_t web_server_start(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size        = 8192;
     config.core_id           = 0;
-    config.max_open_sockets = 7;
+    // 全板唯一音频长连接为 /ws/audio（最多 1 路活跃），其余 7 个槽位留给控制 API 与静态资源；
+    // lru_purge_enable 保证槽位紧张时优先关闭最久未活动的空闲连接。
+    config.max_open_sockets = 8;
     config.max_uri_handlers  = NUM_URIS;
     config.max_resp_headers  = 8;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 10;
     config.lru_purge_enable  = true;
     config.uri_match_fn      = httpd_uri_match_wildcard;
-    config.close_fn          = http_session_close_cb;
 
     ESP_LOGI(TAG,
              "http server config: req_hdr_max=%d, uri_max=%d, handlers=%u, sockets=%u, lru=%d, stack=%u",
@@ -5368,7 +4790,6 @@ esp_err_t web_server_start(void)
              config.lru_purge_enable ? 1 : 0,
              (unsigned)config.stack_size);
 
-    http_audio_stream_init();
     esp_err_t audio_init_err = web_audio_stream_init();
     if (audio_init_err != ESP_OK) {
         ESP_LOGE(TAG, "web audio stream init failed: %s", esp_err_to_name(audio_init_err));
@@ -5413,11 +4834,10 @@ void web_server_stop(void)
     if (!s_server) return;
 
     tuner_spectrum_sweep_stop();
-    tuner_spectrum_stop_live_iq();
+    tuner_spectrum_stop_dsp_ring_iq();
 
     // Stop audio sender tasks before stopping httpd so they never touch a
     // torn-down httpd handle or socket table.
-    http_audio_stream_stop_all();
     web_audio_stream_stop_all();
     httpd_stop(s_server);
     s_server = NULL;

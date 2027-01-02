@@ -267,7 +267,7 @@ body.v45 .dial-tip{
 }
 body.v45 .dial-tip.show{opacity:1}
 
-/* Spectrum Views (Live IQ / Band Sweep / FM MPX) */
+/* Spectrum Views (DSP Ring IQ / Band Sweep / FM MPX) */
 body.v45 .spec-view{display:flex;flex-direction:column;gap:5px}
 body.v45 .scope-wrap{
   position:relative;border-radius:7px;overflow:hidden;border:1px solid var(--line);background:#04070c;
@@ -304,21 +304,21 @@ body.v45 .spec-wf-readout{
   background:rgba(4,7,12,.88);border:1px solid var(--line-strong);color:var(--text);
   padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap;
 }
-body.v45 .live-iq-empty{
+body.v45 .dsp-ring-iq-empty{
   position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;
   gap:8px;padding:18px 14px;text-align:center;background:rgba(6,10,16,.92);
 }
-body.v45 .live-iq-empty-badge{
+body.v45 .dsp-ring-iq-empty-badge{
   font-family:var(--mono);font-size:.64rem;font-weight:700;padding:2px 7px;border-radius:4px;
   background:var(--amber-soft);color:var(--amber);border:1px solid rgba(251,191,36,.4);
 }
-body.v45 .live-iq-empty-title{font-size:.82rem;font-weight:700;color:var(--text);margin:0}
-body.v45 .live-iq-quick-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
-body.v45 .live-iq-quick-btn{
+body.v45 .dsp-ring-iq-empty-title{font-size:.82rem;font-weight:700;color:var(--text);margin:0}
+body.v45 .dsp-ring-iq-quick-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+body.v45 .dsp-ring-iq-quick-btn{
   padding:5px 10px;border-radius:5px;font-family:var(--mono);font-size:.7rem;font-weight:650;
   background:var(--accent-soft);color:var(--accent);border:1px solid rgba(56,189,248,.48);
 }
-body.v45 .live-iq-quick-btn:hover{background:rgba(56,189,248,.22)}
+body.v45 .dsp-ring-iq-quick-btn:hover{background:rgba(56,189,248,.22)}
 body.v45 .spec-foot-line{
   display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;
   font-family:var(--mono);font-size:.65rem;color:var(--dim);padding:0 2px;
@@ -608,7 +608,7 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
       <div class="stage-tabs">
         <div class="tab-group" role="tablist" aria-label="Receiver view">
           <button class="tab-btn active" id="specTabRadio" type="button" role="tab" data-tab="radio">Radio</button>
-          <button class="tab-btn" id="specTabLive" type="button" role="tab" data-tab="live">Live IQ</button>
+          <button class="tab-btn" id="specTabLive" type="button" role="tab" data-tab="live">DSP Ring IQ</button>
           <button class="tab-btn" id="specTabSweep" type="button" role="tab" data-tab="sweep">Band Sweep</button>
           <button class="tab-btn" id="specTabMpx" type="button" role="tab" data-tab="mpx">FM MPX</button>
         </div>
@@ -671,13 +671,13 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
         </div>
       </div>
 
-      <!-- Shared Spectrum View (Live IQ / Band Sweep / FM MPX) -->
+      <!-- Shared Spectrum View (DSP Ring IQ / Band Sweep / FM MPX) -->
       <div class="spec-view hidden" id="specView">
         <div class="scope-wrap">
           <div class="scope-label" id="scopeLabel">--</div>
           <div class="spec-canvas-box">
             <canvas id="specCanvas" width="960" height="280"></canvas>
-            <div class="live-iq-empty hidden" id="liveIqEmptyState" role="status" aria-live="polite"></div>
+            <div class="dsp-ring-iq-empty hidden" id="dspRingIqEmptyState" role="status" aria-live="polite"></div>
           </div>
           <div class="spec-wf-wrap hidden" id="specWfWrap">
             <canvas id="specWfCanvas" width="960" height="240"></canvas>
@@ -763,8 +763,8 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
           <span id="audioTitleLbl">Audio</span>
           <div class="card-title-r">
             <select class="audio-fmt-sel" id="audioFmt" aria-label="Audio format">
+              <option value="adpcm" selected>ADPCM</option>
               <option value="pcm">PCM</option>
-              <option value="adpcm">ADPCM</option>
             </select>
             <span id="audioBadge">OFF</span>
           </div>
@@ -885,7 +885,7 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
       <div class="chip-row" style="margin-top:2px">
         <button class="mini-btn" id="btnCopyFreq" type="button">Copy Freq</button>
         <button class="mini-btn" id="btnGoSweep" type="button">Sweep</button>
-        <button class="mini-btn" id="btnGoIq" type="button">Live IQ</button>
+        <button class="mini-btn" id="btnGoIq" type="button">DSP Ring IQ</button>
         <button class="mini-btn" id="btnRawDisc" type="button">DISC</button>
         <button class="mini-btn" id="btnRawIq" type="button">RAW IQ</button>
       </div>
@@ -1132,7 +1132,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
   let pollTimer = null, polling = false, pollQueued = false;
   let stateEpoch = 0, stateLockUntil = 0;
   let tuneTimer = null, tunePending = null, tunePendingUntil = 0, tuneSeq = 0, seekBusy = false;
-  let pendingTuneAction = null, pendingV3Action = null, pendingAudioPlay = false, pendingSweepAction = null, pendingLiveAction = null, pendingPresetAction = null;
+  let pendingTuneAction = null, pendingV3Action = null, pendingAudioPlay = false, pendingSweepAction = null, pendingDspRingAction = null, pendingPresetAction = null;
   let uptimeBaseSec = null, uptimeBaseMs = 0, uptimeTimer = null;
   let decoderBase = '', decoderLastRaw = '';
   let uiBandHint = null;
@@ -2268,7 +2268,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     cv.addEventListener('pointerleave', () => { if (!drag) tip.classList.remove('show'); });
   }
 
-  // --- Spectrum Engine (Live IQ 15ms + Band Sweep + on-demand FM MPX) ---
+  // --- Spectrum Engine (DSP Ring IQ 15ms + Band Sweep + on-demand FM MPX) ---
   const LIVE_PALETTES = [
     [[246,241,231],[224,209,185],[188,162,130],[146,115,82],[108,74,48],[172,78,34],[228,128,36],[250,204,76]],
     [[6,14,30],[12,38,88],[12,86,158],[10,148,184],[44,198,128],[198,224,62],[252,158,28],[255,244,196]],
@@ -2332,11 +2332,11 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     if (sweepAutoTimer) { clearTimeout(sweepAutoTimer); sweepAutoTimer = null; }
   }
 
-  function liveIqIsModeSupported() {
+  function dspRingIqIsModeSupported() {
     return lastV3RawMode === 'off' && currentDemod !== 'wfm';
   }
-  function liveIqStateKind() {
-    if (capabilities && capabilities.live_iq === false) return 'unsupported';
+  function dspRingIqStateKind() {
+    if (capabilities && capabilities.dsp_ring_iq === false) return 'unsupported';
     if (lastV3RawMode !== 'off') return 'raw';
     if (currentDemod === 'wfm') return 'wfm';
     if (!window.AuthBar || !AuthBar.getToken()) return 'unauth';
@@ -2414,28 +2414,28 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     return { ctx, w: cw, h: ch };
   }
 
-  function renderLiveIqEmptyState() {
-    const box = $('liveIqEmptyState');
+  function renderDspRingIqEmptyState() {
+    const box = $('dspRingIqEmptyState');
     if (!box) return;
-    const kind = (specMode === 'live') ? liveIqStateKind() : '';
-    if (!kind) { box.className = 'live-iq-empty hidden'; box.textContent = ''; return; }
-    box.className = 'live-iq-empty';
+    const kind = (specMode === 'live') ? dspRingIqStateKind() : '';
+    if (!kind) { box.className = 'dsp-ring-iq-empty hidden'; box.textContent = ''; return; }
+    box.className = 'dsp-ring-iq-empty';
     box.textContent = '';
     const badge = document.createElement('span');
-    badge.className = 'live-iq-empty-badge';
+    badge.className = 'dsp-ring-iq-empty-badge';
     badge.textContent = kind === 'wfm' ? ('WFM · ' + currentBand) : kind.toUpperCase();
     box.appendChild(badge);
     const title = document.createElement('p');
-    title.className = 'live-iq-empty-title';
-    if (kind === 'wfm') title.textContent = L('Live IQ 仅支持 AM / SSB / CW / SAM / NFM / AIR', 'Live IQ requires AM / SSB / CW / SAM / NFM / AIR');
+    title.className = 'dsp-ring-iq-empty-title';
+    if (kind === 'wfm') title.textContent = L('DSP Ring IQ 仅支持 AM / SSB / CW / SAM / NFM / AIR', 'DSP Ring IQ requires AM / SSB / CW / SAM / NFM / AIR');
     else if (kind === 'raw') title.textContent = L('请先退出 DISC / RAW IQ 模式', 'Exit DISC / RAW IQ mode first');
-    else if (kind === 'unauth') title.textContent = L('请登录后启动 Live IQ', 'Log in to start Live IQ');
-    else if (kind === 'unsupported') title.textContent = L('当前硬件/补丁不支持 Live IQ', 'Live IQ unsupported');
-    else title.textContent = liveLastError || L('Live IQ 暂不可用', 'Live IQ unavailable');
+    else if (kind === 'unauth') title.textContent = L('请登录后启动 DSP Ring IQ', 'Log in to start DSP Ring IQ');
+    else if (kind === 'unsupported') title.textContent = L('当前硬件/补丁不支持 DSP Ring IQ', 'DSP Ring IQ unsupported');
+    else title.textContent = liveLastError || L('DSP Ring IQ 暂不可用', 'DSP Ring IQ unavailable');
     box.appendChild(title);
 
     const actions = document.createElement('div');
-    actions.className = 'live-iq-quick-actions';
+    actions.className = 'dsp-ring-iq-quick-actions';
     if (kind === 'wfm' || kind === 'raw') {
       const qs = [
         { lbl: 'MW 1000k', band:'MW', hz:1000000, demod:'am' },
@@ -2446,26 +2446,26 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
         if (p.dis) return;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'live-iq-quick-btn';
+        btn.className = 'dsp-ring-iq-quick-btn';
         btn.textContent = p.lbl;
         btn.disabled = liveSwitchBusy;
-        btn.addEventListener('click', () => specQuickSwitchForLiveIq(p.band, p.hz, p.demod));
+        btn.addEventListener('click', () => specQuickSwitchForDspRingIq(p.band, p.hz, p.demod));
         actions.appendChild(btn);
       });
     } else if (kind === 'unauth') {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'live-iq-quick-btn';
+      btn.className = 'dsp-ring-iq-quick-btn';
       btn.textContent = tr('auth_login');
       btn.addEventListener('click', () => {
-        pendingLiveAction = () => specSetLiveRunning(true, true);
+        pendingDspRingAction = () => specSetLiveRunning(true, true);
         if (window.AuthBar) AuthBar.showLogin(window.location.href, tr('tune_login_required'));
       });
       actions.appendChild(btn);
     } else if (kind === 'error') {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'live-iq-quick-btn';
+      btn.className = 'dsp-ring-iq-quick-btn';
       btn.textContent = L('重试', 'Retry');
       btn.addEventListener('click', () => { liveLastError = ''; specSetLiveRunning(true, true); });
       actions.appendChild(btn);
@@ -2473,10 +2473,10 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     if (actions.childElementCount) box.appendChild(actions);
   }
 
-  async function specQuickSwitchForLiveIq(band, freqHz, demod) {
+  async function specQuickSwitchForDspRingIq(band, freqHz, demod) {
     if (liveSwitchBusy) return;
     if (!window.AuthBar || !AuthBar.getToken()) {
-      pendingLiveAction = () => specQuickSwitchForLiveIq(band, freqHz, demod);
+      pendingDspRingAction = () => specQuickSwitchForDspRingIq(band, freqHz, demod);
       if (window.AuthBar) AuthBar.showLogin(window.location.href, tr('tune_login_required'));
       return;
     }
@@ -2489,7 +2489,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     if (mpxRunning) specSetMpxRunning(false);
     if (liveRunning) specSetLiveRunning(false, true);
     specWfClear();
-    renderLiveIqEmptyState();
+    renderDspRingIqEmptyState();
     const body = { band, freq_hz: freqHz, demod: demod || 'am' };
     if (lastV3RawMode !== 'off') body.raw_mode = 'off';
     try {
@@ -2505,7 +2505,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       setTimeout(() => { if (Date.now() >= stateLockUntil) poll(); }, 750);
     } catch (e) {
       liveSwitchBusy = false; tunePending = null; tunePendingUntil = 0; stateLockUntil = 0;
-      if (AuthBar.handleAuthError(e)) { renderLiveIqEmptyState(); return; }
+      if (AuthBar.handleAuthError(e)) { renderDspRingIqEmptyState(); return; }
       liveLastError = (e && e.message) || 'switch failed';
       specUpdateControls();
       specDrawLive();
@@ -2631,14 +2631,14 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
 
   async function specLiveTick() {
     if (!liveRunning || specMode !== 'live' || document.hidden || liveInFlight) return;
-    if (!window.AuthBar || !AuthBar.getToken() || !liveIqIsModeSupported()) {
+    if (!window.AuthBar || !AuthBar.getToken() || !dspRingIqIsModeSupported()) {
       liveRunning = false; livePendingSince = 0; specUpdateControls(); specDrawLive(); return;
     }
     liveInFlight = true;
     const payload = { action: liveResetNext ? 'start' : 'poll', reset: !!liveResetNext, zoom: liveZoom, theme: liveTheme };
     liveResetNext = false;
     try {
-      const d = await AuthBar.apiPost('/api/spectrum/live-iq', payload, true);
+      const d = await AuthBar.apiPost('/api/spectrum/dsp-ring-iq', payload, true);
       if (d && d.pending) {
         if (!livePendingSince) livePendingSince = Date.now();
         if (Date.now() - livePendingSince > 10000) {
@@ -2651,7 +2651,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       }
       if (!d || !d.ok) {
         livePendingSince = 0;
-        liveLastError = (d && d.error) || 'Live IQ failed';
+        liveLastError = (d && d.error) || 'DSP Ring IQ failed';
         liveRunning = false;
         specUpdateControls();
       } else {
@@ -2682,11 +2682,11 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
   function specSetLiveRunning(on, sendStop) {
     const want = !!on;
     if (want) {
-      if ((capabilities && capabilities.live_iq === false) || !liveIqIsModeSupported()) {
+      if ((capabilities && capabilities.dsp_ring_iq === false) || !dspRingIqIsModeSupported()) {
         liveRunning = false; livePendingSince = 0; specUpdateControls(); specDrawLive(); return;
       }
       if (!window.AuthBar || !AuthBar.getToken()) {
-        pendingLiveAction = () => specSetLiveRunning(true, true);
+        pendingDspRingAction = () => specSetLiveRunning(true, true);
         if (window.AuthBar) AuthBar.showLogin(window.location.href, tr('tune_login_required'));
         specUpdateControls(); specDrawLive(); return;
       }
@@ -2696,7 +2696,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     if (!liveRunning) {
       livePendingSince = 0;
       if (sendStop !== false && window.AuthBar && AuthBar.getToken()) {
-        AuthBar.apiPost('/api/spectrum/live-iq', { action: 'stop' }, true).catch(() => {});
+        AuthBar.apiPost('/api/spectrum/dsp-ring-iq', { action: 'stop' }, true).catch(() => {});
       }
     }
     specUpdateControls();
@@ -3107,11 +3107,11 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     showEl('specMpxControls', specMode === 'mpx');
     showEl('specMpxMetrics', specMode === 'mpx');
 
-    const liveKind = specMode === 'live' ? liveIqStateKind() : '';
-    const showWf = (specMode === 'live' && liveIqIsModeSupported() && liveKind !== 'unsupported') || (specMode === 'mpx' && mpxWaterfallOn);
+    const liveKind = specMode === 'live' ? dspRingIqStateKind() : '';
+    const showWf = (specMode === 'live' && dspRingIqIsModeSupported() && liveKind !== 'unsupported') || (specMode === 'mpx' && mpxWaterfallOn);
     showEl('specWfWrap', showWf);
 
-    // Live IQ HUD
+    // DSP Ring IQ HUD
     const lt = $('specLiveToggle');
     if (lt) {
       lt.textContent = liveRunning ? '● LIVE' : '▶ PAUSE';
@@ -3159,7 +3159,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       text('scopeLabel', 'MPX 0–73 kHz');
       text('specStatusLine', mpxRunning ? 'LIVE' : 'IDLE');
     }
-    renderLiveIqEmptyState();
+    renderDspRingIqEmptyState();
   }
 
   function specRedrawCurrent() {
@@ -3179,9 +3179,9 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     if (mode === 'sweep') specSweepPoll();
     else if (mode === 'live') {
       liveUserPaused = false; liveLastError = '';
-      if (!liveIqIsModeSupported()) liveLastData = null;
+      if (!dspRingIqIsModeSupported()) liveLastData = null;
       specWfClear();
-      if (liveIqIsModeSupported() && !document.hidden && window.AuthBar && AuthBar.getToken()) {
+      if (dspRingIqIsModeSupported() && !document.hidden && window.AuthBar && AuthBar.getToken()) {
         specSetLiveRunning(true, true);
         return;
       }
@@ -3207,7 +3207,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
         specMode = 'radio';
         liveLastData = null; liveLastError = '';
       }
-    } else if (grp === 'iq' && !(capabilities && capabilities.live_iq === false)) {
+    } else if (grp === 'iq' && !(capabilities && capabilities.dsp_ring_iq === false)) {
       if (mpxRunning) specSetMpxRunning(false);
       if (specMode === 'live' && !liveUserPaused && !liveRunning && !liveLastError && !document.hidden && window.AuthBar && AuthBar.getToken()) {
         specSetLiveRunning(true, true);
@@ -3223,11 +3223,11 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     const rect = canvas.getBoundingClientRect();
     const localX = clientX - rect.left;
     if (specMode === 'live') {
-      if (!liveLastData || !liveIqIsModeSupported()) return;
+      if (!liveLastData || !dspRingIqIsModeSupported()) return;
       const hit = specComputeLiveTuneHz(localX, rect.width, liveLastData);
       if (!hit) return;
       if (!window.AuthBar || !AuthBar.getToken()) {
-        pendingLiveAction = () => specClickTune(clientX, canvas);
+        pendingDspRingAction = () => specClickTune(clientX, canvas);
         if (window.AuthBar) AuthBar.showLogin(window.location.href, tr('tune_login_required'));
         return;
       }
@@ -3512,7 +3512,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       return;
     }
     const seq = ++audioStartSeq;
-    const fmt = ($('audioFmt') || {}).value || 'pcm';
+    const fmt = ($('audioFmt') || {}).value || 'adpcm';
     audioConnecting = true;
     showEl('audioReconnectBtn', false);
     updateAudioUI();
@@ -3766,7 +3766,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
   function applyLocalizedLabels() {
     text('openBandMapBtn', L('波段', 'Bands'));
     text('specTabRadio', L('电台', 'Radio'));
-    text('specTabLive', 'Live IQ');
+    text('specTabLive', 'DSP Ring IQ');
     text('specTabSweep', L('扫频', 'Sweep'));
     text('specTabMpx', 'MPX');
     text('quickScanBtn', L('扫台', 'Sweep'));
@@ -3782,7 +3782,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     text('devUpLbl', L('运行', 'Uptime'));
     text('btnCopyFreq', L('复制频点', 'Copy Freq'));
     text('btnGoSweep', L('扫频', 'Sweep'));
-    text('btnGoIq', 'Live IQ');
+    text('btnGoIq', 'DSP Ring IQ');
     text('btnRawExitInline', L('退出 RAW', 'Exit RAW'));
     text('presetSaveBtn', L('保存', 'Save'));
     text('presetDeleteBtn', L('删除', 'Delete'));
@@ -3992,7 +3992,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     window.addEventListener('pagehide', () => {
       if (liveRunning && window.AuthBar && AuthBar.getToken()) {
         try {
-          fetch('/api/spectrum/live-iq', {
+          fetch('/api/spectrum/dsp-ring-iq', {
             method: 'POST', keepalive: true,
             headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + AuthBar.getToken() },
             body: JSON.stringify({ action: 'stop' })
@@ -4026,13 +4026,13 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
         loadPresets();
         if (pendingPresetAction) { const fn = pendingPresetAction; pendingPresetAction = null; fn(); }
         if (pendingSweepAction) { const fn = pendingSweepAction; pendingSweepAction = null; fn(); }
-        if (pendingLiveAction) { const fn = pendingLiveAction; pendingLiveAction = null; fn(); }
+        if (pendingDspRingAction) { const fn = pendingDspRingAction; pendingDspRingAction = null; fn(); }
         else { liveUserPaused = false; liveLastError = ''; specAutoSelectMode(false); }
         poll();
       },
       onCancel() {
         cancelPendingTune();
-        pendingTuneAction = pendingV3Action = pendingSweepAction = pendingLiveAction = pendingPresetAction = null;
+        pendingTuneAction = pendingV3Action = pendingSweepAction = pendingDspRingAction = pendingPresetAction = null;
         pendingAudioPlay = false;
         setMsg('tuneMsg', '', ''); setMsg('v3Msg', '', '');
         if (specMode === 'live') { specUpdateControls(); specDrawLive(); }
@@ -4040,7 +4040,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       },
       onLogout() {
         cancelPendingTune();
-        pendingTuneAction = pendingV3Action = pendingLiveAction = pendingSweepAction = pendingPresetAction = null;
+        pendingTuneAction = pendingV3Action = pendingDspRingAction = pendingSweepAction = pendingPresetAction = null;
         pendingAudioPlay = false;
         if (liveRunning) specSetLiveRunning(false, false);
         liveLastError = '';

@@ -1,10 +1,18 @@
 // Non-intrusive 40 kHz pre-channel-filter complex I/Q capture engine.
 // Ported from DXChat team L15 (LiveLocate.h / LiveRadio.cpp, GPL-3.0).
 
-#include "tef6686_live_iq.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+#include "tef6686_dsp_ring_iq.h"
 
 #include <stddef.h>
 #include <string.h>
+
+#if (TEF_DSP_RING_IQ_BURST_WORDS != 4) && (TEF_DSP_RING_IQ_BURST_WORDS != 8) && \
+    (TEF_DSP_RING_IQ_BURST_WORDS != 16)
+#error "TEF_DSP_RING_IQ_BURST_WORDS must be 4, 8, or 16"
+#endif
 
 #define LIVE_CELL_PTR        0x1EE2U
 #define LIVE_CELL_LEFT       0x1EE4U
@@ -16,14 +24,16 @@
 #define LIVE_CELL_QCELL205   0x1EDFU
 #define LIVE_PERIOD_MS       45U
 #define LIVE_GROUPS          64U
+#define LIVE_POLL_INTERVAL_US    250U
+#define LIVE_CAPTURE_TIMEOUT_US  6000U
 
-static bool matches_word(const tef_live_iq_ops_t *ops, uint16_t addr, uint16_t expected)
+static bool matches_word(const tef_dsp_ring_iq_ops_t *ops, uint16_t addr, uint16_t expected)
 {
     uint16_t got = 0;
     return ops->read_mem(ops->ctx, addr, &got) && got == expected;
 }
 
-static bool put_verified(const tef_live_iq_ops_t *ops, uint16_t addr, uint16_t value)
+static bool put_verified(const tef_dsp_ring_iq_ops_t *ops, uint16_t addr, uint16_t value)
 {
     if (!ops->write_mem(ops->ctx, addr, value)) {
         return false;
@@ -31,14 +41,14 @@ static bool put_verified(const tef_live_iq_ops_t *ops, uint16_t addr, uint16_t v
     return matches_word(ops, addr, value);
 }
 
-static bool restore_word(const tef_live_iq_ops_t *ops, uint16_t addr, uint16_t value)
+static bool restore_word(const tef_dsp_ring_iq_ops_t *ops, uint16_t addr, uint16_t value)
 {
     return put_verified(ops, addr, value) ||
            put_verified(ops, addr, value) ||
            put_verified(ops, addr, value);
 }
 
-static bool ring_is_running(const tef_live_iq_ops_t *ops, uint16_t cell,
+static bool ring_is_running(const tef_dsp_ring_iq_ops_t *ops, uint16_t cell,
                             uint16_t base, unsigned ticks)
 {
     uint16_t prev = 0;
@@ -74,7 +84,7 @@ static bool ring_is_running(const tef_live_iq_ops_t *ops, uint16_t cell,
     return matches >= 5U && changes >= 3U;
 }
 
-static bool check_ring_table(const tef_live_iq_ops_t *ops, uint16_t p, uint16_t *out_base)
+static bool check_ring_table(const tef_dsp_ring_iq_ops_t *ops, uint16_t p, uint16_t *out_base)
 {
     uint16_t v = 0;
     if (!ops->read_mem(ops->ctx, p, &v)) {
@@ -97,7 +107,7 @@ static bool check_ring_table(const tef_live_iq_ops_t *ops, uint16_t p, uint16_t 
     return true;
 }
 
-bool tef_live_iq_locate_v205(const tef_live_iq_ops_t *ops,
+bool tef_dsp_ring_iq_locate_v205(const tef_dsp_ring_iq_ops_t *ops,
                              uint16_t *out_i_cell, uint16_t *out_q_cell)
 {
     if (!ops || !out_i_cell || !out_q_cell) {
@@ -152,15 +162,15 @@ bool tef_live_iq_locate_v205(const tef_live_iq_ops_t *ops,
     return true;
 }
 
-static bool capture_complete(const tef_live_iq_ops_t *ops)
+static bool capture_complete(const tef_dsp_ring_iq_ops_t *ops)
 {
     return matches_word(ops, LIVE_CELL_LEFT, 0U) &&
            matches_word(ops, LIVE_CELL_PTR, (uint16_t)(LIVE_CELL_FIRST + 2U)) &&
-           matches_word(ops, (uint16_t)(LIVE_CELL_FIRST - 1U), TEF_LIVE_IQ_GUARD_LEFT) &&
-           matches_word(ops, (uint16_t)(LIVE_CELL_FIRST + 256U), TEF_LIVE_IQ_GUARD_RIGHT);
+           matches_word(ops, (uint16_t)(LIVE_CELL_FIRST - 1U), TEF_DSP_RING_IQ_GUARD_LEFT) &&
+           matches_word(ops, (uint16_t)(LIVE_CELL_FIRST + 256U), TEF_DSP_RING_IQ_GUARD_RIGHT);
 }
 
-static bool wait_capture_complete(const tef_live_iq_ops_t *ops, uint32_t initial_ms)
+static bool wait_capture_complete(const tef_dsp_ring_iq_ops_t *ops, uint32_t initial_ms)
 {
     ops->delay_ms(ops->ctx, initial_ms);
     for (int tries = 0; tries < 8; tries++) {
@@ -176,10 +186,30 @@ static bool wait_capture_complete(const tef_live_iq_ops_t *ops, uint32_t initial
     return capture_complete(ops);
 }
 
-static bool verify_rate_v205(const tef_live_iq_ops_t *ops, uint16_t speed)
+// Poll LEFT==0 instead of sleeping a full fixed interval so the 128-pair
+// capture (~3.15 ms) can be read back immediately when the hook finishes.
+static bool wait_capture_poll(const tef_dsp_ring_iq_ops_t *ops)
+{
+    const uint32_t start = ops->now_us(ops->ctx);
+    for (;;) {
+        uint16_t left = 0;
+        if (!ops->read_mem(ops->ctx, LIVE_CELL_LEFT, &left)) {
+            return false;
+        }
+        if (left == 0U) {
+            return true;
+        }
+        if ((uint32_t)(ops->now_us(ops->ctx) - start) >= LIVE_CAPTURE_TIMEOUT_US) {
+            return false;
+        }
+        ops->delay_us(ops->ctx, LIVE_POLL_INTERVAL_US);
+    }
+}
+
+static bool verify_rate_v205(const tef_dsp_ring_iq_ops_t *ops, uint16_t speed)
 {
     for (int attempt = 0; attempt < 2; attempt++) {
-        if (!ops->write_mem_fast(ops->ctx, LIVE_CELL_LEFT, TEF_LIVE_IQ_PAIRS)) {
+        if (!ops->write_mem_fast(ops->ctx, LIVE_CELL_LEFT, TEF_DSP_RING_IQ_PAIRS)) {
             return false;
         }
         uint32_t start = ops->now_us(ops->ctx);
@@ -197,8 +227,8 @@ static bool verify_rate_v205(const tef_live_iq_ops_t *ops, uint16_t speed)
             continue; // Scheduler pause; retry once.
         }
         const unsigned ticks = (speed == 0x4B00U) ? 27U : 26U;
-        const unsigned elapsed = (remaining <= TEF_LIVE_IQ_PAIRS)
-                                 ? (unsigned)(TEF_LIVE_IQ_PAIRS - remaining) * 640U
+        const unsigned elapsed = (remaining <= TEF_DSP_RING_IQ_PAIRS)
+                                 ? (unsigned)(TEF_DSP_RING_IQ_PAIRS - remaining) * 640U
                                  : 0U;
         if (remaining != 0U &&
             elapsed + 220U * ticks >= before * ticks &&
@@ -209,7 +239,7 @@ static bool verify_rate_v205(const tef_live_iq_ops_t *ops, uint16_t speed)
     return false;
 }
 
-static bool check_burst_v205(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops)
+static bool check_burst_v205(tef_dsp_ring_iq_ctx_t *ctx, const tef_dsp_ring_iq_ops_t *ops)
 {
     if (!ops->read_mem(ops->ctx, LIVE_CELL_VECTOR205, &ctx->old_vector)) {
         return false;
@@ -223,7 +253,7 @@ static bool check_burst_v205(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *op
         (void)ops->write_mem(ops->ctx, (uint16_t)(LIVE_CELL_FIRST + i), pattern[i]);
     }
     int16_t actual[4] = {0};
-    if (!ops->read_four(ops->ctx, LIVE_CELL_FIRST, actual, true)) {
+    if (!ops->read_burst(ops->ctx, LIVE_CELL_FIRST, actual, 4U, true)) {
         return false;
     }
     for (int i = 0; i < 4; i++) {
@@ -234,22 +264,22 @@ static bool check_burst_v205(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *op
     return true;
 }
 
-static bool fail_and_end(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops, int code)
+static bool fail_and_end(tef_dsp_ring_iq_ctx_t *ctx, const tef_dsp_ring_iq_ops_t *ops, int code)
 {
     ctx->last_error = code;
     ctx->failed = true;
-    tef_live_iq_end(ctx, ops, ctx->generation);
+    tef_dsp_ring_iq_end(ctx, ops, ctx->generation);
     return false;
 }
 
-void tef_live_iq_init(tef_live_iq_ctx_t *ctx)
+void tef_dsp_ring_iq_init(tef_dsp_ring_iq_ctx_t *ctx)
 {
     if (ctx) {
         memset(ctx, 0, sizeof(*ctx));
     }
 }
 
-void tef_live_iq_end(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+void tef_dsp_ring_iq_end(tef_dsp_ring_iq_ctx_t *ctx, const tef_dsp_ring_iq_ops_t *ops,
                      uint32_t active_generation)
 {
     if (!ctx) {
@@ -283,7 +313,7 @@ void tef_live_iq_end(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     ctx->rate_word = 0;
 }
 
-static bool begin_prepare(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+static bool begin_prepare(tef_dsp_ring_iq_ctx_t *ctx, const tef_dsp_ring_iq_ops_t *ops,
                           uint16_t chip_version, uint32_t generation,
                           bool nfm, bool ssb_patch, uint16_t *out_speed)
 {
@@ -291,7 +321,7 @@ static bool begin_prepare(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
         return false;
     }
     if (ctx->armed || ctx->vector_saved || ctx->gain_saved) {
-        tef_live_iq_end(ctx, ops, generation);
+        tef_dsp_ring_iq_end(ctx, ops, generation);
     }
 
     ctx->failed = false;
@@ -307,6 +337,9 @@ static bool begin_prepare(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     ctx->tap = ctx->v205 ? 0x824BU : 0x4215U;
     ctx->clock_cell = ctx->v205 ? 0x0CA6U : 0x0BF8U;
     ctx->next_ms = ops->now_ms(ops->ctx);
+    ctx->poll_count = 0;
+    ctx->verify_next = false;
+    ctx->rate_word = 0;
 
     if (chip_version != 102U && chip_version != 205U) {
         return fail_and_end(ctx, ops, 1);
@@ -317,6 +350,7 @@ static bool begin_prepare(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
         (speed != 0x4839U && speed != 0x4B00U)) {
         return fail_and_end(ctx, ops, 8);
     }
+    ctx->rate_word = speed;
     if (!matches_word(ops, ctx->slot, ctx->inactive)) {
         return fail_and_end(ctx, ops, 2);
     }
@@ -326,9 +360,9 @@ static bool begin_prepare(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
         if (!matches_word(ops, LIVE_CELL_GAIN205, ssb_patch ? ctx->tap : ctx->inactive)) {
             return fail_and_end(ctx, ops, 18);
         }
-        if (!tef_live_iq_locate_v205(ops, &a, &b)) {
+        if (!tef_dsp_ring_iq_locate_v205(ops, &a, &b)) {
             ops->delay_ms(ops->ctx, 12U);
-            if (!tef_live_iq_locate_v205(ops, &a, &b)) {
+            if (!tef_dsp_ring_iq_locate_v205(ops, &a, &b)) {
                 return fail_and_end(ctx, ops, 16);
             }
         }
@@ -349,15 +383,15 @@ static bool begin_prepare(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
 
     if (!put_verified(ops, LIVE_CELL_LEFT, 0U) ||
         !put_verified(ops, LIVE_CELL_PTR, 0U) ||
-        !put_verified(ops, (uint16_t)(LIVE_CELL_FIRST - 1U), TEF_LIVE_IQ_GUARD_LEFT) ||
-        !put_verified(ops, (uint16_t)(LIVE_CELL_FIRST + 256U), TEF_LIVE_IQ_GUARD_RIGHT) ||
+        !put_verified(ops, (uint16_t)(LIVE_CELL_FIRST - 1U), TEF_DSP_RING_IQ_GUARD_LEFT) ||
+        !put_verified(ops, (uint16_t)(LIVE_CELL_FIRST + 256U), TEF_DSP_RING_IQ_GUARD_RIGHT) ||
         !put_verified(ops, (uint16_t)(LIVE_CELL_FIRST + 4U), 0x0321U)) {
         return fail_and_end(ctx, ops, 3);
     }
 
     if (ctx->v205 && ssb_patch) {
         // Save the original V205 SSB gain hook word before pausing 0x0ECE for the
-        // duration of the live capture session so tef_live_iq_end() restores it
+        // duration of the live capture session so tef_dsp_ring_iq_end() restores it
         // cleanly on exit or any error path.
         uint16_t orig_gain = 0;
         if (!ops->read_mem(ops->ctx, LIVE_CELL_GAIN205, &orig_gain) || orig_gain != ctx->tap) {
@@ -380,7 +414,7 @@ static bool begin_prepare(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     return true;
 }
 
-bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+bool tef_dsp_ring_iq_begin(tef_dsp_ring_iq_ctx_t *ctx, const tef_dsp_ring_iq_ops_t *ops,
                        uint16_t chip_version, uint32_t generation,
                        bool nfm, bool ssb_patch)
 {
@@ -407,7 +441,7 @@ bool tef_live_iq_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
     return true;
 }
 
-bool tef_live_iq_audio_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+bool tef_dsp_ring_iq_audio_begin(tef_dsp_ring_iq_ctx_t *ctx, const tef_dsp_ring_iq_ops_t *ops,
                              uint16_t chip_version, uint32_t generation,
                              bool nfm, bool ssb_patch)
 {
@@ -422,9 +456,9 @@ bool tef_live_iq_audio_begin(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *op
     return true;
 }
 
-bool tef_live_iq_poll(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
+bool tef_dsp_ring_iq_poll(tef_dsp_ring_iq_ctx_t *ctx, const tef_dsp_ring_iq_ops_t *ops,
                       uint32_t active_generation, int32_t center_hz,
-                      bool force_now, tef_live_iq_raw_t *out)
+                      bool force_now, tef_dsp_ring_iq_raw_t *out)
 {
     if (!ctx || !ops || !out || ctx->failed || !ctx->armed) {
         return false;
@@ -437,52 +471,134 @@ bool tef_live_iq_poll(tef_live_iq_ctx_t *ctx, const tef_live_iq_ops_t *ops,
         return fail_and_end(ctx, ops, 7);
     }
 
-    uint16_t speed = 0;
-    if (!ops->read_mem(ops->ctx, ctx->clock_cell, &speed) ||
-        (speed != 0x4839U && speed != 0x4B00U)) {
+    // Slow checks (clock, slot, V205 ring cells/vector, guard sentinels) run on
+    // the first block, after any anomaly, and every VERIFY_PERIOD blocks.
+    const bool verify_due = (ctx->poll_count == 0U) || ctx->verify_next ||
+                            ((ctx->poll_count % TEF_DSP_RING_IQ_VERIFY_PERIOD) == 0U);
+    ctx->verify_next = false;
+    ctx->poll_count++;
+
+    uint16_t speed = ctx->rate_word;
+    if (verify_due) {
+        speed = 0;
+        if (!ops->read_mem(ops->ctx, ctx->clock_cell, &speed) ||
+            (speed != 0x4839U && speed != 0x4B00U)) {
+            return fail_and_end(ctx, ops, 8);
+        }
+        if (!matches_word(ops, ctx->slot, ctx->tap)) {
+            return fail_and_end(ctx, ops, 9);
+        }
+        if (ctx->v205 &&
+            (!matches_word(ops, LIVE_CELL_ICELL205, (uint16_t)(ctx->pointers >> 16)) ||
+             !matches_word(ops, LIVE_CELL_QCELL205, (uint16_t)(ctx->pointers & 0xFFFFU)) ||
+             !matches_word(ops, LIVE_CELL_VECTOR205, LIVE_READER205_VEC))) {
+            return fail_and_end(ctx, ops, 17);
+        }
+        ctx->rate_word = speed;
+    } else if (speed != 0x4839U && speed != 0x4B00U) {
         return fail_and_end(ctx, ops, 8);
     }
-    if (!matches_word(ops, ctx->slot, ctx->tap)) {
-        return fail_and_end(ctx, ops, 9);
-    }
-    if (ctx->v205 &&
-        (!matches_word(ops, LIVE_CELL_ICELL205, (uint16_t)(ctx->pointers >> 16)) ||
-         !matches_word(ops, LIVE_CELL_QCELL205, (uint16_t)(ctx->pointers & 0xFFFFU)) ||
-         !matches_word(ops, LIVE_CELL_VECTOR205, LIVE_READER205_VEC))) {
-        return fail_and_end(ctx, ops, 17);
-    }
-    if (!matches_word(ops, LIVE_CELL_LEFT, 0U) || !put_verified(ops, LIVE_CELL_PTR, 0U)) {
+    if (!matches_word(ops, LIVE_CELL_LEFT, 0U) ||
+        !ops->write_mem_fast(ops->ctx, LIVE_CELL_PTR, 0U)) {
         return fail_and_end(ctx, ops, 9);
     }
 
     ctx->next_ms = now + LIVE_PERIOD_MS;
     ctx->center_hz = center_hz;
-    ctx->rate_word = speed;
 
-    if (!ops->write_mem_fast(ops->ctx, LIVE_CELL_LEFT, TEF_LIVE_IQ_PAIRS)) {
+    if (!ops->write_mem_fast(ops->ctx, LIVE_CELL_LEFT, TEF_DSP_RING_IQ_PAIRS)) {
         return fail_and_end(ctx, ops, 10);
     }
-    if (!wait_capture_complete(ops, 4U)) {
+    if (!wait_capture_poll(ops)) {
         return fail_and_end(ctx, ops, 10);
+    }
+    if (verify_due && !capture_complete(ops)) {
+        return fail_and_end(ctx, ops, 10);
+    }
+
+    const uint16_t burst_words = ops->burst_words ? ops->burst_words
+                                                  : (uint16_t)TEF_DSP_RING_IQ_BURST_WORDS;
+    if (burst_words != 4U && burst_words != 8U && burst_words != 16U) {
+        return fail_and_end(ctx, ops, 14);
+    }
+    const uint32_t groups_per_burst = (uint32_t)burst_words / 4U;
+    const uint32_t total_bursts = LIVE_GROUPS / groups_per_burst;
+    uint32_t bursts_per_lock = TEF_DSP_RING_IQ_READ_BATCH / groups_per_burst;
+    if (bursts_per_lock == 0U) {
+        bursts_per_lock = 1U;
     }
 
     bool varied = false;
-    for (uint32_t g = 0; g < LIVE_GROUPS; g++) {
-        int16_t pair[4] = {0};
-        if (!ops->read_four(ops->ctx, (uint16_t)(LIVE_CELL_FIRST + g * 4U), pair, ctx->v205)) {
-            return fail_and_end(ctx, ops, 11);
+    bool read_ok = true;
+    bool burst_mismatch = false;
+    for (uint32_t b = 0; b < total_bursts && read_ok && !burst_mismatch;
+         b += bursts_per_lock) {
+        const uint32_t b_end = (b + bursts_per_lock > total_bursts)
+                                   ? total_bursts
+                                   : b + bursts_per_lock;
+        if (ops->lock) {
+            ops->lock(ops->ctx);
         }
-        uint32_t idx = 4U * (LIVE_GROUPS - 1U - g);
-        out->iq[idx]     = pair[2];
-        out->iq[idx + 1] = pair[3];
-        out->iq[idx + 2] = pair[0];
-        out->iq[idx + 3] = pair[1];
-        if (pair[0] != pair[2] || pair[1] != pair[3]) {
-            varied = true;
+        for (uint32_t bi = b; bi < b_end; bi++) {
+            const uint32_t g = bi * groups_per_burst;
+            const uint16_t addr = (uint16_t)(LIVE_CELL_FIRST + g * 4U);
+            int16_t burst[16] = {0};
+            if (!ops->read_burst(ops->ctx, addr, burst, burst_words, ctx->v205)) {
+                read_ok = false;
+                break;
+            }
+            // Wide bursts need silicon validation: on sampled verify blocks,
+            // cross-check the first and last bursts against 4-word reads so a
+            // TEF that silently truncates or pads >4-word responses is caught
+            // and rolled back instead of feeding wrong IQ data.
+            if (verify_due && burst_words > 4U &&
+                (bi == 0U || bi == total_bursts - 1U)) {
+                for (uint32_t off = 4U; off < burst_words; off += 4U) {
+                    int16_t ref[4] = {0};
+                    if (!ops->read_burst(ops->ctx, (uint16_t)(addr + off), ref, 4U,
+                                         ctx->v205)) {
+                        read_ok = false;
+                        break;
+                    }
+                    for (uint32_t k = 0; k < 4U; k++) {
+                        if (burst[off + k] != ref[k]) {
+                            burst_mismatch = true;
+                            break;
+                        }
+                    }
+                    if (!read_ok || burst_mismatch) {
+                        break;
+                    }
+                }
+                if (!read_ok || burst_mismatch) {
+                    break;
+                }
+            }
+            for (uint32_t j = 0; j < burst_words; j += 4U) {
+                const uint32_t gg = g + j / 4U;
+                const uint32_t idx = 4U * (LIVE_GROUPS - 1U - gg);
+                out->iq[idx]     = burst[j + 2U];
+                out->iq[idx + 1] = burst[j + 3U];
+                out->iq[idx + 2] = burst[j + 0U];
+                out->iq[idx + 3] = burst[j + 1U];
+                if (burst[j] != burst[j + 2U] || burst[j + 1U] != burst[j + 3U]) {
+                    varied = true;
+                }
+            }
         }
+        if (ops->unlock) {
+            ops->unlock(ops->ctx);
+        }
+    }
+    if (!read_ok) {
+        return fail_and_end(ctx, ops, 11);
+    }
+    if (burst_mismatch) {
+        return fail_and_end(ctx, ops, 14);
     }
 
     if (!varied) {
+        ctx->verify_next = true;
         ctx->last_error = 12;
         return false;
     }

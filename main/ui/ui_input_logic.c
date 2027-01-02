@@ -407,8 +407,8 @@ void ui_input_map_common_actions(ui_input_context_t ctx,
         return;
     }
 
-    // Presets, Spectrum, Live IQ, Info Detail, and Menu share uniform navigation semantics.
-    if (ctx == UI_INPUT_CTX_LIVE_IQ) {
+    // Presets, Spectrum, DSP Ring IQ, Info Detail, and Menu share uniform navigation semantics.
+    if (ctx == UI_INPUT_CTX_DSP_RING_IQ) {
         if (raw->rotary_raw != 0) {
             ui_action_batch_push(out, UI_ACT_NAV_DELTA, raw->rotary_raw);
         }

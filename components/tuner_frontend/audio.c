@@ -1,6 +1,7 @@
 #include "audio.h"
 #include "audio_buffer.h"
 #include "audio_enhancer.h"
+#include "audio_iq_gain.h"
 #include "audio_profile.h"
 #include "driver/i2s_std.h"
 #include "esp_log.h"
@@ -59,6 +60,8 @@ static volatile bool s_usb_streaming;
 static volatile bool s_usb_tx_ready;
 // Atomically updated raw IQ passthrough flag (experimental, default off).
 static bool s_raw_iq;
+// Atomically updated x256 gain flag, only set for TEF_IQ_MEMORY (default off).
+static bool s_iq_mem_gain;
 // Shared PCM16 fanout bus (session-only, allocated once, ring in PSRAM).
 static audio_fanout_t *s_fanout;
 static bool s_fanout_init_attempted;
@@ -129,6 +132,21 @@ void audio_set_raw_passthrough(bool enabled)
 bool audio_is_raw_passthrough(void)
 {
     return audio_is_raw_iq();
+}
+
+void audio_set_iq_mem_gain(bool enabled)
+{
+    bool previous = audio_iq_mem_gain_load(&s_iq_mem_gain);
+    audio_iq_mem_gain_store(&s_iq_mem_gain, enabled);
+    if (previous != enabled) {
+        ESP_LOGI(TAG, "IQ memory x%u saturating gain %s",
+                 (unsigned)AUDIO_IQ_MEM_GAIN, enabled ? "enabled" : "disabled");
+    }
+}
+
+bool audio_is_iq_mem_gain(void)
+{
+    return audio_iq_mem_gain_load(&s_iq_mem_gain);
 }
 
 void audio_flush_pipeline(void)
@@ -489,6 +507,16 @@ static bool audio_convert_i2s_to_usb(const uint8_t *in, size_t in_len, uint8_t *
     *out_len = s_usb_frame_bytes;
     if (s_i2s_bits_per_sample == s_usb_bits_per_sample) {
         memcpy(out, in, s_usb_frame_bytes);
+        if (s_usb_bits_per_sample == 16 && audio_is_iq_mem_gain()) {
+            // 16-bit passthrough path: apply the same memory-IQ gain as the
+            // 32->16 conversion path, per channel, without touching other modes.
+            for (size_t i = 0; i + 1 < s_usb_frame_bytes; i += 2) {
+                int16_t sample = (int16_t)((uint16_t)out[i] |
+                                           ((uint16_t)out[i + 1] << 8));
+                sample = audio_iq_mem_gain_sample(sample, AUDIO_IQ_MEM_GAIN);
+                audio_write_i16_le(out + i, sample);
+            }
+        }
         return true;
     }
 
@@ -499,6 +527,8 @@ static bool audio_convert_i2s_to_usb(const uint8_t *in, size_t in_len, uint8_t *
         int32_t raw_peak_hi16 = 0;
         int32_t raw_peak_lo16 = 0;
         int32_t usb_peak_i16 = 0;
+        const bool raw_iq = audio_is_raw_iq();
+        const bool iq_mem_gain = audio_is_iq_mem_gain();
 
         for (size_t i = 0; i < sample_count; i++) {
             int32_t raw = audio_read_i32_le(in + (i * 4));
@@ -516,15 +546,20 @@ static bool audio_convert_i2s_to_usb(const uint8_t *in, size_t in_len, uint8_t *
                 raw_peak_lo16 = abs_lo16;
             }
             int32_t sample = (int32_t)((int64_t)raw / 65536);
-            int32_t abs_sample = audio_abs_i32(sample);
             if (sample != 0) {
                 usb_nonzero_frames++;
             }
+            int16_t out_sample = raw_iq ? audio_clamp_i16(sample)
+                                        : audio_soft_limit_i16(sample);
+            if (iq_mem_gain) {
+                out_sample = audio_iq_mem_gain_sample(out_sample,
+                                                      AUDIO_IQ_MEM_GAIN);
+            }
+            int32_t abs_sample = iq_mem_gain ? audio_abs_i32(out_sample)
+                                             : audio_abs_i32(sample);
             if (abs_sample > usb_peak_i16) {
                 usb_peak_i16 = abs_sample;
             }
-            int16_t out_sample = audio_is_raw_iq() ? audio_clamp_i16(sample)
-                                                   : audio_soft_limit_i16(sample);
             audio_write_i16_le(out + (i * 2), out_sample);
         }
         audio_diag_record_convert32(raw_nonzero_frames, raw_peak_hi16, raw_peak_lo16,

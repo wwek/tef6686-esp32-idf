@@ -846,7 +846,6 @@ void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out)
     bool wifi_on = (wifi_manager_get_mode() != WIFI_MGR_MODE_OFF);
     bool net_audio_avail = out->has_i2s && wifi_manager_is_enabled();
     out->http_port = wifi_on ? 80U : 0U;
-    out->audio_http = net_audio_avail ? "/audio" : "";
     out->audio_ws = net_audio_avail ? "/ws/audio" : "";
     out->rtsp_port = (net_audio_avail && dev.rtsp_enabled)
                      ? (dev.rtsp_port ? dev.rtsp_port : APP_RTSP_PORT_DEFAULT)
@@ -925,15 +924,21 @@ static void ext_handle_info(xdr_ext_ctx_t *e)
         }
     }
 
-    ext_printf(e,
-               "@INFO,band=%s,mode=%s,freq=%" PRIu32 ",bw=%" PRIu32 ",sig=%s,fmt=%s,draft=%d\n",
-               tef_band_name(state.active_band),
-               tuner_demod_name(ext.settings.demod),
-               freq_hz,
-               bw_hz,
-               sig,
-               fmt,
-               draft);
+    char info_line[192];
+    if (xdr_info_format_line(tef_band_name(state.active_band),
+                             tuner_demod_name(ext.settings.demod),
+                             freq_hz,
+                             bw_hz,
+                             sig,
+                             fmt,
+                             draft != 0,
+                             (int)state.status.snr,
+                             info_line,
+                             sizeof(info_line)) == 0U) {
+        ext_send_error_detail(e, "failed", "info_format");
+        return;
+    }
+    ext_tx_raw(e, info_line);
 }
 
 static void ext_handle_diag(xdr_ext_ctx_t *e)
@@ -1669,14 +1674,270 @@ static void ext_handle_sig(xdr_ext_ctx_t *e, char **tokens, int count)
         if (mode == TEF_IQ_MEMORY) {
             bw_hz = 40000U;
         }
-        ext_printf(e,
-                   "@SIG,iq,%s,fmt=complex_iq,fs=%" PRIu32 ",center=%" PRId32
-                   ",bw=%" PRIu32 ",draft=%d\n",
-                   sub_name, active_audio_fs_hz(), offset_hz, bw_hz, status.draft ? 1 : 0);
+        // 使用纯 C 格式化辅助函数输出 @SIG,iq 回显，确保 mem 携带 tap=i2s_mem
+        char sig_line[160];
+        if (xdr_sig_format_iq_echo(sub_name, mode == TEF_IQ_MEMORY,
+                                   active_audio_fs_hz(), offset_hz, bw_hz,
+                                   status.draft, sig_line, sizeof(sig_line)) == 0U) {
+            ext_send_error_detail(e, "failed", "format");
+            return;
+        }
+        ext_tx_raw(e, sig_line);
         return;
     }
 
     ext_send_error_detail(e, "arg", "sig_kind");
+}
+
+static uint32_t s_iq_seq;
+
+static bool ext_iq_check_ready(xdr_ext_ctx_t *e)
+{
+    tuner_state_t state = tuner_controller_get_state();
+    tuner_ext_state_t ext = {0};
+    tuner_controller_get_ext_state(&ext);
+    if (ext.raw_mode != TUNER_RAW_MODE_OFF || ext.iq_active) {
+        ext_send_error_detail(e, "state", "dsp_ring_iq_raw_active");
+        return false;
+    }
+    if (state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT ||
+        ext.settings.demod == TEF_DEMOD_WFM) {
+        ext_send_error_detail(e, "state", "dsp_ring_iq_requires_non_wfm");
+        return false;
+    }
+    if (tuner_controller_is_seeking() || tuner_spectrum_is_sweeping() ||
+        xdr_scan_is_active_any()) {
+        ext_send_error(e, "busy");
+        return false;
+    }
+    if (!tef6686_dsp_ring_iq_is_supported()) {
+        ext_send_error_detail(e, "unsupported", "chip");
+        return false;
+    }
+    return true;
+}
+
+static void ext_send_iq_capture_error(xdr_ext_ctx_t *e, esp_err_t err, const char *op)
+{
+    if (err == ESP_ERR_INVALID_STATE) {
+        ext_send_error_detail(e, "state", "dsp_ring_iq_requires_non_wfm");
+    } else if (err == ESP_ERR_NOT_SUPPORTED) {
+        ext_send_error_detail(e, "unsupported", "chip");
+    } else if (err == ESP_ERR_NOT_FOUND) {
+        ext_send_error_detail(e, "failed", "no_variation");
+    } else if (err == ESP_ERR_INVALID_RESPONSE) {
+        ext_send_error_detail(e, "failed", "hw");
+    } else {
+        ext_send_esp_error(e, err);
+    }
+    ESP_LOGW(TAG, "%s failed: %s dsp_ring_iq_code=%d",
+             op, esp_err_to_name(err), tef6686_dsp_ring_iq_last_error());
+}
+
+static void ext_iq_emit_block_merged(xdr_ext_ctx_t *e,
+                                     const tef_dsp_ring_iq_raw_t *raw,
+                                     uint32_t seq, uint32_t block_idx,
+                                     uint32_t blocks, uint32_t t_ms,
+                                     char *block_buf, size_t block_cap)
+{
+    const uint32_t pairs = TEF_DSP_RING_IQ_PAIRS;
+    const uint32_t fs_hz = raw->twice_rate / 2U;
+    // Assemble meta + all data lines + END and issue one transport write.
+    if (xdr_iq_format_stream_block(seq, block_idx, blocks, t_ms, raw->iq,
+                                   pairs, fs_hz, raw->center_hz,
+                                   raw->inverted, block_buf,
+                                   block_cap) == 0U) {
+        ext_send_error_detail(e, "failed", "format");
+        return;
+    }
+    ext_tx_raw(e, block_buf);
+}
+
+static void ext_iq_emit_block_lines(xdr_ext_ctx_t *e,
+                                    const tef_dsp_ring_iq_raw_t *raw,
+                                    uint32_t seq, uint32_t block_idx,
+                                    uint32_t blocks, uint32_t t_ms)
+{
+    const uint32_t pairs = TEF_DSP_RING_IQ_PAIRS;
+    const uint32_t fs_hz = raw->twice_rate / 2U;
+    char line[XDR_IQ_LINE_MAX];
+    if (xdr_iq_format_stream_meta_line(seq, block_idx, blocks, t_ms, pairs, fs_hz,
+                                       raw->center_hz, raw->inverted,
+                                       line, sizeof(line)) == 0U) {
+        ext_send_error_detail(e, "failed", "format");
+        return;
+    }
+    ext_tx_raw(e, line);
+
+    uint32_t chunk_idx = 0;
+    for (uint32_t first = 0; first < pairs; first += XDR_IQ_PAIRS_PER_LINE) {
+        uint32_t chunk_pairs = pairs - first;
+        if (chunk_pairs > XDR_IQ_PAIRS_PER_LINE) {
+            chunk_pairs = XDR_IQ_PAIRS_PER_LINE;
+        }
+        if (xdr_iq_format_data_line(seq, chunk_idx, raw->iq, first, chunk_pairs,
+                                    line, sizeof(line)) == 0U) {
+            ext_send_error_detail(e, "failed", "format");
+            return;
+        }
+        ext_tx_raw(e, line);
+        chunk_idx++;
+    }
+
+    if (xdr_iq_format_end_line(seq, line, sizeof(line)) == 0U) {
+        ext_send_error_detail(e, "failed", "format");
+        return;
+    }
+    ext_tx_raw(e, line);
+}
+
+typedef struct {
+    xdr_ext_ctx_t *e;
+    char *tx_buf;
+    size_t tx_cap;
+} xdr_iq_stream_ctx_t;
+
+static void ext_iq_stream_on_block(void *ctx, uint32_t block_idx, uint32_t blocks,
+                                   uint32_t t_ms, const tef_dsp_ring_iq_raw_t *raw)
+{
+    xdr_iq_stream_ctx_t *sctx = (xdr_iq_stream_ctx_t *)ctx;
+    if (!sctx || !sctx->e || !raw) {
+        return;
+    }
+    const uint32_t seq = ++s_iq_seq;
+    if (sctx->tx_buf != NULL && sctx->tx_cap > 0U) {
+        ext_iq_emit_block_merged(sctx->e, raw, seq, block_idx, blocks, t_ms,
+                                 sctx->tx_buf, sctx->tx_cap);
+    } else {
+        ext_iq_emit_block_lines(sctx->e, raw, seq, block_idx, blocks, t_ms);
+    }
+}
+
+static void ext_handle_iq_stream(xdr_ext_ctx_t *e, char **tokens, int count)
+{
+    if (count > 3) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    uint32_t blocks = XDR_IQ_STREAM_DEFAULT_BLOCKS;
+    if (!xdr_iq_parse_stream_blocks((count == 3) ? tokens[2] : NULL, &blocks)) {
+        ext_send_error(e, "range");
+        return;
+    }
+    if (!ext_iq_check_ready(e)) {
+        return;
+    }
+
+    // One contiguous buffer per stream so every block reaches the transport
+    // in a single write instead of ten line-sized writes. Falls back to the
+    // per-line path if allocation fails.
+    char *tx_buf = (char *)malloc(XDR_IQ_BLOCK_TX_MAX);
+    xdr_iq_stream_ctx_t sctx = {
+        .e = e,
+        .tx_buf = tx_buf,
+        .tx_cap = tx_buf ? XDR_IQ_BLOCK_TX_MAX : 0U,
+    };
+    tuner_dsp_ring_iq_stream_result_t result;
+    memset(&result, 0, sizeof(result));
+    esp_err_t err = tuner_spectrum_stream_dsp_ring_iq_raw(
+        blocks, ext_iq_stream_on_block, &sctx, &result);
+    free(tx_buf);
+    if (err != ESP_OK) {
+        ext_send_iq_capture_error(e, err, "@IQ stream");
+    }
+
+    char line[XDR_IQ_LINE_MAX];
+    if (xdr_iq_format_stream_end_line(result.ok, result.failed,
+                                      result.elapsed_ms, blocks,
+                                      line, sizeof(line)) == 0U) {
+        ext_send_error_detail(e, "failed", "format");
+        return;
+    }
+    ext_tx_raw(e, line);
+}
+
+static void ext_handle_iq(xdr_ext_ctx_t *e, char **tokens, int count)
+{
+    if (count < 2 || !tokens[1][0]) {
+        ext_send_error_detail(e, "arg", "usage=@IQ,<read|stream|stop>[,<pairs|blocks>]");
+        return;
+    }
+
+    if (strcasecmp(tokens[1], "stop") == 0) {
+        if (count != 2) {
+            ext_send_error(e, "arg");
+            return;
+        }
+        tuner_ext_state_t st = {0};
+        tuner_controller_get_ext_state(&st);
+        if (st.raw_mode != TUNER_RAW_MODE_OFF || st.iq_active) {
+            ext_send_error_detail(e, "state", "dsp_ring_iq_raw_active");
+            return;
+        }
+        tuner_spectrum_stop_dsp_ring_iq();
+        ext_printf(e, "@IQ,stop\n");
+        return;
+    }
+
+    if (strcasecmp(tokens[1], "stream") == 0) {
+        ext_handle_iq_stream(e, tokens, count);
+        return;
+    }
+
+    if (strcasecmp(tokens[1], "read") != 0) {
+        ext_send_error_detail(e, "arg", "usage=@IQ,<read|stream|stop>[,<pairs|blocks>]");
+        return;
+    }
+    if (count > 3) {
+        ext_send_error(e, "arg");
+        return;
+    }
+    uint8_t pairs = (uint8_t)XDR_IQ_MAX_PAIRS;
+    if (!xdr_iq_parse_pairs((count == 3) ? tokens[2] : NULL, &pairs)) {
+        ext_send_error(e, "range");
+        return;
+    }
+    if (!ext_iq_check_ready(e)) {
+        return;
+    }
+
+    tef_dsp_ring_iq_raw_t raw;
+    esp_err_t err = tuner_spectrum_capture_dsp_ring_iq_raw(&raw);
+    if (err != ESP_OK) {
+        ext_send_iq_capture_error(e, err, "@IQ read");
+        return;
+    }
+
+    const uint32_t seq = ++s_iq_seq;
+    const uint32_t fs_hz = raw.twice_rate / 2U;
+    char line[XDR_IQ_LINE_MAX];
+    if (xdr_iq_format_meta_line(seq, pairs, fs_hz, raw.center_hz, raw.inverted,
+                                line, sizeof(line)) == 0U) {
+        ext_send_error_detail(e, "failed", "format");
+        return;
+    }
+    ext_tx_raw(e, line);
+
+    uint32_t chunk_idx = 0;
+    for (uint32_t first = 0; first < pairs; first += XDR_IQ_PAIRS_PER_LINE) {
+        uint32_t chunk_pairs = pairs - first;
+        if (chunk_pairs > XDR_IQ_PAIRS_PER_LINE) {
+            chunk_pairs = XDR_IQ_PAIRS_PER_LINE;
+        }
+        if (xdr_iq_format_data_line(seq, chunk_idx, raw.iq, first, chunk_pairs,
+                                    line, sizeof(line)) == 0U) {
+            ext_send_error_detail(e, "failed", "format");
+            return;
+        }
+        ext_tx_raw(e, line);
+        chunk_idx++;
+    }
+
+    if (xdr_iq_format_end_line(seq, line, sizeof(line)) == 0U) {
+        ext_send_error_detail(e, "failed", "format");
+        return;
+    }
+    ext_tx_raw(e, line);
 }
 
 static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
@@ -1723,6 +1984,7 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
 
     const bool is_opt_query = (strcasecmp(cmd, "@OPT") == 0 && count == 2);
     const bool raw_control_cmd = strcasecmp(cmd, "@SIG") == 0 ||
+                                 strcasecmp(cmd, "@IQ") == 0 ||
                                  strcasecmp(cmd, "@CAP") == 0 ||
                                  strcasecmp(cmd, "@INFO") == 0 ||
                                  strcasecmp(cmd, "@DIAG") == 0 ||
@@ -1741,6 +2003,8 @@ static void ext_handle_line(xdr_ext_ctx_t *e, const char *line)
         ext_handle_diag(e);
     } else if (strcasecmp(cmd, "@SIG") == 0) {
         ext_handle_sig(e, tokens, count);
+    } else if (strcasecmp(cmd, "@IQ") == 0) {
+        ext_handle_iq(e, tokens, count);
     } else if (strcasecmp(cmd, "@MODE") == 0) {
         if (!arg) ext_send_error(e, "arg");
         else ext_handle_mode(e, tokens, count);

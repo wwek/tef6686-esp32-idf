@@ -59,7 +59,7 @@ typedef enum {
     UI_ACT_DIRECT_FREQ_ENTER,
     UI_ACT_DIRECT_FREQ_BACKSPACE,
     UI_ACT_DIRECT_FREQ_CLEAR,
-    UI_ACT_LIVE_IQ_TOGGLE,      // open / close 40 kHz live I/Q spectrum + waterfall view
+    UI_ACT_DSP_RING_IQ_TOGGLE,      // open / close 40 kHz DSP Ring IQ spectrum + waterfall view
     UI_ACT_INFO_CYCLE,          // cycle Main/Scope -> Signal&RDS Detail -> Band Sweep -> back
     UI_ACT_KNOB_MODE_NEXT,      // cycle single-encoder Scope context: TUNE -> ZOOM -> BW
 } ui_action_t;
@@ -96,7 +96,7 @@ typedef enum {
     UI_INPUT_CTX_ABOUT,
     UI_INPUT_CTX_LOGBOOK,
     UI_INPUT_CTX_NETWORK,
-    UI_INPUT_CTX_LIVE_IQ,
+    UI_INPUT_CTX_DSP_RING_IQ,
     UI_INPUT_CTX_INFO_DETAIL,
 } ui_input_context_t;
 

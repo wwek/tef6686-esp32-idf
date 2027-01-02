@@ -3521,6 +3521,7 @@ static esp_err_t raw_prepare_enter(raw_saved_state_t *saved)
 static esp_err_t raw_exit_and_restore(void)
 {
     if (!raw_mode_active()) {
+        audio_set_iq_mem_gain(false);
         audio_set_raw_passthrough(false);
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
         s_iq_mode = TEF_IQ_OFF;
@@ -3553,6 +3554,8 @@ static esp_err_t raw_exit_and_restore(void)
 
     raw_restore_saved_state();
     // Raw passthrough is disabled last so restored settings are applied first.
+    // Memory-IQ gain must be cleared before leaving raw passthrough.
+    audio_set_iq_mem_gain(false);
     audio_set_raw_passthrough(false);
     return err;
 }
@@ -3732,6 +3735,7 @@ static esp_err_t iq_enter_internal(tef_iq_mode_t mode, int32_t offset_hz,
         s_iq_am_filter = 0;
         s_iq_draft = false;
         xSemaphoreGive(s_state_mutex);
+        audio_set_iq_mem_gain(false);
         audio_set_raw_passthrough(false);
         raw_restore_saved_state();
         return err;
@@ -3747,6 +3751,8 @@ static esp_err_t iq_enter_internal(tef_iq_mode_t mode, int32_t offset_hz,
     xSemaphoreGive(s_state_mutex);
 
     audio_set_raw_passthrough(true);
+    // Only TEF_IQ_MEMORY needs the fixed x256 gain; all other IQ modes stay 1x.
+    audio_set_iq_mem_gain(mode == TEF_IQ_MEMORY);
     ESP_LOGI(TAG, "IQ mode %s active (offset=%" PRId32 " Hz, bw=%u kHz, experimental=%d)",
              tef6686_iq_mode_name(mode), offset_hz, (unsigned)bw,
              status.draft ? 1 : 0);
@@ -3954,6 +3960,7 @@ esp_err_t tuner_controller_set_disc_profile(tuner_disc_profile_t profile)
             s_disc_profile = TUNER_DISC_PROFILE_OFF;
             xSemaphoreGive(s_state_mutex);
             raw_restore_saved_state();
+            audio_set_iq_mem_gain(false);
             audio_set_raw_passthrough(false);
             return exit_err;
         }
@@ -3967,6 +3974,7 @@ esp_err_t tuner_controller_set_disc_profile(tuner_disc_profile_t profile)
             s_disc_profile = TUNER_DISC_PROFILE_OFF;
             xSemaphoreGive(s_state_mutex);
             raw_restore_saved_state();
+            audio_set_iq_mem_gain(false);
             audio_set_raw_passthrough(false);
             return err;
         }
@@ -4009,12 +4017,14 @@ esp_err_t tuner_controller_set_disc_profile(tuner_disc_profile_t profile)
         s_disc_active = false;
         s_disc_profile = TUNER_DISC_PROFILE_OFF;
         xSemaphoreGive(s_state_mutex);
+        audio_set_iq_mem_gain(false);
         audio_set_raw_passthrough(false);
         raw_restore_saved_state();
         return err;
     }
 
     audio_set_raw_passthrough(true);
+    audio_set_iq_mem_gain(false);
     ESP_LOGI(TAG, "DISC active profile=%s", tuner_disc_profile_name(profile));
     return ESP_OK;
 }

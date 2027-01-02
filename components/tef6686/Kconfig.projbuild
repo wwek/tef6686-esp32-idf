@@ -16,6 +16,28 @@ config TEF_I2C_PORT
     int "I2C port number"
     default 0
 
+config TEF_I2C_FAST_PATH
+    bool "Low-level I2C fast path for 4-word DSP Ring IQ reads"
+    depends on IDF_TARGET_ESP32S3
+    default y
+    help
+        Bypass the ESP-IDF i2c_master per-transaction interrupt/semaphore
+        overhead by programming the ESP32-S3 I2C command registers and FIFO
+        directly for the 4-word 0xFA 0x81 read used by @IQ streaming. The
+        fast path only runs while holding the shared TEF I2C lock and falls
+        back to i2c_master_transmit_receive on any error. Disable to force
+        the original driver path.
+
+config TEF_DSP_RING_IQ_BURST_WORDS
+    int "DSP Ring IQ 0xFA 0x81 burst words"
+    range 4 16
+    default 4
+    help
+        Number of 16-bit DSP words fetched per 0xFA 0x81 block read in the
+        L15 DSP Ring IQ reader. Supported values are 4 (legacy default),
+        8 (16-byte response), and 16 (32-byte response). Larger bursts reduce
+        I2C transaction count but depend on TEF silicon accepting wide reads.
+
 config TEF_CHIP_VERSION
     int "Chip patch version (0 auto, 102, or 205)"
     default 0

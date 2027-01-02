@@ -36,6 +36,7 @@ set(MAIN_SRCS
     "storage_fs.c"
     "wifi_manager.c"
     "web_server.c"
+    "web_audio_kick_policy.c"
     "web_audio_stream.c"
     "xdr_proto_util.c"
     "xdr_sys.c"

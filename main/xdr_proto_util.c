@@ -58,6 +58,7 @@ uint8_t xdr_ext_required_perm(const char *cmd, bool has_arg)
         return XDR_PERM_LOCAL_ADMIN;
     }
     if (strcasecmp(cmd, "@SIG") == 0 ||
+        strcasecmp(cmd, "@IQ") == 0 ||
         strcasecmp(cmd, "@MODE") == 0 ||
         strcasecmp(cmd, "@BAND") == 0 ||
         strcasecmp(cmd, "@TUNE") == 0 ||
@@ -228,8 +229,7 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
         return false;
     }
 
-    // Line 3: Network companion audio endpoints
-    const char *audio_http = (cap->has_i2s && cap->audio_http) ? cap->audio_http : "";
+    // Line 3: Network companion audio endpoints (唯一网络音频流入口为 /ws/audio，RTP 走推送)
     const char *audio_ws = (cap->has_i2s && cap->audio_ws) ? cap->audio_ws : "";
     uint16_t http_port = cap->http_port;
     uint16_t rtsp_port = cap->has_i2s ? cap->rtsp_port : 0U;
@@ -238,10 +238,9 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     const char *rtp_fmt = (cap->rtp_fmt && cap->rtp_fmt[0]) ? cap->rtp_fmt : "l16_48k_2ch";
 
     int n3 = snprintf(out_lines[3], XDR_CAP_LINE_MAX,
-                      "@CAP,net,http_port=%u,audio_http=%s,audio_ws=%s,"
+                      "@CAP,net,http_port=%u,audio_ws=%s,"
                       "rtsp_port=%u,rtp_push=%d,rtp_port=%u,rtp_fmt=%s\n",
                       (unsigned)http_port,
-                      audio_http,
                       audio_ws,
                       (unsigned)rtsp_port,
                       rtp_push,
@@ -260,6 +259,201 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     return true;
 }
 
+bool xdr_iq_parse_pairs(const char *text, uint8_t *out_pairs)
+{
+    if (out_pairs == NULL) {
+        return false;
+    }
+    if (text == NULL) {
+        *out_pairs = (uint8_t)XDR_IQ_MAX_PAIRS;
+        return true;
+    }
+    int32_t value = 0;
+    if (!xdr_parse_strict_i32(text, false, 1, (int32_t)XDR_IQ_MAX_PAIRS, &value)) {
+        return false;
+    }
+    *out_pairs = (uint8_t)value;
+    return true;
+}
+
+bool xdr_iq_parse_stream_blocks(const char *text, uint32_t *out_blocks)
+{
+    if (out_blocks == NULL) {
+        return false;
+    }
+    if (text == NULL) {
+        *out_blocks = XDR_IQ_STREAM_DEFAULT_BLOCKS;
+        return true;
+    }
+    int32_t value = 0;
+    if (!xdr_parse_strict_i32(text, false, 1,
+                              (int32_t)XDR_IQ_STREAM_MAX_BLOCKS, &value)) {
+        return false;
+    }
+    *out_blocks = (uint32_t)value;
+    return true;
+}
+
+size_t xdr_iq_format_meta_line(uint32_t seq, uint32_t pairs, uint32_t fs_hz,
+                               int32_t center_hz, bool inverted,
+                               char *out, size_t out_size)
+{
+    if (out == NULL || out_size == 0U ||
+        pairs == 0U || pairs > XDR_IQ_MAX_PAIRS) {
+        return 0U;
+    }
+    int len = snprintf(out, out_size,
+                       "@IQ,meta,seq=%" PRIu32 ",tap=dsp_ring,mode=snapshot"
+                       ",pairs=%" PRIu32 ",fs=%" PRIu32
+                       ",center=%" PRId32 ",inverted=%u\n",
+                       seq, pairs, fs_hz, center_hz, inverted ? 1U : 0U);
+    if (len <= 0 || (size_t)len >= out_size || (size_t)len >= XDR_IQ_LINE_MAX) {
+        return 0U;
+    }
+    return (size_t)len;
+}
+
+size_t xdr_iq_format_stream_meta_line(uint32_t seq, uint32_t block_idx,
+                                      uint32_t blocks, uint32_t t_ms,
+                                      uint32_t pairs, uint32_t fs_hz,
+                                      int32_t center_hz, bool inverted,
+                                      char *out, size_t out_size)
+{
+    if (out == NULL || out_size == 0U ||
+        blocks == 0U || blocks > XDR_IQ_STREAM_MAX_BLOCKS ||
+        block_idx >= blocks ||
+        pairs == 0U || pairs > XDR_IQ_MAX_PAIRS) {
+        return 0U;
+    }
+    int len = snprintf(out, out_size,
+                       "@IQ,meta,seq=%" PRIu32 ",tap=dsp_ring,mode=stream"
+                       ",block=%" PRIu32 ",blocks=%" PRIu32 ",t_ms=%" PRIu32
+                       ",pairs=%" PRIu32 ",fs=%" PRIu32
+                       ",center=%" PRId32 ",inverted=%u\n",
+                       seq, block_idx, blocks, t_ms, pairs, fs_hz,
+                       center_hz, inverted ? 1U : 0U);
+    if (len <= 0 || (size_t)len >= out_size || (size_t)len >= XDR_IQ_LINE_MAX) {
+        return 0U;
+    }
+    return (size_t)len;
+}
+
+size_t xdr_iq_format_stream_end_line(uint32_t ok, uint32_t failed,
+                                     uint32_t elapsed_ms, uint32_t blocks,
+                                     char *out, size_t out_size)
+{
+    if (out == NULL || out_size == 0U ||
+        blocks == 0U || blocks > XDR_IQ_STREAM_MAX_BLOCKS ||
+        (uint64_t)ok + (uint64_t)failed > (uint64_t)XDR_IQ_STREAM_MAX_BLOCKS) {
+        return 0U;
+    }
+    uint32_t attempted = ok + failed;
+    uint64_t avg_tenths = 0U;
+    if (attempted > 0U) {
+        avg_tenths = ((uint64_t)elapsed_ms * 10U + (uint64_t)(attempted / 2U)) /
+                     (uint64_t)attempted;
+    }
+    int len = snprintf(out, out_size,
+                       "@IQ,stream,end,ok=%" PRIu32 ",failed=%" PRIu32
+                       ",elapsed_ms=%" PRIu32 ",avg_block_ms=%" PRIu64 ".%u"
+                       ",blocks=%" PRIu32 "\n",
+                       ok, failed, elapsed_ms,
+                       avg_tenths / 10U, (unsigned)(avg_tenths % 10U), blocks);
+    if (len <= 0 || (size_t)len >= out_size || (size_t)len >= XDR_IQ_LINE_MAX) {
+        return 0U;
+    }
+    return (size_t)len;
+}
+
+size_t xdr_iq_format_end_line(uint32_t seq, char *out, size_t out_size)
+{
+    if (out == NULL || out_size == 0U) {
+        return 0U;
+    }
+    int len = snprintf(out, out_size, "@IQ,END,%" PRIu32 "\n", seq);
+    if (len <= 0 || (size_t)len >= out_size || (size_t)len >= XDR_IQ_LINE_MAX) {
+        return 0U;
+    }
+    return (size_t)len;
+}
+
+size_t xdr_iq_format_data_line(uint32_t seq, uint32_t chunk_idx,
+                               const int16_t *iq, uint32_t first_pair,
+                               uint32_t pairs, char *out, size_t out_size)
+{
+    static const char hex[] = "0123456789abcdef";
+    if (out == NULL || out_size == 0U || iq == NULL ||
+        pairs == 0U || pairs > XDR_IQ_PAIRS_PER_LINE ||
+        first_pair + pairs > XDR_IQ_MAX_PAIRS) {
+        return 0U;
+    }
+    int len = snprintf(out, out_size, "@IQ,data,%" PRIu32 ",%" PRIu32 ",",
+                       seq, chunk_idx);
+    if (len <= 0 || (size_t)len >= out_size) {
+        return 0U;
+    }
+    size_t pos = (size_t)len;
+    const size_t needed = pos + (size_t)pairs * 2U * 4U + 2U; // hex + '\n' + NUL
+    if (needed > out_size || needed > XDR_IQ_LINE_MAX) {
+        return 0U;
+    }
+    for (uint32_t i = 0; i < pairs * 2U; i++) {
+        uint16_t v = (uint16_t)iq[first_pair * 2U + i];
+        // Little-endian byte order: low byte then high byte, two hex digits each.
+        out[pos++] = hex[(v >> 4) & 0x0FU];
+        out[pos++] = hex[v & 0x0FU];
+        out[pos++] = hex[(v >> 12) & 0x0FU];
+        out[pos++] = hex[(v >> 8) & 0x0FU];
+    }
+    out[pos++] = '\n';
+    out[pos] = '\0';
+    return pos;
+}
+
+size_t xdr_iq_format_stream_block(uint32_t seq, uint32_t block_idx,
+                                  uint32_t blocks, uint32_t t_ms,
+                                  const int16_t *iq, uint32_t pairs,
+                                  uint32_t fs_hz, int32_t center_hz,
+                                  bool inverted, char *out, size_t out_size)
+{
+    if (out == NULL || out_size == 0U || iq == NULL ||
+        pairs == 0U || pairs > XDR_IQ_MAX_PAIRS) {
+        return 0U;
+    }
+    size_t pos = xdr_iq_format_stream_meta_line(
+        seq, block_idx, blocks, t_ms, pairs, fs_hz, center_hz, inverted,
+        out, out_size);
+    if (pos == 0U) {
+        return 0U;
+    }
+    uint32_t chunk_idx = 0U;
+    for (uint32_t first = 0U; first < pairs; first += XDR_IQ_PAIRS_PER_LINE) {
+        uint32_t chunk_pairs = pairs - first;
+        if (chunk_pairs > XDR_IQ_PAIRS_PER_LINE) {
+            chunk_pairs = XDR_IQ_PAIRS_PER_LINE;
+        }
+        if (pos >= out_size) {
+            return 0U;
+        }
+        size_t n = xdr_iq_format_data_line(seq, chunk_idx, iq, first,
+                                           chunk_pairs, out + pos,
+                                           out_size - pos);
+        if (n == 0U) {
+            return 0U;
+        }
+        pos += n;
+        chunk_idx++;
+    }
+    if (pos >= out_size) {
+        return 0U;
+    }
+    size_t n = xdr_iq_format_end_line(seq, out + pos, out_size - pos);
+    if (n == 0U) {
+        return 0U;
+    }
+    return pos + n;
+}
+
 uint32_t xdr_disc_profile_bw_hz(const char *profile_name)
 {
     if (profile_name == NULL) {
@@ -273,6 +467,60 @@ uint32_t xdr_disc_profile_bw_hz(const char *profile_name)
     if (strcasecmp(profile_name, "fm42") == 0)  return 42000U;
     if (strcasecmp(profile_name, "fm48") == 0)  return 48000U;
     return 0U;
+}
+
+size_t xdr_info_format_line(const char *band, const char *mode,
+                            uint32_t freq_hz, uint32_t bw_hz,
+                            const char *sig, const char *fmt,
+                            bool draft, int snr,
+                            char *out, size_t out_size)
+{
+    if (band == NULL || band[0] == '\0' ||
+        mode == NULL || mode[0] == '\0' ||
+        sig == NULL || sig[0] == '\0' ||
+        fmt == NULL || fmt[0] == '\0' ||
+        out == NULL || out_size == 0U) {
+        return 0U;
+    }
+    // snr= 追加在末尾，旧客户端按未知 key 忽略，新客户端可直接从 XDR 取 SNR。
+    int len = snprintf(out, out_size,
+                       "@INFO,band=%s,mode=%s,freq=%" PRIu32 ",bw=%" PRIu32
+                       ",sig=%s,fmt=%s,draft=%d,snr=%d\n",
+                       band, mode, freq_hz, bw_hz, sig, fmt, draft ? 1 : 0, snr);
+    if (len <= 0 || (size_t)len >= out_size) {
+        if (out_size > 0U) {
+            out[0] = '\0';
+        }
+        return 0U;
+    }
+    return (size_t)len;
+}
+
+size_t xdr_sig_format_iq_echo(const char *sub_name, bool is_mem,
+                              uint32_t fs_hz, int32_t center_hz,
+                              uint32_t bw_hz, bool draft,
+                              char *out, size_t out_size)
+{
+    if (out == NULL || out_size == 0U || sub_name == NULL || sub_name[0] == '\0') {
+        return 0U;
+    }
+    int len;
+    if (is_mem) {
+        // 音频路内存 IQ（@SIG,iq,mem）显式携带 tap=i2s_mem，与 @IQ,meta 的 tap=dsp_ring 对齐
+        len = snprintf(out, out_size,
+                       "@SIG,iq,%s,tap=i2s_mem,fmt=complex_iq,fs=%" PRIu32
+                       ",center=%" PRId32 ",bw=%" PRIu32 ",draft=%u\n",
+                       sub_name, fs_hz, center_hz, bw_hz, draft ? 1U : 0U);
+    } else {
+        len = snprintf(out, out_size,
+                       "@SIG,iq,%s,fmt=complex_iq,fs=%" PRIu32
+                       ",center=%" PRId32 ",bw=%" PRIu32 ",draft=%u\n",
+                       sub_name, fs_hz, center_hz, bw_hz, draft ? 1U : 0U);
+    }
+    if (len <= 0 || (size_t)len >= out_size) {
+        return 0U;
+    }
+    return (size_t)len;
 }
 
 static inline uint8_t ct_ascii_tolower(uint8_t c)
