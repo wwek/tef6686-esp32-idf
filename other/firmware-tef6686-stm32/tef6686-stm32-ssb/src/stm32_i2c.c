@@ -1,11 +1,31 @@
 /*  SPDX-License-Identifier: GPL-3.0-or-later
  *
- *  Bare-metal STM32F072 I2C1 Master driver for TEF6686 (PB6/PB7, AF1).
+ *  Bare-metal STM32F072 I2C1 Master driver for TEF6686 (AF1, pins per board).
  *  STM32F072C8T6 + TEF6686 adaptation and modifications by wwek.
  */
 
 #include "stm32_i2c.h"
+#include "../Config.h"
 #include <stm32f0xx.h>
+
+#if TEF_I2C_PINS_PB8_PB9
+#define I2C_AFR_REG GPIOB->AFR[1]
+#define I2C_SCL_AFR_SHIFT ((TEF_I2C_SCL_PIN - 8U) * 4U)
+#define I2C_SDA_AFR_SHIFT ((TEF_I2C_SDA_PIN - 8U) * 4U)
+#else
+#define I2C_AFR_REG GPIOB->AFR[0]
+#define I2C_SCL_AFR_SHIFT (TEF_I2C_SCL_PIN * 4U)
+#define I2C_SDA_AFR_SHIFT (TEF_I2C_SDA_PIN * 4U)
+#endif
+
+#define I2C_SCL_BIT (1UL << TEF_I2C_SCL_PIN)
+#define I2C_SDA_BIT (1UL << TEF_I2C_SDA_PIN)
+#define I2C_PIN_BITS (I2C_SCL_BIT | I2C_SDA_BIT)
+#define I2C_MODER_MASK ((3UL << (TEF_I2C_SCL_PIN * 2U)) | (3UL << (TEF_I2C_SDA_PIN * 2U)))
+#define I2C_PUPDR_MASK I2C_MODER_MASK
+#define I2C_OSPEEDR_MASK I2C_MODER_MASK
+#define I2C_AFR_MASK ((0xFUL << I2C_SCL_AFR_SHIFT) | (0xFUL << I2C_SDA_AFR_SHIFT))
+#define I2C_AFR_AF1 ((1UL << I2C_SCL_AFR_SHIFT) | (1UL << I2C_SDA_AFR_SHIFT))
 
 /* Timeout loop budget (~25 ms at 48 MHz) to prevent bus lockups. */
 #define I2C_WAIT_LOOPS 250000UL
@@ -32,56 +52,56 @@ static void i2c_bit_delay(void)
 
 static void i2c_gpio_set_af1(void)
 {
-    /* PB6 (SCL) and PB7 (SDA): AF1, open-drain, pull-up, low speed. */
+    /* Configured SCL/SDA pins: AF1, open-drain, pull-up, low speed. */
     uint32_t moder = GPIOB->MODER;
-    moder &= ~((3UL << (6U * 2U)) | (3UL << (7U * 2U)));
-    moder |= (2UL << (6U * 2U)) | (2UL << (7U * 2U));
+    moder &= ~I2C_MODER_MASK;
+    moder |= (2UL << (TEF_I2C_SCL_PIN * 2U)) | (2UL << (TEF_I2C_SDA_PIN * 2U));
     GPIOB->MODER = moder;
 
-    GPIOB->OTYPER |= (1UL << 6U) | (1UL << 7U);
+    GPIOB->OTYPER |= I2C_PIN_BITS;
 
     uint32_t pupdr = GPIOB->PUPDR;
-    pupdr &= ~((3UL << (6U * 2U)) | (3UL << (7U * 2U)));
-    pupdr |= (1UL << (6U * 2U)) | (1UL << (7U * 2U));
+    pupdr &= ~I2C_PUPDR_MASK;
+    pupdr |= (1UL << (TEF_I2C_SCL_PIN * 2U)) | (1UL << (TEF_I2C_SDA_PIN * 2U));
     GPIOB->PUPDR = pupdr;
 
-    GPIOB->OSPEEDR &= ~((3UL << (6U * 2U)) | (3UL << (7U * 2U)));
+    GPIOB->OSPEEDR &= ~I2C_OSPEEDR_MASK;
 
-    uint32_t afrl = GPIOB->AFR[0];
-    afrl &= ~((0xFUL << (6U * 4U)) | (0xFUL << (7U * 4U)));
-    afrl |= (1UL << (6U * 4U)) | (1UL << (7U * 4U));
-    GPIOB->AFR[0] = afrl;
+    uint32_t afr = I2C_AFR_REG;
+    afr &= ~I2C_AFR_MASK;
+    afr |= I2C_AFR_AF1;
+    I2C_AFR_REG = afr;
 }
 
-/* Pulse 9 SCL clocks + STOP on PB6/PB7 as open-drain GPIO to release any stuck slave. */
+/* Pulse 9 SCL clocks + STOP on configured SCL/SDA as open-drain GPIO. */
 static void i2c_gpio_bus_clear(void)
 {
-    GPIOB->BSRR = (1UL << 6U) | (1UL << 7U); /* Release SCL & SDA high */
-    GPIOB->OTYPER |= (1UL << 6U) | (1UL << 7U);
+    GPIOB->BSRR = I2C_PIN_BITS; /* Release SCL & SDA high */
+    GPIOB->OTYPER |= I2C_PIN_BITS;
 
     uint32_t pupdr = GPIOB->PUPDR;
-    pupdr &= ~((3UL << (6U * 2U)) | (3UL << (7U * 2U)));
-    pupdr |= (1UL << (6U * 2U)) | (1UL << (7U * 2U));
+    pupdr &= ~I2C_PUPDR_MASK;
+    pupdr |= (1UL << (TEF_I2C_SCL_PIN * 2U)) | (1UL << (TEF_I2C_SDA_PIN * 2U));
     GPIOB->PUPDR = pupdr;
 
     uint32_t moder = GPIOB->MODER;
-    moder &= ~((3UL << (6U * 2U)) | (3UL << (7U * 2U)));
-    moder |= (1UL << (6U * 2U)) | (1UL << (7U * 2U)); /* GP output */
+    moder &= ~I2C_MODER_MASK;
+    moder |= (1UL << (TEF_I2C_SCL_PIN * 2U)) | (1UL << (TEF_I2C_SDA_PIN * 2U)); /* GP output */
     GPIOB->MODER = moder;
 
     i2c_bit_delay();
     for (uint8_t i = 0; i < 9U; i++) {
-        GPIOB->BRR = (1UL << 6U);  /* SCL low */
+        GPIOB->BRR = I2C_SCL_BIT;  /* SCL low */
         i2c_bit_delay();
-        GPIOB->BSRR = (1UL << 6U); /* SCL high */
+        GPIOB->BSRR = I2C_SCL_BIT; /* SCL high */
         i2c_bit_delay();
     }
     /* Generate STOP: SDA low -> SCL high -> SDA high */
-    GPIOB->BRR = (1UL << 7U);
+    GPIOB->BRR = I2C_SDA_BIT;
     i2c_bit_delay();
-    GPIOB->BSRR = (1UL << 6U);
+    GPIOB->BSRR = I2C_SCL_BIT;
     i2c_bit_delay();
-    GPIOB->BSRR = (1UL << 7U);
+    GPIOB->BSRR = I2C_SDA_BIT;
     i2c_bit_delay();
 
     i2c_gpio_set_af1();
@@ -335,10 +355,10 @@ uint32_t stm32_i2c_clock_hz(void)
 
 uint8_t stm32_i2c_read_scl(void)
 {
-    return ((GPIOB->IDR & (1UL << 6U)) != 0U) ? 1U : 0U;
+    return ((GPIOB->IDR & I2C_SCL_BIT) != 0U) ? 1U : 0U;
 }
 
 uint8_t stm32_i2c_read_sda(void)
 {
-    return ((GPIOB->IDR & (1UL << 7U)) != 0U) ? 1U : 0U;
+    return ((GPIOB->IDR & I2C_SDA_BIT) != 0U) ? 1U : 0U;
 }

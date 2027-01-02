@@ -7,8 +7,10 @@
 #include "xdr_proto.h"
 #include "tef6686_dsp.h"
 #include "stm32_usb_cdc.h"
+#include "stm32_antenna.h"
 #include "stm32_i2c.h"
 #include "stm32_i2s.h"
+#include "stm32_platform.h"
 #include "../Config.h"
 #ifndef TEF_HOST_TEST
 #include <Arduino.h>
@@ -75,9 +77,24 @@ typedef struct {
     uint32_t    prev_bw_hz;
     tef_demod_t prev_demod;
     bool        prev_muted;
+    /* Optional scan antenna (FMDX Sz0/Sz1), restored when scan ends. */
+    bool        ant_valid;
+    uint8_t     ant;
+    uint8_t     prev_ant;
+    bool        ant_switched;
 } xdr_scan_t;
 
 static xdr_scan_t s_scan;
+
+static void scan_restore_antenna(void)
+{
+#if TEF_BOARD_FMDX
+    if (s_scan.ant_switched) {
+        (void)stm32_antenna_select(s_scan.prev_ant);
+        s_scan.ant_switched = false;
+    }
+#endif
+}
 
 static uint16_t active_chip_version(const tef_state_t *st)
 {
@@ -116,6 +133,7 @@ static void scan_stop(bool emit_nl)
     if (emit_nl) {
         usb_cdc_putc('\n');
     }
+    scan_restore_antenna();
 
     (void)tef_tune_hz(s_scan.prev_freq_hz, s_scan.prev_demod);
     (void)tef_set_bandwidth_hz(s_scan.prev_bw_hz);
@@ -154,9 +172,23 @@ static bool scan_start(bool repeat)
     s_scan.repeat = repeat;
     s_scan.cur_khz = s_scan.from_khz;
     s_scan.first_point = true;
+    s_scan.ant_switched = false;
+#if TEF_BOARD_FMDX
+    if (s_scan.ant_valid) {
+        uint8_t prev = stm32_antenna_current();
+        if (s_scan.ant != prev) {
+            if (!stm32_antenna_select(s_scan.ant)) {
+                return false;
+            }
+            s_scan.prev_ant = prev;
+            s_scan.ant_switched = true;
+        }
+    }
+#endif
 
     (void)tef_set_mute(true);
     if (!tef_tune_hz(s_scan.from_khz * 1000UL, target_demod)) {
+        scan_restore_antenna();
         (void)tef_set_mute(s_scan.prev_muted);
         return false;
     }
@@ -351,6 +383,15 @@ static void send_b_line(void)
     usb_cdc_putc('\n');
 }
 
+static void send_antenna_line(void)
+{
+#if TEF_BOARD_FMDX
+    usb_cdc_putc('Z');
+    usb_cdc_put_u32(stm32_antenna_current());
+    usb_cdc_putc('\n');
+#endif
+}
+
 static const char *band_name_for_state(const tef_state_t *st)
 {
     if (st->demod == TEF_DEMOD_WFM) {
@@ -402,7 +443,11 @@ static void handle_ext_cap(void)
 #endif
     usb_cdc_puts(",demod=wfm|nfm|am|sam|usb|lsb|cw,am_flt=");
     usb_cdc_put_u32(TEF_ENABLE_AM_FILTERS ? TEF_AM_FILTER_COUNT : 4U);
-    usb_cdc_puts(",fm_flt=0,feat=cw_narrow\n");
+    usb_cdc_puts(",fm_flt=0,feat=cw_narrow,board_id=");
+    usb_cdc_puts(TEF_BOARD_NAME);
+    usb_cdc_puts(",antennas=");
+    usb_cdc_put_u32(stm32_antenna_count());
+    usb_cdc_puts("\n");
 
     usb_cdc_puts("@CAP,sig,i2s=");
     usb_cdc_putc(AUDIO_I2S_ENABLED ? '1' : '0');
@@ -550,8 +595,12 @@ static void handle_ext_diag(char **tok, uint8_t n)
     const stm32_i2c_err_t prev_err = stm32_i2c_last_err();
     const uint32_t prev_isr = stm32_i2c_last_isr();
 
-    usb_cdc_puts("@DIAG,i2c_clk=");
+    usb_cdc_puts("@DIAG,board=");
+    usb_cdc_puts(TEF_BOARD_NAME);
+    usb_cdc_puts(",i2c_clk=");
     usb_cdc_put_u32(stm32_i2c_clock_hz());
+    usb_cdc_puts(",i2c_pins=");
+    usb_cdc_puts(TEF_I2C_PINS_NAME);
     usb_cdc_puts(",i2c_err=");
     usb_cdc_puts(stm32_i2c_err_name(prev_err));
     usb_cdc_putc(':');
@@ -574,6 +623,12 @@ static void handle_ext_diag(char **tok, uint8_t n)
     if (!found) {
         usb_cdc_puts("none");
     }
+    usb_cdc_puts(",ref=");
+    usb_cdc_put_u32(TEF_REF_CLOCK_HZ);
+    usb_cdc_puts(",ant=");
+    usb_cdc_put_u32(stm32_antenna_current());
+    usb_cdc_puts(",cnt=");
+    usb_cdc_put_u32(stm32_antenna_count());
     usb_cdc_puts(",stage=");
     usb_cdc_put_u32(st->init_stage);
     usb_cdc_puts(",tef_state=");
@@ -1029,6 +1084,7 @@ static void handle_xdr_line(char *line, bool is_empty)
     if (line[0] == '\0') {
         return;
     }
+    stm32_led_command_pulse();
     /* Any incoming command interrupts an active spectrum scan and restores state. */
     if (s_scan.active) {
         scan_stop(true);
@@ -1049,6 +1105,7 @@ static void handle_xdr_line(char *line, bool is_empty)
             usb_cdc_puts("\nOK\n");
             send_tune_line(tef_get_state());
             send_b_line();
+            send_antenna_line();
             break;
 
         case 'X':
@@ -1144,7 +1201,15 @@ static void handle_xdr_line(char *line, bool is_empty)
                     }
                     break;
                 case 'z':
+#if TEF_BOARD_FMDX
+                    /* FMDX scan antenna: accept 0 or 1 (up to TEF_ANTENNA_COUNT). */
+                    if (parse_u32(arg + 1, &u) && u < (uint32_t)stm32_antenna_count()) {
+                        s_scan.ant_valid = true;
+                        s_scan.ant = (uint8_t)u;
+                    }
+#else
                     /* Optional antenna parameter accepted as no-op on single-SMA hardware. */
+#endif
                     break;
                 case '\0':
                     (void)scan_start(false);
@@ -1266,11 +1331,16 @@ static void handle_xdr_line(char *line, bool is_empty)
             break;
 
         case 'Z':
-            /* Single-SMA fm-dx-webserver antenna selector placeholder (echo Z0..Z3). */
-            if (parse_u32(arg, &u) && u <= 3U) {
-                usb_cdc_putc('Z');
-                usb_cdc_put_u32(u);
-                usb_cdc_putc('\n');
+            /* Z0..Z3 on DIY placeholder; FMDX drives PB6 and delays 50 ms. */
+            if (parse_u32(arg, &u) && u < (uint32_t)stm32_antenna_count()) {
+                if (stm32_antenna_select((uint8_t)u)) {
+#if TEF_BOARD_FMDX
+                    tef_reset_rds();
+#endif
+                    usb_cdc_putc('Z');
+                    usb_cdc_put_u32(u);
+                    usb_cdc_putc('\n');
+                }
             }
             break;
 
@@ -1332,15 +1402,18 @@ void xdr_proto_init(void)
     s_squelch_muted = false;
     s_status_interval_ms = 66UL;
     memset(&s_scan, 0, sizeof(s_scan));
+    stm32_antenna_init();
 }
 
 void xdr_proto_await_startup(void)
 {
     for (;;) {
+        stm32_led_poll();
         bool is_empty = false;
         if (!poll_line(&is_empty) || is_empty) {
             continue;
         }
+        stm32_led_command_pulse();
         if (s_line[0] == 'x' && s_line[1] == '\0') {
             s_running = true;
             return;
@@ -1361,6 +1434,7 @@ void xdr_proto_hello(void)
     usb_cdc_puts("\nOK\n");
     send_tune_line(tef_get_state());
     send_b_line();
+    send_antenna_line();
 }
 
 static void push_quality(void)
@@ -1433,6 +1507,7 @@ static void push_rds(void)
 
 void xdr_proto_loop(void)
 {
+    stm32_led_poll();
     bool is_empty = false;
     if (poll_line(&is_empty)) {
         handle_xdr_line(s_line, is_empty);
