@@ -147,7 +147,7 @@
 
 - 合并原 `@FILTER` 与 `@CW_NARROW`；`0` = 自适应（auto），非 `0` = 匹配当前模式/硬件的最近档位。
 - **强制回显固件实际生效的 `@BW,<effective_hz>`**（不回显原始请求值）。
-- AM 侧映射硬件 14 档自定义滤波器（含 12 kHz / 17 kHz）；CW 窄带（如 `200`/`500` Hz）直接由 `@BW` 表达；FM 侧支持 `28000/32000/36000/42000/48000` Hz 与标准 `56000..311000` Hz。
+- AM 侧映射硬件 14 档自定义滤波器（含 12 kHz / 17 kHz）；CW 200 Hz 窄带直接由 `@BW,200` 表达，固件实际开启 `cw_narrow` 并回显 `@BW,200`（切换常规带宽自动关闭）；FM 侧支持 `28000/32000/36000/42000/48000` Hz 与标准 `56000..311000` Hz。
 - 失败：`@ERR,range`
 
 #### 7) `@SIG` — 唯一基带直出入口（扁平，最多 3 段）
@@ -221,7 +221,7 @@
 
 | 命令 | 权限 | 说明 |
 | --- | --- | --- |
-| **`@OPT,<key>[,<val>]`** | `TUNER_WRITE`（无 `<val>` 查询仅需 `READ`） | **统一可选参数入口**，回显 `@OPT,<key>,<applied_val>`：<br>• `step,<hz>` — 细步进偏好（FM `1000`、AIR `8330`/`8333`、SSB/CW `10`/`100`）<br>• `mute_tune,<0\|1>` — 无静音调谐开关<br>• `ssb_agc,<slow\|fast>` — SSB AGC 速度<br>• `sam_side,<both\|usb\|lsb>` — SAM 边带模式<br>• `polar,<0\|1\|mono>` — OIRT 极化立体声（仅 WFM，V102 限 ≤74 MHz）<br>• `fmsi[,<0\|1>]` — FMSI 双通道扩展开关<br>• `decoder,<off\|cw\|rtty\|psk>[,<rtty_mode>,<reverse>,<pitch_hz>]` — 可选 MCU 端无头解码开关（仅 `feat=dec` 固件开启）<br>• 异步推送帧：`@OPT,decoder_text,<mode>,<text>`（仅向显式开启 `decoder` 的会话推送） |
+| **`@OPT,<key>[,<val>]`** | `TUNER_WRITE`（无 `<val>` 查询仅需 `READ`） | **统一可选参数入口**，回显 `@OPT,<key>,<applied_val>`：<br>• `step,<hz>` — 细步进偏好（FM `1000`、AIR `8330`/`8333`、SSB/CW `10`/`100`）<br>• `mute_tune,<0\|1>` — 无静音调谐开关<br>• `ssb_agc,<slow\|fast>` — SSB AGC 速度<br>• `sam_side,<both\|usb\|lsb>` — SAM 边带模式<br>• `polar,<0\|1\|mono>` — OIRT 极化立体声（仅 WFM，V102 限 ≤74 MHz）<br>• `fmsi[,<0\|1>]` — FMSI 双通道扩展开关<br>• `cw_narrow[,<0\|1>]` — CW 200 Hz 窄带音调滤波开关<br>• `am_nr[,<0\|1>]` / `am_nb[,<0\|50..150>]` / `am_cochannel[,<0\|50..150>]` — AM/SSB 降噪、脉冲抑制与同频抑制<br>• `rds_raw[,<0\|1>]` — RDS Raw DX 弱信号解调开关<br>• `pi_squelch[,<0\|1>]` / `eon_ta[,<0\|1>]` — PI 静噪与 EON TA 自动跳转开关<br>• DSP 精调：`fm_nb`、`highcut_level`、`highcut_offset`、`lowcut_on`、`lowcut_max`、`lowcut_min`、`stereo_level`、`st_hiblend_level`、`st_hiblend_offset`、`am_attenuation`、`fm_level_offset`、`am_level_offset`、`fm_extend_bw`（均支持无参只读查询，越界回 `@ERR,range`）<br>• `decoder,<off\|cw\|rtty\|psk>[,<rtty_mode>,<reverse>,<pitch_hz>]` — 可选 MCU 端无头解码开关（仅 `feat=dec` 固件开启）<br>• 异步推送帧：`@OPT,decoder_text,<mode>,<text>`（仅向显式开启 `decoder` 的会话推送） |
 | `@DIAG` | `LOCAL_ADMIN` | 唯一底层诊断快照（合并原 ESP32 `@DBG` 与 STM32 `@DIAG`）：I2C/I2S/UAC/TEF 寄存器与错误计数。STM32 在 `TEF_ENABLE_DIAG` 下另提供 `@DIAG,mem,<addr>[,<value>]`（读写 16 位 X 内存，addr 十六进制，value 十进制或 `0x` 十六进制，回显 `@DIAG,mem=<addr>:<readback>`）与 `@DIAG,memq`（连续内存 IQ 单元与 armed/slot 快照），属于同一 `@DIAG` 的本地诊断子命令 |
 | `@SYS,<domain>,<op>[,...]` | `LOCAL_ADMIN` | 本地 USB 管理（`audio`/`xtal`/`settings`/`auth`/`wifi`/`ble`/`tcp`/`net_audio`/`rtsp`）；无同义词（已清理 `ble enable`、`tcp set`、`tcp password`；各域现行操作：`get`/`set`/`reset` 及域专有 `diag`/`power`/`mode`/`clear`/`sta`/`enable`/`pass`/`port`/`host`/`tone`） |
 
@@ -251,6 +251,6 @@
 
 | 端 | `@CAP` 形态 | `@OPT` 支持范围 | `@SYS` / `@DIAG` | Layer A §3.2 | 特殊说明 |
 | --- | --- | --- | --- | --- | --- |
-| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_ws`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空；`audio_http` 已退休不再输出） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz，`@SIG,iq,mem` 回显携带 `tap=i2s_mem`；三路传输复用 `xdr_line_framer_t` 并透传空行取消；`@IQ,read[,<pairs>]` / `@IQ,stream[,<blocks>]` 走 L15 引擎控制面带内 I2C 直读 DSP RAM 原始 IQ 快照/连续多块流（`tap=dsp_ring`，非 WFM/非 raw 模式） |
+| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_ws`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空；`audio_http` 已退休不再输出；`feat=` 含 `rds2`） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`cw_narrow`/`am_nr`/`am_nb`/`am_cochannel`/`rds_raw`/`pi_squelch`/`eon_ta`/DSP 精调参数/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz，`@SIG,iq,mem` 回显携带 `tap=i2s_mem`；三路传输复用 `xdr_line_framer_t` 并透传空行取消；`@IQ,read[,<pairs>]` / `@IQ,stream[,<blocks>]` 走 L15 引擎控制面带内 I2C 直读 DSP RAM 原始 IQ 快照/连续多块流（`tap=dsp_ring`，非 WFM/非 raw 模式） |
 | **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`；兼容保留空 `audio_http=` 键） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控（含 `@DIAG,mem,...` / `@DIAG,memq` 本地诊断子命令）；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`I<31..1000>`；`C/H/J/K/Sf` 因 64 KB Flash 裁剪 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`@SIG,iq,mem` 已接线且回显 `tap=i2s_mem` 与 `draft=1`；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断 |
 | **TEFDeck**（`core/` + `app/` + `android/`） | `x` + `400 ms` `@CAP` 自动协商（`Extended` vs `Standard XDR`） | 按 `@CAP` 门控发送；保留 `@OPT,decoder_text` 含逗号文本 | 替换 `V?`/`VQ` 为 `@DIAG`；日志脱敏 `@SYS,tcp,pass,` 与 `@SYS,wifi,sta,` | 严格兼容 `PE5PVB v3.0.0` | 接收 `U` 扫频行需支持完整单轮长行 |

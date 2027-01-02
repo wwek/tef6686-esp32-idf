@@ -411,6 +411,24 @@ button.btn-dirty{
 <label><input id="setEq" type="checkbox"> <span data-i18n="settings_eq">EQ</span></label>
 <label><input id="setAutoSq" type="checkbox"> <span data-i18n="settings_auto_squelch">Auto squelch</span></label>
 </div>
+<div class="sub-block" id="extOptionsBlock">
+<div class="sub-head"><div class="sub-title" data-i18n="settings_ext_options_title">Reception &amp; DSP options</div></div>
+<div class="toggle-stack two-col">
+<label class="toggle-label"><input id="setCwNarrow" type="checkbox"> <span data-i18n="settings_opt_cw_narrow">CW 200 Hz narrow</span></label>
+<label class="toggle-label"><input id="setAmNr" type="checkbox"> <span data-i18n="settings_opt_am_nr">AM/SSB noise reduction</span></label>
+<label class="toggle-label"><input id="setRdsRaw" type="checkbox"> <span data-i18n="settings_opt_rds_raw">RDS Raw DX</span></label>
+<label class="toggle-label"><input id="setPiSquelch" type="checkbox"> <span data-i18n="settings_opt_pi_squelch">PI squelch</span></label>
+<label class="toggle-label"><input id="setEonTa" type="checkbox"> <span data-i18n="settings_opt_eon_ta">EON TA auto switch</span></label>
+</div>
+<div class="row">
+<label class="field"><span data-i18n="settings_opt_am_nb">AM noise blanker % (0 off, 50-150)</span><input id="setAmNb" type="number" inputmode="numeric" min="0" max="150"></label>
+<label class="field"><span data-i18n="settings_opt_am_cochannel">AM co-channel % (0 off, 50-150)</span><input id="setAmCoChannel" type="number" inputmode="numeric" min="0" max="150"></label>
+</div>
+<div class="actions">
+<button class="secondary" id="saveExtOptionsBtn" type="button" data-i18n="settings_save_ext_options">Save reception options</button>
+</div>
+<div class="msg" id="extOptionsMsg" aria-live="polite"></div>
+</div>
 </div>
 </details>
 <div class="actions">
@@ -458,6 +476,7 @@ button.btn-dirty{
 <script src="/common.js?v=__ASSET_VERSION__"></script>
 <script>
 let currentWifiState=null;
+let currentExtOptions=null;
 let currentAuthStatus=null;
 let currentAudioEnhancerEnabled=null;
 let currentAudioEnhancerPreset='external_adc';
@@ -871,6 +890,60 @@ hint.textContent=tr(currentTcpPasswordSet?'settings_tcp_pw_hint_set':'settings_t
 hint.className='field-hint'+(currentTcpPasswordSet?'':' warn-text');
 }
 }
+function renderExtOptions(syncInput){
+const d=currentExtOptions;
+if(!d)return;
+if(syncInput!==false){
+const set=(id,v)=>{const el=document.getElementById(id);if(el){if(el.type==='checkbox')el.checked=!!v;else el.value=v??0;}};
+set('setCwNarrow',d.cw_narrow);
+set('setAmNr',d.am_nr);
+set('setAmNb',d.am_nb??0);
+set('setAmCoChannel',d.am_cochannel??0);
+set('setRdsRaw',d.rds_raw);
+set('setPiSquelch',d.pi_squelch);
+set('setEonTa',d.eon_ta);
+}
+}
+async function loadExtOptions(){
+try{
+const r=await fetch('/api/tuner-ext');
+if(!r.ok)return;
+currentExtOptions=await r.json();
+renderExtOptions(true);
+}catch(_e){}
+}
+async function saveExtOptions(){
+let data;
+try{
+const amNb=readNumber('setAmNb',tr('settings_opt_am_nb'));
+const amCc=readNumber('setAmCoChannel',tr('settings_opt_am_cochannel'));
+if(amNb!==0&&(amNb<50||amNb>150))throw new Error(tr('settings_ext_options_range'));
+if(amCc!==0&&(amCc<50||amCc>150))throw new Error(tr('settings_ext_options_range'));
+data={
+cw_narrow:document.getElementById('setCwNarrow').checked,
+am_nr:document.getElementById('setAmNr').checked,
+am_nb:amNb,
+am_cochannel:amCc,
+rds_raw:document.getElementById('setRdsRaw').checked,
+pi_squelch:document.getElementById('setPiSquelch').checked,
+eon_ta:document.getElementById('setEonTa').checked
+};
+}catch(e){
+msg('extOptionsMsg',e.message,'err');
+return;
+}
+setBusy('saveExtOptionsBtn',true,'settings_saving');
+try{
+const d=await apiPost('/api/tuner-ext',data,true);
+currentExtOptions=d;
+renderExtOptions(true);
+msg('extOptionsMsg',tr('settings_ext_options_saved'),'ok');
+}catch(e){
+handleAuthError(e,'extOptionsMsg');
+}finally{
+setBusy('saveExtOptionsBtn',false);
+}
+}
 function fillTunerSettings(d){
 document.getElementById('setVolume').value=d.volume??'';
 document.getElementById('setMuted').checked=!!d.muted;
@@ -1064,6 +1137,7 @@ const tunerResp=await fetch('/api/tuner-settings');
 if(tunerResp.ok)fillTunerSettings(await tunerResp.json());
 const deviceResp=await fetch('/api/device-settings');
 if(deviceResp.ok)fillDeviceSettings(await deviceResp.json());
+await loadExtOptions();
 const s=await fetch('/api/system',{headers:{Authorization:'Bearer '+authToken()}});
 if(s.ok){
 const sys=await s.json();
@@ -1507,6 +1581,7 @@ document.getElementById('saveWifiBtn').addEventListener('click',saveWifi);
 document.getElementById('applyWifiPowerBtn').addEventListener('click',applyWifiPower);
 document.getElementById('clearWifiBtn').addEventListener('click',clearWifi);
 document.getElementById('saveSettingsBtn').addEventListener('click',saveSettings);
+document.getElementById('saveExtOptionsBtn').addEventListener('click',saveExtOptions);
 document.getElementById('saveDigitalGainBtn').addEventListener('click',saveDigitalGain);
 document.getElementById('saveProfileBtn').addEventListener('click',saveProfile);
 document.getElementById('setInputProfile').addEventListener('change',()=>renderI2sUI(false));
@@ -1542,6 +1617,7 @@ renderWifiState(false);
 renderAuthStatus();
 renderAudioEnhancer();
 renderTefConfig(false);
+renderExtOptions(false);
 renderI2sUI(false);
 renderBusyButtons();
 updateTcpPasswordPlaceholder();

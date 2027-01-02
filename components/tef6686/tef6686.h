@@ -223,6 +223,18 @@ esp_err_t tef6686_polar_start(bool mono);
 esp_err_t tef6686_polar_poll(bool *locked);
 bool tef6686_is_polar_locked(void);
 
+// --- RDS2 multi-stream DSP ring capture (PE5PVB v3.0.0 Tuner_Rds2_*) ---
+
+// Start/stop/switch/step/read the 128-word DSP RDS2 ring for stream 0..3.
+// Valid only in WFM mode outside raw (IQ/DISC), polar stereo and sweeps.
+esp_err_t tef6686_rds2_start(uint8_t stream);
+esp_err_t tef6686_rds2_stop(void);
+bool tef6686_rds2_is_active(void);
+float tef6686_rds2_nominal_step(void);
+esp_err_t tef6686_rds2_switch(uint8_t stream);
+esp_err_t tef6686_rds2_step(uint16_t step);
+uint16_t tef6686_rds2_read(uint16_t *words, uint16_t max_words);
+
 // --- FM peak deviation and MPX baseband capture (PE5PVB v3.0.0) ---
 
 #define TEF6686_MPX_SAMPLES 512

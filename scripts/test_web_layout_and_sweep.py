@@ -52,6 +52,8 @@ def test_html_css_structure():
         "setFmBw", "setAmBw", "setAgc", "setSquelch",
         "setMuted", "setSoftFm", "setSoftAm", "setIms", "setEq", "setAutoSq",
         "saveSettingsBtn", "tunerMsg",
+        "extOptionsBlock", "setCwNarrow", "setAmNr", "setAmNb", "setAmCoChannel",
+        "setRdsRaw", "setPiSquelch", "setEonTa", "saveExtOptionsBtn", "extOptionsMsg",
         "audioEnhancerToggle", "audioEnhancerState", "audioEnhancerPreset", "audioProcessingMsg",
         "setAntenna", "setDigitalAudioGain", "saveDigitalGainBtn", "usbDeviceMsg",
         "i2sRuntimePill", "i2sTemplateBlock", "i2sPinPills", "i2sPendingDiff",
@@ -420,11 +422,13 @@ for (const id of [
   'setTefXtal', 'saveTefConfigBtn', 'tefXtalState', 'tefConfigMsg', 'hwBoardInfo', 'hwI2cInfo', 'hwI2sSummary',
   'setVolume', 'setDeemphasis', 'setAudioMode', 'setAntenna', 'setFmBw', 'setAmBw', 'setAgc', 'setSquelch',
   'setMuted', 'setSoftFm', 'setSoftAm', 'setIms', 'setEq', 'setAutoSq', 'saveSettingsBtn', 'tunerMsg',
+  'saveExtOptionsBtn', 'extOptionsMsg', 'setCwNarrow', 'setAmNr', 'setAmNb', 'setAmCoChannel',
+  'setRdsRaw', 'setPiSquelch', 'setEonTa',
   'settingsToast',
 ]) {
   sDom[id] = mkEl(id, {
     type: (id === 'wifiPassword' || id === 'tcpPassword') ? 'password'
-        : (/Toggle$|^set(Muted|Soft|Ims|Eq|AutoSq)/.test(id) ? 'checkbox' : 'text'),
+        : (/Toggle$|^set(Muted|Soft|Ims|Eq|AutoSq|CwNarrow|AmNr|RdsRaw|PiSquelch|EonTa)/.test(id) ? 'checkbox' : 'text'),
     className: (id === 'i2sCustomPinsBox' || id === 'i2sScopeDetail' || id === 'i2sInactiveNotice' || id === 'i2sPendingDiff') ? 'hidden' : '',
   });
 }

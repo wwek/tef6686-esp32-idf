@@ -159,3 +159,5 @@ bool app_settings_get_eon_ta_enabled(void);
 esp_err_t app_settings_set_eon_ta_enabled(bool enabled);
 bool app_settings_get_logbook_udp(void);
 esp_err_t app_settings_set_logbook_udp(bool enabled);
+void app_settings_get_dsp_settings(tuner_dsp_settings_t *out);
+esp_err_t app_settings_set_dsp_settings(const tuner_dsp_settings_t *settings);

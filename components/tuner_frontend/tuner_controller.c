@@ -5,6 +5,7 @@
 #include "audio.h"
 #include "audio_profile.h"
 #include "quality_history.h"
+#include "rds2_decoder.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -154,6 +155,16 @@ static tuner_rds_mode_t s_rds_mode = TUNER_RDS_MODE_STANDARD;
 static bool s_pi_squelch_enabled;
 static char s_pi_squelch_target[5];
 static tuner_eon_ta_tracker_t s_eon_ta;
+static tuner_dsp_settings_t s_dsp_settings;
+static rds2_rft_ctx_t s_rds2_rft;
+static rds2_decoder_t s_rds2_decoder;
+static TaskHandle_t s_rds2_task;
+static volatile bool s_rds2_started;
+static uint8_t s_rds2_hw_stream = 1U;
+static uint32_t s_rds2_freq_hz;
+static uint32_t s_rds2_switched_ms;
+static uint32_t s_rds2_retry_ms;
+static uint16_t s_rds2_last_step;
 
 // Session-only filter memory: band (LW/MW/SW/AIR) x mode class
 // (AM/SSB/TEXT/NFM), plus custom FM bandwidth per FM/OIRT band.
@@ -230,6 +241,7 @@ static uint8_t map_xdr_agc_index(uint8_t index, uint8_t min_value, uint8_t max_v
 static void reset_rds_decoder_locked(void);
 static void reset_rds_decoder(void);
 static void process_rds_sample_for_band(tef_band_t band, uint32_t freq_khz);
+static void rds2_task(void *arg);
 
 static bool squelch_enabled_state(bool auto_squelch_enabled, int16_t manual_squelch_threshold_db)
 {
@@ -1006,6 +1018,42 @@ static void bw_mem_record_fm_locked(tef_band_t band, tef_demod_t demod, uint16_t
     }
 }
 
+static esp_err_t apply_dsp_settings_to_hw(const tuner_dsp_settings_t *d)
+{
+    if (d == NULL || !tuner_dsp_settings_valid(d)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err;
+    err = tef6686_set_fm_noise_blanker(d->fm_nb);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_high_cut_level(d->highcut_level);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_high_cut_offset(d->highcut_offset);
+    if (err != ESP_OK) return err;
+    const uint8_t lc_mode = d->lowcut_on ? 1U : 0U;
+    err = tef6686_set_lowcut_max_fm(lc_mode, d->lowcut_max);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_lowcut_min_fm(lc_mode, d->lowcut_min);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_lowcut_max_am(lc_mode, d->lowcut_max);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_lowcut_min_am(lc_mode, d->lowcut_min);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_stereo_level(d->stereo_level);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_st_hi_blend_level(d->st_hiblend_level);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_st_hi_blend_offset(d->st_hiblend_offset);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_am_attenuation(d->am_attenuation);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_offset(d->fm_level_offset);
+    if (err != ESP_OK) return err;
+    err = tef6686_set_am_offset(d->am_level_offset);
+    if (err != ESP_OK) return err;
+    return tef6686_extend_bandwidth(d->fm_extend_bw);
+}
+
 static void ext_reapply_filters_after_tune(void)
 {
     tef_band_t band;
@@ -1154,6 +1202,269 @@ static void ext_reapply_filters_after_tune(void)
         if (rds_err != ESP_OK) {
             ESP_LOGW(TAG, "reapply RDS mode (%d) failed: %s", (int)rds_mode, esp_err_to_name(rds_err));
         }
+    }
+    tuner_dsp_settings_t dsp;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    dsp = s_dsp_settings;
+    xSemaphoreGive(s_state_mutex);
+    esp_err_t dsp_err = apply_dsp_settings_to_hw(&dsp);
+    if (dsp_err != ESP_OK) {
+        ESP_LOGW(TAG, "reapply DSP tuning failed: %s", esp_err_to_name(dsp_err));
+    }
+}
+
+void tuner_controller_get_dsp_settings(tuner_dsp_settings_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    if (!s_state_mutex) {
+        tuner_dsp_settings_default(out);
+        return;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    *out = s_dsp_settings;
+    xSemaphoreGive(s_state_mutex);
+}
+
+esp_err_t tuner_controller_set_dsp_settings(const tuner_dsp_settings_t *settings)
+{
+    if (settings == NULL || !tuner_dsp_settings_valid(settings)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (raw_mode_active()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = apply_dsp_settings_to_hw(settings);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (s_state_mutex) {
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        s_dsp_settings = *settings;
+        xSemaphoreGive(s_state_mutex);
+    } else {
+        s_dsp_settings = *settings;
+    }
+    return ESP_OK;
+}
+
+static void rds2_on_group(void *ctx, const uint16_t blocks[4], uint8_t stream)
+{
+    (void)ctx;
+    rds2_rft_process_group(&s_rds2_rft, blocks, stream);
+}
+
+void tuner_controller_get_rds2_status(tuner_rds2_state_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->logo_pipe = -1;
+    if (!s_state_mutex) {
+        return;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    rds2_decoder_status_t ds;
+    rds2_decoder_get_status(&s_rds2_decoder, &ds);
+    rds2_rft_status_t rs;
+    rds2_rft_get_status(&s_rds2_rft, &rs);
+    out->running = s_started && s_rds2_task != NULL;
+    out->streaming = s_rds2_started && tef6686_rds2_is_active();
+    out->stream = ds.stream;
+    out->synced = ds.synced;
+    out->words = ds.words;
+    out->bits = ds.bits;
+    out->groups = ds.groups;
+    out->errors = ds.errors;
+    out->phase_idx = ds.phase_idx;
+    out->offset_hz = ds.offset_hz;
+    out->level = ds.level;
+    memcpy(out->stream_groups, rs.stream_groups, sizeof(out->stream_groups));
+    out->file_size = rs.file_size;
+    out->segments_total = rs.segments_total;
+    out->segments_have = rs.segments_have;
+    out->chunks_ok = rs.chunks_ok;
+    out->chunks_bad = rs.chunks_bad;
+    out->file_id = rs.file_id;
+    out->version = rs.version;
+    out->logo_pipe = rs.logo_pipe;
+    out->crc_enabled = rs.crc_enabled;
+    out->logo_complete = rs.complete;
+    memcpy(out->logo_ext, rs.mime_ext, sizeof(out->logo_ext));
+    out->logo_ext[sizeof(out->logo_ext) - 1U] = '\0';
+    xSemaphoreGive(s_state_mutex);
+}
+
+bool tuner_controller_rds2_read_logo(uint8_t *buf, size_t cap, size_t *out_len,
+                                     char *ext, size_t ext_len)
+{
+    if (out_len != NULL) {
+        *out_len = 0U;
+    }
+    if (ext != NULL && ext_len > 0U) {
+        ext[0] = '\0';
+    }
+    if (buf == NULL || out_len == NULL || !s_state_mutex) {
+        return false;
+    }
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    size_t plen = 0U;
+    const uint8_t *payload = rds2_rft_get_payload(&s_rds2_rft, &plen);
+    if (payload == NULL || plen == 0U || plen > cap) {
+        xSemaphoreGive(s_state_mutex);
+        return false;
+    }
+    memcpy(buf, payload, plen);
+    *out_len = plen;
+    if (ext != NULL && ext_len > 0U) {
+        const char *src = s_rds2_rft.status.mime_ext;
+        if (src[0] == '\0') {
+            src = "bin";
+        }
+        size_t n = strlen(src);
+        if (n >= ext_len) {
+            n = ext_len - 1U;
+        }
+        memcpy(ext, src, n);
+        ext[n] = '\0';
+    }
+    xSemaphoreGive(s_state_mutex);
+    return true;
+}
+
+static void rds2_suspend_hw(void)
+{
+    if (!s_rds2_started) {
+        return;
+    }
+    (void)tef6686_rds2_stop();
+    s_rds2_started = false;
+    s_rds2_hw_stream = 1U;
+    s_rds2_last_step = 0U;
+    s_rds2_freq_hz = 0U;
+}
+
+static void rds2_task(void *arg)
+{
+    (void)arg;
+    uint16_t words[64];
+
+    while (1) {
+        uint32_t now = (uint32_t)(esp_timer_get_time() / 1000LL);
+        tef_band_t band = s_active_band;
+        tef_demod_t demod = TEF_DEMOD_WFM;
+        uint32_t freq_hz = 0U;
+        bool polar_active = false;
+        if (s_state_mutex) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            demod = s_ext_settings.demod;
+            freq_hz = s_ext_freq_hz;
+            polar_active = s_polar_active;
+            xSemaphoreGive(s_state_mutex);
+        }
+        bool eligible = !s_seeking && !tuner_spectrum_is_sweeping() &&
+                        !raw_mode_active() && !polar_active &&
+                        demod == TEF_DEMOD_WFM &&
+                        (band == TEF_BAND_FM || band == TEF_BAND_OIRT) &&
+                        freq_hz > 0U;
+        if (!eligible) {
+            if (s_rds2_started) {
+                (void)tef6686_rds2_stop();
+                if (s_state_mutex) {
+                    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                    rds2_rft_reset(&s_rds2_rft);
+                    rds2_decoder_reset(&s_rds2_decoder);
+                    xSemaphoreGive(s_state_mutex);
+                }
+                s_rds2_started = false;
+                s_rds2_hw_stream = 1U;
+                s_rds2_last_step = 0U;
+                s_rds2_freq_hz = 0U;
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        if (s_rds2_started && freq_hz != s_rds2_freq_hz) {
+            (void)tef6686_rds2_stop();
+            s_rds2_started = false;
+            s_rds2_hw_stream = 1U;
+            s_rds2_last_step = 0U;
+            s_rds2_freq_hz = 0U;
+            if (s_state_mutex) {
+                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                rds2_rft_reset(&s_rds2_rft);
+                rds2_decoder_reset(&s_rds2_decoder);
+                xSemaphoreGive(s_state_mutex);
+            }
+        }
+
+        if (!s_rds2_started) {
+            if ((int32_t)(now - s_rds2_retry_ms) < 0) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+            esp_err_t err = tef6686_rds2_start(1U);
+            if (err != ESP_OK) {
+                s_rds2_retry_ms = now + 1000U;
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+            s_rds2_started = true;
+            s_rds2_hw_stream = 1U;
+            s_rds2_freq_hz = freq_hz;
+            s_rds2_switched_ms = now;
+            s_rds2_last_step = 0U;
+            if (s_state_mutex) {
+                xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                rds2_rft_reset(&s_rds2_rft);
+                rds2_decoder_reset(&s_rds2_decoder);
+                rds2_decoder_set_stream(&s_rds2_decoder, 1U);
+                xSemaphoreGive(s_state_mutex);
+            }
+        }
+
+        bool synced = false;
+        if (s_state_mutex) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            synced = s_rds2_decoder.synced;
+            xSemaphoreGive(s_state_mutex);
+        }
+        uint32_t dwell = synced ? 3000U : 1000U;
+        if ((uint32_t)(now - s_rds2_switched_ms) >= dwell) {
+            uint8_t next = (s_rds2_hw_stream >= 3U) ? 1U : (uint8_t)(s_rds2_hw_stream + 1U);
+            if (tef6686_rds2_switch(next) == ESP_OK) {
+                s_rds2_hw_stream = next;
+                s_rds2_switched_ms = now;
+                if (s_state_mutex) {
+                    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+                    rds2_decoder_set_stream(&s_rds2_decoder, next);
+                    rds2_decoder_restart(&s_rds2_decoder);
+                    xSemaphoreGive(s_state_mutex);
+                }
+            } else {
+                s_rds2_switched_ms = now;
+            }
+        }
+
+        float nominal = tef6686_rds2_nominal_step();
+        int16_t step = rds2_decoder_next_step(&s_rds2_decoder, nominal);
+        if ((uint16_t)step != s_rds2_last_step) {
+            (void)tef6686_rds2_step((uint16_t)step);
+            s_rds2_last_step = (uint16_t)step;
+        }
+        uint16_t n = tef6686_rds2_read(words, 64U);
+        if (n > 0U && s_state_mutex) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            for (uint16_t i = 0U; i < n; i++) {
+                rds2_decoder_feed_word(&s_rds2_decoder, words[i]);
+            }
+            xSemaphoreGive(s_state_mutex);
+        }
+        uint32_t delay_ms = (n < 32U) ? 4U : 1U;
+        vTaskDelay(pdMS_TO_TICKS(delay_ms));
     }
 }
 
@@ -1813,6 +2124,9 @@ esp_err_t tuner_controller_start(void)
     reset_quality_history_locked();
     reset_rds_decoder_locked();
     tuner_eon_ta_init(&s_eon_ta);
+    tuner_dsp_settings_default(&s_dsp_settings);
+    rds2_rft_init(&s_rds2_rft);
+    rds2_decoder_init(&s_rds2_decoder, rds2_on_group, NULL);
     bw_mem_seed_locked(s_ext_settings.am_filter,
                        (uint8_t)s_ext_settings.fm_custom_bw_khz);
     xSemaphoreGive(s_state_mutex);
@@ -1832,6 +2146,11 @@ esp_err_t tuner_controller_start(void)
         vSemaphoreDelete(s_state_mutex);
         s_state_mutex = NULL;
         return ESP_ERR_NO_MEM;
+    }
+
+    if (xTaskCreate(rds2_task, "rds2", 4096, NULL, 1, &s_rds2_task) != pdPASS) {
+        s_rds2_task = NULL;
+        ESP_LOGW(TAG, "RDS2 task creation failed; RDS2 stays idle");
     }
 
     s_started = true;
@@ -2531,6 +2850,7 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
         state->disc_profile = s_disc_active ? s_disc_profile : TUNER_DISC_PROFILE_OFF;
         state->raw_mode = s_iq_active ? TUNER_RAW_MODE_IQ :
                           s_disc_active ? TUNER_RAW_MODE_DISC : TUNER_RAW_MODE_OFF;
+        tuner_dsp_settings_default(&state->dsp);
         return;
     }
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -2569,6 +2889,7 @@ void tuner_controller_get_ext_state(tuner_ext_state_t *state)
     state->disc_profile = s_disc_active ? s_disc_profile : TUNER_DISC_PROFILE_OFF;
     state->raw_mode = s_iq_active ? TUNER_RAW_MODE_IQ :
                       s_disc_active ? TUNER_RAW_MODE_DISC : TUNER_RAW_MODE_OFF;
+    state->dsp = s_dsp_settings;
     xSemaphoreGive(s_state_mutex);
 }
 
@@ -2681,6 +3002,9 @@ static esp_err_t tune_ext_hz_internal(uint32_t freq_hz, tef_demod_t demod,
     bool reverse = false;
     ext_get_decoder_tune_args(&pitch_hz, &reverse, &rtty_shift_hz);
 
+    // Stop the RDS2 DSP ring before any patch/tune sequence; the background
+    // task resets and restarts it for the new station.
+    rds2_suspend_hw();
     esp_err_t err = tef6686_tune_hz(freq_hz, demod, pitch_hz, reverse, rtty_shift_hz);
     if (err != ESP_OK) {
         return err;
@@ -3104,6 +3428,7 @@ esp_err_t tuner_controller_set_polar_mode(uint8_t mode)
         return ESP_ERR_NOT_SUPPORTED;
     }
 
+    rds2_suspend_hw();
     err = tef6686_patch_load(TEF_PATCH_POLAR, true);
     if (err != ESP_OK) {
         return err;
@@ -3496,6 +3821,7 @@ static void raw_restore_saved_state(void)
 // Stop decoder, leave POLAR patch and mute/flush before a raw DSP image load.
 static esp_err_t raw_prepare_enter(raw_saved_state_t *saved)
 {
+    rds2_suspend_hw();
     decoder_stop_and_reset();
     bool polar_was_active = false;
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);

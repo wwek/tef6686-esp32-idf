@@ -2,9 +2,12 @@
 
 #include "cw_decoder.h"
 #include "esp_err.h"
+#include "rds2_rft.h"
 #include "rds_decoder.h"
 #include "tef6686.h"
+#include "tef6686_dsp_tune.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -91,7 +94,35 @@ typedef struct {
     bool disc_active;
     tuner_disc_profile_t disc_profile;
     tuner_raw_mode_t raw_mode;
+    // Bottom-layer DSP fine tuning parameters.
+    tuner_dsp_settings_t dsp;
 } tuner_ext_state_t;
+
+typedef struct {
+    bool running;              // RDS2 background poll is active
+    bool streaming;            // Hardware RDS2 ring currently enabled
+    uint8_t stream;            // Current stream 0..3
+    bool synced;
+    uint32_t words;
+    uint32_t bits;
+    uint32_t groups;
+    uint32_t errors;
+    uint8_t phase_idx;
+    float offset_hz;
+    float level;
+    uint32_t stream_groups[4];
+    uint32_t file_size;
+    uint16_t segments_total;
+    uint16_t segments_have;
+    uint16_t chunks_ok;
+    uint16_t chunks_bad;
+    uint8_t file_id;
+    uint8_t version;
+    int8_t logo_pipe;
+    bool crc_enabled;
+    bool logo_complete;
+    char logo_ext[8];
+} tuner_rds2_state_t;
 
 typedef struct {
     uint8_t agc_index;
@@ -180,6 +211,13 @@ esp_err_t tuner_controller_set_am_cochannel(uint16_t start, uint8_t level);
 uint16_t tuner_controller_get_am_cochannel(void);
 esp_err_t tuner_controller_set_rds_mode(tuner_rds_mode_t mode);
 tuner_rds_mode_t tuner_controller_get_rds_mode(void);
+// DSP fine tuning state + atomic apply (range validated before any I2C write).
+void tuner_controller_get_dsp_settings(tuner_dsp_settings_t *out);
+esp_err_t tuner_controller_set_dsp_settings(const tuner_dsp_settings_t *settings);
+// RDS2 multi-stream + RFT status / logo snapshot.
+void tuner_controller_get_rds2_status(tuner_rds2_state_t *out);
+bool tuner_controller_rds2_read_logo(uint8_t *buf, size_t cap, size_t *out_len,
+                                     char *ext, size_t ext_len);
 esp_err_t tuner_controller_apply_ext_settings(const tuner_ext_settings_t *settings, bool apply_demod);
 // Experimental IQ over soundcard. mode=TEF_IQ_OFF exits and restores the saved
 // tuning/audio/filter state. Never writes NVS. Rejects while seeking or when

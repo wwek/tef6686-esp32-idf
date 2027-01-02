@@ -1,9 +1,6 @@
 // IEC 62106-2 RDS2 Multi-Stream (Streams 1..3) & RFT Station Logo (AID 0xFF7F)
 // segment reassembly, CRC-16/CCITT chunk verification, and cache module (pure C).
 //
-// NOTE: TEF6686 V205 DSP RDS2 multi-stream I2C capture hook is not yet wired and
-// hardware-verified, so tef_capabilities_t.supports_rds2 intentionally remains
-// false until end-to-end RF reception is validated on real V205 silicon.
 #pragma once
 
 #include <stdbool.h>
@@ -37,6 +34,11 @@ typedef struct {
     uint8_t *crc_known;        // Bitmap of received chunk CRCs
     uint8_t *chunk_ok;         // Bitmap of verified chunks
     uint16_t *chunk_crcs;
+    // True when groups use the PE5PVB v3.0.0 / IEC 62106-2 Type-C layout
+    // (assignment in block A/B, CRC variant 1); false keeps the legacy layout.
+    bool upstream_fmt;
+    bool toggle_known;
+    uint8_t toggle;
 } rds2_rft_ctx_t;
 
 void rds2_rft_init(rds2_rft_ctx_t *ctx);

@@ -171,6 +171,7 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     if (cap->has_polar)        (void)append_pipe_item(feat, sizeof(feat), &fpos, "polar");
     if (cap->has_decoder)      (void)append_pipe_item(feat, sizeof(feat), &fpos, "dec");
     if (cap->has_ssb)          (void)append_pipe_item(feat, sizeof(feat), &fpos, "cw_narrow");
+    if (cap->has_rds2)         (void)append_pipe_item(feat, sizeof(feat), &fpos, "rds2");
     if (fpos == 0U) {
         (void)append_pipe_item(feat, sizeof(feat), &fpos, "none");
     }

@@ -1025,6 +1025,59 @@ def static_checks(checker):
         and 'app_settings_set_fmsi' in web,
         "opt: @OPT keys (step/mute_tune/ssb_agc/sam_side/polar/fmsi/decoder/decoder_text) and raw-mode fmsi query guard present",
     )
+    # P0 parity: CW 200 Hz narrow, 7 headless control-plane options, DSP fine tuning.
+    bw_fn = slice_function(core, "static void ext_handle_bw(")
+    eff_fn = slice_function(core, "static uint32_t ext_effective_bw_hz(")
+    checker.check('return 200U;' in eff_fn and 'eff_effective_bw' not in eff_fn
+                  and 'hz <= 300U' in bw_fn and 'effective_hz = 200U;' in bw_fn,
+                  "xdr_core: @BW,200 enables CW 200 Hz narrow and echoes @BW,200")
+    opt_keys = [
+        "cw_narrow", "am_nr", "am_nb", "am_cochannel", "rds_raw", "pi_squelch", "eon_ta",
+        "fm_nb", "highcut_level", "highcut_offset", "lowcut_on", "lowcut_max", "lowcut_min",
+        "stereo_level", "st_hiblend_level", "st_hiblend_offset", "am_attenuation",
+        "fm_level_offset", "am_level_offset", "fm_extend_bw",
+    ]
+    missing_opt = [
+        k for k in opt_keys
+        if f'"@OPT,{k},' not in core or f'strcasecmp(key, "{k}")' not in core
+    ]
+    checker.check(not missing_opt,
+                  "xdr_core: @OPT supports 7 headless controls + 13 DSP fine-tuning keys",
+                  f"missing={missing_opt}")
+    checker.check('ext_opt_parse_bool' in core and 'ext_opt_parse_i32' in core
+                  and 'app_settings_set_dsp_settings' in core,
+                  "xdr_core: @OPT validates booleans/integers and persists DSP tuning")
+    web_c = (REPO_ROOT / "main" / "web_server.c").read_text(encoding="utf-8")
+    web_keys = ["cw_narrow", "am_nr", "am_nb", "am_cochannel", "rds_raw",
+                "pi_squelch", "eon_ta", "fm_nb", "highcut_level", "highcut_offset",
+                "lowcut_on", "lowcut_max", "lowcut_min", "stereo_level",
+                "st_hiblend_level", "st_hiblend_offset", "am_attenuation",
+                "fm_level_offset", "am_level_offset", "fm_extend_bw"]
+    missing_web = [
+        k for k in web_keys
+        if f'cJSON_AddNumberToObject(root, "{k}"' not in web_c
+        and f'cJSON_AddBoolToObject(root, "{k}"' not in web_c
+    ]
+    checker.check(not missing_web,
+                  "web_server: /api/state + /api/tuner-ext expose 7 controls and DSP fine tuning",
+                  f"missing={missing_web}")
+    checker.check('"/api/rds2"' in web_c and '"/api/rds2/logo"' in web_c
+                  and 'h_get_rds2' in web_c and 'h_get_rds2_logo' in web_c
+                  and 'logo_not_ready' in web_c,
+                  "web_server: GET /api/rds2 and /api/rds2/logo (404 until complete) registered")
+    tef_c = (REPO_ROOT / "components" / "tef6686" / "tef6686.c").read_text(encoding="utf-8")
+    checker.check('out->supports_rds2 = true;' in tef_c
+                  and 'tef6686_rds2_start(' in tef_c
+                  and 'tef6686_rds2_read(' in tef_c
+                  and 'tef6686_rds2_switch(' in tef_c
+                  and 'tef6686_rds2_step(' in tef_c,
+                  "tef6686: RDS2 V102/V205 start/stop/read/switch/step wired and supports_rds2=true")
+    checker.check('tef_cnr_measure_strength' in tef_c
+                  and 'tef_cnr_measure_phase' in tef_c
+                  and 'tef_cnr_snr_db(&s_cnr_state)' in tef_c
+                  and 's_am_nr_enabled ? TEF_AM_NR_MAX_CUT_DB : 12.0f' in tef_c
+                  and 's_iq_active || s_disc_active' in tef_c,
+                  "tef6686: MeasureStrength/MeasurePhase CNR, AM 12/20 dB cut and raw bypass wired")
 
     return core_path, usb_path
 
