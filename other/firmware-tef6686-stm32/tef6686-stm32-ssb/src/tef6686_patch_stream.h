@@ -20,6 +20,7 @@ typedef enum {
     TEF_PATCH_SSB    = 2,
     TEF_PATCH_NFM    = 4,
     TEF_PATCH_IQ     = 16,
+    TEF_PATCH_LIVE_AUDIO = 64,
 } tef_patch_variant_t;
 
 /* IQ mode selector (matches components/tef6686/tef6686_iq_patch.h). */
@@ -28,6 +29,7 @@ typedef enum {
     TEF_IQ_LOWIF12       = 1,
     TEF_IQ_STEREO_OFFSET = 2,
     TEF_IQ_ZERO_IF       = 3,
+    TEF_IQ_MEMORY        = 4,
 } tef_iq_mode_t;
 
 typedef bool (*tef_stream_write_fn)(const uint8_t *data, uint16_t len);

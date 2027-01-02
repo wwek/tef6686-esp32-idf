@@ -28,6 +28,8 @@ bool stm32_i2s_start(void);
 void stm32_i2s_stop(void);
 void stm32_i2s_loop(void);
 void stm32_i2s_request_restart(void);
+/* Enable fixed digital gain for TEF_IQ_MEMORY only; all other modes pass through unchanged. */
+void stm32_i2s_set_iq_mem_gain(bool enable);
 void stm32_i2s_get_diag(stm32_i2s_diag_t *out);
 void stm32_i2s_print_diag(void);
 

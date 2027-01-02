@@ -244,6 +244,42 @@ static bool parse_u32(const char *s, uint32_t *out)
     return true;
 }
 
+#if TEF_ENABLE_DIAG
+static bool parse_hex16(const char *s, uint16_t *out)
+{
+    if (!s || !*s) return false;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    if (!*s) return false;
+    uint32_t v = 0;
+    uint8_t digits = 0;
+    while (*s) {
+        char c = *s++;
+        uint8_t d;
+        if (c >= '0' && c <= '9') d = (uint8_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (uint8_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (uint8_t)(c - 'A' + 10);
+        else return false;
+        if (++digits > 4U) return false;
+        v = (v << 4U) | d;
+    }
+    *out = (uint16_t)v;
+    return true;
+}
+
+/* Decimal by default so 128 means 128; 0x-prefixed accepts hex. */
+static bool parse_word16(const char *s, uint16_t *out)
+{
+    if (!s || !*s) return false;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        return parse_hex16(s, out);
+    }
+    uint32_t v = 0;
+    if (!parse_u32(s, &v) || v > 0xFFFFUL) return false;
+    *out = (uint16_t)v;
+    return true;
+}
+#endif
+
 static bool parse_i32(const char *s, int32_t *out)
 {
     if (!s || !*s) return false;
@@ -374,15 +410,22 @@ static void handle_ext_cap(void)
 #if TEF_ENABLE_IQ
     const bool has_stereo = tef_patch_stream_has_stereo_iq(chip) ||
                             (chip == 0U && TEF_PATCH_AUTO && TEF_CHIP_V205);
-    usb_cdc_puts(has_stereo ? "|if|iq" : "|if");
+    const bool has_mem = tef_patch_stream_has_chip(chip) || chip == 0U;
+    usb_cdc_puts((has_stereo || has_mem) ? "|if|iq" : "|if");
     usb_cdc_puts(",disc=,iq_modes=");
+    if (has_mem) {
+        usb_cdc_puts("mem");
+        if (has_stereo) {
+            usb_cdc_putc('|');
+        }
+    }
     if (has_stereo) {
         usb_cdc_puts("zero_if|offset6|offset8|offset12");
     }
     usb_cdc_puts(",sig_bw=");
     usb_cdc_puts(TEF_ENABLE_AM_FILTERS ? "12|17" : "0");
     usb_cdc_puts(",iq_draft=");
-    usb_cdc_putc(has_stereo ? '1' : '0');
+    usb_cdc_putc((has_stereo || has_mem) ? '1' : '0');
 #else
     usb_cdc_puts(",disc=,iq_modes=,sig_bw=0,iq_draft=0");
 #endif
@@ -430,9 +473,79 @@ static void handle_ext_info(void)
 }
 
 #if TEF_ENABLE_DIAG
-static void handle_ext_diag(void)
+static void handle_ext_diag(char **tok, uint8_t n)
 {
     const tef_state_t *st = tef_get_state();
+    if (n > 1U) {
+        if (str_ieq(tok[1], "mem")) {
+            if (n < 3U || n > 4U) {
+                ext_err("arg");
+                return;
+            }
+            uint16_t addr = 0;
+            if (!parse_hex16(tok[2], &addr)) {
+                ext_err("arg");
+                return;
+            }
+            if (n == 4U) {
+                uint16_t value = 0;
+                if (!parse_word16(tok[3], &value)) {
+                    ext_err("arg");
+                    return;
+                }
+                if (!tef_write_mem(addr, value, false)) {
+                    ext_err2("failed", "hw");
+                    return;
+                }
+            }
+            uint16_t got = 0;
+            if (!tef_read_mem(addr, &got)) {
+                ext_err2("failed", "hw");
+                return;
+            }
+            usb_cdc_puts("@DIAG,mem=");
+            usb_cdc_put_hex16(addr);
+            usb_cdc_putc(':');
+            usb_cdc_put_hex16(got);
+            usb_cdc_putc('\n');
+            return;
+        }
+        if (str_ieq(tok[1], "memq")) {
+            if (n != 2U) {
+                ext_err("arg");
+                return;
+            }
+            static const uint16_t cells[4] = {0x1EE2U, 0x1EE4U, 0x1EF0U, 0x1EF1U};
+            uint16_t vals[4];
+            for (uint8_t i = 0; i < 4U; i++) {
+                if (!tef_read_mem(cells[i], &vals[i])) {
+                    ext_err2("failed", "hw");
+                    return;
+                }
+            }
+            bool armed = false;
+            uint16_t slot = 0;
+            (void)tef_mem_diag_status(&armed, &slot);
+            usb_cdc_puts("@DIAG,memq,1EE2=");
+            usb_cdc_put_hex16(vals[0]);
+            usb_cdc_puts(",1EE4=");
+            usb_cdc_put_hex16(vals[1]);
+            usb_cdc_puts(",1EF0=");
+            usb_cdc_put_hex16(vals[2]);
+            usb_cdc_puts(",1EF1=");
+            usb_cdc_put_hex16(vals[3]);
+            usb_cdc_puts(",mode=");
+            usb_cdc_puts(tef_iq_mode_name(st->iq_mode));
+            usb_cdc_puts(",armed=");
+            usb_cdc_putc(armed ? '1' : '0');
+            usb_cdc_puts(",slot=");
+            usb_cdc_put_hex16(slot);
+            usb_cdc_putc('\n');
+            return;
+        }
+        ext_err("arg");
+        return;
+    }
     /* Snapshot error/ISR from previous radio op before probing the bus. */
     const stm32_i2c_err_t prev_err = stm32_i2c_last_err();
     const uint32_t prev_isr = stm32_i2c_last_isr();
@@ -520,10 +633,11 @@ static bool parse_sig_bw_khz(const char *arg, uint8_t *out_bw)
     return true;
 }
 
-/* Unified flat @SIG command (max 3 argument tokens, mandatory @SIG prefix echo):
+/* 统一扁平 @SIG 命令（最多 3 个参数段，强制同名 @SIG 前缀回显）：
  *   @SIG,off
  *   @SIG,if[,<bw_khz>]
- *   @SIG,iq,<zero_if|offset6|offset8|offset12>[,<bw_khz>]
+ *   @SIG,iq,<mem|zero_if|offset6|offset8|offset12>[,<bw_khz>]
+ *   其中 @SIG,iq,mem 附带 tap=i2s_mem 以标识经 I2S 输出的内存抽头。
  */
 static void handle_ext_sig(char **tok, uint8_t n)
 {
@@ -591,7 +705,15 @@ static void handle_ext_sig(char **tok, uint8_t n)
             mode = TEF_IQ_STEREO_OFFSET;
             offset = 12000L;
             sub_name = "offset12";
+        } else if (str_ieq(tok[2], "mem")) {
+            mode = TEF_IQ_MEMORY;
+            offset = 0L;
+            sub_name = "mem";
         } else {
+            ext_err("arg");
+            return;
+        }
+        if (mode == TEF_IQ_MEMORY && n == 4U) {
             ext_err("arg");
             return;
         }
@@ -604,11 +726,23 @@ static void handle_ext_sig(char **tok, uint8_t n)
         return;
     }
 
-    if (st->freq_hz < 5000UL || st->freq_hz > 32766000UL) {
+    if (mode == TEF_IQ_MEMORY) {
+        const bool am_ok = (st->freq_hz >= 5000UL && st->freq_hz <= 32766000UL);
+#if TEF_ENABLE_AIR
+        const bool air_ok = (st->freq_hz >= 108000000UL && st->freq_hz <= 327100000UL);
+#else
+        const bool air_ok = false;
+#endif
+        if (st->demod == TEF_DEMOD_WFM || (!am_ok && !air_ok)) {
+            ext_err2("band", "iq_memory_not_fm");
+            return;
+        }
+    } else if (st->freq_hz < 5000UL || st->freq_hz > 32766000UL) {
         ext_err2("band", "iq_am_band_only");
         return;
     }
-    if (mode != TEF_IQ_LOWIF12 && !tef_patch_stream_has_stereo_iq(st->chip_version)) {
+    if (mode != TEF_IQ_LOWIF12 && mode != TEF_IQ_MEMORY &&
+        !tef_patch_stream_has_stereo_iq(st->chip_version)) {
         ext_err2("unsupported", "chip");
         return;
     }
@@ -625,6 +759,10 @@ static void handle_ext_sig(char **tok, uint8_t n)
     } else {
         usb_cdc_puts("iq,");
         usb_cdc_puts(sub_name);
+        if (mode == TEF_IQ_MEMORY) {
+            /* 标识 DSP 内存抽头经 I2S 输出，与 ESP32 的 tap=dsp_ring 成对对应 */
+            usb_cdc_puts(",tap=i2s_mem");
+        }
         usb_cdc_puts(",fmt=complex_iq");
     }
     usb_cdc_puts(",fs=48000,center=");
@@ -735,7 +873,7 @@ static void handle_ext_line(char *line)
     }
     if (str_ieq(tok[0], "@DIAG")) {
 #if TEF_ENABLE_DIAG
-        handle_ext_diag();
+        handle_ext_diag(tok, n);
 #else
         ext_err("unsupported");
 #endif

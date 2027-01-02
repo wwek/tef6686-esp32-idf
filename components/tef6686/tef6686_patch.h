@@ -132,6 +132,17 @@ extern const size_t live205Count;
 extern const tef_patch_word_t liveSsb205[];
 extern const size_t liveSsb205Count;
 
+// Continuous memory-IQ variants of the live hooks. The ESP loader on this
+// branch does not select them; the STM32 overlay generator copies the words.
+extern const tef_patch_word_t liveAudioAm102[];
+extern const size_t liveAudioAm102Count;
+extern const tef_patch_word_t liveAudioNfm102[];
+extern const size_t liveAudioNfm102Count;
+extern const tef_patch_word_t liveAudio205[];
+extern const size_t liveAudio205Count;
+extern const tef_patch_word_t liveAudioSsb205[];
+extern const size_t liveAudioSsb205Count;
+
 // Start values written after the data-memory unlock command during clock init.
 extern const uint16_t startValues205[];
 extern const size_t startValues205Count;

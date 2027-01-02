@@ -640,8 +640,81 @@ const tef_patch_word_t liveSsb205[] = {
 };
 const size_t liveSsb205Count = sizeof(liveSsb205) / sizeof(liveSsb205[0]);
 
+// Continuous memory-IQ audio taps. Same L15 live hooks with two existing words
+// changed: the counter mask is zeroed, and the snapshot stop branch is replaced
+// by the upstream NOP word F000 7000 F000. No new opcode is introduced.
+#define TEF_RFHOOK_102_AUDIO(entry, start, tail) \
+    TEF_RFWORD((entry),      0xF000, 0x3800 + (start),    0xD080), \
+    TEF_RFWORD((start),      0xF000, 0x1EE0,              0x6008), \
+    TEF_RFWORD((start) + 1,  0xF000, 0x0566,              0x6009), \
+    TEF_RFWORD((start) + 2,  0xF000, 0x2203,              0xF000), \
+    TEF_RFWORD((start) + 3,  0xF000, 0x2204,              0xF000), \
+    /* liveAm102 start+4: 90C3 007F 6002; only the mask immediate is zeroed. */ \
+    TEF_RFWORD((start) + 4,  0x90C3, 0x0000,              0x6002), \
+    /* liveAm102 start+5 branch; replaced by basePatch205[936] NOP. */ \
+    TEF_RFWORD((start) + 5,  0xF000, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 6,  0x9F3C, 0x1EF0,              0x6003), \
+    TEF_RFWORD((start) + 7,  0xC310, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 8,  0x8000, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 9,  0x8018, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 10, 0xF000, 0x3100,              0xF000), \
+    TEF_RFWORD((start) + 11, 0xF000, 0x2019,              0xF000), \
+    TEF_RFWORD((start) + 12, 0xF000, 0x210A,              0xF000), \
+    TEF_RFWORD((start) + 13, 0xF000, 0x2010,              0xF000), \
+    TEF_RFWORD((start) + 14, 0xF000, 0x056E,              0x6009), \
+    TEF_RFWORD((start) + 15, 0xF000, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 16, 0xF000, 0x2019,              0xF000), \
+    TEF_RFWORD((start) + 17, 0xF000, 0x3800 + (tail),     0xD080), \
+    TEF_RFWORD((tail),       0xF000, 0x2011,              0xF000), \
+    TEF_RFWORD((tail) + 1,   0xF000, 0x1020,              0xF000), \
+    TEF_RFWORD((tail) + 2,   0xF000, 0x1021,              0xF000), \
+    TEF_RFWORD((tail) + 3,   0xF000, 0x310A,              0xF000), \
+    TEF_RFWORD((tail) + 4,   0xF000, 0x3204,              0xF000), \
+    TEF_RFWORD((tail) + 5,   0xF000, 0x7000,              0xD008)
+
+const tef_patch_word_t liveAudioAm102[] = { TEF_RFHOOK_102_AUDIO(36, 683, 647) };
+const size_t liveAudioAm102Count = sizeof(liveAudioAm102) / sizeof(liveAudioAm102[0]);
+
+const tef_patch_word_t liveAudioNfm102[] = { TEF_RFHOOK_102_AUDIO(33, 92, 110) };
+const size_t liveAudioNfm102Count = sizeof(liveAudioNfm102) / sizeof(liveAudioNfm102[0]);
+
+#define TEF_IQ205_HEAD_AUDIO(start, tail, next) \
+    TEF_RFWORD(49,           0xF000, 0x6000 + (start),    0xD280), \
+    TEF_RFWORD((start),      0xF000, 0x026E,              0xD280), \
+    TEF_RFWORD((start) + 1,  0xF000, 0x1EDE,              0x6008), \
+    /* LivePatch205.h start+2: F000 007F 6002; only mask immediate zeroed. */ \
+    TEF_RFWORD((start) + 2,  0xF000, 0x0000,              0x6002), \
+    TEF_RFWORD((start) + 3,  0xF000, 0x2303,              0xF000), \
+    TEF_RFWORD((start) + 4,  0xF000, 0x2304,              0xF000), \
+    TEF_RFWORD((start) + 5,  0x90C3, 0x200A,              0xF000), \
+    /* LivePatch205.h start+6 branch; replaced by basePatch205[936] NOP. */ \
+    TEF_RFWORD((start) + 6,  0xF000, 0x7000,              0xF000), \
+    TEF_RFWORD((start) + 7,  0x9F3C, 0x1EF0,              0x6003), \
+    TEF_RFWORD((start) + 8,  0xC310, 0x2089,              0xF000), \
+    TEF_RFWORD((start) + 9,  0x8000, 0x202A,              0xF000), \
+    TEF_RFWORD((start) + 10, 0x8018, 0x2019,              0xF000), \
+    TEF_RFWORD((start) + 11, 0xF000, 0x3200,              0xF000), \
+    TEF_RFWORD((start) + 12, 0xF000, 0x2020,              0xF000), \
+    TEF_RFWORD((start) + 13, 0xF000, 0x220A,              (next))
+
+const tef_patch_word_t liveAudio205[] = {
+    TEF_IQ205_HEAD_AUDIO(708, 722, 0xF000),
+    TEF_IQ205_STORE(722),
+    TEF_RFWORD(727, 0xF000, 0x7000, 0xD008),
+};
+const size_t liveAudio205Count = sizeof(liveAudio205) / sizeof(liveAudio205[0]);
+
+const tef_patch_word_t liveAudioSsb205[] = {
+    TEF_IQ205_HEAD_AUDIO(813, 746, 0x8FAF),
+    TEF_IQ205_STORE(746),
+    TEF_RFWORD(751, 0xF000, 0x60B4, 0xD080),
+};
+const size_t liveAudioSsb205Count = sizeof(liveAudioSsb205) / sizeof(liveAudioSsb205[0]);
+
 #undef TEF_IQ205_STORE
+#undef TEF_IQ205_HEAD_AUDIO
 #undef TEF_IQ205_HEAD
+#undef TEF_RFHOOK_102_AUDIO
 #undef TEF_RFHOOK_102
 #undef TEF_RFWORD
 

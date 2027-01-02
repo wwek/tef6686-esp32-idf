@@ -158,15 +158,16 @@
 | `@SIG,off` | 退出基带直出，恢复普通解调音频（AF）与后处理 | `off` |
 | `@SIG,disc,<profile>` | 鉴频器原始基带直出（`nfm12\|nfm17\|fm28\|fm32\|fm36\|fm42\|fm48`） | `real_disc` |
 | `@SIG,if[,<bw_khz>]` | 实信号低中频（Low-IF，`L=R`，单声道麦克风可用；中心频率由固件回显 `center=`，TEF6686 当前为 `12000`） | `real_if` |
-| `@SIG,iq,<zero_if\|offset6\|offset8\|offset12>[,<bw_khz>]` | 双声道复数正交 I/Q（`L=I, R=Q`） | `complex_iq` |
+| `@SIG,iq,<mem\|zero_if\|offset6\|offset8\|offset12>[,<bw_khz>]` | 双声道复数正交 I/Q（`L=I, R=Q`）。`mem` 为 DSP 内存环连续 IQ，无带宽参数，仅非 WFM；STM32 已接线，ESP32 本分支尚未接线 | `complex_iq` |
 
 - **统一回显**（砍掉重复键 `offset=` 与 `experimental=`）：
-  `@SIG,<off|disc|if|iq>[,<profile|submode>],fmt=<off|real_disc|real_if|complex_iq>,fs=<hz>,center=<hz>,bw=<hz>,draft=<0|1>`
+  `@SIG,<off|disc|if|iq>[,<profile|submode>][,tap=<source>],fmt=<off|real_disc|real_if|complex_iq>,fs=<hz>,center=<hz>,bw=<hz>,draft=<0|1>`
+  （其中 `tap=` 为可选信号抽头来源标识，例如 STM32 `@SIG,iq,mem` 回显 `tap=i2s_mem`，与 ESP32 `@IQ,meta` 的 `tap=dsp_ring` 成对对应；其余 `@SIG` 分支不带 `tap=`）
 - **安全边界**：
   - `@SIG` 状态**绝不持久化到 NVS**，重启固定为 `off`。
-  - 仅在 LW/MW/SW（AM 段）允许 `if`/`iq`（否则回 `@ERR,band,iq_am_band_only`）。
+  - 仅在 LW/MW/SW（AM 段）允许探测器式 `if`/`iq`（否则回 `@ERR,band,iq_am_band_only`）。STM32 的 `iq,mem` 允许 AM 段与 AIR，当前解调为 WFM 或频率落在 FM/OIRT 时回 `@ERR,band,iq_memory_not_fm`。
 - `disc` 波段门控：`fm28|fm32|fm36|fm42|fm48` 仅适用于 FM/OIRT/VHF/UHF 族（`46..327.1 MHz`，否则回 `@ERR,band,disc_fm_only`）；`nfm12|nfm17` 仅适用于 AM/LW/MW/SW（`5 kHz..32.766 MHz`）及 AIR（`108..327.1 MHz`，否则回 `@ERR,band,disc_am_only`）。频率对齐错误仍回 `@ERR,range`。
-  - 硬件不支持复数 I/Q（如 TEF6686 V102）请求 `@SIG,iq,...` 时回 `@ERR,unsupported,chip`。
+  - 硬件不支持探测器式复数 I/Q（如 TEF6686 V102 请求 `@SIG,iq,zero_if|offset6|offset8|offset12`）时回 `@ERR,unsupported,chip`。STM32 的 `@SIG,iq,mem` 在 V102/V205 均接受，回显 `@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1`；连续内存 IQ 尚未硅片实测。
   - 进入失败必须完整回滚内部状态并恢复常规解调路径。
   - `V205` 实验复数 I/Q 补丁在回显与 `@CAP` 中如实标记 `draft=1`。
 
@@ -177,7 +178,7 @@
 | 命令 | 权限 | 说明 |
 | --- | --- | --- |
 | **`@OPT,<key>[,<val>]`** | `TUNER_WRITE`（无 `<val>` 查询仅需 `READ`） | **统一可选参数入口**，回显 `@OPT,<key>,<applied_val>`：<br>• `step,<hz>` — 细步进偏好（FM `1000`、AIR `8330`/`8333`、SSB/CW `10`/`100`）<br>• `mute_tune,<0\|1>` — 无静音调谐开关<br>• `ssb_agc,<slow\|fast>` — SSB AGC 速度<br>• `sam_side,<both\|usb\|lsb>` — SAM 边带模式<br>• `polar,<0\|1\|mono>` — OIRT 极化立体声（仅 WFM，V102 限 ≤74 MHz）<br>• `fmsi[,<0\|1>]` — FMSI 双通道扩展开关<br>• `decoder,<off\|cw\|rtty\|psk>[,<rtty_mode>,<reverse>,<pitch_hz>]` — 可选 MCU 端无头解码开关（仅 `feat=dec` 固件开启）<br>• 异步推送帧：`@OPT,decoder_text,<mode>,<text>`（仅向显式开启 `decoder` 的会话推送） |
-| `@DIAG` | `LOCAL_ADMIN` | 唯一底层诊断快照（合并原 ESP32 `@DBG` 与 STM32 `@DIAG`）：I2C/I2S/UAC/TEF 寄存器与错误计数 |
+| `@DIAG` | `LOCAL_ADMIN` | 唯一底层诊断快照（合并原 ESP32 `@DBG` 与 STM32 `@DIAG`）：I2C/I2S/UAC/TEF 寄存器与错误计数。STM32 在 `TEF_ENABLE_DIAG` 下另提供 `@DIAG,mem,<addr>[,<value>]`（读写 16 位 X 内存，addr 十六进制，value 十进制或 `0x` 十六进制，回显 `@DIAG,mem=<addr>:<readback>`）与 `@DIAG,memq`（连续内存 IQ 单元与 armed/slot 快照），属于同一 `@DIAG` 的本地诊断子命令 |
 | `@SYS,<domain>,<op>[,...]` | `LOCAL_ADMIN` | 本地 USB 管理（`audio`/`xtal`/`settings`/`auth`/`wifi`/`ble`/`tcp`/`net_audio`/`rtsp`）；无同义词（已清理 `ble enable`、`tcp set`、`tcp password`；各域现行操作：`get`/`set`/`reset` 及域专有 `diag`/`power`/`mode`/`clear`/`sta`/`enable`/`pass`/`port`/`host`/`tone`） |
 
 ---
@@ -207,5 +208,5 @@
 | 端 | `@CAP` 形态 | `@OPT` 支持范围 | `@SYS` / `@DIAG` | Layer A §3.2 | 特殊说明 |
 | --- | --- | --- | --- | --- | --- |
 | **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_http`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz；三路传输复用 `xdr_line_framer_t` 并透传空行取消 |
-| **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`I<31..1000>`；`C/H/J/K/Sf` 因 64 KB Flash 裁剪 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断 |
+| **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控（含 `@DIAG,mem,...` / `@DIAG,memq` 本地诊断子命令）；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`I<31..1000>`；`C/H/J/K/Sf` 因 64 KB Flash 裁剪 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`@SIG,iq,mem` 已接线且回显 `tap=i2s_mem` 与 `draft=1`；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断 |
 | **TEFDeck**（`core/` + `app/` + `android/`） | `x` + `400 ms` `@CAP` 自动协商（`Extended` vs `Standard XDR`） | 按 `@CAP` 门控发送；保留 `@OPT,decoder_text` 含逗号文本 | 替换 `V?`/`VQ` 为 `@DIAG`；日志脱敏 `@SYS,tcp,pass,` 与 `@SYS,wifi,sta,` | 严格兼容 `PE5PVB v3.0.0` | 接收 `U` 扫频行需支持完整单轮长行 |

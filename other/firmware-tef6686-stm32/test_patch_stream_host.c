@@ -35,6 +35,7 @@
 #include "tef6686_dsp.h"
 #include "tef6686_patch_data.h"
 #include "tef6686_patch_stream.h"
+#include "stm32_audio_gain.h"
 #include "stm32_i2c.h"
 #include "stm32_i2s.h"
 #include "stm32_usb_cdc.h"
@@ -308,6 +309,45 @@ static uint8_t g_sim_fail_patch_streams = 0U;
 static uint16_t g_sim_fail_mem_addr = 0U;
 static bool g_sim_fail_mem_once = false;
 static bool g_sim_in_patch_download = false;
+static uint16_t g_mem[0x2000];
+static uint16_t g_mem_read_addr = 0U;
+static bool g_mem_read_pending = false;
+static bool g_sim_v205 = false;
+
+static void sim_seed_memory(uint8_t hw, uint8_t sw)
+{
+    memset(g_mem, 0, sizeof(g_mem));
+    g_mem_read_pending = false;
+    g_sim_v205 = (hw == 2U && sw == 5U);
+    if (hw == 1U && sw == 2U) {
+        g_mem[0x0BF8] = 0x4839U;
+        g_mem[0x0EA0U + 36U] = 0x3FFFU;
+        g_mem[0x0EA0U + 33U] = 0x3FFFU;
+        g_mem[0x0566] = 0x2230U;
+        g_mem[0x056E] = 0x22B0U;
+    } else if (g_sim_v205) {
+        g_mem[0x0CA6] = 0x4839U;
+        g_mem[0x0EA0U + 49U] = 0xDFFFU;
+        g_mem[0x0ECE] = 0xDFFFU;
+        g_mem[0x0529] = 0x0553U;
+        g_mem[0x053C] = 0x0553U;
+        /* I ring pointer cell 0x0566, Q cell 0x056E, bases 0x2230/0x22B0. */
+        g_mem[0x0566] = 0x2230U;
+        g_mem[0x0560] = 0x2200U;
+        g_mem[0x0562] = 0x2210U;
+        g_mem[0x0563] = 0x2200U;
+        g_mem[0x0564] = 0x2220U;
+        g_mem[0x0565] = 0x2210U;
+        g_mem[0x0571] = 0x2230U;
+        g_mem[0x056E] = 0x22B0U;
+        g_mem[0x0568] = 0x2280U;
+        g_mem[0x056A] = 0x2290U;
+        g_mem[0x056B] = 0x2280U;
+        g_mem[0x056C] = 0x22A0U;
+        g_mem[0x056D] = 0x2290U;
+        g_mem[0x0579] = 0x22B0U;
+    }
+}
 
 static void sim_tef_set_chip(uint8_t type, uint8_t var, uint8_t hw, uint8_t sw)
 {
@@ -319,6 +359,7 @@ static void sim_tef_set_chip(uint8_t type, uint8_t var, uint8_t hw, uint8_t sw)
     g_sim_fail_mem_addr = 0U;
     g_sim_fail_mem_once = false;
     g_sim_in_patch_download = false;
+    sim_seed_memory(hw, sw);
 }
 
 void stm32_i2c_init(uint32_t clock_hz) { (void)clock_hz; }
@@ -358,6 +399,14 @@ bool stm32_i2c_write(uint8_t addr7, const uint8_t *data, uint16_t len)
             }
             return false;
         }
+        if (mem_addr < 0x2000U) {
+            g_mem[mem_addr] = (uint16_t)(((uint16_t)data[7] << 8U) | data[8]);
+        }
+        return true;
+    }
+    if (len == 7U && data[0] == 0xFAU && data[1] == 0x82U) {
+        g_mem_read_addr = (uint16_t)(((uint16_t)data[5] << 8U) | data[6]);
+        g_mem_read_pending = true;
         return true;
     }
     if (len == 3U && data[0] == 0x14U && data[1] == 0x00U && data[2] == 0x01U) {
@@ -389,6 +438,17 @@ bool stm32_i2c_read(uint8_t addr7, uint8_t *data, uint16_t len)
         return false;
     }
     memset(data, 0, len);
+    if (g_mem_read_pending && len == 2U) {
+        uint16_t v = (g_mem_read_addr < 0x2000U) ? g_mem[g_mem_read_addr] : 0U;
+        if (g_sim_v205 && (g_mem_read_addr == 0x0566U || g_mem_read_addr == 0x056EU)) {
+            uint16_t base = (g_mem_read_addr == 0x0566U) ? 0x2230U : 0x22B0U;
+            v = (uint16_t)(base | ((g_now_us * 26UL / 640UL) % 16UL));
+        }
+        g_mem_read_pending = false;
+        data[0] = (uint8_t)(v >> 8U);
+        data[1] = (uint8_t)(v & 0xFFU);
+        return true;
+    }
     if (g_sim_last_cmd_mod == 64U && g_sim_last_cmd_id == 128U && len == 2U) {
         data[0] = (uint8_t)(g_sim_op_state >> 8U);
         data[1] = (uint8_t)(g_sim_op_state & 0xFFU);
@@ -411,12 +471,37 @@ bool stm32_i2c_read(uint8_t addr7, uint8_t *data, uint16_t len)
     return true;
 }
 
+static bool g_i2s_iq_mem_gain = false;
+
 bool stm32_i2s_start(void) { return true; }
 void stm32_i2s_stop(void) {}
 void stm32_i2s_loop(void) {}
 void stm32_i2s_request_restart(void) {}
+void stm32_i2s_set_iq_mem_gain(bool enable) { g_i2s_iq_mem_gain = enable; }
 void stm32_i2s_get_diag(stm32_i2s_diag_t *out) { memset(out, 0, sizeof(*out)); out->started = true; }
 void stm32_i2s_print_diag(void) {}
+
+static void test_audio_gain_clamp(void)
+{
+    assert(STM32_IQ_MEM_GAIN == 256U);
+    assert(stm32_audio_gain_sample(0, STM32_IQ_MEM_GAIN) == 0);
+    assert(stm32_audio_gain_sample(55, STM32_IQ_MEM_GAIN) == 14080);
+    assert(stm32_audio_gain_sample(-55, STM32_IQ_MEM_GAIN) == -14080);
+    assert(stm32_audio_gain_sample(128, STM32_IQ_MEM_GAIN) == 32767);
+    assert(stm32_audio_gain_sample(-128, STM32_IQ_MEM_GAIN) == -32768);
+    assert(stm32_audio_gain_sample(32767, STM32_IQ_MEM_GAIN) == 32767);
+    assert(stm32_audio_gain_sample(-32768, STM32_IQ_MEM_GAIN) == -32768);
+
+    uint32_t w = stm32_audio_gain_word_iq_mem(
+        (uint32_t)(uint16_t)(int16_t)-55 | ((uint32_t)(uint16_t)(int16_t)55 << 16));
+    assert((int16_t)(w & 0xFFFFU) == -14080);
+    assert((int16_t)(w >> 16) == 14080);
+    w = stm32_audio_gain_word_iq_mem(
+        (uint32_t)(uint16_t)(int16_t)-32768 | ((uint32_t)(uint16_t)(int16_t)32767 << 16));
+    assert((int16_t)(w & 0xFFFFU) == -32768);
+    assert((int16_t)(w >> 16) == 32767);
+    printf("[PASS] IQ memory audio gain x256 and int16 saturation\n");
+}
 
 static void boot_sim_chip(uint8_t hw, uint8_t sw)
 {
@@ -470,7 +555,7 @@ static void test_protocol_auto_iq_and_rollback(void)
     cdc_feed_and_run("@CAP\n");
     assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=auto,rtc=none\n") != NULL);
     assert(strstr(g_tx_buf, "@CAP,rx,bands=fm|oirt|lw|mw|sw") != NULL);
-    assert(strstr(g_tx_buf, "@CAP,sig,i2s=1,fs=48000,paths=af|if|iq,disc=,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1\n") != NULL);
+    assert(strstr(g_tx_buf, "@CAP,sig,i2s=1,fs=48000,paths=af|if|iq,disc=,iq_modes=mem|zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1\n") != NULL);
     assert(strstr(g_tx_buf, "@CAP,net,http_port=0,") != NULL);
     assert(strstr(g_tx_buf, "@CAP,END\n") != NULL);
     cdc_feed_and_run("@DIAG\n");
@@ -774,7 +859,7 @@ static void test_protocol_auto_iq_and_rollback(void)
     boot_sim_chip(1U, 2U);
     cdc_feed_and_run("@CAP\n");
     assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=102,rtc=none\n") != NULL);
-    assert(strstr(g_tx_buf, "paths=af|if,disc=,iq_modes=,sig_bw=12|17,iq_draft=0\n") != NULL);
+    assert(strstr(g_tx_buf, "paths=af|if|iq,disc=,iq_modes=mem,sig_bw=12|17,iq_draft=1\n") != NULL);
     assert(strstr(g_tx_buf, "@CAP,END\n") != NULL);
 
     cdc_feed_and_run("@INFO\n");
@@ -789,8 +874,31 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strstr(g_tx_buf, ",exp=V102,") != NULL);
 #endif
 
+    /* @DIAG,mem read/write (addr hex, value decimal or 0x hex) + @DIAG,memq snapshot */
+    cdc_feed_and_run("@DIAG,mem,1EE2\n");
+    assert(strcmp(g_tx_buf, "@DIAG,mem=1EE2:0000\n") == 0);
+    cdc_feed_and_run("@DIAG,mem,1EE4,128\n");
+    assert(strcmp(g_tx_buf, "@DIAG,mem=1EE4:0080\n") == 0);
+    assert(g_mem[0x1EE4] == 0x0080U);
+    cdc_feed_and_run("@DIAG,mem,1EE4,0x2A\n");
+    assert(strcmp(g_tx_buf, "@DIAG,mem=1EE4:002A\n") == 0);
+    cdc_feed_and_run("@DIAG,mem,1EE4\n");
+    assert(strcmp(g_tx_buf, "@DIAG,mem=1EE4:002A\n") == 0);
+    cdc_feed_and_run("@DIAG,memq\n");
+    assert(strcmp(g_tx_buf,
+                  "@DIAG,memq,1EE2=0000,1EE4=002A,1EF0=0000,1EF1=0000,mode=off,armed=0,slot=0000\n") == 0);
+    cdc_feed_and_run("@DIAG,mem,12345\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@DIAG,mem,1EE4,70000\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    cdc_feed_and_run("@DIAG,bogus\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+
+    /* Non-memory IQ modes must keep unity audio gain. */
+    assert(!g_i2s_iq_mem_gain);
     /* V102 @SIG,if (omit bw => chip max 17 kHz; explicit 12 kHz) */
     cdc_feed_and_run("@SIG,if\n");
+    assert(!g_i2s_iq_mem_gain);
     assert(strcmp(g_tx_buf, "@SIG,if,fmt=real_if,fs=48000,center=12000,bw=17000,draft=0\n") == 0);
     cdc_feed_and_run("@INFO\n");
     assert(strstr(g_tx_buf, ",sig=if,fmt=real_if,draft=0,stage=7\n") != NULL);
@@ -819,6 +927,29 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "@ERR,range\n") == 0);
     cdc_feed_and_run("@SIG,iq,offset8\n");
     assert(strcmp(g_tx_buf, "@ERR,unsupported,chip\n") == 0);
+    cdc_feed_and_run("@SIG,iq,mem,12\n");
+    assert(strcmp(g_tx_buf, "@ERR,arg\n") == 0);
+    assert(!g_i2s_iq_mem_gain);
+    cdc_feed_and_run("@SIG,iq,mem\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1\n") == 0);
+    assert(g_i2s_iq_mem_gain);
+    assert(g_mem[0x0751] == 0x1EF0U && g_mem[0x0752] == 0x1EF1U);
+    cdc_feed_and_run("@DIAG,memq\n");
+    assert(strcmp(g_tx_buf,
+                  "@DIAG,memq,1EE2=0000,1EE4=0000,1EF0=0000,1EF1=0000,mode=mem,armed=1,slot=0EC4\n") == 0);
+    cdc_feed_and_run("@DIAG,mem,1EE4,2\n");
+    assert(strcmp(g_tx_buf, "@DIAG,mem=1EE4:0002\n") == 0);
+    cdc_feed_and_run("@INFO\n");
+    assert(strstr(g_tx_buf, ",sig=iq,fmt=complex_iq,draft=1,stage=7\n") != NULL);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+    assert(!g_i2s_iq_mem_gain);
+    /* Layer A T exit from @SIG,iq,mem must also restore unity gain */
+    cdc_feed_and_run("@SIG,iq,mem\n");
+    assert(g_i2s_iq_mem_gain);
+    cdc_feed_and_run("T7050\n");
+    assert(!g_i2s_iq_mem_gain);
+    assert(tef_get_state()->freq_hz == 7050000UL);
 
     /* P1-1 regression (V102 hot-switch failure rollback): inject write_mem failure on CELL_SHIFT (0x07F9) */
     g_sim_fail_mem_addr = 0x07F9U;
@@ -847,6 +978,8 @@ static void test_protocol_auto_iq_and_rollback(void)
     cdc_feed_and_run("@BAND,FM\n");
     cdc_feed_and_run("@SIG,if\n");
     assert(strcmp(g_tx_buf, "@ERR,band,iq_am_band_only\n") == 0);
+    cdc_feed_and_run("@SIG,iq,mem\n");
+    assert(strcmp(g_tx_buf, "@ERR,band,iq_memory_not_fm\n") == 0);
     printf("[PASS] V102 5-line @CAP, dynamic @INFO, @SIG,if, @TUNE state guard, and rollback\n");
 #endif
 
@@ -854,7 +987,7 @@ static void test_protocol_auto_iq_and_rollback(void)
     boot_sim_chip(2U, 5U);
     cdc_feed_and_run("@CAP\n");
     assert(strstr(g_tx_buf, "@CAP,proto=1,fw=3.0.0-stm32,board=stm32f072c8,chip=TEF6686,patch=205,rtc=none\n") != NULL);
-    assert(strstr(g_tx_buf, "paths=af|if|iq,disc=,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1\n") != NULL);
+    assert(strstr(g_tx_buf, "paths=af|if|iq,disc=,iq_modes=mem|zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1\n") != NULL);
     assert(strstr(g_tx_buf, "@CAP,END\n") != NULL);
 
     cdc_feed_and_run("@INFO\n");
@@ -881,6 +1014,20 @@ static void test_protocol_auto_iq_and_rollback(void)
     assert(strcmp(g_tx_buf, "@SIG,iq,offset12,fmt=complex_iq,fs=48000,center=12000,bw=12000,draft=1\n") == 0);
     cdc_feed_and_run("@SIG,iq,zero_if,17\n");
     assert(strcmp(g_tx_buf, "@SIG,iq,zero_if,fmt=complex_iq,fs=48000,center=0,bw=17000,draft=1\n") == 0);
+    cdc_feed_and_run("@SIG,iq,mem\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1\n") == 0);
+    assert(g_mem[0x18FC] == 0x1EF0U && g_mem[0x18FD] == 0x1EF1U);
+    assert(g_i2s_iq_mem_gain);
+    /* Hot-switch from memory IQ to another IQ mode must restore unity gain */
+    cdc_feed_and_run("@SIG,iq,offset8\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,offset8,fmt=complex_iq,fs=48000,center=8000,bw=17000,draft=1\n") == 0);
+    assert(!g_i2s_iq_mem_gain);
+    cdc_feed_and_run("@SIG,iq,mem\n");
+    assert(strcmp(g_tx_buf, "@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1\n") == 0);
+    assert(g_i2s_iq_mem_gain);
+    cdc_feed_and_run("@SIG,off\n");
+    assert(strcmp(g_tx_buf, "@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n") == 0);
+    assert(!g_i2s_iq_mem_gain);
 
     /* Explicit @SIG,if stays real_if, draft=0 even on V205 */
     cdc_feed_and_run("@SIG,if,12\n");
@@ -954,6 +1101,15 @@ int main(void)
     check_variant(205U, "IQ_LOWIF12", TEF_PATCH_IQ, TEF_IQ_LOWIF12);
     check_variant(205U, "IQ_STEREO", TEF_PATCH_IQ, TEF_IQ_STEREO_OFFSET);
     check_variant(205U, "IQ_ZERO_IF", TEF_PATCH_IQ, TEF_IQ_ZERO_IF);
+    check_variant(205U, "MEM_AM", TEF_PATCH_LIVE_AUDIO, TEF_IQ_OFF);
+    assert(g_cap.patch_img[710U * 6U + 0U] == 0xF0U && g_cap.patch_img[710U * 6U + 2U] == 0x00U &&
+           g_cap.patch_img[710U * 6U + 3U] == 0x00U);
+    assert(g_cap.patch_img[714U * 6U + 2U] == 0x70U && g_cap.patch_img[714U * 6U + 3U] == 0x00U);
+    check_variant(205U, "MEM_AIR_SSB",
+                  (tef_patch_variant_t)(TEF_PATCH_AIR | TEF_PATCH_SSB | TEF_PATCH_LIVE_AUDIO),
+                  TEF_IQ_OFF);
+    assert(g_cap.patch_img[815U * 6U + 2U] == 0x00U && g_cap.patch_img[815U * 6U + 3U] == 0x00U);
+    assert(g_cap.patch_img[819U * 6U + 2U] == 0x70U && g_cap.patch_img[819U * 6U + 3U] == 0x00U);
     cap_reset();
     assert(!tef_patch_stream_send_chip(205U, (tef_patch_variant_t)(TEF_PATCH_IQ | TEF_PATCH_SSB),
                                        TEF_IQ_LOWIF12, true, cap_write, cap_delay));
@@ -966,6 +1122,13 @@ int main(void)
     check_variant(102U, "AIR", TEF_PATCH_AIR, TEF_IQ_OFF);
     check_variant(102U, "AIR+SSB", (tef_patch_variant_t)(TEF_PATCH_AIR | TEF_PATCH_SSB), TEF_IQ_OFF);
     check_variant(102U, "IQ_LOWIF12", TEF_PATCH_IQ, TEF_IQ_LOWIF12);
+    check_variant(102U, "MEM_AM", TEF_PATCH_LIVE_AUDIO, TEF_IQ_OFF);
+    assert(g_cap.patch_img[687U * 6U + 0U] == 0x90U && g_cap.patch_img[687U * 6U + 2U] == 0x00U &&
+           g_cap.patch_img[687U * 6U + 3U] == 0x00U);
+    assert(g_cap.patch_img[688U * 6U + 2U] == 0x70U && g_cap.patch_img[688U * 6U + 3U] == 0x00U);
+    check_variant(102U, "MEM_NFM",
+                  (tef_patch_variant_t)(TEF_PATCH_NFM | TEF_PATCH_LIVE_AUDIO), TEF_IQ_OFF);
+    assert(g_cap.patch_img[96U * 6U + 2U] == 0x00U && g_cap.patch_img[97U * 6U + 2U] == 0x70U);
     /* V102 must reject stereo/zero-IF IQ modes explicitly */
     cap_reset();
     assert(!tef_patch_stream_send_chip(102U, TEF_PATCH_IQ, TEF_IQ_STEREO_OFFSET, true, cap_write, cap_delay));
@@ -975,6 +1138,7 @@ int main(void)
     printf("[PASS] V102 explicitly rejects unsupported stereo/zero-IF IQ modes\n");
 #endif
 
+    test_audio_gain_clamp();
     test_chip_resolution();
     test_protocol_auto_iq_and_rollback();
     return 0;
