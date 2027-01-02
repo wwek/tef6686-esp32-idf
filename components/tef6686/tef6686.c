@@ -2407,6 +2407,93 @@ esp_err_t tef6686_get_tone_cell(uint16_t *addr)
     return ESP_OK;
 }
 
+esp_err_t tef6686_lf_time_enter(uint32_t freq_hz)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (freq_hz < TEF_FREQ_AM_MIN_HZ || freq_hz > 143000UL ||
+        (freq_hz % 10U) != 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    tef_state_lock();
+    if (s_iq_active || s_disc_active) {
+        tef_state_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    // 授时频点不是整 kHz：必须走 SSB/USB 的 SetFreqFine 10 Hz 精调路径，
+    // 绝不能在纯 AM 模式下直接调用 1 kHz 对齐的 Tune_To。
+    // USB 通带在 0 Hz 附近有高通滚降：调谐到载波下方 700 Hz，让目标载波
+    // 落在音频通带最平坦的 700 Hz 中心（与 PE5PVB cw.cpp 黄金工作点一致）。
+    uint32_t tune_hz = freq_hz > 700U ? freq_hz - 700U : TEF_FREQ_AM_MIN_HZ;
+    if (tune_hz < TEF_FREQ_AM_MIN_HZ) {
+        tune_hz = TEF_FREQ_AM_MIN_HZ;
+    }
+    esp_err_t err = tef6686_tune_hz(tune_hz, TEF_DEMOD_USB, 0, false, 0);
+    if (err == ESP_OK) {
+        // tone_step=700 Hz 把约 200 Hz 窄带滤波器对准 700 Hz 音频中心。
+        err = tef6686_set_tone_step(700);
+    }
+    if (err == ESP_OK) {
+        err = tef6686_set_cw_narrow(false);
+    }
+    tef_state_unlock();
+    return err;
+}
+
+esp_err_t tef6686_lf_time_read(float *envelope, uint8_t *source)
+{
+    if (!envelope || !source) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    tef_state_lock();
+    tef_patch_variant_t variant = s_patch_variant;
+    tef_version_t version = s_patch_version;
+    tef_state_unlock();
+
+    if ((variant & TEF_PATCH_SSB) != 0 &&
+        (version == TEF_VERSION_V102 || version == TEF_VERSION_V205)) {
+        uint16_t tone = tef_tone_cell_value();
+        uint16_t re = 0;
+        uint16_t im = 0;
+        esp_err_t err = tef6686_read_memory_now(tone, &re);
+        if (err == ESP_OK) {
+            err = tef6686_read_memory_now((uint16_t)(tone + 1U), &im);
+        }
+        if (err == ESP_OK) {
+            float x = (float)(int16_t)re;
+            float y = (float)(int16_t)im;
+            *envelope = sqrtf(x * x + y * y);
+            *source = 0U;
+            return ESP_OK;
+        }
+    }
+
+    // 回退 1：AM 检测器瞬时幅度单元。
+    uint16_t amp_cell = (version == TEF_VERSION_V102) ? 0x051AU : 0x0533U;
+    uint16_t amp = 0;
+    if (tef6686_read_memory_now(amp_cell, &amp) == ESP_OK) {
+        *envelope = fabsf((float)(int16_t)amp);
+        *source = 1U;
+        return ESP_OK;
+    }
+
+    // 回退 2：Get_Quality_Status 电平。
+    tef_quality_t quality = {0};
+    esp_err_t qerr = tef6686_get_quality_am(&quality);
+    if (qerr == ESP_OK) {
+        float level = (float)quality.level;
+        *envelope = level < 0.0f ? -level : level;
+        *source = 2U;
+        return ESP_OK;
+    }
+    return qerr;
+}
+
 static uint16_t tef_polar_cell(uint16_t cell)
 {
     return (uint16_t)(cell - TEF_POLAR_REF + s_polar_tuner->state);

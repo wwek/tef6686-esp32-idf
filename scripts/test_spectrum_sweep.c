@@ -138,6 +138,7 @@ static tuner_state_t s_mock_state = { .active_band = TEF_BAND_FM, .status = { .f
 static void tef6686_get_capabilities(tef_capabilities_t *out) { *out = s_mock_caps; }
 static tuner_state_t tuner_controller_get_state(void) { return s_mock_state; }
 static bool tuner_controller_is_seeking(void) { return false; }
+static bool tuner_controller_time_signal_is_active(void) { return false; }
 static void tuner_controller_get_ext_state(tuner_ext_state_t *out) { memset(out, 0, sizeof(*out)); }
 static void tuner_controller_get_xdr_settings(tuner_xdr_settings_t *out) { memset(out, 0, sizeof(*out)); }
 static esp_err_t tuner_controller_set_scan_mute(bool m) { (void)m; return ESP_OK; }

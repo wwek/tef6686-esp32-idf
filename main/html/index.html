@@ -514,6 +514,24 @@ body.v45 .bm-btn.active{border-color:var(--accent);background:var(--accent-soft)
 body.v45 .bm-btn .t{font-family:var(--mono);font-size:.73rem;font-weight:700;display:flex;justify-content:space-between;align-items:center;width:100%}
 body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
 
+body.v45 .time-card{padding:0}
+body.v45 .time-card summary{cursor:pointer;list-style:none;padding:7px 8px;display:flex;align-items:center;justify-content:space-between;gap:6px;font-family:var(--mono);font-size:.68rem;font-weight:700;letter-spacing:.04em}
+body.v45 .time-card summary::-webkit-details-marker{display:none}
+body.v45 .time-body{padding:0 8px 8px;display:flex;flex-direction:column;gap:5px}
+body.v45 .time-stations{display:flex;flex-wrap:wrap;gap:3px}
+body.v45 .time-stations button{padding:3px 7px;min-height:24px;border-radius:4px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:.62rem;font-weight:650;cursor:pointer}
+body.v45 .time-stations button.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+body.v45 .time-stations button.danger{color:var(--red);border-color:rgba(248,113,113,.35)}
+body.v45 .time-status{font-family:var(--mono);font-size:.63rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 10px}
+body.v45 .time-status b{color:var(--text);font-weight:650}
+body.v45 .time-pulse-bar{display:flex;align-items:flex-end;gap:2px;height:28px;padding:2px 4px;background:var(--surface-3);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+body.v45 .time-pulse-bar i{display:block;flex:1 1 0;min-width:2px;background:var(--accent);border-radius:1px 1px 0 0;opacity:.85}
+body.v45 .time-pulse-bar i.m{background:var(--amber)}
+body.v45 .time-times{display:grid;grid-template-columns:1fr;gap:2px;font-family:var(--mono);font-size:.64rem}
+body.v45 .time-times span{color:var(--muted)}
+body.v45 .time-times b{color:var(--text);font-weight:650}
+body.v45 .time-actions{display:flex;gap:4px}
+
 @media (max-width:1060px){
   body.v45 .main-grid{grid-template-columns:1fr}
   body.v45 .bottom-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -913,6 +931,41 @@ body.v45 .bm-btn .r{font-family:var(--mono);font-size:.61rem;color:var(--muted)}
         <button class="mini-btn danger" id="btnRawExitInline" type="button">Exit RAW</button>
       </div>
     </div>
+
+    <!-- Card 4: Long-wave time signal stations (BPC/DCF77/WWVB/MSF/JJY) -->
+    <details class="vcard time-card" id="timeCard">
+      <summary>
+        <span>长波授时 · LF TIME</span>
+        <span id="timeHeadState">off</span>
+      </summary>
+      <div class="time-body">
+        <div class="time-stations" id="timeStations">
+          <button type="button" data-time-station="bpc">BPC 68.5k</button>
+          <button type="button" data-time-station="dcf77">DCF77 77.5k</button>
+          <button type="button" data-time-station="wwvb">WWVB 60k</button>
+          <button type="button" data-time-station="msf">MSF 60k</button>
+          <button type="button" data-time-station="jjy40">JJY 40k</button>
+          <button type="button" data-time-station="jjy60">JJY 60k</button>
+          <button type="button" class="danger" id="timeStopBtn">Stop</button>
+        </div>
+        <div class="time-status">
+          <span>状态 <b id="timeState">idle</b></span>
+          <span>进度 <b id="timeSec">0/0</b></span>
+          <span>锁定 <b id="timeLocked">--</b></span>
+          <span>帧/错 <b id="timeFrames">0/0</b></span>
+          <span>调制 <b id="timeMod">--</b></span>
+        </div>
+        <div class="time-pulse-bar" id="timePulseBar" aria-label="Recent LF pulses"></div>
+        <div class="time-times">
+          <span>UTC <b id="timeUtc">--</b></span>
+          <span>LOCAL <b id="timeLocal">--</b></span>
+        </div>
+        <div class="time-actions">
+          <button class="mini-btn" id="timeSyncBtn" type="button" disabled>同步系统时钟 Sync</button>
+          <span class="msg-line" id="timeMsg" aria-live="polite"></span>
+        </div>
+      </div>
+    </details>
   </section>
 </div>
 
@@ -3725,6 +3778,74 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     }
   }
 
+  // --- Long-wave time signal (/api/time-signal) ---
+  let timeSignalData = null;
+  let timePollTimer = null;
+  function renderTimeSignal(d) {
+    if (!d) return;
+    timeSignalData = d;
+    const station = String(d.station || 'off');
+    const active = !!d.active;
+    const st = String(d.state || 'idle');
+    document.querySelectorAll('#timeStations button[data-time-station]').forEach(btn => {
+      btn.classList.toggle('active', active && btn.dataset.timeStation === station);
+    });
+    text('timeHeadState', active ? (station.toUpperCase() + ' · ' + st + (d.locked ? ' · LOCK' : '')) : 'off');
+    text('timeState', st);
+    text('timeSec', String(d.sec ?? 0) + '/' + String(d.frame_len ?? 0));
+    text('timeLocked', d.locked ? 'LOCKED' : (d.frame_valid ? '1 frame' : '--'));
+    text('timeFrames', String(d.frames ?? 0) + '/' + String(d.errors ?? 0));
+    const modPct = Math.max(0, Math.min(100, Math.round((Number(d.mod_depth) || 0) * 100)));
+    const snr = Number(d.snr_db) || 0;
+    text('timeMod', modPct + '% / ' + snr.toFixed(1) + 'dB');
+    text('timeUtc', d.utc || '--');
+    text('timeLocal', d.local || '--');
+    const syncBtn = $('timeSyncBtn');
+    if (syncBtn) syncBtn.disabled = !d.sync_available;
+    const bar = $('timePulseBar');
+    if (bar) {
+      bar.textContent = '';
+      const pulses = Array.isArray(d.pulses) ? d.pulses.slice(-20) : [];
+      pulses.forEach(p => {
+        const el = document.createElement('i');
+        const w = Number(p.width_ms) || 0;
+        const h = Math.max(12, Math.min(100, Math.round((w / 800) * 100)));
+        el.style.height = h + '%';
+        el.style.opacity = '0.35';
+        if (p.symbol === 2 || p.symbol < 0) el.className = 'm';
+        el.title = String(w) + ' ms';
+        bar.appendChild(el);
+      });
+    }
+  }
+  async function pollTimeSignal() {
+    try {
+      const r = await fetch('/api/time-signal');
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d && d.ok !== false) renderTimeSignal(d);
+    } catch (_e) {}
+  }
+  async function postTimeSignal(body) {
+    try {
+      const d = await AuthBar.apiPost('/api/time-signal', body, true);
+      if (d) renderTimeSignal(d);
+      setMsg('timeMsg', '', '');
+    } catch (e) {
+      if (window.AuthBar && AuthBar.handleAuthError && AuthBar.handleAuthError(e)) return;
+      setMsg('timeMsg', apiErr(e && e.message), 'err');
+    }
+  }
+  function startTimePoll() {
+    if (!timePollTimer) {
+      pollTimeSignal();
+      timePollTimer = setInterval(pollTimeSignal, 1000);
+    }
+  }
+  function stopTimePoll() {
+    if (timePollTimer) { clearInterval(timePollTimer); timePollTimer = null; }
+  }
+
   // --- Polling (/api/state + /api/version + /api/tuner-settings) ---
   function poll() {
     if (polling) { pollQueued = true; return; }
@@ -3966,6 +4087,11 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
     });
     on('rawBannerExit', 'click', () => v3Post({ raw_mode: 'off' }));
     on('btnRawExitInline', 'click', () => v3Post({ raw_mode: 'off' }));
+    document.querySelectorAll('#timeStations button[data-time-station]').forEach(btn => {
+      btn.addEventListener('click', () => postTimeSignal({ action: 'start', station: btn.dataset.timeStation }));
+    });
+    on('timeStopBtn', 'click', () => postTimeSignal({ action: 'stop' }));
+    on('timeSyncBtn', 'click', () => postTimeSignal({ action: 'sync' }));
 
     // Keyboard shortcuts
     document.addEventListener('keydown', e => {
@@ -4001,9 +4127,9 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
       }
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { stopPoll(); stopUptime(); specStopTimers(); }
+      if (document.hidden) { stopPoll(); stopTimePoll(); stopUptime(); specStopTimers(); }
       else {
-        startPoll(); startUptime();
+        startPoll(); startTimePoll(); startUptime();
         if (mpxRunning && specMode === 'mpx') specMpxTick();
         if (liveRunning && specMode === 'live') specLiveTick();
       }
@@ -4081,6 +4207,7 @@ registerProcessor('tef-audio-processor', TefAudioProcessor);
 
   loadPresets();
   startPoll();
+  startTimePoll();
 })();
 </script>
 </body>

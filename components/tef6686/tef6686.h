@@ -217,6 +217,16 @@ bool tef6686_is_tone_mirrored(void);
 esp_err_t tef6686_set_cw_narrow(bool on);
 // Returns the tone filter I/Q cell: X[17C3] on V205, X[07FE] on V102.
 esp_err_t tef6686_get_tone_cell(uint16_t *addr);
+
+// 长波授时采集：用 SSB 补丁按 10 Hz 精度调谐到载波下方 700 Hz（USB 音频通带
+// 中心，安全下限 >=5 kHz），并把 tone_step 设为 700 Hz，使标称台频载波落入
+// toneCell() 窄带 I/Q 最灵敏的 700 Hz 中心。仅运行期有效，退出由调用方恢复。
+esp_err_t tef6686_lf_time_enter(uint32_t freq_hz);
+// 读取一次供长波解码器使用的包络样本：优先使用窄带音调滤波器 I/Q 幅值，
+// 不可用时回退到 AM 检测器瞬时幅度单元（V102 0x051A / V205 0x0533），
+// 最后回退到 Get_Quality_Status 电平。
+// source: 0 = 音调 I/Q，1 = 检测器幅度，2 = 质量电平。
+esp_err_t tef6686_lf_time_read(float *envelope, uint8_t *source);
 // OIRT polar stereo requires TEF_PATCH_POLAR. On V102 it is limited to the
 // OIRT band (<= 74 MHz) and conflicts with RDS2.
 esp_err_t tef6686_polar_start(bool mono);

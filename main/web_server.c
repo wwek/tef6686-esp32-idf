@@ -49,6 +49,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
+#include <sys/time.h>
 
 static const char *TAG = "web_server";
 
@@ -4697,6 +4698,185 @@ static esp_err_t h_post_wifi_static_ip(httpd_req_t *req)
     return err;
 }
 
+// --- 长波授时 API (/api/time-signal) ---
+
+static void add_time_signal_state(cJSON *root)
+{
+    if (root == NULL) {
+        return;
+    }
+    lf_time_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    bool active = tuner_controller_time_signal_get_snapshot(&snap);
+
+    char utc_text[LF_TIME_ISO_MAX] = "";
+    char local_text[LF_TIME_ISO_MAX] = "";
+    bool have_time = snap.frame_valid || snap.locked;
+    int64_t utc_live = snap.locked ? snap.locked_utc : snap.last_utc;
+    int16_t tz = snap.locked ? snap.locked_tz_offset_min : snap.tz_offset_min;
+    if (snap.locked) {
+        uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+        int64_t elapsed_ms = (int64_t)(uint32_t)(now_ms - snap.locked_at_ms);
+        utc_live += elapsed_ms / 1000LL;
+    }
+    if (have_time) {
+        (void)lf_time_format_iso(utc_live, tz, false, utc_text, sizeof(utc_text));
+        (void)lf_time_format_iso(utc_live, tz, true, local_text, sizeof(local_text));
+    }
+
+    cJSON_AddBoolToObject(root, "active", active);
+    cJSON_AddStringToObject(root, "station", snap.station_name);
+    cJSON_AddNumberToObject(root, "freq_hz", snap.freq_hz);
+    cJSON_AddStringToObject(root, "state", snap.state_name);
+    cJSON_AddNumberToObject(root, "sec", snap.sec_index);
+    cJSON_AddNumberToObject(root, "frame_len", snap.frame_len);
+    cJSON_AddBoolToObject(root, "frame_valid", snap.frame_valid);
+    cJSON_AddBoolToObject(root, "locked", snap.locked);
+    cJSON_AddBoolToObject(root, "dst", snap.dst);
+    cJSON_AddNumberToObject(root, "frames", snap.frames);
+    cJSON_AddNumberToObject(root, "locked_frames", snap.locked_frames);
+    cJSON_AddNumberToObject(root, "errors", snap.errors);
+    cJSON_AddNumberToObject(root, "mod_depth", snap.mod_depth);
+    cJSON_AddNumberToObject(root, "snr_db", snap.snr_db);
+    cJSON_AddBoolToObject(root, "carrier_high", snap.carrier_high);
+    cJSON_AddNumberToObject(root, "env_high", snap.env_high);
+    cJSON_AddNumberToObject(root, "env_low", snap.env_low);
+    cJSON_AddNumberToObject(root, "tz_offset_min", tz);
+    cJSON_AddStringToObject(root, "utc", utc_text);
+    cJSON_AddStringToObject(root, "local", local_text);
+    cJSON_AddNumberToObject(root, "locked_at_ms", snap.locked_at_ms);
+    cJSON_AddNumberToObject(root, "candidate_utc", (double)snap.candidate_utc);
+    cJSON_AddNumberToObject(root, "last_utc", (double)snap.last_utc);
+    cJSON_AddStringToObject(root, "last_time_text", snap.last_time_text);
+    cJSON_AddBoolToObject(root, "sync_available", snap.locked);
+
+    cJSON *symbols = cJSON_CreateArray();
+    if (symbols != NULL) {
+        for (uint16_t i = 0; i < snap.symbol_count && i < LF_TIME_RECENT_MAX; i++) {
+            cJSON_AddItemToArray(symbols, cJSON_CreateNumber(snap.symbols[i]));
+        }
+        cJSON_AddItemToObject(root, "symbols", symbols);
+    }
+    cJSON_AddNumberToObject(root, "symbol_count", snap.symbol_count);
+
+    cJSON *pulses = cJSON_CreateArray();
+    if (pulses != NULL) {
+        for (uint16_t i = 0; i < snap.pulse_count && i < LF_TIME_RECENT_MAX; i++) {
+            cJSON *item = cJSON_CreateObject();
+            if (item != NULL) {
+                cJSON_AddNumberToObject(item, "width_ms", snap.pulses[i].width_ms);
+                cJSON_AddNumberToObject(item, "symbol", snap.pulses[i].symbol);
+                cJSON_AddItemToArray(pulses, item);
+            }
+        }
+        cJSON_AddItemToObject(root, "pulses", pulses);
+    }
+    cJSON_AddNumberToObject(root, "pulse_count", snap.pulse_count);
+}
+
+static esp_err_t h_get_time_signal(httpd_req_t *req)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_json_response(req, NULL);
+    }
+    cJSON_AddBoolToObject(root, "ok", true);
+    add_time_signal_state(root);
+    esp_err_t err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t h_post_time_signal(httpd_req_t *req)
+{
+    esp_err_t err = require_auth(req);
+    if (err != ESP_OK) {
+        return err;
+    }
+    cJSON *body = NULL;
+    err = read_json_body(req, &body);
+    if (err != ESP_OK) {
+        return send_json_error(req, "400 Bad Request", "invalid_json");
+    }
+    const char *action = json_get_string(body, "action");
+    if (action == NULL || action[0] == '\0') {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_action");
+    }
+
+    if (strcasecmp(action, "start") == 0) {
+        const char *station_text = json_get_string(body, "station");
+        lf_time_station_t station = LF_TIME_STATION_OFF;
+        bool ok = station_text != NULL && station_text[0] != '\0';
+        char lower[16];
+        if (ok) {
+            size_t len = strlen(station_text);
+            if (len >= sizeof(lower)) {
+                ok = false;
+            } else {
+                for (size_t i = 0; i <= len; i++) {
+                    lower[i] = (char)(station_text[i] >= 'A' && station_text[i] <= 'Z'
+                                      ? station_text[i] - 'A' + 'a' : station_text[i]);
+                }
+                ok = lf_time_station_from_name(lower, &station) &&
+                     station != LF_TIME_STATION_OFF;
+            }
+        }
+        cJSON_Delete(body);
+        if (!ok) {
+            return send_json_error(req, "400 Bad Request", "invalid_station");
+        }
+        err = tuner_controller_time_signal_set(station);
+        if (err != ESP_OK) {
+            if (err == ESP_ERR_INVALID_STATE) {
+                return send_json_error(req, "409 Conflict", "busy");
+            }
+            if (err == ESP_ERR_INVALID_ARG) {
+                return send_json_error(req, "400 Bad Request", "invalid_station");
+            }
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    } else if (strcasecmp(action, "stop") == 0) {
+        cJSON_Delete(body);
+        err = tuner_controller_time_signal_stop();
+        if (err != ESP_OK) {
+            return send_json_error(req, "500 Internal Server Error", esp_err_to_name(err));
+        }
+    } else if (strcasecmp(action, "sync") == 0) {
+        cJSON_Delete(body);
+        uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+        int64_t utc_epoch = 0;
+        err = tuner_controller_time_signal_compute_utc(now_ms, &utc_epoch);
+        if (err != ESP_OK) {
+            return send_json_error(req, "409 Conflict", "not_locked");
+        }
+        struct timeval tv = {
+            .tv_sec = (time_t)utc_epoch,
+            .tv_usec = 0,
+        };
+        if (settimeofday(&tv, NULL) != 0) {
+            return send_json_error(req, "500 Internal Server Error", "settimeofday");
+        }
+        esp_err_t rtc_err = board_rtc_sync_from_epoch(utc_epoch, "LF-TIME");
+        if (rtc_err != ESP_OK) {
+            ESP_LOGW(TAG, "LF time RTC sync failed: %s", esp_err_to_name(rtc_err));
+        }
+    } else {
+        cJSON_Delete(body);
+        return send_json_error(req, "400 Bad Request", "invalid_action");
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return send_json_response(req, NULL);
+    }
+    cJSON_AddBoolToObject(root, "ok", true);
+    add_time_signal_state(root);
+    err = send_json_response(req, root);
+    cJSON_Delete(root);
+    return err;
+}
+
 // --- Registration ---
 
 typedef struct {
@@ -4754,6 +4934,8 @@ static const uri_entry_t s_uris[] = {
     { "/api/spectrum/dsp-ring-iq", HTTP_POST, h_post_spectrum_dsp_ring_iq , false },
     { "/api/spectrum/sweep", HTTP_GET, h_get_spectrum_sweep , false },
     { "/api/spectrum/sweep", HTTP_POST, h_post_spectrum_sweep , false },
+    { "/api/time-signal", HTTP_GET, h_get_time_signal , false },
+    { "/api/time-signal", HTTP_POST, h_post_time_signal , false },
     { "/api/ota",       HTTP_POST, h_post_ota      , false },
     { "/api/reboot",    HTTP_POST, h_post_reboot   , false },
     { "/api/version",   HTTP_GET,  h_get_version   , false },
