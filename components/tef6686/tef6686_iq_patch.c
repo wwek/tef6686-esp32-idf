@@ -122,11 +122,12 @@ static const char *const s_mode_names[] = {
     "lowif12",
     "stereo_offset",
     "zero_if",
+    "memory",
 };
 
 const char *tef6686_iq_mode_name(tef_iq_mode_t mode)
 {
-    if ((unsigned)mode <= (unsigned)TEF_IQ_ZERO_IF) {
+    if ((unsigned)mode <= (unsigned)TEF_IQ_MEMORY) {
         return s_mode_names[(unsigned)mode];
     }
     return "unknown";
@@ -153,6 +154,8 @@ esp_err_t tef6686_iq_get_caps(uint16_t chip_version, tef_iq_caps_t *out)
     out->lowif_offset_hz = TEF6686_IQ_LOWIF12_OFFSET_HZ;
     out->lowif12_supported = true;
     out->lowif12_verified_on_silicon = true;
+    out->memory_iq_supported = true;
+    out->supported_modes_mask = TEF_IQ_MODE_BIT(TEF_IQ_MEMORY);
     out->analog_path_supported = true;
     out->zero_if_requires_digital_i2s = true;
     out->requires_audio_enhancer_bypass = true;
@@ -163,9 +166,9 @@ esp_err_t tef6686_iq_get_caps(uint16_t chip_version, tef_iq_caps_t *out)
     out->offset_choice_count = 3;
 
     if (chip_version == 205) {
-        out->supported_modes_mask = TEF_IQ_MODE_BIT(TEF_IQ_LOWIF12) |
-                                    TEF_IQ_MODE_BIT(TEF_IQ_STEREO_OFFSET) |
-                                    TEF_IQ_MODE_BIT(TEF_IQ_ZERO_IF);
+        out->supported_modes_mask |= TEF_IQ_MODE_BIT(TEF_IQ_LOWIF12) |
+                                     TEF_IQ_MODE_BIT(TEF_IQ_STEREO_OFFSET) |
+                                     TEF_IQ_MODE_BIT(TEF_IQ_ZERO_IF);
         out->stereo_offset_supported = true;
         out->zero_if_supported = true;
         out->stereo_modes_draft_on_silicon = true;
@@ -173,8 +176,9 @@ esp_err_t tef6686_iq_get_caps(uint16_t chip_version, tef_iq_caps_t *out)
         out->variant_replaceable_slots = TEF6686_IQ_V205_REPLACEABLE_SLOTS;
         out->stereo_overlay_entries = TEF6686_IQ_V205_STEREO_OVERLAY_ENTRIES;
     } else {
-        // V102: only the verified low-IF path fits its 65 replaceable slots.
-        out->supported_modes_mask = TEF_IQ_MODE_BIT(TEF_IQ_LOWIF12);
+        // V102: only the verified low-IF path fits its 65 replaceable slots;
+        // TEF_IQ_MEMORY reuses the existing live hook slots.
+        out->supported_modes_mask |= TEF_IQ_MODE_BIT(TEF_IQ_LOWIF12);
         out->stereo_offset_supported = false;
         out->zero_if_supported = false;
         out->stereo_modes_draft_on_silicon = false;
@@ -205,7 +209,7 @@ esp_err_t tef6686_iq_get_patch_tables(uint16_t chip_version, tef_iq_mode_t mode,
     if (!out || !iq_version_valid(chip_version)) {
         return ESP_ERR_INVALID_ARG;
     }
-    if ((unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
+    if ((unsigned)mode > (unsigned)TEF_IQ_MEMORY) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -216,6 +220,12 @@ esp_err_t tef6686_iq_get_patch_tables(uint16_t chip_version, tef_iq_mode_t mode,
 
     if (mode == TEF_IQ_OFF) {
         out->verification_note = "IQ off: no overlay; restore NORMAL variant";
+        return ESP_OK;
+    }
+    if (mode == TEF_IQ_MEMORY) {
+        out->verification_note =
+            "memory: continuous live-hook variant writes X[1EF0]/X[1EF1]; "
+            "no new opcode, not yet measured on silicon";
         return ESP_OK;
     }
 
@@ -298,6 +308,8 @@ esp_err_t tef6686_iq_get_state_cells(uint16_t chip_version, tef_iq_cells_t *out)
         out->audio_right_default = 0x18AE;
         out->iq_out_l = 0x1A5E;
         out->iq_out_r = 0x1A5F;
+        out->memory_iq_i_cell = 0x1EF0;
+        out->memory_iq_q_cell = 0x1EF1;
         out->iq_phase_q = 0x1A40;
         out->polar_state = 0x1A50;
         out->polar_buf = 0x1E40;
@@ -330,6 +342,8 @@ esp_err_t tef6686_iq_get_state_cells(uint16_t chip_version, tef_iq_cells_t *out)
         out->audio_right_default = 0x08FA;
         out->iq_out_l = 0x0D1E;
         out->iq_out_r = 0x0D1F;
+        out->memory_iq_i_cell = 0x1EF0;
+        out->memory_iq_q_cell = 0x1EF1;
         out->iq_phase_q = 0; // Not populated: V102 stereo IQ is unsupported.
         out->polar_state = 0x0D10;
         out->polar_buf = 0x01C0;

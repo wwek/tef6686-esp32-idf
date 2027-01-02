@@ -49,7 +49,8 @@ static mpx_work_t *s_mpx_work;
 
 static SemaphoreHandle_t s_live_mutex;
 static iq_scope_t *s_live_scope;
-static tef_live_iq_raw_t *s_live_raw;
+static tef_dsp_ring_iq_raw_t *s_live_raw;
+static tef_dsp_ring_iq_raw_t *s_dsp_ring_iq_direct_raw;
 static iq_spectrum_block_t *s_live_block;
 static bool s_live_has_snapshot;
 static bool s_live_last_inverted;
@@ -539,7 +540,7 @@ esp_err_t tuner_spectrum_capture_mpx(bool reset, tuner_mpx_spectrum_t *out)
 
 // --- Non-intrusive 40 kHz live complex I/Q spectrum/waterfall (DXChat L15) ---
 
-static int live_iq_sideband_for_demod(tef_demod_t demod, bool cw_reverse)
+static int dsp_ring_iq_sideband_for_demod(tef_demod_t demod, bool cw_reverse)
 {
     switch (demod) {
     case TEF_DEMOD_LSB:
@@ -555,7 +556,7 @@ static int live_iq_sideband_for_demod(tef_demod_t demod, bool cw_reverse)
     }
 }
 
-static int32_t live_iq_filter_hz(const tuner_ext_state_t *ext,
+static int32_t dsp_ring_iq_filter_hz(const tuner_ext_state_t *ext,
                                  const tuner_xdr_settings_t *xdr)
 {
     if (ext->settings.am_filter >= 1U && ext->settings.am_filter <= TEF6686_AM_FILTER_COUNT) {
@@ -573,11 +574,11 @@ static int32_t live_iq_filter_hz(const tuner_ext_state_t *ext,
     return (ext->settings.demod == TEF_DEMOD_AM) ? 6000L : 2400L;
 }
 
-static void live_iq_fill_snapshot_locked(tuner_live_iq_snapshot_t *out)
+static void dsp_ring_iq_fill_snapshot_locked(tuner_dsp_ring_iq_snapshot_t *out)
 {
     out->valid = true;
     out->inverted = s_live_last_inverted;
-    out->experimental = tef6686_live_iq_is_experimental();
+    out->experimental = tef6686_dsp_ring_iq_is_experimental();
     out->sample_rate_hz = s_live_last_rate_hz;
     out->center_hz = s_live_scope->center;
     out->dial_hz = s_live_scope->dial;
@@ -592,14 +593,14 @@ static void live_iq_fill_snapshot_locked(tuner_live_iq_snapshot_t *out)
     out->patch_version = (uint16_t)tef6686_get_patch_version();
     out->floor_dbfs = s_live_scope->floor_dbfs;
     out->peak_snr_db = s_live_scope->peak_snr_db;
-    memcpy(out->profile, s_live_scope->profile, TUNER_LIVE_IQ_POINTS);
-    memcpy(out->trace, s_live_scope->trace, TUNER_LIVE_IQ_WIDTH);
-    for (uint32_t i = 0; i < TUNER_LIVE_IQ_POINTS; i++) {
+    memcpy(out->profile, s_live_scope->profile, TUNER_DSP_RING_IQ_POINTS);
+    memcpy(out->trace, s_live_scope->trace, TUNER_DSP_RING_IQ_WIDTH);
+    for (uint32_t i = 0; i < TUNER_DSP_RING_IQ_POINTS; i++) {
         out->wf_row[i] = (uint8_t)iq_scope_row_code(s_live_scope, 0, (int)i);
     }
 }
 
-static void live_iq_free_locked(void)
+static void dsp_ring_iq_free_locked(void)
 {
     if (s_live_scope) {
         iq_scope_deinit(s_live_scope, live_scope_free);
@@ -609,6 +610,10 @@ static void live_iq_free_locked(void)
     if (s_live_raw) {
         free(s_live_raw);
         s_live_raw = NULL;
+    }
+    if (s_dsp_ring_iq_direct_raw) {
+        free(s_dsp_ring_iq_direct_raw);
+        s_dsp_ring_iq_direct_raw = NULL;
     }
     if (s_live_block) {
         free(s_live_block);
@@ -621,15 +626,15 @@ static void live_iq_free_locked(void)
     s_live_last_filter_hz = 0;
 }
 
-bool tuner_spectrum_get_live_iq(tuner_live_iq_snapshot_t *out)
+bool tuner_spectrum_get_dsp_ring_iq(tuner_dsp_ring_iq_snapshot_t *out)
 {
     if (!out) {
         return false;
     }
     memset(out, 0, sizeof(*out));
     out->cursor_px = -1;
-    out->experimental = tef6686_live_iq_is_experimental();
-    out->error_code = tef6686_live_iq_last_error();
+    out->experimental = tef6686_dsp_ring_iq_is_experimental();
+    out->error_code = tef6686_dsp_ring_iq_last_error();
 
     if (!s_live_mutex) {
         return false;
@@ -639,41 +644,41 @@ bool tuner_spectrum_get_live_iq(tuner_live_iq_snapshot_t *out)
     }
     bool ok = false;
     if (s_live_has_snapshot && s_live_scope && s_live_scope->count > 0) {
-        live_iq_fill_snapshot_locked(out);
+        dsp_ring_iq_fill_snapshot_locked(out);
         ok = true;
     }
     xSemaphoreGive(s_live_mutex);
     return ok;
 }
 
-void tuner_spectrum_stop_live_iq(void)
+void tuner_spectrum_stop_dsp_ring_iq(void)
 {
     bool reloaded = false;
     ensure_locks();
     if (s_live_mutex && xSemaphoreTake(s_live_mutex, pdMS_TO_TICKS(500)) == pdTRUE) {
-        (void)tef6686_live_iq_exit(&reloaded);
-        live_iq_free_locked();
+        (void)tef6686_dsp_ring_iq_exit(&reloaded);
+        dsp_ring_iq_free_locked();
         xSemaphoreGive(s_live_mutex);
         if (reloaded) {
             tuner_controller_reapply_active_params();
         }
         return;
     }
-    (void)tef6686_live_iq_exit(&reloaded);
+    (void)tef6686_dsp_ring_iq_exit(&reloaded);
     if (reloaded) {
         tuner_controller_reapply_active_params();
     }
 }
 
-esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
-                                         tuner_live_iq_snapshot_t *out)
+esp_err_t tuner_spectrum_capture_dsp_ring_iq(bool reset, int zoom, int theme,
+                                         tuner_dsp_ring_iq_snapshot_t *out)
 {
     if (!out) {
         return ESP_ERR_INVALID_ARG;
     }
     memset(out, 0, sizeof(*out));
     out->cursor_px = -1;
-    out->experimental = tef6686_live_iq_is_experimental();
+    out->experimental = tef6686_dsp_ring_iq_is_experimental();
 
     if (tuner_controller_is_seeking() || s_sweep_running) {
         return ESP_ERR_INVALID_STATE;
@@ -701,8 +706,8 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
     if (state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT ||
         ext.settings.demod == TEF_DEMOD_WFM || ext.raw_mode != TUNER_RAW_MODE_OFF) {
         bool reloaded = false;
-        (void)tef6686_live_iq_exit(&reloaded);
-        live_iq_free_locked();
+        (void)tef6686_dsp_ring_iq_exit(&reloaded);
+        dsp_ring_iq_free_locked();
         xSemaphoreGive(s_live_mutex);
         if (reloaded) {
             tuner_controller_reapply_active_params();
@@ -711,15 +716,15 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
     }
 
     if (reset) {
-        live_iq_free_locked();
+        dsp_ring_iq_free_locked();
     }
     if (!s_live_scope) {
         s_live_scope = (iq_scope_t *)alloc_prefer_psram(sizeof(iq_scope_t));
-        s_live_raw = (tef_live_iq_raw_t *)alloc_prefer_psram(sizeof(tef_live_iq_raw_t));
+        s_live_raw = (tef_dsp_ring_iq_raw_t *)alloc_prefer_psram(sizeof(tef_dsp_ring_iq_raw_t));
         s_live_block = (iq_spectrum_block_t *)alloc_prefer_psram(sizeof(iq_spectrum_block_t));
         if (!s_live_scope || !s_live_raw || !s_live_block ||
             !iq_scope_init(s_live_scope, live_scope_alloc, live_scope_free)) {
-            live_iq_free_locked();
+            dsp_ring_iq_free_locked();
             xSemaphoreGive(s_live_mutex);
             return ESP_ERR_NO_MEM;
         }
@@ -730,20 +735,20 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
     if (theme < 0) theme = 0;
     if (theme > 2) theme = 2;
 
-    const int sideband = live_iq_sideband_for_demod(ext.settings.demod, ext.decoder_reverse);
-    const int32_t filter_hz = live_iq_filter_hz(&ext, &xdr);
+    const int sideband = dsp_ring_iq_sideband_for_demod(ext.settings.demod, ext.decoder_reverse);
+    const int32_t filter_hz = dsp_ring_iq_filter_hz(&ext, &xdr);
     const int32_t dial_hz = (int32_t)(ext.freq_hz ? ext.freq_hz : (state.status.frequency * 1000U));
 
     iq_scope_set_zoom(s_live_scope, (unsigned)zoom);
     iq_scope_style(s_live_scope, theme, sideband, (int)filter_hz);
 
     const tef_patch_variant_t before_var = tef6686_get_patch_variant();
-    esp_err_t err = tef6686_live_iq_capture(reset, s_live_raw);
+    esp_err_t err = tef6686_dsp_ring_iq_capture(reset, s_live_raw);
     const tef_patch_variant_t after_var = tef6686_get_patch_variant();
-    const int32_t live_err = tef6686_live_iq_last_error();
+    const int32_t live_err = tef6686_dsp_ring_iq_last_error();
     out->error_code = live_err;
     out->patch_version = (uint16_t)tef6686_get_patch_version();
-    out->experimental = tef6686_live_iq_is_experimental();
+    out->experimental = tef6686_dsp_ring_iq_is_experimental();
     s_live_last_error_code = live_err;
 
     // Reapply full AM/SSB/CW parameters whenever the TEF patch was reloaded
@@ -752,7 +757,7 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
 
     if (err != ESP_OK) {
         if (err != ESP_ERR_NOT_FOUND) {
-            live_iq_free_locked();
+            dsp_ring_iq_free_locked();
         }
         xSemaphoreGive(s_live_mutex);
         if (need_reapply) {
@@ -767,7 +772,7 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
     s_live_block->twice_rate = s_live_raw->twice_rate;
     s_live_block->inverted = s_live_raw->inverted;
     s_live_block->half_block = true;
-    memcpy(s_live_block->iq, s_live_raw->iq, TEF_LIVE_IQ_WORDS * sizeof(int16_t));
+    memcpy(s_live_block->iq, s_live_raw->iq, TEF_DSP_RING_IQ_WORDS * sizeof(int16_t));
 
     if (!iq_scope_push(s_live_scope, s_live_block)) {
         xSemaphoreGive(s_live_mutex);
@@ -782,13 +787,179 @@ esp_err_t tuner_spectrum_capture_live_iq(bool reset, int zoom, int theme,
     s_live_last_rate_hz = s_live_raw->twice_rate / 2U;
     s_live_last_sideband = (int8_t)sideband;
     s_live_last_filter_hz = filter_hz;
-    live_iq_fill_snapshot_locked(out);
+    dsp_ring_iq_fill_snapshot_locked(out);
 
     xSemaphoreGive(s_live_mutex);
     if (need_reapply) {
         tuner_controller_reapply_active_params();
     }
     return ESP_OK;
+}
+
+esp_err_t tuner_spectrum_capture_dsp_ring_iq_raw(tef_dsp_ring_iq_raw_t *out)
+{
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+
+    if (tuner_controller_is_seeking() || s_sweep_running) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    ensure_locks();
+    if (!s_live_mutex) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (xSemaphoreTake(s_live_mutex, pdMS_TO_TICKS(300)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    tuner_state_t state = tuner_controller_get_state();
+    tuner_ext_state_t ext = {0};
+    tuner_controller_get_ext_state(&ext);
+    if (tuner_controller_is_seeking() || s_sweep_running ||
+        state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT ||
+        ext.settings.demod == TEF_DEMOD_WFM ||
+        ext.raw_mode != TUNER_RAW_MODE_OFF || ext.iq_active) {
+        xSemaphoreGive(s_live_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!s_dsp_ring_iq_direct_raw) {
+        s_dsp_ring_iq_direct_raw =
+            (tef_dsp_ring_iq_raw_t *)alloc_prefer_psram(sizeof(tef_dsp_ring_iq_raw_t));
+        if (!s_dsp_ring_iq_direct_raw) {
+            xSemaphoreGive(s_live_mutex);
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
+    const tef_patch_variant_t before_var = tef6686_get_patch_variant();
+    esp_err_t err = tef6686_dsp_ring_iq_capture(true, s_dsp_ring_iq_direct_raw);
+    const tef_patch_variant_t after_var = tef6686_get_patch_variant();
+    const bool need_reapply = (before_var != after_var) ||
+                              (err == ESP_ERR_INVALID_RESPONSE);
+
+    if (err != ESP_OK) {
+        xSemaphoreGive(s_live_mutex);
+        if (need_reapply) {
+            tuner_controller_reapply_active_params();
+        }
+        return err;
+    }
+
+    memcpy(out, s_dsp_ring_iq_direct_raw, sizeof(*out));
+    xSemaphoreGive(s_live_mutex);
+    if (need_reapply) {
+        tuner_controller_reapply_active_params();
+    }
+    return ESP_OK;
+}
+
+static uint32_t spectrum_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000LL);
+}
+
+esp_err_t tuner_spectrum_stream_dsp_ring_iq_raw(
+    uint32_t blocks, tuner_dsp_ring_iq_stream_block_fn on_block, void *ctx,
+    tuner_dsp_ring_iq_stream_result_t *out_result)
+{
+    if (!out_result) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out_result, 0, sizeof(*out_result));
+    out_result->first_error = ESP_OK;
+
+    if (blocks == 0U || blocks > 64U || !on_block) {
+        out_result->failed = 1;
+        out_result->first_error = ESP_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (tuner_controller_is_seeking() || s_sweep_running) {
+        out_result->failed = 1;
+        out_result->first_error = ESP_ERR_INVALID_STATE;
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    ensure_locks();
+    if (!s_live_mutex) {
+        out_result->failed = 1;
+        out_result->first_error = ESP_ERR_NO_MEM;
+        return ESP_ERR_NO_MEM;
+    }
+    if (xSemaphoreTake(s_live_mutex, pdMS_TO_TICKS(300)) != pdTRUE) {
+        out_result->failed = 1;
+        out_result->first_error = ESP_ERR_TIMEOUT;
+        return ESP_ERR_TIMEOUT;
+    }
+
+    tuner_state_t state = tuner_controller_get_state();
+    tuner_ext_state_t ext = {0};
+    tuner_controller_get_ext_state(&ext);
+    if (tuner_controller_is_seeking() || s_sweep_running ||
+        state.active_band == TEF_BAND_FM || state.active_band == TEF_BAND_OIRT ||
+        ext.settings.demod == TEF_DEMOD_WFM ||
+        ext.raw_mode != TUNER_RAW_MODE_OFF || ext.iq_active) {
+        xSemaphoreGive(s_live_mutex);
+        out_result->failed = 1;
+        out_result->first_error = ESP_ERR_INVALID_STATE;
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!s_dsp_ring_iq_direct_raw) {
+        s_dsp_ring_iq_direct_raw =
+            (tef_dsp_ring_iq_raw_t *)alloc_prefer_psram(sizeof(tef_dsp_ring_iq_raw_t));
+        if (!s_dsp_ring_iq_direct_raw) {
+            xSemaphoreGive(s_live_mutex);
+            out_result->failed = 1;
+            out_result->first_error = ESP_ERR_NO_MEM;
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
+    const tef_patch_variant_t before_var = tef6686_get_patch_variant();
+    esp_err_t err = tef6686_dsp_ring_iq_stream_begin();
+    const tef_patch_variant_t after_begin_var = tef6686_get_patch_variant();
+    bool need_reapply = (before_var != after_begin_var) ||
+                        (err == ESP_ERR_INVALID_RESPONSE);
+    if (err != ESP_OK) {
+        out_result->failed = 1;
+        out_result->first_error = err;
+        xSemaphoreGive(s_live_mutex);
+        if (need_reapply) {
+            tuner_controller_reapply_active_params();
+        }
+        return err;
+    }
+
+    const uint32_t stream_start_ms = spectrum_now_ms();
+    for (uint32_t i = 0U; i < blocks; i++) {
+        const uint32_t t_ms = spectrum_now_ms() - stream_start_ms;
+        err = tef6686_dsp_ring_iq_stream_next(s_dsp_ring_iq_direct_raw);
+        if (err != ESP_OK) {
+            out_result->failed = 1;
+            out_result->first_error = err;
+            if (err == ESP_ERR_INVALID_RESPONSE ||
+                tef6686_get_patch_variant() != after_begin_var) {
+                need_reapply = true;
+            }
+            break;
+        }
+        out_result->ok++;
+        on_block(ctx, i, blocks, t_ms, s_dsp_ring_iq_direct_raw);
+    }
+    out_result->elapsed_ms = spectrum_now_ms() - stream_start_ms;
+    if (tef6686_get_patch_variant() != before_var) {
+        need_reapply = true;
+    }
+
+    xSemaphoreGive(s_live_mutex);
+    if (need_reapply) {
+        tuner_controller_reapply_active_params();
+    }
+    return out_result->first_error;
 }
 
 // --- Band sweep engine (aligned with PE5PVB v3.0.0 spectrum.cpp) ---
@@ -1108,8 +1279,8 @@ esp_err_t tuner_spectrum_sweep_start(tef_band_t band, uint32_t start_khz,
 
     // Cancel any previous sweep cleanly (restoring the true tuned frequency first).
     sweep_stop_internal(false);
-    // Ensure Live IQ is stopped and any TEF_PATCH_LIVE image is unloaded before sweeping.
-    tuner_spectrum_stop_live_iq();
+    // Ensure DSP Ring IQ is stopped and any TEF_PATCH_LIVE image is unloaded before sweeping.
+    tuner_spectrum_stop_dsp_ring_iq();
 
     xSemaphoreTake(s_sweep_mutex, portMAX_DELAY);
     if (!s_sweep_snap) {

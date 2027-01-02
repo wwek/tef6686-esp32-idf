@@ -33,6 +33,7 @@ typedef enum {
     TEF_PATCH_POLAR = 8,
     TEF_PATCH_IQ = 16,
     TEF_PATCH_LIVE = 32,
+    TEF_PATCH_LIVE_AUDIO = 64,
 } tef_patch_variant_t;
 
 // Factory patch/LUT table geometry and extended patch image sizes.
@@ -131,6 +132,18 @@ extern const tef_patch_word_t live205[];
 extern const size_t live205Count;
 extern const tef_patch_word_t liveSsb205[];
 extern const size_t liveSsb205Count;
+
+// Continuous memory-IQ-to-audio variants of the live hooks above. Same slots
+// and opcodes, with the masked ring offset forced to zero and the stop branch
+// replaced by a NOP so every sample pair goes to X[1EF0]/X[1EF1].
+extern const tef_patch_word_t liveAudioAm102[];
+extern const size_t liveAudioAm102Count;
+extern const tef_patch_word_t liveAudioNfm102[];
+extern const size_t liveAudioNfm102Count;
+extern const tef_patch_word_t liveAudio205[];
+extern const size_t liveAudio205Count;
+extern const tef_patch_word_t liveAudioSsb205[];
+extern const size_t liveAudioSsb205Count;
 
 // Start values written after the data-memory unlock command during clock init.
 extern const uint16_t startValues205[];

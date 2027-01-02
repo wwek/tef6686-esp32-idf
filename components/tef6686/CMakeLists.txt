@@ -4,7 +4,7 @@ idf_component_register(
         "tef6686_am_nr.c"
         "tef6686_audio_route.c"
         "tef6686_iq_patch.c"
-        "tef6686_live_iq.c"
+        "tef6686_dsp_ring_iq.c"
         "tef6686_patch.c"
         "tef6686_xtal_config.c"
     INCLUDE_DIRS

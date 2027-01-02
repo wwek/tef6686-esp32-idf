@@ -9,7 +9,7 @@
 | 层级 | 归属 | 命令 / 帧 | 设计原则 |
 | --- | --- | --- | --- |
 | **Layer A — 开放标准** | `XDR-GTK` / `FM-DX-Tuner` / `fm-dx-webserver` 主路径 | `x`、`X`、空行取消、`T`、`M0`/`M1`、`A`、`B`、`D`、`W`、`Y`、`Q`、`V`、`Z`、`S`/`Sm`/`Sa`/`Sb`/`Sc`/`Sw`/`Sz`、`G00..G11`、`C1`/`C2`/`C0`、`F`、`H`、`I<31..1000>`、`J`、`K`、`Sf`、推送帧 `S`/`P`/`R`/`U` | 严格保语义、保格式、保严格数值校验；**绝不被私有扩展劫持或污染** |
-| **Layer B — 本仓自研扩展** | 正交 `@` 命名空间（**7 Core + 3 Optional，永久封顶 10 条**） | Core：`@CAP`、`@INFO`、`@BAND`、`@MODE`、`@TUNE`、`@BW`、`@SIG`<br>Optional：`@OPT`（统一运行期选项与解码开关/推送）、`@DIAG`（底层诊断）、`@SYS`（本地管理） | 逗号分隔 `key=value`、同名回显、统一 `@ERR,<code>[,<detail>]`；未发 `@` 的旧客户端绝不会收到任何 `@` 推送 |
+| **Layer B — 本仓自研扩展** | 正交 `@` 命名空间（**8 Core + 3 Optional**） | Core：`@CAP`、`@INFO`、`@BAND`、`@MODE`、`@TUNE`、`@BW`、`@SIG`、`@IQ`<br>Optional：`@OPT`（统一运行期选项与解码开关/推送）、`@DIAG`（底层诊断）、`@SYS`（本地管理） | 逗号分隔 `key=value`、同名回显、统一 `@ERR,<code>[,<detail>]`；未发 `@` 的旧客户端绝不会收到任何 `@` 推送 |
 | **Layer C — 明确拒绝** | 第三方私有魔改与已废弃遗留 | `BH7IHB` 私有命令（`M2..M5`、`GDFU`、3 位 `G<EQ><MPH><NR>`、`UB`/`U=`/`UE`、`O`/`O?`/`E`/`L`/`N`/`Y?`）、旧双字母管理命令、`V?`/`VQ`、`G?`/`G?i`/`G?s` | **明确不实现、不兼容、直接拒绝** |
 
 ---
@@ -74,11 +74,11 @@
 
 ---
 
-## 4. Layer B — 自研 `@` 扩展层（7 Core + Optional）
+## 4. Layer B — 自研 `@` 扩展层（8 Core + Optional）
 
 ### 4.1 三条语法与卫生铁律
 
-1. **强制同名回显**：发送 `@CMD,...` 成功时，回应前缀必须为 **`@CMD,...`**（例如发 `@SIG,...` 必回 `@SIG,...`，绝不允许回 `@IQ,...`）。
+1. **强制同名回显**：发送 `@CMD,...` 成功时，回应前缀必须为 **`@CMD,...`**（例如发 `@SIG,...` 必回 `@SIG,...`，绝不允许回 `@CAP,...`；`@IQ` 是独立命令，只回 `@IQ,...`）。
 2. **统一错误格式与固定 12 个错误码**：`@ERR,<code>[,<detail>]`
    - 固定集合：`arg`、`range`、`mode`、`band`、`state`、`busy`、`denied`、`unknown`、`unsupported`、`timeout`、`rate_limited`、`failed`
    - 细分原因一律放第 3 段 `<detail>`（如 `@ERR,failed,hw`、`@ERR,unsupported,chip`、`@ERR,unsupported,profile`、`@ERR,band,iq_am_band_only`、`@ERR,band,disc_fm_only`、`@ERR,band,disc_am_only`、`@ERR,band,demod_band_mismatch`、`@ERR,range,line_too_long`、`@ERR,failed,nomem`）。
@@ -95,7 +95,7 @@
 | **XDR-TCP Owner / BLE SPP** | `READ \| TUNER_WRITE` | 全部 Layer A、全部调谐/模式/能力 `@` 命令（禁 `@DIAG`、`@SYS`，一律 `@ERR,denied`） |
 | **Guest（预留只读角色）** | `READ` | `x`、`X`、`@CAP`、`@INFO`、无参 `@OPT,fmsi` 及状态推送 |
 
-### 4.3 Core 核心命令（7 条，三端必须 100% 一致）
+### 4.3 Core 核心命令（8 条，ESP32 侧实现 `@IQ` 直读快照与连续流；其余三端 100% 一致）
 
 #### 1) `@CAP` — 静态身份与能力自描述（我能做什么）
 
@@ -107,7 +107,7 @@
 @CAP,proto=1,fw=<ver>,board=<board_id>,chip=<TEF6686|...>,patch=<102|205|auto>,rtc=<none|RX8010SJ>
 @CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,am_flt=14,fm_flt=5,feat=<none|fmsi_unlocked|fmsi_locked|mpx|sweep|polar|dec|cw_narrow|...>
 @CAP,sig,i2s=<0|1>,fs=48000,paths=af|disc|if|iq,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=<0|1>
-@CAP,net,http_port=<0|80>,audio_http=</audio|>,audio_ws=</ws/audio|>,rtsp_port=<0|port>,rtp_push=<0|1>,rtp_port=<port>,rtp_fmt=<l16_48k_2ch|none>
+@CAP,net,http_port=<0|80>,audio_ws=</ws/audio|>,rtsp_port=<0|port>,rtp_push=<0|1>,rtp_port=<port>,rtp_fmt=<l16_48k_2ch|none>
 @CAP,END
 ```
 
@@ -116,7 +116,8 @@
 - 仅需 `READ` 权限，**只做请求-响应，绝不主动推送**（高频信号表仍走 Layer A 的 `S`/`P`/`R`）。
 - **不再重复 `@CAP` 中的静态硬件字段**；用于重连恢复与一键同步完整 UI 状态。
 - 成功回显：
-  `@INFO,band=<BAND>,mode=<demod>,freq=<hz>,bw=<hz>,sig=<off|disc|if|iq>,fmt=<off|real_disc|real_if|complex_iq>,draft=<0|1>[,stage=<n>]`
+  `@INFO,band=<BAND>,mode=<demod>,freq=<hz>,bw=<hz>,sig=<off|disc|if|iq>,fmt=<off|real_disc|real_if|complex_iq>,draft=<0|1>[,stage=<n>],snr=<int>`
+- `snr=<int>` 为动态增量键（与 `/api/state` 的 `snr` 同源，单位 dB，可带负号），追加在行末以保持旧解析器向后兼容；上位机可直接从 XDR 读取 SNR，无需额外轮询 HTTP `/api/state`。
 
 #### 3) `@BAND,<FM|OIRT|LW|MW|SW|AIR>` — 波段切换
 
@@ -158,21 +159,65 @@
 | `@SIG,off` | 退出基带直出，恢复普通解调音频（AF）与后处理 | `off` |
 | `@SIG,disc,<profile>` | 鉴频器原始基带直出（`nfm12\|nfm17\|fm28\|fm32\|fm36\|fm42\|fm48`） | `real_disc` |
 | `@SIG,if[,<bw_khz>]` | 实信号低中频（Low-IF，`L=R`，单声道麦克风可用；中心频率由固件回显 `center=`，TEF6686 当前为 `12000`） | `real_if` |
-| `@SIG,iq,<zero_if\|offset6\|offset8\|offset12>[,<bw_khz>]` | 双声道复数正交 I/Q（`L=I, R=Q`） | `complex_iq` |
+| `@SIG,iq,<mem\|zero_if\|offset6\|offset8\|offset12>[,<bw_khz>]` | 双声道复数正交 I/Q（`L=I, R=Q`）；`mem` 为 DSP 内存环原样 IQ（无带宽参数，仅非 FM/WFM/polar 模式） | `complex_iq` |
 
 - **统一回显**（砍掉重复键 `offset=` 与 `experimental=`）：
-  `@SIG,<off|disc|if|iq>[,<profile|submode>],fmt=<off|real_disc|real_if|complex_iq>,fs=<hz>,center=<hz>,bw=<hz>,draft=<0|1>`
+  - 一般格式：`@SIG,<off|disc|if|iq>[,<profile|submode>],fmt=<off|real_disc|real_if|complex_iq>,fs=<hz>,center=<hz>,bw=<hz>,draft=<0|1>`
+  - 内存环 IQ（`@SIG,iq,mem`）专有字段与示例：`@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=<hz>,center=0,bw=<hz>,draft=<0|1>`（例如 `@SIG,iq,mem,tap=i2s_mem,fmt=complex_iq,fs=48000,center=0,bw=40000,draft=1`）。其中 `tap=i2s_mem` 显式标明取样点为 I2S/音频路内存直出，与 `@IQ,meta` 中的 `tap=dsp_ring` 成对对应，并与 STM32 端保持一致。
+  - **旧固件兼容兜底**：若上位机连接早期固件收到不含 `tap=` 的 `@SIG,iq,mem,fmt=complex_iq,...` 回显，应兜底识别为 `tap=i2s_mem`。
 - **安全边界**：
   - `@SIG` 状态**绝不持久化到 NVS**，重启固定为 `off`。
-  - 仅在 LW/MW/SW（AM 段）允许 `if`/`iq`（否则回 `@ERR,band,iq_am_band_only`）。
+  - 仅在 LW/MW/SW（AM 段）允许探测器式 `if`/`iq`（否则回 `@ERR,band,iq_am_band_only`）；`iq,mem` 在非 FM/OIRT 且非 WFM 的当前解调上运行，FM/OIRT 回 `@ERR,band,iq_memory_not_fm`，其余不支持的路径回 `@ERR,state`。
 - `disc` 波段门控：`fm28|fm32|fm36|fm42|fm48` 仅适用于 FM/OIRT/VHF/UHF 族（`46..327.1 MHz`，否则回 `@ERR,band,disc_fm_only`）；`nfm12|nfm17` 仅适用于 AM/LW/MW/SW（`5 kHz..32.766 MHz`）及 AIR（`108..327.1 MHz`，否则回 `@ERR,band,disc_am_only`）。频率对齐错误仍回 `@ERR,range`。
-  - 硬件不支持复数 I/Q（如 TEF6686 V102）请求 `@SIG,iq,...` 时回 `@ERR,unsupported,chip`。
+  - 硬件不支持对应探测器式复数 I/Q 时（如 TEF6686 V102 请求 `@SIG,iq,zero_if|offset6|offset8|offset12`）回 `@ERR,unsupported,chip`；`@SIG,iq,mem` 在 V102/V205 均已接线，但连续内存 IQ 尚未硅片实测，回显固定 `draft=1`。
   - 进入失败必须完整回滚内部状态并恢复常规解调路径。
-  - `V205` 实验复数 I/Q 补丁在回显与 `@CAP` 中如实标记 `draft=1`。
+  - `V205` 实验复数 I/Q 补丁以及 V102/V205 连续内存 IQ（`mem`）在回显与状态中如实标记 `draft=1`。
+
+#### 8) `@IQ` — 直接 I2C 读取 DSP RAM 原始 IQ 快照与连续多块流（ESP32，不走音频路）
+- 术语：`@IQ,read[,<pairs>]` 是 **DSP Ring IQ snapshot**（`tap=dsp_ring`，`mode=snapshot`），即通过 I2C 从 TEF6686 DSP RAM 环形缓冲按需读回 128 对样本；`@IQ,stream[,<blocks>]` 是 **DSP Ring IQ stream**（`tap=dsp_ring`，`mode=stream`），即同步连续采集多块 128 对 DSP RAM 环快照。与之相对的 **audio-path memory IQ stream** 是走 I2S/音频路的连续 IQ（`tap=i2s_mem`，`mode=stream`，对应 `@SIG,iq,mem` / `TEF_IQ_MEMORY`）。协议、UI 与文档统一使用上述工程术语，不再沿用历史产品名；L15 源码署名（`LiveLocate.h` / `LiveRadio.cpp`，GPL-3.0）仅作为历史出处保留，不是现行功能命名。
+- 复用 L15 DSP Ring IQ 捕获引擎（`X[1EE4]=128`、等归零、从 `X[1EF0]` 四字突发读回 128 对），不依赖 `@SIG`/I2S/UAC，也不改变 `@SIG,iq,mem` 契约。
+- 权限：`TUNER_WRITE`（USB CDC 与已认证 TCP Owner/BLE SPP 可用；Guest 拒绝 `@ERR,denied`）。
+- 命令：
+  - `@IQ,read[,<pairs>]`（`<pairs>` 省略为 128，严格数字范围 1..128；引擎固定捕获 128 对后按请求截取前 `<pairs>` 对）。
+  - `@IQ,stream[,<blocks>]`（`<blocks>` 省略为 8，严格数字范围 1..64；一次校验/准备后循环触发捕获 N 个 128 对块，**同步阻塞**直至所有块发送完毕或失败；块间仍可能存在 I2C 传输与主机 TX 造成的间隙，`t_ms` 可用于实测块周期/间隙；每块仍执行引擎时钟/槽位/环守卫安全校验，失败时回滚非 LIVE 补丁）。
+  - `@IQ,stop` 释放并退出 DSP Ring IQ 挂钩。
+- 回显分段帧（`ext_send_error_detail` 统一错误风格，字段顺序固定）：
+  - snapshot：`@IQ,meta,seq=<n>,tap=dsp_ring,mode=snapshot,pairs=<n>,fs=<hz>,center=<hz>,inverted=<0|1>`（`fs=twice_rate/2` 取整，如 `42187`/`40625`）
+  - stream 每块（`block` 从 `0` 开始，`t_ms` 为块起点相对流起点毫秒）：
+    - `@IQ,meta,seq=<n>,tap=dsp_ring,mode=stream,block=<i>,blocks=<N>,t_ms=<ms>,pairs=128,fs=<hz>,center=<hz>,inverted=<0|1>`
+  - 每块数据：`@IQ,data,<seq>,<chunk_idx>,<hex>`（每行最多 16 对 int16，小端字节序、按 I,Q 交错，128 对固定 8 行，行宽 < 200 B）
+  - 每块结束：`@IQ,END,<seq>`（`seq` 跨 `@IQ,read`/`@IQ,stream` 全局递增且唯一）
+  - stream 结束汇总（固定一行，`avg_block_ms` 一位小数，按尝试块数 `ok+failed` 平均）：`@IQ,stream,end,ok=<成功块数>,failed=<失败块数>,elapsed_ms=<总耗时>,avg_block_ms=<平均块周期>,blocks=<请求块数>`；若中途硬件失败先发对应 `@ERR,...`，随后仍尽量输出汇总行（`ok`/`failed` 如实）。
+  - 错误示例：`@ERR,arg,usage=@IQ,<read|stream|stop>[,<pairs|blocks>]`、`@ERR,arg`、`@ERR,range`、`@ERR,state,dsp_ring_iq_requires_non_wfm`、`@ERR,state,dsp_ring_iq_raw_active`、`@ERR,busy`、`@ERR,unsupported,chip`、`@ERR,failed,no_variation`、`@ERR,failed,hw`。
+- 拒绝条件：FM/OIRT/WFM、`@SIG` 非 `off`（含长驻 `@SIG,iq,mem`）、seek/sweep/扫描中、非 V102/V205 芯片返回明确 `@ERR`；普通 AM/SSB/CW 等非 WFM 模式可用。`@IQ,stop` 在 raw 模式下同样拒绝，避免破坏连续内存 IQ 挂钩。
+- `@IQ,stream` 示例（2 块，同步返回；每块 8 行 data 仅示意首行）：
+```text
+@IQ,stream,2
+@IQ,meta,seq=3,tap=dsp_ring,mode=stream,block=0,blocks=2,t_ms=0,pairs=128,fs=40625,center=7050000,inverted=0
+@IQ,data,3,0,0201feff0080ff7f...
+@IQ,END,3
+@IQ,meta,seq=4,tap=dsp_ring,mode=stream,block=1,blocks=2,t_ms=7,pairs=128,fs=40625,center=7050000,inverted=0
+@IQ,data,4,0,0201feff0080ff7f...
+@IQ,END,4
+@IQ,stream,end,ok=2,failed=0,elapsed_ms=13,avg_block_ms=6.5,blocks=2
+```
+
+### 4.3.1 `@SIG` 与 `@IQ` 职责边界及 IQ 取样术语表
+
+- **职责边界（互补共存，互不替代）**：
+  - **`@SIG`（音频 / I2S 输出通路路由）**：负责把基带/中频/内存环复数信号切换到**带外连续音频通路**（I2S / UAC / 网络音频流）。激活期间独占音频出口，**与正常广播解调音频互斥**，并阻塞常规 `@BAND`/`@TUNE`/`@BW`/`@OPT` 写操作，适合需要连续高吞吐基带/IQ 音频流的 SDR 场景。
+  - **`@IQ`（控制面带内直读采集）**：提供 `@IQ,read`、`@IQ,stream`、`@IQ,stop`，通过 I2C 直接读取 DSP RAM 环并在控制串口/TCP/BLE 带内返回文本/十六进制帧，**不占用音频/I2S 路由**，适合实时频谱快照、诊断与调试。
+  - **互斥与协作**：两者定位互补、在协议中共存。正常收听非 WFM 电台时可按需调用 `@IQ` 采集，不打断音频路由；若已切入 `@SIG`（含 `@SIG,iq,mem`），因共享底层 DSP 挂钩资源，`@IQ` 命令返回 `@ERR,state,dsp_ring_iq_raw_active` 以保护连续流。
+
+| 术语 | 取样点 `tap` | 模式 `mode` | 通道 | 现行命令 / 标识 |
+| --- | --- | --- | --- | --- |
+| **DSP Ring IQ snapshot** | `dsp_ring` | `snapshot` | 控制面带内（I2C 直读 TEF6686 DSP RAM 环 128 对按需快照，不占音频路由） | `@IQ,read[,<pairs>]`、`POST/GET /api/spectrum/dsp-ring-iq`、`@CAP` 的 `dsp_ring_iq` |
+| **DSP Ring IQ stream** | `dsp_ring` | `stream` | 控制面带内（I2C 直读 TEF6686 DSP RAM 环连续多块 128 对快照，同步阻塞，块间可有间隙） | `@IQ,stream[,<blocks>]` |
+| **audio-path memory IQ stream** | `i2s_mem` | `stream` | 带外音频/I2S 路由连续 I/Q（回显携带 `tap=i2s_mem`，与正常广播音频互斥） | `@SIG,iq,mem` / `TEF_IQ_MEMORY` |
 
 ### 4.4 Optional 可选扩展（严格经 `@CAP` 门控，禁止再新增零碎顶级 `@` 命令）
 
-> **防膨胀铁律**：所有运行期可选项、开关与调谐参数**一律挂在 `@OPT,<key>[,<val>]` 下**（不承诺落 NVS；系统级 NVS 持久化一律走 `@SYS`），不再新增零碎顶级 `@` 命令。小 Flash 固件（如 `STM32F072`）按 `@CAP` 实现子集，不支持的 `key` 统一回 `@ERR,unsupported,<key>`。
+> **防膨胀铁律**：所有运行期可选项、开关与调谐参数**一律挂在 `@OPT,<key>[,<val>]` 下**（不承诺落 NVS；系统级 NVS 持久化一律走 `@SYS`），不再新增零碎顶级 `@` 命令；`@IQ` 为经维护者拍板的独立直读 DSP IQ 诊断/采集命令，仅此一条。小 Flash 固件（如 `STM32F072`）按 `@CAP` 实现子集，不支持的 `key` 统一回 `@ERR,unsupported,<key>`。
 
 | 命令 | 权限 | 说明 |
 | --- | --- | --- |
@@ -187,7 +232,7 @@
 以下项在规范中**正式封禁/删除**，不得重新引入：
 
 - **BH7IHB 等第三方私有魔改**：`M2..M5`、`GDFU`、3 位 `G<EQ><MPH><NR>`、`UB`/`U=`/`UE`、`O`/`O?`/`E`/`L`/`N`/`Y?`
-- **历史冗余/合并命令**：`@IQ`、`@DISC`、`@MODE,iq|disc`、`@FILTER`、`@CW_NARROW`、`@DBG`、`@STEP`、`@MUTE_TUNE`、`@SSB_AGC`、`@SAM_SIDE`、`@POLAR`、`@FMSI`、`@DECODER`、`@DEC`、`I<1..30>`
+- **历史冗余/合并命令**：旧音频路 `@IQ,<off|lowif12|offset|iq0>`（已并入 `@SIG`,`@SIG,iq,mem` 承继内存 IQ）、`@DISC`、`@MODE,iq|disc`、`@FILTER`、`@CW_NARROW`、`@DBG`、`@STEP`、`@MUTE_TUNE`、`@SSB_AGC`、`@SAM_SIDE`、`@POLAR`、`@FMSI`、`@DECODER`、`@DEC`、`I<1..30>`（现行 `@IQ,read|stream|stop` 为独立直读 DSP RAM 快照/连续流命令，不复活旧音频路语法）
 - **旧调试与裸双字母管理命令**：`V?`、`VQ`、`G?`、`G?i`、`G?s` 以及 `VI`/`AI`/`AS`/`TI`/`TS`/`SI`/`SR`/`PI`/`PR`/`WI`/`WE`/`WM`/`WF`/`WC`/`OI..OT`/`RI..RP`
 - **重复回显键**：`offset=`、`experimental=`、`center=` 与 `draft=` 为唯一标准键
 
@@ -206,6 +251,6 @@
 
 | 端 | `@CAP` 形态 | `@OPT` 支持范围 | `@SYS` / `@DIAG` | Layer A §3.2 | 特殊说明 |
 | --- | --- | --- | --- | --- | --- |
-| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_http`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz；三路传输复用 `xdr_line_framer_t` 并透传空行取消 |
-| **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`I<31..1000>`；`C/H/J/K/Sf` 因 64 KB Flash 裁剪 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断 |
+| **ESP32-IDF** (`main/xdr_*`) | 5 行 `proto=1`（含 `audio_ws`/`rtsp_port`/`rtp_push`，无网络板卡置 `0`/空；`audio_http` 已退休不再输出） | 全量 `step`/`mute_tune`/`ssb_agc`/`sam_side`/`polar`/`fmsi`/`decoder`（均支持无参只读查询） | 仅物理 USB CDC（`LOCAL_ADMIN`）开放；TCP/BLE 拒回 `@ERR,denied` | 完整实现（`I` 严格 `31..1000`） | `@SIG,if/iq` 允许从 AM 段任意解调进入并恢复原解调+Hz，`@SIG,iq,mem` 回显携带 `tap=i2s_mem`；三路传输复用 `xdr_line_framer_t` 并透传空行取消；`@IQ,read[,<pairs>]` / `@IQ,stream[,<blocks>]` 走 L15 引擎控制面带内 I2C 直读 DSP RAM 原始 IQ 快照/连续多块流（`tap=dsp_ring`，非 WFM/非 raw 模式） |
+| **STM32F072** (`other/firmware-tef6686-stm32/`) | 5 行 `proto=1`（`http_port=0`, `rtp_fmt=none`, `feat=cw_narrow`；兼容保留空 `audio_http=` 键） | `ssb_agc`/`sam_side`（其余回 `@ERR,unsupported,<key>`） | `@DIAG` 受 `TEF_ENABLE_DIAG` 门控；无 `@SYS`（回 `@ERR,unknown`） | 实现 `G00..G11`、`F<idx>`、`I<31..1000>`；`C/H/J/K/Sf` 因 64 KB Flash 裁剪 | 不支持 `@SIG,disc`（回 `@ERR,unsupported`）；`CDC_TX_SIZE=512 B` 防止 5 行 `@CAP` 截断 |
 | **TEFDeck**（`core/` + `app/` + `android/`） | `x` + `400 ms` `@CAP` 自动协商（`Extended` vs `Standard XDR`） | 按 `@CAP` 门控发送；保留 `@OPT,decoder_text` 含逗号文本 | 替换 `V?`/`VQ` 为 `@DIAG`；日志脱敏 `@SYS,tcp,pass,` 与 `@SYS,wifi,sta,` | 严格兼容 `PE5PVB v3.0.0` | 接收 `U` 扫频行需支持完整单轮长行 |

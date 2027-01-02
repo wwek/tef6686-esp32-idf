@@ -52,6 +52,9 @@ typedef enum {
     TEF_IQ_STEREO_OFFSET = 2,
     // Complex zero-IF: L = I, R = Q; center at 0 Hz (digital I2S only).
     TEF_IQ_ZERO_IF = 3,
+    // Raw DSP-ring memory IQ copied per sample into fixed cells X[1EF0]=I,
+    // X[1EF1]=Q, then routed to the audio source pointers (I2S + analog DAC).
+    TEF_IQ_MEMORY = 4,
 } tef_iq_mode_t;
 
 #define TEF_IQ_MODE_BIT(mode) (1u << (unsigned)(mode))
@@ -64,6 +67,7 @@ typedef struct {
     bool lowif12_supported;
     bool stereo_offset_supported;
     bool zero_if_supported;
+    bool memory_iq_supported;
     // True when the mode is implemented by upstream silicon-validated tables.
     bool lowif12_verified_on_silicon;
     // True when the mode uses the draft Q-phase overlay in this module.
@@ -102,6 +106,8 @@ typedef struct {
     uint16_t iq_out_l;          // V205 0x1A5E, V102 0x0D0E
     uint16_t iq_out_r;          // V205 0x1A5F, V102 0x0D0F
     // Scratch cell reserved for the draft Q phase (V205 only; -pi/2 offset).
+    uint16_t memory_iq_i_cell;  // X[1EF0] fixed I cell for TEF_IQ_MEMORY
+    uint16_t memory_iq_q_cell;  // X[1EF1] fixed Q cell for TEF_IQ_MEMORY
     uint16_t iq_phase_q;
     // Polar scratch map reused by the exclusive IQ variant.
     uint16_t polar_state;       // V205 0x1A50, V102 0x0D10
@@ -148,7 +154,8 @@ typedef struct {
 esp_err_t tef6686_iq_get_caps(uint16_t chip_version, tef_iq_caps_t *out);
 
 // Return the ordered patch layers and LUT overrides for an IQ mode.
-// TEF_IQ_OFF returns an empty layer set. V102 stereo modes return
+// TEF_IQ_OFF and TEF_IQ_MEMORY return an empty layer set (memory IQ uses the
+// continuous live-hook variant instead). V102 stereo modes return
 // ESP_ERR_NOT_SUPPORTED because its 65 spare entries cannot host the Q copy.
 esp_err_t tef6686_iq_get_patch_tables(uint16_t chip_version, tef_iq_mode_t mode,
                                       tef_iq_patch_tables_t *out);
@@ -165,7 +172,7 @@ int32_t tef6686_iq_calc_shift_for_offset_hz(int32_t offset_hz, uint32_t sample_r
 // cells. Fails explicitly for unsupported chip versions or NULL output.
 esp_err_t tef6686_iq_get_state_cells(uint16_t chip_version, tef_iq_cells_t *out);
 
-// Human-readable mode name ("off", "lowif12", "stereo_offset", "zero_if").
+// Human-readable mode name ("off", "lowif12", "stereo_offset", "zero_if", "memory").
 const char *tef6686_iq_mode_name(tef_iq_mode_t mode);
 
 // Merge the exclusive IQ layer set for the requested mode over the factory

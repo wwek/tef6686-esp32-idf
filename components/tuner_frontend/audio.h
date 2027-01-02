@@ -66,6 +66,11 @@ bool audio_is_raw_passthrough(void);
 // Drop queued USB audio frames and stale endpoint samples before a raw mode
 // switch so no pre-switch audio leaks into the new stream.
 void audio_flush_pipeline(void);
+// Experimental fixed x256 saturating gain for TEF_IQ_MEMORY only (default off).
+// Applied after 32-bit I2S -> 16-bit USB conversion and on the 16-bit
+// passthrough path, before Web fanout and UAC delivery; no-op for other modes.
+void audio_set_iq_mem_gain(bool enabled);
+bool audio_is_iq_mem_gain(void);
 
 typedef void (*audio_data_cb_t)(const uint8_t *data, size_t len, void *ctx);
 

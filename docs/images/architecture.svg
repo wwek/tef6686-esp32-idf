@@ -53,7 +53,7 @@
   <rect class="box-host" x="150" y="54" width="740" height="68"/>
   <text x="520" y="79" text-anchor="middle" class="card-title" font-size="14.5">TEFDeck  /  xdr-gtk  /  fm-dx-webserver  /  Web Browser  /  Host PC</text>
   <text x="520" y="99" text-anchor="middle" class="tag-ctrl">Control:  USB CDC  |  XDR-TCP :7373  |  BLE SPP  |  HTTP REST &amp; Web UI</text>
-  <text x="520" y="114" text-anchor="middle" class="tag-i2s">Audio:  USB UAC (48kHz)  |  HTTP /audio  |  WS /ws/audio  |  RTP / RTSP   <tspan class="tag-ana"> |  PC 3.5mm Line-In</tspan></text>
+  <text x="520" y="114" text-anchor="middle" class="tag-i2s">Audio:  USB UAC (48kHz)  |  WS /ws/audio  |  RTP / RTSP   <tspan class="tag-ana"> |  PC 3.5mm Line-In</tspan></text>
 
   <!-- ESP-IDF Container -->
   <rect class="outer" x="32" y="172" width="976" height="224"/>
@@ -65,7 +65,7 @@
   <text x="72" y="256" class="mono">• USB CDC + UAC (48 kHz 16-bit)</text>
   <text x="72" y="273" class="mono">• XDR-TCP :7373  (SHA-1, @CAP)</text>
   <text x="72" y="290" class="mono">• BLE SPP  (wireless control)</text>
-  <text x="72" y="307" class="mono">• Web UI /audio /ws/audio RTP/RTSP</text>
+  <text x="72" y="307" class="mono">• Web UI /ws/audio RTP/RTSP</text>
 
   <!-- Layer 1 Radio Core Card -->
   <rect class="box" x="336" y="214" width="268" height="104"/>
@@ -115,7 +115,7 @@
 
   <!-- Transports -> Host (Digital Audio Out: UAC / HTTP / WS / RTP / RTSP) -->
   <line x1="170" y1="212" x2="170" y2="122" class="line-i2s" marker-end="url(#arr-i2s)"/>
-  <text x="58" y="152" class="tag-i2s">UAC / /audio / RTP</text>
+  <text x="58" y="152" class="tag-i2s">UAC / /ws/audio / RTP</text>
 
   <!-- Transports <-> Layer 1 Radio Core -->
   <line x1="302" y1="266" x2="334" y2="266" class="line-ctrl" marker-start="url(#arr-ctrl)" marker-end="url(#arr-ctrl)"/>
