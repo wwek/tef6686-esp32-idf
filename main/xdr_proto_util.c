@@ -173,6 +173,7 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
     if (cap->has_decoder)      (void)append_pipe_item(feat, sizeof(feat), &fpos, "dec");
     if (cap->has_ssb)          (void)append_pipe_item(feat, sizeof(feat), &fpos, "cw_narrow");
     if (cap->has_rds2)         (void)append_pipe_item(feat, sizeof(feat), &fpos, "rds2");
+    if (cap->has_dsp_ring_iq)  (void)append_pipe_item(feat, sizeof(feat), &fpos, "dsp_ring_iq");
     if (fpos == 0U) {
         (void)append_pipe_item(feat, sizeof(feat), &fpos, "none");
     }
@@ -202,6 +203,9 @@ bool xdr_cap_format_lines(const xdr_cap_snapshot_t *cap,
 
     char iq_modes[48] = {0};
     size_t qpos = 0;
+    if (cap->iq_mem) {
+        (void)append_pipe_item(iq_modes, sizeof(iq_modes), &qpos, "mem");
+    }
     if (cap->iq_zero_if) {
         (void)append_pipe_item(iq_modes, sizeof(iq_modes), &qpos, "zero_if");
     }
