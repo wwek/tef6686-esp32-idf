@@ -805,3 +805,81 @@ const char *xdr_tcp_status_reason(bool tcp_enabled, bool password_set,
     }
     return "reboot_required";
 }
+
+uint8_t xdr_align_attenuation_db(int32_t requested)
+{
+    if (requested <= 0) {
+        return 0U;
+    }
+    int32_t aligned = ((requested + 3) / 6) * 6;
+    if (aligned > 36) {
+        aligned = 36;
+    }
+    return (uint8_t)aligned;
+}
+
+bool xdr_rds_block_a_valid(uint16_t dec_error)
+{
+    return ((dec_error >> 14) & 0x03U) < 3U;
+}
+
+uint8_t xdr_rds_pack_error_bits(uint16_t dec_error)
+{
+    const uint16_t err = (uint16_t)(dec_error >> 8);
+    uint8_t packed = 0U;
+    packed |= (uint8_t)(((err & 0x30U) >> 4));      // Block B 错误位 -> bits0..1
+    packed |= (uint8_t)(err & 0x0CU);               // Block C 错误位 -> bits2..3
+    packed |= (uint8_t)(((err & 0x03U) << 4));      // Block D 错误位 -> bits4..5
+    return packed;
+}
+
+bool xdr_rds_group_changed(uint16_t block_b, uint16_t block_c, uint16_t block_d,
+                           uint8_t packed_error,
+                           uint16_t last_b, uint16_t last_c, uint16_t last_d,
+                           uint8_t last_error)
+{
+    return block_b != last_b || block_c != last_c || block_d != last_d ||
+           packed_error != last_error;
+}
+
+size_t xdr_rds_format_pi_line(uint16_t block_a, char *out, size_t out_size)
+{
+    if (out == NULL || out_size < 6U) {
+        return 0U;
+    }
+    int n = snprintf(out, out_size, "P%04X\n", (unsigned)block_a);
+    if (n <= 0 || (size_t)n >= out_size) {
+        return 0U;
+    }
+    return (size_t)n;
+}
+
+size_t xdr_rds_format_group_line(uint16_t block_b, uint16_t block_c,
+                                 uint16_t block_d, uint8_t packed_error,
+                                 char *out, size_t out_size)
+{
+    if (out == NULL || out_size < 16U) {
+        return 0U;
+    }
+    int n = snprintf(out, out_size, "R%04X%04X%04X%02X\n",
+                     (unsigned)block_b, (unsigned)block_c, (unsigned)block_d,
+                     (unsigned)packed_error);
+    if (n <= 0 || (size_t)n >= out_size) {
+        return 0U;
+    }
+    return (size_t)n;
+}
+
+char xdr_stereo_flag_char(bool is_am, bool forced_mono, bool mpx, bool pilot)
+{
+    if (is_am) {
+        return 'm';
+    }
+    if (forced_mono) {
+        return pilot ? 'S' : 'M';
+    }
+    if (mpx) {
+        return 'M';
+    }
+    return pilot ? 's' : 'm';
+}

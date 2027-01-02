@@ -28,17 +28,63 @@ static bool s_ext_enabled = false;
 static bool s_force_mono = false;
 static uint8_t s_output_mode = 0;
 static int16_t s_squelch_db = 0;
-static uint8_t s_squelch_mode = 0;
-static bool s_squelch_muted = false;
+static uint8_t s_squelch_mode = 0; /* 0=off, 1=RSSI level, 2=stereo pilot */
+static uint8_t s_mute_sources = 0;
+static bool s_stereo_force_mono = false;
+static bool s_stereo_close_pending = false;
+static uint32_t s_stereo_deadline_ms = 0;
+static bool s_q_close_pending = false;
+static uint32_t s_q_deadline_ms = 0;
+static bool s_auto_squelch = false;
+static bool s_auto_close_pending = false;
+static uint32_t s_auto_deadline_ms = 0;
 static uint32_t s_status_interval_ms = 66UL;
 static uint32_t s_last_qual_ms = 0;
 static uint32_t s_last_rds_ms = 0;
+
+#define MUTE_SRC_Q     0x01U
+#define MUTE_SRC_AUTO  0x02U
+#define SQUELCH_DEBOUNCE_MS   250UL
+#define AUTOSQUELCH_FM_MS    1000UL
+#define AUTOSQUELCH_AM_MS      50UL
 
 static void emit_sig_off_if_ext(void)
 {
     if (s_ext_enabled) {
         usb_cdc_puts("@SIG,off,fmt=off,fs=48000,center=0,bw=0,draft=0\n");
     }
+}
+
+static bool deadline_reached(uint32_t now, uint32_t deadline)
+{
+    return (int32_t)(now - deadline) >= 0;
+}
+
+static void mute_sources_apply(void)
+{
+    bool mute = (s_mute_sources != 0U);
+    if (mute != tef_is_muted()) {
+        (void)tef_set_mute(mute);
+    }
+}
+
+static void mute_source_set(uint8_t bit, bool on)
+{
+    if (on) {
+        s_mute_sources |= bit;
+    } else {
+        s_mute_sources &= (uint8_t)~bit;
+    }
+    mute_sources_apply();
+}
+
+static bool output_mode_hw_apply(void)
+{
+    if (s_output_mode == 2U) {
+        return tef_set_output_mode(2U);
+    }
+    uint8_t eff = (s_output_mode == 1U || s_stereo_force_mono) ? 1U : 0U;
+    return tef_set_output_mode(eff);
 }
 
 static uint32_t fm_bw_from_index(int32_t idx)
@@ -1174,6 +1220,7 @@ static void handle_xdr_line(char *line, bool is_empty)
                         usb_cdc_putc('\n');
                     }
                     send_tune_line(tef_get_state());
+                    usb_cdc_puts("V0\n");
                 }
             }
             break;
@@ -1295,12 +1342,25 @@ static void handle_xdr_line(char *line, bool is_empty)
             break;
 
         case 'Q':
-            if (parse_i32(arg, &v) && v >= -100L && v <= 1000L) {
+            if (parse_i32(arg, &v) && v >= -120L && v <= 1000L) {
                 s_squelch_db = (int16_t)v;
-                s_squelch_mode = (v <= 0) ? 0U : 1U;
-                if (s_squelch_mode == 0U) {
-                    s_squelch_muted = false;
-                    (void)tef_set_mute(false);
+                s_q_close_pending = false;
+                if (v < 0) {
+                    s_squelch_mode = 2U;
+                    mute_source_set(MUTE_SRC_Q, false);
+                } else if (v == 0) {
+                    s_squelch_mode = 0U;
+                    mute_source_set(MUTE_SRC_Q, false);
+                } else {
+                    if (s_squelch_mode != 1U) {
+                        mute_source_set(MUTE_SRC_Q, false);
+                    }
+                    s_squelch_mode = 1U;
+                }
+                if (v >= 0 && s_stereo_force_mono) {
+                    s_stereo_force_mono = false;
+                    s_stereo_close_pending = false;
+                    (void)output_mode_hw_apply();
                 }
                 usb_cdc_putc('Q');
                 usb_cdc_put_i32(v);
@@ -1309,11 +1369,35 @@ static void handle_xdr_line(char *line, bool is_empty)
             break;
 
         case 'B':
-            if (parse_u32(arg, &u) && u <= 2U && tef_set_output_mode((uint8_t)u)) {
+            if (parse_u32(arg, &u) && u <= 2U) {
+                uint8_t prev = s_output_mode;
                 s_output_mode = (uint8_t)u;
-                s_force_mono = (u == 1U);
-                send_b_line();
+                if (output_mode_hw_apply()) {
+                    s_force_mono = (u == 1U);
+                    send_b_line();
+                } else {
+                    s_output_mode = prev;
+                }
             }
+            break;
+
+        case 'H':
+            if (arg[0] == '\0') {
+                s_auto_squelch = !s_auto_squelch;
+            } else if (arg[0] == '0' && arg[1] == '\0') {
+                s_auto_squelch = false;
+            } else if (arg[0] == '1' && arg[1] == '\0') {
+                s_auto_squelch = true;
+            } else {
+                break;
+            }
+            s_auto_close_pending = false;
+            if (!s_auto_squelch) {
+                mute_source_set(MUTE_SRC_AUTO, false);
+            }
+            usb_cdc_putc('H');
+            usb_cdc_putc(s_auto_squelch ? '1' : '0');
+            usb_cdc_putc('\n');
             break;
 
         case 'G':
@@ -1398,9 +1482,20 @@ void xdr_proto_init(void)
     s_ext_enabled = false;
     s_force_mono = false;
     s_output_mode = 0U;
+    s_squelch_db = 0;
     s_squelch_mode = 0U;
-    s_squelch_muted = false;
+    s_mute_sources = 0U;
+    s_stereo_force_mono = false;
+    s_stereo_close_pending = false;
+    s_stereo_deadline_ms = 0UL;
+    s_q_close_pending = false;
+    s_q_deadline_ms = 0UL;
+    s_auto_squelch = false;
+    s_auto_close_pending = false;
+    s_auto_deadline_ms = 0UL;
     s_status_interval_ms = 66UL;
+    s_last_qual_ms = 0UL;
+    s_last_rds_ms = 0UL;
     memset(&s_scan, 0, sizeof(s_scan));
     stm32_antenna_init();
 }
@@ -1458,19 +1553,87 @@ static void push_quality(void)
     }
     uint32_t bw_khz = q.bandwidth / 10U;
 
+    uint32_t now = millis();
+    bool is_wfm = (tef_get_state()->demod == TEF_DEMOD_WFM);
+
+    /* Q>0 信号静噪：保留 250 ms 延迟关门去抖。 */
     if (s_squelch_mode == 1U) {
         bool want_mute = (dbf_x10 / 10) < s_squelch_db;
-        if (want_mute != s_squelch_muted) {
-            s_squelch_muted = want_mute;
-            (void)tef_set_mute(want_mute);
+        if (!want_mute) {
+            s_q_close_pending = false;
+            mute_source_set(MUTE_SRC_Q, false);
+        } else if ((s_mute_sources & MUTE_SRC_Q) == 0U) {
+            if (!s_q_close_pending) {
+                s_q_close_pending = true;
+                s_q_deadline_ms = now + SQUELCH_DEBOUNCE_MS;
+            } else if (deadline_reached(now, s_q_deadline_ms)) {
+                s_q_close_pending = false;
+                mute_source_set(MUTE_SRC_Q, true);
+            }
         }
     }
 
+    /* Q<0 立体声静噪：无导频延迟 250 ms 强制单声道，不整机静音。 */
+    if (s_squelch_mode == 2U) {
+        bool pilot = is_wfm && q.stereo;
+        if (is_wfm && pilot) {
+            s_stereo_close_pending = false;
+            if (s_stereo_force_mono) {
+                s_stereo_force_mono = false;
+                (void)output_mode_hw_apply();
+            }
+        } else if (is_wfm && !s_stereo_force_mono) {
+            if (!s_stereo_close_pending) {
+                s_stereo_close_pending = true;
+                s_stereo_deadline_ms = now + SQUELCH_DEBOUNCE_MS;
+            } else if (deadline_reached(now, s_stereo_deadline_ms)) {
+                s_stereo_close_pending = false;
+                s_stereo_force_mono = true;
+                (void)output_mode_hw_apply();
+            }
+        } else if (!is_wfm && s_stereo_force_mono) {
+            s_stereo_force_mono = false;
+            (void)output_mode_hw_apply();
+        }
+    } else if (s_stereo_force_mono) {
+        s_stereo_force_mono = false;
+        s_stereo_close_pending = false;
+        (void)output_mode_hw_apply();
+    }
+
+    /* H 自动静噪：FM USN/WAM/Offset 三因子与 AM USN/Offset 判据。 */
+    if (s_auto_squelch) {
+        bool good;
+        if (is_wfm) {
+            good = (q.noise < 300U) && (q.cochannel < 230U) &&
+                   ((int16_t)q.offset > -100) && ((int16_t)q.offset < 100);
+        } else if (tef_get_state()->demod == TEF_DEMOD_AM) {
+            good = (q.noise < 300U) &&
+                   ((int16_t)q.offset > -2) && ((int16_t)q.offset < 2);
+        } else {
+            good = true;
+        }
+        if (good) {
+            s_auto_close_pending = false;
+            mute_source_set(MUTE_SRC_AUTO, false);
+        } else if ((s_mute_sources & MUTE_SRC_AUTO) == 0U) {
+            if (!s_auto_close_pending) {
+                s_auto_close_pending = true;
+                s_auto_deadline_ms = now + (is_wfm ? AUTOSQUELCH_FM_MS : AUTOSQUELCH_AM_MS);
+            } else if (deadline_reached(now, s_auto_deadline_ms)) {
+                s_auto_close_pending = false;
+                mute_source_set(MUTE_SRC_AUTO, true);
+            }
+        }
+    } else {
+        s_auto_close_pending = false;
+    }
+
     char stereo_ch;
-    if (tef_get_state()->demod != TEF_DEMOD_WFM) {
+    if (!is_wfm) {
         stereo_ch = 'm';
     } else if (s_force_mono) {
-        stereo_ch = 'M';
+        stereo_ch = q.stereo ? 'S' : 'M';
     } else {
         stereo_ch = q.stereo ? 's' : 'm';
     }
@@ -1491,6 +1654,10 @@ static void push_rds(void)
 {
     tef_rds_t r;
     if (!tef_read_rds(&r)) {
+        return;
+    }
+    /* Block A 不可纠正错误 (err_a==3)：整组丢弃，避免误发损坏 PI。 */
+    if (r.err_a == 3U) {
         return;
     }
     usb_cdc_putc('P');

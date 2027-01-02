@@ -52,7 +52,7 @@ RETIRED_BARE_USB_HANDLERS = [
     "wifi_mgmt_handle_line",
 ]
 
-REQUIRED_PUSH_FRAMES = ["S", "P", "R", "U", "C0"]
+REQUIRED_PUSH_FRAMES = ["S", "P", "R", "U"]
 
 
 class Checker:
@@ -459,7 +459,7 @@ int main(void) {
     MUST(strstr(nonet_lines[3], ",rtp_fmt=none\n") != NULL);
 
     // 7) Line framer: split packets, CRLF collapse, blank-line cancel, and overflow drop (P0-3 / P0-4)
-    xdr_line_framer_t fr;
+    xdr_line_framer_t fr = {0};
     char out_line[XDR_LINE_FRAMER_CAP];
     xdr_line_framer_reset(&fr);
     MUST(xdr_line_framer_push(&fr, 'T', out_line, sizeof(out_line)) == XDR_LINE_NONE);
@@ -488,8 +488,7 @@ int main(void) {
     MUST(strcmp(out_line, "x") == 0);
 
     // 7b) Non-disconnect transports (USB/BLE) keep dropping >4351 B lines until real EOL (NEW-P1-4)
-    xdr_line_framer_t fr_usb;
-    xdr_line_framer_reset(&fr_usb);
+    xdr_line_framer_t fr_usb = {0};
     fr_usb.keep_dropping_on_flood = true;
     xdr_line_framer_reset(&fr_usb); // Must preserve keep_dropping_on_flood.
     MUST(fr_usb.keep_dropping_on_flood);
@@ -567,6 +566,52 @@ int main(void) {
     MUST(xdr_time_format_status(NULL, time_line, sizeof(time_line)) == 0U);
     MUST(xdr_time_format_status(&tst, time_line, 8U) == 0U);
 
+    // 10) V 衰减按上游公式对齐到最近 6 dB 档并限幅 36 dB（V 硬件下发单测）
+    MUST(xdr_align_attenuation_db(0) == 0U);
+    MUST(xdr_align_attenuation_db(1) == 0U);
+    MUST(xdr_align_attenuation_db(2) == 0U);
+    MUST(xdr_align_attenuation_db(3) == 6U);
+    MUST(xdr_align_attenuation_db(4) == 6U);
+    MUST(xdr_align_attenuation_db(8) == 6U);
+    MUST(xdr_align_attenuation_db(9) == 12U);
+    MUST(xdr_align_attenuation_db(18) == 18U);
+    MUST(xdr_align_attenuation_db(19) == 18U);
+    MUST(xdr_align_attenuation_db(21) == 24U);
+    MUST(xdr_align_attenuation_db(100) == 36U);
+
+    // 11) RDS err_a==3 过滤 + 连续同 PI 多组均产生 P+R
+    MUST(xdr_rds_block_a_valid(0x0000U));
+    MUST(xdr_rds_block_a_valid(0x4000U)); // err_a=1
+    MUST(xdr_rds_block_a_valid(0x8000U)); // err_a=2
+    MUST(!xdr_rds_block_a_valid(0xC000U)); // err_a=3 -> 丢弃
+    MUST(!xdr_rds_block_a_valid(0xFFFFU));
+    MUST(xdr_rds_pack_error_bits(0x3F00U) == 0x3FU);
+    MUST(xdr_rds_pack_error_bits(0xC000U) == 0x00U);
+    uint16_t pi = 0x1234U;
+    uint16_t b1 = 0x0101U, b2 = 0x0102U, c = 0x2222U, d = 0x3333U;
+    uint8_t pe = xdr_rds_pack_error_bits(0x0000U);
+    char p_line[8], r_line[20];
+    MUST(!xdr_rds_group_changed(b1, c, d, pe, 0U, 0U, 0U, 0U) == false);
+    for (int g = 0; g < 2; g++) {
+        uint16_t b = (g == 0) ? b1 : b2;
+        MUST(xdr_rds_group_changed(b, c, d, pe, (g == 0) ? 0U : b1, c, d, pe));
+        MUST(xdr_rds_block_a_valid(0x0000U));
+        MUST(xdr_rds_format_pi_line(pi, p_line, sizeof(p_line)) == 6U);
+        MUST(strcmp(p_line, "P1234\n") == 0);
+        MUST(xdr_rds_format_group_line(b, c, d, pe, r_line, sizeof(r_line)) == 16U);
+        MUST(strcmp(r_line, (g == 0) ? "R01012222333300\n" : "R01022222333300\n") == 0);
+    }
+    MUST(xdr_rds_format_pi_line(pi, p_line, 5U) == 0U);
+    MUST(xdr_rds_format_group_line(b1, c, d, pe, r_line, 10U) == 0U);
+
+    // 12) 立体声标志：B0 s/m、B1 S/M、B2 M、AM m
+    MUST(xdr_stereo_flag_char(false, false, false, true) == 's');
+    MUST(xdr_stereo_flag_char(false, false, false, false) == 'm');
+    MUST(xdr_stereo_flag_char(false, true, false, true) == 'S');
+    MUST(xdr_stereo_flag_char(false, true, false, false) == 'M');
+    MUST(xdr_stereo_flag_char(false, false, true, true) == 'M');
+    MUST(xdr_stereo_flag_char(true, false, false, true) == 'm');
+
     return 0;
 }
 '''
@@ -631,6 +676,7 @@ def static_checks(checker):
 
     core = core_path.read_text(encoding="utf-8")
     usb = usb_path.read_text(encoding="utf-8")
+    proto_util_src = (REPO_ROOT / "main" / "xdr_proto_util.c").read_text(encoding="utf-8")
 
     # ---- xdr_core.c: handshake and command dispatch ----
     drive_block = slice_function(core, "void xdr_core_drive(")
@@ -725,8 +771,13 @@ def static_checks(checker):
     v_case = re.search(r"case 'V': \{(.*?)\n    \}", handle_block, re.S)
     v_text = v_case.group(1) if v_case else ""
     checker.check("arg[0] == '?'" not in v_text and "arg[0] == 'Q'" not in v_text
-                  and "xdr_parse_strict_i32" in v_text,
-                  "xdr_core: legacy V?/VQ retired; V uses strict integer alignment parser")
+                  and "xdr_parse_strict_i32" in v_text
+                  and "xdr_align_attenuation_db" in v_text
+                  and "tef6686_set_attenuation(aligned)" in v_text
+                  and "esp_err_to_name(verr)" in v_text,
+                  "xdr_core: legacy V?/VQ retired; V applies real TEF6686 attenuation and echoes only on success")
+    checker.check("xdr_reset_alignment_on_tune(" in handle_block and 'tef6686_set_attenuation(0)' in core,
+                  "xdr_core: T/M/@TUNE/@BAND restore RF attenuation V0 after tune")
     checker.check("atoi(" not in handle_block and "strtol(" not in handle_block
                   and "strtoul(" not in handle_block,
                   "xdr_core: all numeric standard XDR commands use strict integer parsing (zero atoi/strtol)")
@@ -756,8 +807,11 @@ def static_checks(checker):
                   "xdr_core: W<val> bandwidth response (AM 3/4/6/8)")
     checker.check('"Y%" PRId32 "\\n"' in handle_block and '"Y0\\n"' in handle_block,
                   "xdr_core: Y volume / Y0 mute response")
-    checker.check('"Q-1\\n"' in handle_block and '"Q%" PRId32 "\\n"' in handle_block,
-                  "xdr_core: Q squelch response")
+    checker.check('"Q%" PRId32 "\\n"' in handle_block
+                  and "tuner_controller_set_stereo_squelch(true)" in handle_block
+                  and "tuner_controller_set_stereo_squelch(false)" in handle_block
+                  and "xdr_parse_strict_i32(arg, true, -120, 1000, &value)" in handle_block,
+                  "xdr_core: Q<0 stereo squelch / Q0 off / Q>0 signal squelch response")
     checker.check('"F%" PRId32 "\\n"' in handle_block,
                   "xdr_core: F<idx> FM filter response")
     checker.check('"G%c%c\\n"' in handle_block and "arg[0] != '0' && arg[0] != '1'" in handle_block,
@@ -772,36 +826,48 @@ def static_checks(checker):
                   "xdr_core: K scan-hold response")
     checker.check('"Z%" PRId32 "\\n"' in handle_block,
                   "xdr_core: Z antenna response")
-    checker.check('"C1\\n"' in handle_block and '"C2\\n"' in handle_block,
-                  "xdr_core: C1/C2 seek response")
+    c_case = re.search(r"case 'C': \{(.*?)\n    \}", handle_block, re.S)
+    c_text = c_case.group(1) if c_case else ""
+    checker.check("xdr_parse_strict_i32(arg, false, 0, 2, &rotator)" in c_text
+                  and '"C%" PRId32 "\\n"' in c_text
+                  and "app_settings_start_seek" not in c_text
+                  and "tuner_controller_abort_seek" not in c_text,
+                  "xdr_core: C0/C1/C2 rotator compat echo (no seek side effects)")
     checker.check('"E_BUSY\\n"' in handle_block and '"E_SCAN\\n"' in core,
                   "xdr_core: E_BUSY/E_SCAN error frames")
     checker.check('"B%" PRId32 "\\n"' in handle_block
                   and "xdr_parse_strict_i32(arg, false, 0, 2, &mode)" in handle_block,
                   "xdr_core: B mode strictly bounded to 0/1/2")
 
-    # Scanners and seek finish frames.
+    # Scanners (seek-complete C0 push removed: C0/C1/C2 are rotator compat echo).
     checker.check('xdr_client_tx_str(owner, "U")' in core
                   and 'xdr_client_tx(owner, chunk' in core
                   and r'"%s%" PRIu32 "=%d"' in core,
                   "xdr_core: U scan start and U<freq>=<level> samples")
-    checker.check('"C0\\n"' in core,
-                  "xdr_core: C0 seek-complete push")
+    checker.check("c->last_seeking && !state.seeking" not in core
+                  and 'xdr_client_tx_str_drop(c, "C0\\n")' not in core,
+                  "xdr_core: no C0 seek-complete push")
 
     # 15 Hz status push frame formats (single trailing newline).
     push_block = slice_function(core, "static void push_status(")
-    checker.check("stereo_ch = state.status.stereo ? 's' : 'm'" in core
-                  and "stereo_ch = 'M'" in core,
-                  "xdr_core: S stereo flags s/m/M")
+    checker.check("xdr_stereo_flag_char(" in push_block
+                  and "TUNER_XDR_AUDIO_MODE_FORCED_MONO" in push_block
+                  and "settings.audio_mode == TUNER_XDR_AUDIO_MODE_MPX" in push_block,
+                  "xdr_core: S stereo flags B0 s/m, B1 S/M, B2 M")
     checker.check(r'"S%c%s,%u,%u,%u\n"' in push_block
                   and r'"S%c%s,%u,%u,%u\n\n"' not in push_block,
                   "xdr_core: S<stereo><level>,<wam>,<usn>,<bw>\\n single-LF format")
     checker.check(r'"%s%d.%d"' in core,
                   "xdr_core: level one-decimal dBf formatting")
-    checker.check(r'"P%04X\n"' in push_block,
-                  "xdr_core: P<PI> format")
-    checker.check(r'"R%04X%04X%04X%02X\n"' in push_block,
-                  "xdr_core: R<B><C><D><EE> format")
+    checker.check("xdr_rds_format_pi_line(" in push_block
+                  and "xdr_rds_format_group_line(" in push_block
+                  and "xdr_rds_block_a_valid(" in push_block
+                  and "xdr_client_tx_drop(c, p_line, p_len)" in push_block
+                  and "xdr_client_tx_drop(c, r_line, r_len)" in push_block
+                  and "c->rds_group_seen = true" in push_block,
+                  "xdr_core: RDS P+R paired push, same-PI no dedup, err_a==3 filtered")
+    checker.check(r'"P%04X\n"' in proto_util_src and r'"R%04X%04X%04X%02X\n"' in proto_util_src,
+                  "xdr_proto_util: P<PI>/R<B><C><D><EE> formatters")
     checker.check("status_interval_ms = 67" in core
                   and "status_interval_ms = (uint32_t)value" in handle_block,
                   "xdr_core: default 67 ms (~15 Hz) status interval")
@@ -842,7 +908,20 @@ def static_checks(checker):
                   and "net_audio_ipv4_dest_is_allowed" in net_audio_src,
                   "net_audio: shares single-source net_audio_guard.h blocking 0/8, 127/8, broadcast, multicast")
 
-    proto_util_src = (REPO_ROOT / "main" / "xdr_proto_util.c").read_text(encoding="utf-8")
+    esp_usb_desc = (REPO_ROOT / "components" / "tuner_frontend" / "usb_audio_desc.h").read_text(encoding="utf-8")
+    stm32_usb_desc = (REPO_ROOT / "other" / "firmware-tef6686-stm32" / "tef6686-stm32-ssb" / "tusb_config.h").read_text(encoding="utf-8")
+    checker.check("AUDIO_FUNC_IO_BOX" in esp_usb_desc
+                  and "AUDIO_TERM_TYPE_EXT_LINE_CONNECTOR" in esp_usb_desc
+                  and "0x0603" in esp_usb_desc
+                  and "AUDIO_FUNC_MICROPHONE" not in esp_usb_desc
+                  and "AUDIO_TERM_TYPE_IN_GENERIC_MIC" not in esp_usb_desc,
+                  "usb_audio_desc: ESP32 UAC2 declares IO Box + Line-In (0x0603)")
+    checker.check("AUDIO_FUNC_IO_BOX" in stm32_usb_desc
+                  and "AUDIO_TERM_TYPE_EXT_LINE_CONNECTOR" in stm32_usb_desc
+                  and "0x0603" in stm32_usb_desc
+                  and "AUDIO_FUNC_MICROPHONE" not in stm32_usb_desc
+                  and "AUDIO_TERM_TYPE_IN_GENERIC_MIC" not in stm32_usb_desc,
+                  "stm32 tusb_config: UAC2 declares IO Box + Line-In (0x0603)")
     checker.check("volatile uint8_t diff" in proto_util_src
                   and '#include "net_audio_guard.h"' in proto_util_src,
                   "xdr_proto_util: volatile constant-time SHA-1 guard & shared net_audio_guard.h")
@@ -1146,7 +1225,7 @@ def static_checks(checker):
 class ReferenceXdrParser:
     """Self-contained legacy XDR-GTK frame parser verifying mixed @-frame safety."""
 
-    STEREO_MAP = {"s": "stereo", "m": "mono", "M": "forcedMono"}
+    STEREO_MAP = {"s": "stereo", "m": "mono", "S": "pilotForcedMono", "M": "forcedMono"}
 
     def __init__(self, sink):
         self.sink = sink
@@ -1287,6 +1366,7 @@ def protocol_stream_checks(checker):
         ("M0", [("onMode", 0)]),
         ("M1", [("onMode", 1)]),
         ("Ss-12.3,15,20,236", [("onSignal", {"stereo": "stereo", "level": -12.3, "wam": 15, "usn": 20, "bw": 236})]),
+        ("SS-12.3,15,20,236", [("onSignal", {"stereo": "pilotForcedMono", "level": -12.3, "wam": 15, "usn": 20, "bw": 236})]),
         ("SM-12.3,15,20,236", [("onSignal", {"stereo": "forcedMono", "level": -12.3, "wam": 15, "usn": 20, "bw": 236})]),
         ("Sm45.0,1,2,3", [("onSignal", {"stereo": "mono", "level": 45.0, "wam": 1, "usn": 2, "bw": 3})]),
         ("P1A2B", [("onPi", 0x1A2B, "1A2B")]),

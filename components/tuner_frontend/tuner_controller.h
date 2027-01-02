@@ -165,6 +165,7 @@ esp_err_t tuner_controller_set_xdr_eq(bool ims_enabled, bool eq_enabled);
 esp_err_t tuner_controller_set_antenna(uint8_t antenna_index);
 esp_err_t tuner_controller_set_auto_squelch(bool on);
 esp_err_t tuner_controller_set_squelch(int16_t threshold_db);
+esp_err_t tuner_controller_set_stereo_squelch(bool enabled);
 esp_err_t tuner_controller_set_scan_mute(bool mute);
 void tuner_controller_get_xdr_settings(tuner_xdr_settings_t *settings);
 
