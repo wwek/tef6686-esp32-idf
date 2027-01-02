@@ -116,7 +116,7 @@ def expand_live_audio_table(src: str, name: str) -> str:
     """Expand the macro form of a continuous live-audio table into literal words."""
     macros = {}
     for m in re.finditer(
-        r"#define\s+(TEF_RFWORD|TEF_RFHOOK_102_AUDIO|TEF_IQ205_HEAD_AUDIO|TEF_IQ205_STORE)\(([^)]*)\)\s*\\\n((?:.*\\\n)*.*)",
+        r"#define\s+(TEF_RFWORD|TEF_RFHOOK_102|TEF_RFHOOK_102_AUDIO|TEF_IQ205_HEAD|TEF_IQ205_HEAD_AUDIO|TEF_IQ205_STORE)\(([^)]*)\)\s*\\\n((?:.*\\\n)*.*)",
         src,
     ):
         body = (m.group(3)).replace("\\\n", "\n")
@@ -134,7 +134,7 @@ def expand_live_audio_table(src: str, name: str) -> str:
         words = []
         i = 0
         while True:
-            m = re.search(r"\b(TEF_RFWORD|TEF_RFHOOK_102_AUDIO|TEF_IQ205_HEAD_AUDIO|TEF_IQ205_STORE)\s*\(", text[i:])
+            m = re.search(r"\b(TEF_RFWORD|TEF_RFHOOK_102|TEF_RFHOOK_102_AUDIO|TEF_IQ205_HEAD|TEF_IQ205_HEAD_AUDIO|TEF_IQ205_STORE)\s*\(", text[i:])
             if not m:
                 break
             kind = m.group(1)
@@ -166,6 +166,35 @@ def expand_live_audio_table(src: str, name: str) -> str:
     lines.append("};")
     lines.append(f"const size_t {name}Count = sizeof({name}) / sizeof({name}[0]);")
     return "\n".join(lines)
+
+
+def live_snapshot_delta(snapshot_name: str, audio_name: str) -> list:
+    """Derive the exact sparse delta that turns a live-audio table into its
+    snapshot counterpart (liveAudio* + liveSnapDelta* == live* upstream)."""
+    patch_src = open(PATCH_C, "r", encoding="utf-8").read()
+    snap = dict(parse_word_table(expand_live_audio_table(patch_src, snapshot_name), snapshot_name, 6))
+    audio = dict(parse_word_table(expand_live_audio_table(patch_src, audio_name), audio_name, 6))
+    if snap.keys() != audio.keys():
+        raise RuntimeError(f"Key mismatch {snapshot_name} vs {audio_name}")
+    diffs = [(idx, snap[idx]) for idx in sorted(snap) if snap[idx] != audio[idx]]
+    if len(diffs) != 2:
+        raise RuntimeError(f"{snapshot_name} delta expected 2 words, got {len(diffs)}")
+    return diffs
+
+
+def render_delta_table(name: str, entries: list) -> str:
+    rendered = []
+    for idx, vals in entries:
+        rendered.append(
+            "{ %d, {0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X} }"
+            % (idx, vals[0], vals[1], vals[2], vals[3], vals[4], vals[5])
+        )
+    return "\n".join([
+        f"const tef_patch_word_t {name}[] = {{",
+        "    " + ", ".join(rendered),
+        "};",
+        f"const size_t {name}Count = sizeof({name}) / sizeof({name}[0]);",
+    ])
 
 
 def build_inc_content() -> str:
@@ -219,7 +248,13 @@ def build_inc_content() -> str:
         "",
         expand_live_audio_table(patch_src, "liveAudio205"),
         "",
+        render_delta_table("liveSnapDelta205",
+                           live_snapshot_delta("live205", "liveAudio205")),
+        "",
         expand_live_audio_table(patch_src, "liveAudioSsb205"),
+        "",
+        render_delta_table("liveSnapDeltaSsb205",
+                           live_snapshot_delta("liveSsb205", "liveAudioSsb205")),
         "#endif /* TEF_ENABLE_IQ */",
         "",
         grab(patch_src, "startValues205"),
@@ -259,7 +294,13 @@ def build_inc_content() -> str:
         "#if TEF_ENABLE_IQ",
         expand_live_audio_table(patch_src, "liveAudioAm102"),
         "",
+        render_delta_table("liveSnapDeltaAm102",
+                           live_snapshot_delta("liveAm102", "liveAudioAm102")),
+        "",
         expand_live_audio_table(patch_src, "liveAudioNfm102"),
+        "",
+        render_delta_table("liveSnapDeltaNfm102",
+                           live_snapshot_delta("liveNfm102", "liveAudioNfm102")),
         "#endif /* TEF_ENABLE_IQ */",
         "",
         grab(patch_src, "startValues102"),
@@ -367,6 +408,27 @@ def verify_all():
         assert ref == got and len(ref) == expect_len, f"Mismatch in {name}"
         parsed[name] = ref
 
+    # Snapshot tables are materialized as liveAudio + sparse 2-word delta.
+    for snapshot_name, audio_name, delta_name, expect_len in (
+        ("live205", "liveAudio205", "liveSnapDelta205", 21),
+        ("liveSsb205", "liveAudioSsb205", "liveSnapDeltaSsb205", 21),
+        ("liveAm102", "liveAudioAm102", "liveSnapDeltaAm102", 25),
+        ("liveNfm102", "liveAudioNfm102", "liveSnapDeltaNfm102", 25),
+    ):
+        ref = parse_word_table(expand_live_audio_table(patch_src, snapshot_name),
+                               snapshot_name, 6)
+        got = parse_word_table(inc_src, delta_name, 6)
+        expected = live_snapshot_delta(snapshot_name, audio_name)
+        assert got == expected and len(got) == 2, f"Mismatch in {delta_name}"
+        merged = dict(parse_word_table(inc_src, audio_name, 6))
+        for idx, data in got:
+            merged[idx] = data
+        assert merged == dict(ref), (
+            f"liveAudio + delta != {snapshot_name}"
+        )
+        assert len(ref) == expect_len
+        parsed[delta_name] = got
+
     sv205_ref = parse_u16_array(patch_src, "startValues205")
     sv205_got = parse_u16_array(inc_src, "startValues205")
     assert sv205_ref == sv205_got and len(sv205_ref) == 40
@@ -406,6 +468,17 @@ def verify_all():
             parsed["agcPatch205"], parsed["ssbPatch205"], parsed["nfmPatch205"],
             parsed["scalePatch205"], parsed["finePatch205"], parsed["liveAudioSsb205"],
         ]),
+        ("V205 RING AM", p205, 1024, 6, [
+            parsed["basePatch205"], parsed["demodPatch205"], parsed["agcPatch205"],
+            parsed["ssbPatch205"], parsed["nfmPatch205"], parsed["scalePatch205"],
+            parsed["halfPatch205"], parsed["liveAudio205"], parsed["liveSnapDelta205"],
+        ]),
+        ("V205 RING AIR+SSB", p205, 1024, 6, [
+            parsed["basePatch205"], parsed["airPatch205"], parsed["demodPatch205"],
+            parsed["agcPatch205"], parsed["ssbPatch205"], parsed["nfmPatch205"],
+            parsed["scalePatch205"], parsed["finePatch205"], parsed["liveAudioSsb205"],
+            parsed["liveSnapDeltaSsb205"],
+        ]),
         ("V205 LUT SSB", l205, 64, 2, [parsed["baseLut205"], parsed["demodLut205"]]),
         ("V102 NORMAL", p102, 1023, 6, [parsed["basePatch102"]]),
         ("V102 SSB+NFM", p102, 1023, 6, [
@@ -434,6 +507,16 @@ def verify_all():
             parsed["basePatch102"], parsed["airPatch102"], parsed["demodPatch102"],
             parsed["agcPatch102"], parsed["ssbPatch102"], parsed["nfmPatch102"],
             parsed["scalePatch102"], parsed["finePatch102"], parsed["liveAudioAm102"],
+        ]),
+        ("V102 RING AM", p102, 1023, 6, [
+            parsed["basePatch102"], parsed["demodPatch102"], parsed["halfPatch102"],
+            parsed["agcPatch102"], parsed["ssbPatch102"], parsed["nfmPatch102"],
+            parsed["scalePatch102"], parsed["liveAudioAm102"], parsed["liveSnapDeltaAm102"],
+        ]),
+        ("V102 RING NFM", p102, 1023, 6, [
+            parsed["basePatch102"], parsed["demodPatch102"], parsed["halfPatch102"],
+            parsed["agcPatch102"], parsed["ssbPatch102"], parsed["nfmPatch102"],
+            parsed["scalePatch102"], parsed["liveAudioNfm102"], parsed["liveSnapDeltaNfm102"],
         ]),
         ("V102 LUT SSB", l102, 64, 2, [parsed["baseLut102"], parsed["demodLut102"], parsed["halfLut102"]]),
     ]

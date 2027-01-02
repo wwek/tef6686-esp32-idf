@@ -268,9 +268,10 @@ static bool collect_layers(uint16_t chip_version,
                            bool is_lut, patch_layer_t *layers, uint8_t *out_count)
 {
     const bool iq    = ((unsigned)variant & (unsigned)TEF_PATCH_IQ) != 0U;
+    const bool live  = ((unsigned)variant & (unsigned)TEF_PATCH_LIVE) != 0U;
     const bool live_audio = ((unsigned)variant & (unsigned)TEF_PATCH_LIVE_AUDIO) != 0U;
     const bool demod = ((unsigned)variant & (unsigned)(TEF_PATCH_SSB | TEF_PATCH_NFM)) != 0U ||
-                       live_audio;
+                       live || live_audio;
     const bool air   = ((unsigned)variant & (unsigned)TEF_PATCH_AIR) != 0U;
     const uint8_t p_stride = (uint8_t)sizeof(tef_patch_word_t);
     const uint8_t l_stride = (uint8_t)sizeof(tef_lut_word_t);
@@ -280,11 +281,11 @@ static bool collect_layers(uint16_t chip_version,
     if (iq && variant != TEF_PATCH_IQ) {
         return false;
     }
-    if (live_audio && iq) {
+    if ((live && live_audio) || ((live || live_audio) && iq)) {
         return false;
     }
 #if !TEF_ENABLE_IQ
-    if (live_audio) {
+    if (live || live_audio) {
         return false;
     }
 #endif
@@ -365,11 +366,17 @@ static bool collect_layers(uint16_t chip_version,
         ADD_P(halfPatch205);
 #endif
 #if TEF_ENABLE_IQ
-        if (live_audio) {
+        if (live || live_audio) {
             if (((unsigned)variant & (unsigned)TEF_PATCH_SSB) != 0U) {
                 ADD_P(liveAudioSsb205);
+                if (live) {
+                    ADD_P(liveSnapDeltaSsb205);
+                }
             } else {
                 ADD_P(liveAudio205);
+                if (live) {
+                    ADD_P(liveSnapDelta205);
+                }
             }
         }
 #endif
@@ -441,11 +448,17 @@ static bool collect_layers(uint16_t chip_version,
         }
 #endif
 #if TEF_ENABLE_IQ
-        if (live_audio) {
+        if (live || live_audio) {
             if (((unsigned)variant & (unsigned)TEF_PATCH_NFM) != 0U) {
                 ADD_P(liveAudioNfm102);
+                if (live) {
+                    ADD_P(liveSnapDeltaNfm102);
+                }
             } else {
                 ADD_P(liveAudioAm102);
+                if (live) {
+                    ADD_P(liveSnapDeltaAm102);
+                }
             }
         }
 #endif

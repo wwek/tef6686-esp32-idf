@@ -41,6 +41,8 @@ static uint32_t s_auto_deadline_ms = 0;
 static uint32_t s_status_interval_ms = 66UL;
 static uint32_t s_last_qual_ms = 0;
 static uint32_t s_last_rds_ms = 0;
+static bool poll_line(bool *out_empty);
+static void handle_xdr_line(char *line, bool is_empty);
 
 #define MUTE_SRC_Q     0x01U
 #define MUTE_SRC_AUTO  0x02U
@@ -489,7 +491,11 @@ static void handle_ext_cap(void)
 #endif
     usb_cdc_puts(",demod=wfm|nfm|am|sam|usb|lsb|cw,am_flt=");
     usb_cdc_put_u32(TEF_ENABLE_AM_FILTERS ? TEF_AM_FILTER_COUNT : 4U);
-    usb_cdc_puts(",fm_flt=0,feat=cw_narrow,board_id=");
+    usb_cdc_puts(",fm_flt=0,feat=cw_narrow");
+#if TEF_ENABLE_IQ
+    usb_cdc_puts("|dsp_ring_iq");
+#endif
+    usb_cdc_puts(",board_id=");
     usb_cdc_puts(TEF_BOARD_NAME);
     usb_cdc_puts(",antennas=");
     usb_cdc_put_u32(stm32_antenna_count());
@@ -957,6 +963,293 @@ static void handle_ext_band(char **tok, uint8_t n)
     usb_cdc_putc('\n');
 }
 
+#if TEF_ENABLE_IQ
+#define IQ_MAX_PAIRS       128U
+#define IQ_PAIRS_PER_LINE  16U
+#define IQ_STREAM_DEFAULT_BLOCKS 8U
+#define IQ_STREAM_MAX_BLOCKS     64U
+
+static uint32_t s_iq_seq = 0;
+static tef_dsp_ring_iq_raw_t s_iq_raw;
+
+static void cdc_tx_room(void)
+{
+    /* 限制 CDC TX 环占用在 256 B 以内，避免长块流输出把 512 B 环写满。 */
+    const uint32_t start = millis();
+    while (usb_cdc_tx_available() > 256U &&
+           (uint32_t)(millis() - start) < 100UL) {
+    }
+}
+
+static char iq_hex_nibble(uint8_t v)
+{
+    static const char digits[] = "0123456789abcdef";
+    return digits[v & 0x0FU];
+}
+
+static void iq_put_i16_le(int16_t value)
+{
+    const uint16_t u = (uint16_t)value;
+    usb_cdc_putc(iq_hex_nibble((uint8_t)((u >> 4U) & 0x0FU)));
+    usb_cdc_putc(iq_hex_nibble((uint8_t)(u & 0x0FU)));
+    usb_cdc_putc(iq_hex_nibble((uint8_t)((u >> 12U) & 0x0FU)));
+    usb_cdc_putc(iq_hex_nibble((uint8_t)((u >> 8U) & 0x0FU)));
+}
+
+static void iq_put_meta_common(const char *mode, uint32_t seq)
+{
+    usb_cdc_puts("@IQ,meta,seq=");
+    usb_cdc_put_u32(seq);
+    usb_cdc_puts(",tap=dsp_ring,mode=");
+    usb_cdc_puts(mode);
+}
+
+static void iq_emit_meta_snapshot(uint32_t seq, uint32_t pairs,
+                                  const tef_dsp_ring_iq_raw_t *raw)
+{
+    iq_put_meta_common("snapshot", seq);
+    usb_cdc_puts(",pairs=");
+    usb_cdc_put_u32(pairs);
+    usb_cdc_puts(",fs=");
+    usb_cdc_put_u32(raw->twice_rate / 2U);
+    usb_cdc_puts(",center=");
+    usb_cdc_put_i32(raw->center_hz);
+    usb_cdc_puts(",inverted=");
+    usb_cdc_putc(raw->inverted ? '1' : '0');
+    usb_cdc_putc('\n');
+}
+
+static void iq_emit_meta_stream(uint32_t seq, uint32_t block, uint32_t blocks,
+                                uint32_t t_ms, const tef_dsp_ring_iq_raw_t *raw)
+{
+    iq_put_meta_common("stream", seq);
+    usb_cdc_puts(",block=");
+    usb_cdc_put_u32(block);
+    usb_cdc_puts(",blocks=");
+    usb_cdc_put_u32(blocks);
+    usb_cdc_puts(",t_ms=");
+    usb_cdc_put_u32(t_ms);
+    usb_cdc_puts(",pairs=");
+    usb_cdc_put_u32(IQ_MAX_PAIRS);
+    usb_cdc_puts(",fs=");
+    usb_cdc_put_u32(raw->twice_rate / 2U);
+    usb_cdc_puts(",center=");
+    usb_cdc_put_i32(raw->center_hz);
+    usb_cdc_puts(",inverted=");
+    usb_cdc_putc(raw->inverted ? '1' : '0');
+    usb_cdc_putc('\n');
+}
+
+static void iq_emit_data_line(uint32_t seq, uint32_t chunk,
+                              const int16_t *iq, uint32_t first_pair,
+                              uint32_t pairs)
+{
+    cdc_tx_room();
+    usb_cdc_puts("@IQ,data,");
+    usb_cdc_put_u32(seq);
+    usb_cdc_putc(',');
+    usb_cdc_put_u32(chunk);
+    usb_cdc_putc(',');
+    const uint32_t words = pairs * 2U;
+    const uint32_t base = first_pair * 2U;
+    for (uint32_t i = 0; i < words; i++) {
+        iq_put_i16_le(iq[base + i]);
+    }
+    usb_cdc_putc('\n');
+}
+
+static void iq_emit_end(uint32_t seq)
+{
+    usb_cdc_puts("@IQ,END,");
+    usb_cdc_put_u32(seq);
+    usb_cdc_putc('\n');
+}
+
+static void iq_emit_data_lines(uint32_t seq, const tef_dsp_ring_iq_raw_t *raw,
+                               uint32_t pairs)
+{
+    uint32_t chunk = 0;
+    for (uint32_t first = 0; first < pairs; first += IQ_PAIRS_PER_LINE) {
+        uint32_t n = pairs - first;
+        if (n > IQ_PAIRS_PER_LINE) {
+            n = IQ_PAIRS_PER_LINE;
+        }
+        iq_emit_data_line(seq, chunk, raw->iq, first, n);
+        chunk++;
+    }
+}
+
+static void iq_emit_stream_end(uint32_t ok, uint32_t failed,
+                               uint32_t elapsed_ms, uint32_t blocks)
+{
+    uint32_t avg_tenths = 0U;
+    const uint32_t attempted = ok + failed;
+    if (attempted > 0U) {
+        avg_tenths = (elapsed_ms * 10U + attempted / 2U) / attempted;
+    }
+    usb_cdc_puts("@IQ,stream,end,ok=");
+    usb_cdc_put_u32(ok);
+    usb_cdc_puts(",failed=");
+    usb_cdc_put_u32(failed);
+    usb_cdc_puts(",elapsed_ms=");
+    usb_cdc_put_u32(elapsed_ms);
+    usb_cdc_puts(",avg_block_ms=");
+    usb_cdc_put_u32(avg_tenths / 10U);
+    usb_cdc_putc('.');
+    usb_cdc_putc((char)('0' + (avg_tenths % 10U)));
+    usb_cdc_puts(",blocks=");
+    usb_cdc_put_u32(blocks);
+    usb_cdc_putc('\n');
+}
+
+static void iq_send_capture_error(int rc)
+{
+    if (rc == 1) {
+        ext_err2("failed", "no_variation");
+    } else {
+        ext_err2("failed", "hw");
+    }
+}
+
+static bool iq_check_ready(void)
+{
+    const tef_state_t *st = tef_get_state();
+    if (st->iq_active) {
+        ext_err2("state", "dsp_ring_iq_raw_active");
+        return false;
+    }
+    if (st->demod == TEF_DEMOD_WFM ||
+        (st->freq_hz >= 64000000UL && st->freq_hz <= 108000000UL)) {
+        ext_err2("state", "dsp_ring_iq_requires_non_wfm");
+        return false;
+    }
+    if (s_scan.active) {
+        ext_err("busy");
+        return false;
+    }
+    if (!tef_patch_stream_has_chip(st->chip_version)) {
+        ext_err2("unsupported", "chip");
+        return false;
+    }
+    return true;
+}
+
+static void iq_emit_stream_block(uint32_t seq, uint32_t block, uint32_t blocks,
+                                 uint32_t t_ms)
+{
+    iq_emit_meta_stream(seq, block, blocks, t_ms, &s_iq_raw);
+    iq_emit_data_lines(seq, &s_iq_raw, IQ_MAX_PAIRS);
+    iq_emit_end(seq);
+}
+
+static void handle_ext_iq_stream(char **tok, uint8_t n)
+{
+    if (n > 3U) {
+        ext_err("arg");
+        return;
+    }
+    uint32_t blocks = IQ_STREAM_DEFAULT_BLOCKS;
+    if (n == 3U) {
+        if (!parse_u32(tok[2], &blocks) || blocks < 1UL || blocks > IQ_STREAM_MAX_BLOCKS) {
+            ext_err("range");
+            return;
+        }
+    }
+    if (!iq_check_ready()) {
+        return;
+    }
+    if (!tef_dsp_ring_iq_prepare()) {
+        ext_err2("failed", "hw");
+        iq_emit_stream_end(0U, 1U, 0U, blocks);
+        return;
+    }
+    const uint32_t start_ms = millis();
+    uint32_t ok = 0U;
+    uint32_t failed = 0U;
+    bool interrupted = false;
+    for (uint32_t i = 0; i < blocks; i++) {
+        bool empty = false;
+        if (poll_line(&empty)) {
+            if (!empty) {
+                interrupted = true;
+                break;
+            }
+        }
+        const uint32_t t_ms = millis() - start_ms;
+        const int rc = tef_dsp_ring_iq_capture(&s_iq_raw);
+        if (rc != 0) {
+            failed = 1U;
+            iq_send_capture_error(rc);
+            break;
+        }
+        ok++;
+        const uint32_t seq = ++s_iq_seq;
+        iq_emit_stream_block(seq, i, blocks, t_ms);
+    }
+    const uint32_t elapsed_ms = millis() - start_ms;
+    iq_emit_stream_end(ok, failed, elapsed_ms, blocks);
+    if (interrupted) {
+        handle_xdr_line(s_line, false);
+    }
+}
+
+static void handle_ext_iq(char **tok, uint8_t n)
+{
+    if (n < 2U || tok[1][0] == '\0') {
+        ext_err2("arg", "usage=@IQ,<read|stream|stop>[,<pairs|blocks>]");
+        return;
+    }
+    if (str_ieq(tok[1], "stop")) {
+        if (n != 2U) {
+            ext_err("arg");
+            return;
+        }
+        if (tef_get_state()->iq_active) {
+            ext_err2("state", "dsp_ring_iq_raw_active");
+            return;
+        }
+        tef_dsp_ring_iq_stop();
+        usb_cdc_puts("@IQ,stop\n");
+        return;
+    }
+    if (str_ieq(tok[1], "stream")) {
+        handle_ext_iq_stream(tok, n);
+        return;
+    }
+    if (!str_ieq(tok[1], "read")) {
+        ext_err2("arg", "usage=@IQ,<read|stream|stop>[,<pairs|blocks>]");
+        return;
+    }
+    if (n > 3U) {
+        ext_err("arg");
+        return;
+    }
+    uint32_t pairs = IQ_MAX_PAIRS;
+    if (n == 3U) {
+        if (!parse_u32(tok[2], &pairs) || pairs < 1UL || pairs > IQ_MAX_PAIRS) {
+            ext_err("range");
+            return;
+        }
+    }
+    if (!iq_check_ready()) {
+        return;
+    }
+    if (!tef_dsp_ring_iq_prepare()) {
+        ext_err2("failed", "hw");
+        return;
+    }
+    const int rc = tef_dsp_ring_iq_capture(&s_iq_raw);
+    if (rc != 0) {
+        iq_send_capture_error(rc);
+        return;
+    }
+    const uint32_t seq = ++s_iq_seq;
+    iq_emit_meta_snapshot(seq, pairs, &s_iq_raw);
+    iq_emit_data_lines(seq, &s_iq_raw, pairs);
+    iq_emit_end(seq);
+}
+#endif /* TEF_ENABLE_IQ */
+
 static void handle_ext_line(char *line)
 {
     s_ext_enabled = true;
@@ -977,6 +1270,14 @@ static void handle_ext_line(char *line)
         handle_ext_diag(tok, n);
 #else
         ext_err("unsupported");
+#endif
+        return;
+    }
+    if (str_ieq(tok[0], "@IQ")) {
+#if TEF_ENABLE_IQ
+        handle_ext_iq(tok, n);
+#else
+        ext_err2("unsupported", "chip");
 #endif
         return;
     }
@@ -1496,6 +1797,10 @@ void xdr_proto_init(void)
     s_status_interval_ms = 66UL;
     s_last_qual_ms = 0UL;
     s_last_rds_ms = 0UL;
+#if TEF_ENABLE_IQ
+    s_iq_seq = 0UL;
+    memset(&s_iq_raw, 0, sizeof(s_iq_raw));
+#endif
     memset(&s_scan, 0, sizeof(s_scan));
     stm32_antenna_init();
 }

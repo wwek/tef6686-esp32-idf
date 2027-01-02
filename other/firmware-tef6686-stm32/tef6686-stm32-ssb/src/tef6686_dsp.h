@@ -119,6 +119,21 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz);
 bool tef_iq_enter_auto(uint8_t req_bw_khz);
 bool tef_iq_exit(void);
 
+/* @IQ 机内直采（DSP Ring IQ，tap=dsp_ring）：TEF_PATCH_LIVE 非侵入式挂钩，
+ * 不改变音频输出指针/增益。capture 返回 0=成功，1=无变化，2=硬件失败。 */
+#define TEF_DSP_RING_IQ_PAIRS 128U
+typedef struct {
+    int32_t center_hz;
+    uint32_t twice_rate; /* 84375 (42187.5 Hz) 或 81250 (40625 Hz) */
+    bool inverted;
+    int16_t iq[TEF_DSP_RING_IQ_PAIRS * 2U];
+} tef_dsp_ring_iq_raw_t;
+
+bool tef_dsp_ring_iq_prepare(void);
+int tef_dsp_ring_iq_capture(tef_dsp_ring_iq_raw_t *out);
+void tef_dsp_ring_iq_stop(void);
+bool tef_dsp_ring_iq_active(void);
+
 #if TEF_ENABLE_DIAG
 /* Diagnostic snapshot of the continuous memory IQ arm state. */
 bool tef_mem_diag_status(bool *armed, uint16_t *slot);
