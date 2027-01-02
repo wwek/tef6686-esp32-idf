@@ -135,7 +135,9 @@ extern const size_t liveSsb205Count;
 
 // Continuous memory-IQ-to-audio variants of the live hooks above. Same slots
 // and opcodes, with the masked ring offset forced to zero and the stop branch
-// replaced by a NOP so every sample pair goes to X[1EF0]/X[1EF1].
+// replaced by a NOP so every sample pair goes to X[1EF0]/X[1EF1]. The ESP
+// loader selects these for TEF_PATCH_LIVE_AUDIO; the STM32 overlay generator
+// copies the same words.
 extern const tef_patch_word_t liveAudioAm102[];
 extern const size_t liveAudioAm102Count;
 extern const tef_patch_word_t liveAudioNfm102[];

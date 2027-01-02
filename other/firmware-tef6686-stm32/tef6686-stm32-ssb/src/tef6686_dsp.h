@@ -119,6 +119,11 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz);
 bool tef_iq_enter_auto(uint8_t req_bw_khz);
 bool tef_iq_exit(void);
 
+#if TEF_ENABLE_DIAG
+/* Diagnostic snapshot of the continuous memory IQ arm state. */
+bool tef_mem_diag_status(bool *armed, uint16_t *slot);
+#endif
+
 /* Quality & RDS */
 bool tef_read_quality(tef_quality_t *out);
 bool tef_read_rds(tef_rds_t *out);

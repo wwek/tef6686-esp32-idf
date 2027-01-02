@@ -225,6 +225,14 @@ static const int16_t s_am_taps[TEF_AM_FILTER_COUNT][8] = {
 #endif
 
 static tef_state_t s_st;
+
+static void tef_iq_sync_audio_gain(void)
+{
+#if AUDIO_I2S_ENABLED
+    stm32_i2s_set_iq_mem_gain(s_st.iq_active && s_st.iq_mode == TEF_IQ_MEMORY);
+#endif
+}
+
 static uint16_t s_tuned_am = 0;
 static int32_t s_last_fine_tuned = 0;
 static uint8_t s_fm_khz = 0;
@@ -814,6 +822,7 @@ bool tef_start(void)
     s_st.initialized = true;
     s_st.iq_active = false;
     s_st.iq_mode = TEF_IQ_OFF;
+    tef_iq_sync_audio_gain();
     return true;
 }
 
@@ -825,6 +834,7 @@ void tef_shutdown(void)
     s_st.initialized = false;
     s_st.iq_active = false;
     s_st.iq_mode = TEF_IQ_OFF;
+    tef_iq_sync_audio_gain();
 }
 
 const tef_state_t *tef_get_state(void)
@@ -1429,6 +1439,7 @@ static void tef_iq_clear_state(void)
     s_st.iq_offset_hz = 0;
     s_st.iq_bw_khz = 0;
     s_st.iq_draft = false;
+    tef_iq_sync_audio_gain();
 }
 
 static bool tef_set_audio_ptrs(uint16_t left, uint16_t right)
@@ -1462,11 +1473,340 @@ static void tef_iq_restore_saved(void)
     }
 }
 
+#define TEF_MEM_PTR        0x1EE2U
+#define TEF_MEM_LEFT       0x1EE4U
+#define TEF_MEM_FIRST      0x1EF0U
+#define TEF_MEM_GUARD_L    0x2E61U
+#define TEF_MEM_GUARD_R    0x52B3U
+#define TEF_MEM_GAIN205    0x0ECEU
+#define TEF_MEM_ICELL205   0x1EDEU
+#define TEF_MEM_QCELL205   0x1EDFU
+
+static bool s_mem_armed = false;
+static uint16_t s_mem_slot = 0;
+static uint16_t s_mem_inactive = 0;
+static bool s_mem_gain_saved = false;
+static uint16_t s_mem_old_gain = 0;
+
+static bool tef_mem_match(uint16_t addr, uint16_t expected)
+{
+    uint16_t got = 0;
+    return tef_read_mem(addr, &got) && got == expected;
+}
+
+static bool tef_mem_put(uint16_t addr, uint16_t value)
+{
+    return tef_write_mem(addr, value, true) && tef_mem_match(addr, value);
+}
+
+static bool tef_mem_restore(uint16_t addr, uint16_t value)
+{
+    return tef_mem_put(addr, value) || tef_mem_put(addr, value) || tef_mem_put(addr, value);
+}
+
+static void tef_mem_disarm(void)
+{
+    if (s_mem_armed) {
+        (void)tef_write_mem(TEF_MEM_LEFT, 0U, true);
+        (void)tef_mem_restore(s_mem_slot, s_mem_inactive);
+    }
+    if (s_mem_gain_saved) {
+        (void)tef_mem_restore(TEF_MEM_GAIN205, s_mem_old_gain);
+    }
+    s_mem_armed = false;
+    s_mem_gain_saved = false;
+    s_mem_slot = 0;
+    s_mem_inactive = 0;
+    s_mem_old_gain = 0;
+}
+
+static bool tef_mem_ring_table(uint16_t p, uint16_t *out_base)
+{
+    uint16_t v = 0;
+    if (!tef_read_mem(p, &v)) {
+        return false;
+    }
+    uint16_t base = (uint16_t)(v & 0xFFF0U);
+    if ((base & 0xE000U) != 0x2000U || base < 0x2030U) {
+        return false;
+    }
+    static const int8_t offset[] = { -6, -4, -3, -2, -1, 11 };
+    static const uint8_t delta[] = { 0x30, 0x20, 0x30, 0x10, 0x20, 0 };
+    for (uint8_t i = 0; i < 6U; i++) {
+        uint16_t addr = (uint16_t)((int32_t)p + (int32_t)offset[i]);
+        if (!tef_read_mem(addr, &v) || (v & 0xFFF0U) != (uint16_t)(base - delta[i])) {
+            return false;
+        }
+    }
+    *out_base = base;
+    return true;
+}
+
+static bool tef_mem_ring_running(uint16_t cell, uint16_t base, unsigned ticks)
+{
+    uint16_t prev = 0;
+    uint32_t prev_t = 0;
+    unsigned matches = 0;
+    unsigned changes = 0;
+    for (unsigned i = 0; i <= 8U; i++) {
+        if (i > 0U) {
+            delayMicroseconds((unsigned int)((i * 300U) % 800U));
+        }
+        uint32_t t = micros();
+        uint16_t v = 0;
+        if (!tef_read_mem(cell, &v) || (v & 0xFFF0U) != base) {
+            return false;
+        }
+        t += (uint32_t)(micros() - t) / 2U;
+        if (i > 0U) {
+            uint32_t dt = (uint32_t)(t - prev_t);
+            if (v != prev) {
+                changes++;
+            }
+            if (dt > 0U && dt <= 4000U) {
+                const unsigned lap = 16U * 640U;
+                unsigned err = ((unsigned)(v + 16U - prev) * 640U + lap - (dt * ticks) % lap) % lap;
+                if (err <= 2U * 640U || err >= lap - 2U * 640U) {
+                    matches++;
+                }
+            }
+        }
+        prev = v;
+        prev_t = t;
+    }
+    return matches >= 5U && changes >= 3U;
+}
+
+static bool tef_mem_locate_v205(uint16_t *out_i, uint16_t *out_q)
+{
+    uint16_t speed = 0, a = 0, b = 0;
+    if (!tef_read_mem(0x0CA6U, &speed) || (speed != 0x4839U && speed != 0x4B00U)) {
+        return false;
+    }
+    if (!tef_read_mem(0x0529U, &a) || !tef_read_mem(0x053CU, &b)) {
+        return false;
+    }
+    const uint16_t hints[3] = { a, b, 0x056CU };
+    uint16_t found = 0;
+    uint16_t first = 0;
+    for (uint8_t i = 0; i < 3U; i++) {
+        uint16_t s = hints[i];
+        if (s < 0x0544U || s > 0x05D5U ||
+            (i == 1U && s == a) ||
+            (i == 2U && (s == a || s == b))) {
+            continue;
+        }
+        uint16_t candidate = (uint16_t)(s + 0x13U);
+        uint16_t ibase = 0, qbase = 0;
+        if (!tef_mem_ring_table(candidate, &ibase) ||
+            !tef_mem_ring_table((uint16_t)(candidate + 8U), &qbase) ||
+            qbase != (uint16_t)(ibase + 0x80U)) {
+            continue;
+        }
+        if (found != 0U) {
+            return false;
+        }
+        found = candidate;
+        first = ibase;
+    }
+    const unsigned ticks = (speed == 0x4B00U) ? 27U : 26U;
+    if (found == 0U ||
+        !tef_mem_ring_running(found, first, ticks) ||
+        !tef_mem_ring_running((uint16_t)(found + 8U), (uint16_t)(first + 0x80U), ticks)) {
+        return false;
+    }
+    *out_i = found;
+    *out_q = (uint16_t)(found + 8U);
+    return true;
+}
+
+/* Arm the continuous hook. STM32 has only single-word 0xFA 0x82 reads, so the
+ * V205 four-word burst check is replaced by four verified single-word writes. */
+static bool tef_mem_arm(bool nfm, bool ssb_patch)
+{
+    const bool v205 = chip_is_v205();
+    tef_mem_disarm();
+
+    const uint16_t clock_cell = v205 ? 0x0CA6U : 0x0BF8U;
+    const uint16_t slot = (uint16_t)(LUT_BASE_ADDR + (v205 ? 49U : (nfm ? 33U : 36U)));
+    const uint16_t inactive = v205 ? 0xDFFFU : 0x3FFFU;
+    const uint16_t tap = v205 ? 0x824BU : 0x4215U;
+    uint16_t speed = 0;
+    if (!tef_read_mem(clock_cell, &speed) || (speed != 0x4839U && speed != 0x4B00U)) {
+        return false;
+    }
+    if (!tef_mem_match(slot, inactive)) {
+        return false;
+    }
+
+    uint16_t a = 0, b = 0;
+    if (v205) {
+        if (!tef_mem_match(TEF_MEM_GAIN205, ssb_patch ? tap : inactive)) {
+            return false;
+        }
+        if (!tef_mem_locate_v205(&a, &b)) {
+            delay(12);
+            if (!tef_mem_locate_v205(&a, &b)) {
+                return false;
+            }
+        }
+        if (!tef_mem_put(TEF_MEM_ICELL205, a) || !tef_mem_put(TEF_MEM_QCELL205, b)) {
+            return false;
+        }
+        static const uint16_t pattern[4] = { 0x2AA5U, 0xE315U, 0x649CU, 0x89BEU };
+        for (uint16_t i = 0; i < 4U; i++) {
+            if (!tef_mem_put((uint16_t)(TEF_MEM_FIRST + i), pattern[i])) {
+                return false;
+            }
+        }
+    } else if (!tef_read_mem(0x0566U, &a) || (a & 0xFFF0U) != 0x2230U ||
+               !tef_read_mem(0x056EU, &b) || (b & 0xFFF0U) != 0x22B0U) {
+        return false;
+    }
+
+    if (!tef_mem_put(TEF_MEM_LEFT, 0U) ||
+        !tef_mem_put(TEF_MEM_PTR, 0U) ||
+        !tef_mem_put((uint16_t)(TEF_MEM_FIRST - 1U), TEF_MEM_GUARD_L) ||
+        !tef_mem_put((uint16_t)(TEF_MEM_FIRST + 256U), TEF_MEM_GUARD_R) ||
+        !tef_mem_put((uint16_t)(TEF_MEM_FIRST + 4U), 0x0321U)) {
+        return false;
+    }
+
+    if (v205 && ssb_patch) {
+        uint16_t orig_gain = 0;
+        if (!tef_read_mem(TEF_MEM_GAIN205, &orig_gain) || orig_gain != tap) {
+            return false;
+        }
+        s_mem_old_gain = orig_gain;
+        s_mem_gain_saved = true;
+        if (!tef_mem_put(TEF_MEM_GAIN205, inactive)) {
+            tef_mem_disarm();
+            return false;
+        }
+    }
+
+    s_mem_slot = slot;
+    s_mem_inactive = inactive;
+    s_mem_armed = true;
+    if (!tef_mem_put(slot, tap)) {
+        tef_mem_disarm();
+        return false;
+    }
+    return true;
+}
+
+#if TEF_ENABLE_DIAG
+bool tef_mem_diag_status(bool *armed, uint16_t *slot)
+{
+    if (!armed || !slot) {
+        return false;
+    }
+    *armed = s_mem_armed;
+    *slot = s_mem_slot;
+    return true;
+}
+#endif
+
+static bool tef_mem_freq_ok(uint32_t freq_hz, tef_demod_t demod)
+{
+    if (demod == TEF_DEMOD_WFM) {
+        return false;
+    }
+    if (freq_hz >= 5000UL && freq_hz <= 32766000UL) {
+        return true;
+    }
+#if TEF_ENABLE_AIR
+    if (freq_hz >= 108000000UL && freq_hz <= 327100000UL) {
+        return true;
+    }
+#endif
+    return false;
+}
+
+static bool tef_iq_memory_enter(void)
+{
+    if (!s_st.initialized || !tef_mem_freq_ok(s_st.freq_hz, s_st.demod)) {
+        return false;
+    }
+
+    const bool is_air = (s_st.freq_hz >= 108000000UL);
+    const bool is_nfm = (s_st.demod == TEF_DEMOD_NFM);
+    const bool is_ssb = (s_st.demod != TEF_DEMOD_AM && s_st.demod != TEF_DEMOD_NFM);
+    const tef_patch_variant_t want = (tef_patch_variant_t)(
+        (is_air ? (unsigned)TEF_PATCH_AIR : (unsigned)TEF_PATCH_NORMAL) |
+        (is_nfm ? (unsigned)TEF_PATCH_NFM : (is_ssb ? (unsigned)TEF_PATCH_SSB : 0U)) |
+        (unsigned)TEF_PATCH_LIVE_AUDIO);
+
+    if (!s_st.iq_active) {
+        s_iq_saved_valid = true;
+        s_iq_saved_freq_hz = s_st.freq_hz;
+        s_iq_saved_demod = s_st.demod;
+        s_iq_saved_bw_hz = s_st.bw_hz;
+        s_iq_saved_cw_narrow = s_st.cw_narrow;
+    } else {
+        s_st.iq_active = false;
+        tef_iq_sync_audio_gain();
+        tef_mem_disarm();
+        (void)tef_set_audio_ptrs(chip_cells()->aud_l_def, chip_cells()->aud_r_def);
+    }
+
+    const uint32_t saved_freq = s_iq_saved_freq_hz;
+    const tef_demod_t saved_demod = s_iq_saved_demod;
+
+    if (!tef_load_image(want, TEF_IQ_OFF, true)) {
+        tef_iq_clear_state();
+        if (tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false)) {
+            tef_iq_restore_saved();
+        }
+        return false;
+    }
+
+    /* load_image clears the tuned flag; retune before arming the live slot. */
+    s_st.iq_active = false;
+    tef_iq_sync_audio_gain();
+    if (!tef_tune_hz(saved_freq, saved_demod)) {
+        tef_mem_disarm();
+        tef_iq_clear_state();
+        if (tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false)) {
+            tef_iq_restore_saved();
+        }
+        return false;
+    }
+    delay(15);
+
+    if (!tef_mem_arm(is_nfm, is_ssb) ||
+        !tef_disable_postprocessing_raw(true) ||
+        !tef_set_audio_ptrs(TEF_MEM_FIRST, (uint16_t)(TEF_MEM_FIRST + 1U))) {
+        tef_mem_disarm();
+        tef_iq_clear_state();
+        (void)tef_set_audio_ptrs(chip_cells()->aud_l_def, chip_cells()->aud_r_def);
+        if (tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, false)) {
+            tef_iq_restore_saved();
+        }
+        return false;
+    }
+
+    s_st.iq_active = true;
+    s_st.iq_mode = TEF_IQ_MEMORY;
+    s_st.iq_offset_hz = 0;
+    s_st.iq_bw_khz = 40U;
+    s_st.iq_draft = true;
+    tef_iq_sync_audio_gain();
+    return true;
+}
+
 bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
 {
     if (!s_st.initialized) {
         return false;
     }
+    if (mode == TEF_IQ_MEMORY) {
+        return tef_iq_memory_enter();
+    }
+#if AUDIO_I2S_ENABLED
+    /* Leaving (or switching out of) memory IQ must restore unity gain immediately. */
+    stm32_i2s_set_iq_mem_gain(false);
+#endif
     if (mode == TEF_IQ_OFF || (unsigned)mode > (unsigned)TEF_IQ_ZERO_IF) {
         return false;
     }
@@ -1556,6 +1896,7 @@ bool tef_iq_enter(tef_iq_mode_t mode, int32_t offset_hz, uint8_t bw_khz)
     s_st.iq_offset_hz = offset_hz;
     s_st.iq_bw_khz = (bw_khz == 17U) ? 17U : 12U;
     s_st.iq_draft = (mode != TEF_IQ_LOWIF12);
+    tef_iq_sync_audio_gain();
     return true;
 }
 
@@ -1584,6 +1925,7 @@ bool tef_iq_exit(void)
         return true;
     }
     const tef_chip_cells_t *c = chip_cells();
+    tef_mem_disarm();
     tef_iq_clear_state();
     (void)tef_set_audio_ptrs(c->aud_l_def, c->aud_r_def);
     bool ok = tef_load_image(TEF_PATCH_NORMAL, TEF_IQ_OFF, true);
@@ -1624,9 +1966,13 @@ void tef_poll(void)
 #if TEF_ENABLE_IQ
     if (s_st.iq_active && s_st.iq_mode != TEF_IQ_LOWIF12 &&
         (uint32_t)(now - s_last_iq_ptr_ms) >= 250UL) {
-        const tef_chip_cells_t *c = chip_cells();
         s_last_iq_ptr_ms = now;
-        (void)tef_set_audio_ptrs(c->iq_out_l, c->iq_out_r);
+        if (s_st.iq_mode == TEF_IQ_MEMORY) {
+            (void)tef_set_audio_ptrs(TEF_MEM_FIRST, (uint16_t)(TEF_MEM_FIRST + 1U));
+        } else {
+            const tef_chip_cells_t *c = chip_cells();
+            (void)tef_set_audio_ptrs(c->iq_out_l, c->iq_out_r);
+        }
     }
 #endif
 }
@@ -1701,6 +2047,6 @@ const char *tef_demod_name(tef_demod_t demod)
 
 const char *tef_iq_mode_name(tef_iq_mode_t mode)
 {
-    static const char *const names[] = {"off", "lowif12", "offset", "iq0"};
-    return ((unsigned)mode <= (unsigned)TEF_IQ_ZERO_IF) ? names[(unsigned)mode] : "off";
+    static const char *const names[] = {"off", "lowif12", "offset", "iq0", "mem"};
+    return ((unsigned)mode <= (unsigned)TEF_IQ_MEMORY) ? names[(unsigned)mode] : "off";
 }

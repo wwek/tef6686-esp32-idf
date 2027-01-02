@@ -79,6 +79,10 @@ extern const size_t finePatch205Count;
 #if TEF_ENABLE_IQ
 extern const tef_patch_word_t iqStereoOverlay205[];
 extern const size_t iqStereoOverlay205Count;
+extern const tef_patch_word_t liveAudio205[];
+extern const size_t liveAudio205Count;
+extern const tef_patch_word_t liveAudioSsb205[];
+extern const size_t liveAudioSsb205Count;
 #endif
 
 extern const uint16_t startValues205[];
@@ -121,6 +125,13 @@ extern const tef_lut_word_t airLut102[];
 extern const size_t airLut102Count;
 extern const tef_patch_word_t finePatch102[];
 extern const size_t finePatch102Count;
+#endif
+
+#if TEF_ENABLE_IQ
+extern const tef_patch_word_t liveAudioAm102[];
+extern const size_t liveAudioAm102Count;
+extern const tef_patch_word_t liveAudioNfm102[];
+extern const size_t liveAudioNfm102Count;
 #endif
 
 extern const tef_memory_value_t startValues102[];

@@ -76,6 +76,98 @@ def parse_memval_array(txt: str, var: str):
     ]
 
 
+def _c_int(expr: str, env: dict) -> int:
+    text = expr.strip()
+    for key, value in env.items():
+        text = re.sub(rf"\b{re.escape(key)}\b", str(value), text)
+    if not re.fullmatch(r"[0-9a-fA-FxX+\-() ]+", text):
+        raise RuntimeError(f"Cannot evaluate patch expression: {expr}")
+    return int(eval(text, {"__builtins__": {}}, {}))
+
+
+def _macro_args(text: str, start: int):
+    depth = 0
+    args = []
+    cur = []
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+            if depth > 1:
+                cur.append(ch)
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                args.append("".join(cur).strip())
+                return args, i + 1
+            cur.append(ch)
+        elif ch == "," and depth == 1:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            if depth >= 1:
+                cur.append(ch)
+        i += 1
+    raise RuntimeError("Unterminated macro invocation")
+
+
+def expand_live_audio_table(src: str, name: str) -> str:
+    """Expand the macro form of a continuous live-audio table into literal words."""
+    macros = {}
+    for m in re.finditer(
+        r"#define\s+(TEF_RFWORD|TEF_RFHOOK_102_AUDIO|TEF_IQ205_HEAD_AUDIO|TEF_IQ205_STORE)\(([^)]*)\)\s*\\\n((?:.*\\\n)*.*)",
+        src,
+    ):
+        body = (m.group(3)).replace("\\\n", "\n")
+        body = re.sub(r"/\*.*?\*/", "", body)
+        macros[m.group(1)] = ([p.strip() for p in m.group(2).split(",")], body)
+
+    block = extract_array_block(
+        src,
+        rf"const\s+tef_patch_word_t\s+{name}\[\]\s*=\s*\{{.*?\}};\s*"
+        rf"const\s+size_t\s+{name}Count\s*=\s*[^;]+;",
+    )
+    init = re.search(rf"{name}\[\]\s*=\s*\{{(.*?)\}};", block, re.S).group(1)
+
+    def expand(text: str, env: dict) -> list:
+        words = []
+        i = 0
+        while True:
+            m = re.search(r"\b(TEF_RFWORD|TEF_RFHOOK_102_AUDIO|TEF_IQ205_HEAD_AUDIO|TEF_IQ205_STORE)\s*\(", text[i:])
+            if not m:
+                break
+            kind = m.group(1)
+            args, end = _macro_args(text, i + m.end() - 1)
+            params, body = macros[kind]
+            local = dict(env)
+            for param, arg in zip(params, args):
+                local[param] = _c_int(arg, env)
+            if kind == "TEF_RFWORD":
+                idx = _c_int(args[0], env)
+                vals = [_c_int(a, env) for a in args[1:]]
+                words.append((idx, vals))
+            else:
+                words.extend(expand(body, local))
+            i = end
+        return words
+
+    words = expand(init, {})
+    if not words:
+        raise RuntimeError(f"No words expanded for {name}")
+    lines = [f"const tef_patch_word_t {name}[] = {{"]
+    rendered = []
+    for idx, vals in words:
+        rendered.append(
+            "{ %d, {0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X} }"
+            % (idx, vals[0] >> 8, vals[0] & 0xFF, vals[1] >> 8, vals[1] & 0xFF, vals[2] >> 8, vals[2] & 0xFF)
+        )
+    lines.append("    " + ", ".join(rendered))
+    lines.append("};")
+    lines.append(f"const size_t {name}Count = sizeof({name}) / sizeof({name}[0]);")
+    return "\n".join(lines)
+
+
 def build_inc_content() -> str:
     patch_src = open(PATCH_C, "r", encoding="utf-8").read()
     iq_src = open(IQ_C, "r", encoding="utf-8").read()
@@ -124,6 +216,10 @@ def build_inc_content() -> str:
         "",
         "#if TEF_ENABLE_IQ",
         grab(iq_src, "iqStereoOverlay205", strip_static=True),
+        "",
+        expand_live_audio_table(patch_src, "liveAudio205"),
+        "",
+        expand_live_audio_table(patch_src, "liveAudioSsb205"),
         "#endif /* TEF_ENABLE_IQ */",
         "",
         grab(patch_src, "startValues205"),
@@ -159,6 +255,12 @@ def build_inc_content() -> str:
         "",
         grab(patch_src, "finePatch102"),
         "#endif /* TEF_ENABLE_AIR */",
+        "",
+        "#if TEF_ENABLE_IQ",
+        expand_live_audio_table(patch_src, "liveAudioAm102"),
+        "",
+        expand_live_audio_table(patch_src, "liveAudioNfm102"),
+        "#endif /* TEF_ENABLE_IQ */",
         "",
         grab(patch_src, "startValues102"),
         "",
@@ -254,6 +356,17 @@ def verify_all():
     assert iq_ref == iq_got and len(iq_ref) == 29
     parsed["iqStereoOverlay205"] = iq_ref
 
+    for name, expect_len in (
+        ("liveAudio205", 21),
+        ("liveAudioSsb205", 21),
+        ("liveAudioAm102", 25),
+        ("liveAudioNfm102", 25),
+    ):
+        ref = parse_word_table(expand_live_audio_table(patch_src, name), name, 6)
+        got = parse_word_table(inc_src, name, 6)
+        assert ref == got and len(ref) == expect_len, f"Mismatch in {name}"
+        parsed[name] = ref
+
     sv205_ref = parse_u16_array(patch_src, "startValues205")
     sv205_got = parse_u16_array(inc_src, "startValues205")
     assert sv205_ref == sv205_got and len(sv205_ref) == 40
@@ -283,6 +396,16 @@ def verify_all():
             parsed["basePatch205"], parsed["demodPatch205"], parsed["ssbPatch205"],
             parsed["scalePatch205"], parsed["iqStereoOverlay205"],
         ]),
+        ("V205 MEM AM", p205, 1024, 6, [
+            parsed["basePatch205"], parsed["demodPatch205"], parsed["agcPatch205"],
+            parsed["ssbPatch205"], parsed["nfmPatch205"], parsed["scalePatch205"],
+            parsed["halfPatch205"], parsed["liveAudio205"],
+        ]),
+        ("V205 MEM AIR+SSB", p205, 1024, 6, [
+            parsed["basePatch205"], parsed["airPatch205"], parsed["demodPatch205"],
+            parsed["agcPatch205"], parsed["ssbPatch205"], parsed["nfmPatch205"],
+            parsed["scalePatch205"], parsed["finePatch205"], parsed["liveAudioSsb205"],
+        ]),
         ("V205 LUT SSB", l205, 64, 2, [parsed["baseLut205"], parsed["demodLut205"]]),
         ("V102 NORMAL", p102, 1023, 6, [parsed["basePatch102"]]),
         ("V102 SSB+NFM", p102, 1023, 6, [
@@ -296,6 +419,21 @@ def verify_all():
         ]),
         ("V102 IQ LOWIF12", p102, 1023, 6, [
             parsed["basePatch102"], parsed["demodPatch102"], parsed["ssbPatch102"], parsed["scalePatch102"],
+        ]),
+        ("V102 MEM AM", p102, 1023, 6, [
+            parsed["basePatch102"], parsed["demodPatch102"], parsed["halfPatch102"],
+            parsed["agcPatch102"], parsed["ssbPatch102"], parsed["nfmPatch102"],
+            parsed["scalePatch102"], parsed["liveAudioAm102"],
+        ]),
+        ("V102 MEM NFM", p102, 1023, 6, [
+            parsed["basePatch102"], parsed["demodPatch102"], parsed["halfPatch102"],
+            parsed["agcPatch102"], parsed["ssbPatch102"], parsed["nfmPatch102"],
+            parsed["scalePatch102"], parsed["liveAudioNfm102"],
+        ]),
+        ("V102 MEM AIR+SSB", p102, 1023, 6, [
+            parsed["basePatch102"], parsed["airPatch102"], parsed["demodPatch102"],
+            parsed["agcPatch102"], parsed["ssbPatch102"], parsed["nfmPatch102"],
+            parsed["scalePatch102"], parsed["finePatch102"], parsed["liveAudioAm102"],
         ]),
         ("V102 LUT SSB", l102, 64, 2, [parsed["baseLut102"], parsed["demodLut102"], parsed["halfLut102"]]),
     ]

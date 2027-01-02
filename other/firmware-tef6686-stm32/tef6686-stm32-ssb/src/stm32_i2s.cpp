@@ -6,6 +6,7 @@
  */
 
 #include "stm32_i2s.h"
+#include "stm32_audio_gain.h"
 #include "stm32_usb_cdc.h"
 #include "../Config.h"
 #include <Arduino.h>
@@ -35,6 +36,8 @@ static volatile uint8_t s_rd_idx = 0;
 static volatile uint8_t s_wr_idx = 0;
 static volatile bool s_ring_ready = false;
 static volatile bool s_ring_full = false;
+/* Set by the main/DSP loop while @SIG,iq,mem is active; read under PRIMASK in ring_push(). */
+static volatile bool s_iq_mem_gain = false;
 
 static bool s_started = false;
 static volatile bool s_recovery_pending = false;
@@ -90,6 +93,19 @@ static void ring_insert_locked(const void *src)
     s_wr_idx = (uint8_t)((s_wr_idx + 1U) % I2S_RING_CHUNKS);
 }
 
+/* TEF_IQ_MEMORY path: scale each int16 sample with saturation into the ring. */
+static void ring_insert_gain_locked(const uint16_t *src)
+{
+    uint32_t *dst = s_audio_ring + ((uint16_t)s_wr_idx * I2S_CHUNK_WORDS);
+    for (uint16_t i = 0; i < I2S_CHUNK_WORDS; i++) {
+        uint32_t word;
+        memcpy(&word, src + (i * 2U), sizeof(word));
+        dst[i] = stm32_audio_gain_word_iq_mem(word);
+    }
+    __DMB();
+    s_wr_idx = (uint8_t)((s_wr_idx + 1U) % I2S_RING_CHUNKS);
+}
+
 static uint16_t chunk_peak_u16(const uint16_t *samples)
 {
     uint16_t peak = 0;
@@ -127,7 +143,11 @@ static void ring_push(const uint16_t *half_buf)
         }
     }
 
-    ring_insert_locked(half_buf);
+    if (s_iq_mem_gain) {
+        ring_insert_gain_locked(half_buf);
+    } else {
+        ring_insert_locked(half_buf);
+    }
 
     if ((fill + 1U) < half) {
         uint16_t thr = (uint16_t)(1U << (15U - (15U * fill / half)));
@@ -324,6 +344,11 @@ void stm32_i2s_request_restart(void)
 {
     s_recovery_pending = true;
     s_next_recovery_ms = 0;
+}
+
+void stm32_i2s_set_iq_mem_gain(bool enable)
+{
+    s_iq_mem_gain = enable;
 }
 
 void stm32_i2s_loop(void)
