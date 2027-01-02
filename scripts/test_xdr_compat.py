@@ -148,10 +148,13 @@ int main(void) {
     cap.has_mpx_spectrum = true;
     cap.has_band_sweep = true;
     cap.has_decoder = true;
+    cap.has_rds2 = true;
+    cap.has_dsp_ring_iq = true;
     cap.am_filter_count = 14U;
     cap.fm_filter_custom_count = 5U;
     cap.has_i2s = (BOARD_HAS_I2S_AUDIO != 0);
     cap.sample_rate_hz = 48000U;
+    cap.iq_mem = true;
     cap.iq_lowif12 = true;
     cap.iq_stereo_offset = true;
     cap.iq_zero_if = true;
@@ -172,8 +175,11 @@ int main(void) {
         MUST(strstr(lines[i], "mode_parallel_disc_iq") == NULL);
         fputs(lines[i], stdout);
     }
+    // V205: independent dsp_ring_iq capability bit + mem in iq_modes
+    MUST(strstr(lines[1], ",feat=fmsi_locked|mpx|sweep|polar|dec|cw_narrow|rds2|dsp_ring_iq\n") != NULL);
+    MUST(strstr(lines[2], "iq_modes=mem|zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=1") != NULL);
 
-    // 1b) Verify V102 (no draft stereo IQ) emits empty iq_modes=, paths=af|disc|if, sig_bw=12|17, iq_draft=0
+    // 1b) Verify V102 (no draft stereo IQ) emits iq_modes=mem, paths=af|disc|if, sig_bw=12|17, iq_draft=0
     xdr_cap_snapshot_t cap_v102 = cap;
     cap_v102.patch_version = 102U;
     cap_v102.fmsi_unlocked = true;
@@ -183,9 +189,19 @@ int main(void) {
     char v102_lines[XDR_CAP_LINE_COUNT][XDR_CAP_LINE_MAX];
     MUST(xdr_cap_format_lines(&cap_v102, v102_lines));
     MUST(strstr(v102_lines[1], "fmsi_unlocked") != NULL);
+    MUST(strstr(v102_lines[1], ",feat=fmsi_unlocked|mpx|sweep|polar|dec|cw_narrow|rds2|dsp_ring_iq\n") != NULL);
     MUST(strstr(v102_lines[2], "paths=af|disc|if,") != NULL);
-    MUST(strstr(v102_lines[2], "iq_modes=,sig_bw=12|17,iq_draft=0") != NULL);
+    MUST(strstr(v102_lines[2], "iq_modes=mem,sig_bw=12|17,iq_draft=0") != NULL);
     MUST(strstr(v102_lines[2], "iq_draft=none") == NULL);
+
+    // 1b2) Unsupported chip must not advertise dsp_ring_iq or mem
+    xdr_cap_snapshot_t cap_unsup = cap_v102;
+    cap_unsup.has_dsp_ring_iq = false;
+    cap_unsup.iq_mem = false;
+    char unsup_lines[XDR_CAP_LINE_COUNT][XDR_CAP_LINE_MAX];
+    MUST(xdr_cap_format_lines(&cap_unsup, unsup_lines));
+    MUST(strstr(unsup_lines[1], "dsp_ring_iq") == NULL);
+    MUST(strstr(unsup_lines[2], "iq_modes=,sig_bw=12|17,iq_draft=0") != NULL);
 
     // 1c) Verify patch_version==0 emits patch=auto and dynamic sig_bw override works
     xdr_cap_snapshot_t cap_auto = cap;
@@ -651,9 +667,10 @@ int main(void) {
                 and all(len(ln) + 1 < 220 for ln in out_lines)
                 and out_lines[0].startswith(f"@CAP,proto=1,fw=0.1.0-alpha.1,board={board_name},")
                 and out_lines[1].startswith("@CAP,rx,bands=")
+                and "dsp_ring_iq" in out_lines[1]
                 and f",i2s={want_i2s}," in out_lines[2]
                 and "paths=af|disc|if|iq," in out_lines[2]
-                and "iq_modes=zero_if|offset6|offset8|offset12," in out_lines[2]
+                and "iq_modes=mem|zero_if|offset6|offset8|offset12," in out_lines[2]
                 and "sig_bw=12|17,iq_draft=1" in out_lines[2]
                 and f"audio_ws={want_ws},rtsp_port={want_rtsp},rtp_push={want_rtp}," in out_lines[3]
                 and "audio_http=" not in out_lines[3]
@@ -1019,6 +1036,9 @@ def static_checks(checker):
     checker.check("xdr_cap_collect_snapshot" in cap_fn
                   and "xdr_cap_format_lines" in cap_fn,
                   "xdr_core: @CAP uses shared snapshot + multi-line proto=1 formatter")
+    checker.check("out->has_dsp_ring_iq = caps.supports_dsp_ring_iq;" in core
+                  and "out->iq_mem = have_iq && iq.memory_iq_supported;" in core,
+                  "xdr_core: @CAP snapshot wires dsp_ring_iq and iq_mem from chip capabilities")
     check_proto_v1_host_suite(checker)
     checker.check('tuner_controller_set_disc_profile' in core
                   and 'tuner_controller_enter_iq_mode_bw' in core,

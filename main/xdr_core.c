@@ -840,12 +840,14 @@ void xdr_cap_collect_snapshot(xdr_cap_snapshot_t *out)
     out->has_mpx_spectrum = caps.supports_mpx_spectrum;
     out->has_band_sweep = true;
     out->has_decoder = true;
+    out->has_dsp_ring_iq = caps.supports_dsp_ring_iq;
     out->am_filter_count = (uint8_t)caps.am_filter_count;
     out->fm_filter_custom_count = (uint8_t)caps.fm_filter_custom_count;
 
     out->has_i2s = (BOARD_HAS_I2S_AUDIO != 0) && (audio_prof != NULL && audio_prof->i2s_enabled);
     out->sample_rate_hz = (audio_prof && audio_prof->sample_rate > 0U)
                           ? audio_prof->sample_rate : 48000U;
+    out->iq_mem = have_iq && iq.memory_iq_supported;
     out->iq_lowif12 = have_iq && iq.lowif12_supported;
     out->iq_stereo_offset = have_iq && iq.stereo_offset_supported;
     out->iq_zero_if = have_iq && iq.zero_if_supported;

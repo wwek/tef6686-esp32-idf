@@ -42,12 +42,14 @@ typedef struct {
     bool has_mpx_spectrum;
     bool has_band_sweep;
     bool has_decoder;
+    bool has_dsp_ring_iq; // Independent @IQ (DSP RAM ring) capability bit.
     uint8_t am_filter_count;
     uint8_t fm_filter_custom_count;
 
     // Baseband / signal output capabilities
     bool has_i2s;
     uint32_t sample_rate_hz;
+    bool iq_mem;
     bool iq_lowif12;
     bool iq_stereo_offset;
     bool iq_zero_if;

@@ -105,11 +105,14 @@
 
 ```text
 @CAP,proto=1,fw=<ver>,board=<board_id>,chip=<TEF6686|...>,patch=<102|205|auto>,rtc=<none|RX8010SJ>
-@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,am_flt=14,fm_flt=5,feat=<none|fmsi_unlocked|fmsi_locked|mpx|sweep|polar|dec|cw_narrow|...>
-@CAP,sig,i2s=<0|1>,fs=48000,paths=af|disc|if|iq,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_modes=zero_if|offset6|offset8|offset12,sig_bw=12|17,iq_draft=<0|1>
+@CAP,rx,bands=fm|lw|mw|sw|oirt|air,demod=wfm|nfm|am|sam|usb|lsb|cw|rtty|psk,am_flt=14,fm_flt=5,feat=<none|fmsi_unlocked|fmsi_locked|mpx|sweep|polar|dec|cw_narrow|rds2|dsp_ring_iq|...>
+@CAP,sig,i2s=<0|1>,fs=48000,paths=af|disc|if|iq,disc=nfm12|nfm17|fm28|fm32|fm36|fm42|fm48,iq_modes=<mem|zero_if|offset6|offset8|offset12>,sig_bw=12|17,iq_draft=<0|1>
 @CAP,net,http_port=<0|80>,audio_ws=</ws/audio|>,rtsp_port=<0|port>,rtp_push=<0|1>,rtp_port=<port>,rtp_fmt=<l16_48k_2ch|none>
 @CAP,END
 ```
+
+- **`@CAP,rx` 的 `feat=dsp_ring_iq`**：独立的 `@IQ`（DSP RAM Ring 直读快照/连续流）能力位；ESP32 在支持 DSP Ring IQ 的芯片版本（V102/V205）上报，不支持时不输出。客户端判断机内直读能力必须以该能力位为准，**不得再借用 `@CAP,sig` 的 `paths=iq` 推断**（STM32 有 `@SIG,iq` 但不支持 `@IQ`，因此不报 `dsp_ring_iq`）。
+- **ESP32 `@CAP,sig` 的 `iq_modes=`**：按芯片能力上报 `mem`（V102 为 `iq_modes=mem`，V205 为 `iq_modes=mem|zero_if|offset6|offset8|offset12`）；`mem` 对应 `@SIG,iq,mem` 连续内存 IQ。无 I2S 硬件的板卡仍如实上报 `i2s=0`，客户端不可仅凭 `iq_modes` 判断能否接收带外 I2S 音频流。
 
 #### 2) `@INFO` — 动态运行态快照（我现在在哪）
 
